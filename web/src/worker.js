@@ -90,6 +90,8 @@ function announce() {
     meta: sim.map_meta(),
     map: sim.base_map(),
     tickMs: SIM_DT_MS,
+    // Метка сборки ядра (§12.467): по ней сверяют, на каком коде снят сейв.
+    build: Sim.build_id(),
   });
 }
 

@@ -36,7 +36,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 use crate::jobs::{build_spot, build_spots, held_cells, work_spot, worked_cells};
-use crate::map::{BaseMap, DIRS};
+use crate::map::{BaseMap, DIRS, STEP_TICKS};
 use crate::path::Reach;
 
 // --- доставка на площадку --------------------------------------------------
@@ -116,10 +116,10 @@ fn tidy_promises<'a>(
         let (HaulTo::Store(Some(pile)) | HaulTo::Hand(Some(pile), _)) = haul.to else {
             continue;
         };
-        if load.is_some() {
-            continue; // из кучи уже взял — она посчитана самой собой
-        }
-        let trip = portion(carry, pile_count(stacks, pile));
+        // Гружёный идёт к ней добрать (§12.466): обещано то, что влезет в лапы
+        // сверх груза.
+        let have = load.map_or(0, |l| l.count);
+        let trip = portion(carry, pile_count(stacks, pile) + have) - have;
         match promised.iter_mut().find(|(e, _)| *e == pile) {
             Some((_, n)) => *n += trip,
             None => promised.push((pile, trip)),
@@ -837,6 +837,15 @@ pub(crate) fn assign_tidy(
             if matches!(haul.to, HaulTo::Store(_)) {
                 room -= load.count;
             }
+            // Зашёл по дороге добрать (§12.466): куча обещана ему на остаток лап.
+            if let HaulTo::Store(Some(pile)) = haul.to {
+                let trip = portion(carry, pile_count(&stacks, pile) + load.count) - load.count;
+                room -= trip;
+                match promised.iter_mut().find(|(e, _)| *e == pile) {
+                    Some((_, n)) => *n += trip,
+                    None => promised.push((pile, trip)),
+                }
+            }
             continue;
         }
         // Кучи у уборки и подвоза общие, поэтому считаются обе раздачи разом
@@ -987,9 +996,21 @@ pub(crate) fn work_hauls(
     topics_rules: Res<ResearchRules>,
     standing: Query<(&Position, Option<&Path>), With<UnitId>>,
     mut stacks: Query<(Entity, &Position, &mut Stack)>,
+    // Пометка «на склад» (§12.466): добирать в лапы уборка вправе только её.
+    marked: Query<(), With<ToStore>>,
     // Вещи (§12.317): поднятая, сданная и положенная штука везёт свою прочность.
     mut things: ThingsMut,
 ) {
+    // Кучи, к которым кто-то уже идёт: добор и заход по дороге их не трогают,
+    // иначе пришедший нашёл бы пустое место ценой ходки (§12.466).
+    let aimed: Vec<Entity> = cats
+        .iter()
+        .filter_map(|(_, _, haul, ..)| match (haul.to, haul.aim) {
+            (HaulTo::Store(Some(pile)) | HaulTo::Hand(Some(pile), _), _) => Some(pile),
+            (_, Some(aim)) => Some(aim.pile),
+            _ => None,
+        })
+        .collect();
     // Что уже везут к каждому адресату. Носильщиков у него теперь несколько
     // (§12.48), и берущий с кучи обязан вычесть чужой груз: иначе второй кот
     // поднимет то же самое, а на площадке этого уже никто не ждёт — и груз
@@ -1049,7 +1070,10 @@ pub(crate) fn work_hauls(
                 }
                 let miss = missing(&rules, &map, &bp);
 
-                let Some(load) = load else {
+                // Остановка сбора (§12.466): груз в лапах и наводка на кучу —
+                // кот зашёл по дороге добрать того же типа.
+                let gathering = load.zip(haul.aim);
+                if load.is_none() || gathering.is_some() {
                     // Пришёл к куче: берём тот тип, которого площадке не хватает,
                     // и ровно столько, сколько не хватает и влезает в лапы. Какая
                     // именно куча под ногами — решается здесь, а не при раздаче.
@@ -1069,21 +1093,69 @@ pub(crate) fn work_hauls(
                         slot.1 = slot.1.min(free.max(0));
                     }
                     left.retain(|&(_, n)| n > 0);
-                    let taken = take_needed(
-                        &mut commands,
-                        &mut stacks,
-                        &mut things,
-                        cat_e,
-                        &worked_cells(&map, &rules, (pos.x, pos.y)),
-                        &left,
-                        carry,
-                    );
-                    let Some((item, taken)) = taken else {
+                    let worked = worked_cells(&map, &rules, (pos.x, pos.y));
+                    // Сколько было в лапах до этой остановки: своё в `brought`
+                    // уже вычтено из недостачи.
+                    let before = gathering.map_or(0, |(l, _)| l.count);
+                    let got = match gathering {
+                        None => take_needed(
+                            &mut commands,
+                            &mut stacks,
+                            &mut things,
+                            cat_e,
+                            &worked,
+                            &left,
+                            carry,
+                        ),
+                        Some((load, aim)) => {
+                            let want =
+                                need_of(&left, load.item).min(portion(carry, i32::MAX) - before);
+                            Some((
+                                load.item,
+                                before
+                                    + gather_at(
+                                        &mut commands,
+                                        &mut stacks,
+                                        &mut things,
+                                        cat_e,
+                                        &worked,
+                                        aim.pile,
+                                        load.item,
+                                        want,
+                                        |_| true,
+                                    )
+                                    .iter()
+                                    .map(|&(_, n)| n)
+                                    .sum::<i32>(),
+                            ))
+                        }
+                    };
+                    let Some((item, taken)) = got else {
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
                     };
 
                     let reach = Reach::all(&map, &rules, (pos.x, pos.y));
+                    // Площадке ещё не хватает, а лапы не полны — заходим по
+                    // дороге за соседней кучей того же типа (§12.466).
+                    let rest = need_of(&left, item) - (taken - before);
+                    let room = portion(carry, i32::MAX) - taken;
+                    if rest > 0
+                        && room > 0
+                        && let Some((pile, spot)) =
+                            next_pile(&map, &rules, &reach, &stacks, item, |e| !aimed.contains(&e))
+                    {
+                        let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
+                        commands.entity(cat_e).insert((
+                            Haul {
+                                to: haul.to,
+                                aim: Some(Aim { pile, item }),
+                            },
+                            Carrying { item, count: taken },
+                            Path { steps: path },
+                        ));
+                        continue;
+                    }
                     match build_spot(&map, &rules, &reach, (bp.x, bp.y), bp.tile, None, &held) {
                         Some((spot, _)) => {
                             let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
@@ -1107,6 +1179,9 @@ pub(crate) fn work_hauls(
                                 .remove::<Haul>();
                         }
                     }
+                    continue;
+                }
+                let Some(load) = load else {
                     continue;
                 };
 
@@ -1487,9 +1562,9 @@ pub(crate) fn work_hauls(
                     // Тип спрашивается у самой кучи, а не у поднятого груза:
                     // с §12.195 адресат зависит от типа, а поднимать до выбора
                     // адресата нельзя — кот встал бы с ломом, которому некуда.
-                    let Some((from, item)) = pile_e
+                    let Some((pile, from, item)) = pile_e
                         .and_then(|e| stacks.get(e).ok())
-                        .map(|(_, p, s)| ((p.x, p.y), s.item))
+                        .map(|(e, p, s)| (e, (p.x, p.y), s.item))
                     else {
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
@@ -1537,31 +1612,104 @@ pub(crate) fn work_hauls(
                     // Берём ровно столько, сколько влезет в адресат и в лапы:
                     // остаток честнее оставить на полу, чем таскать по базе.
                     // Берём именно ту кучу, за которой шли: на клетке могут
-                    // лежать разные типы, а помечена была одна (§12.21).
+                    // лежать разные типы, а помечена была одна (§12.21). Добор
+                    // с соседних куч (§12.466) — только помеченных на склад и
+                    // не тех, к которым уже идёт другой носильщик.
                     let free = portion(carry, free_space(&map, &rules, &bins, &stock, cell, item));
-                    let taken = take_from_pile(
+                    let took = gather_at(
                         &mut commands,
                         &mut stacks,
                         &mut things,
                         cat_e,
-                        pile_e,
                         &worked_cells(&map, &rules, (pos.x, pos.y)),
+                        pile,
+                        item,
                         free,
+                        |e| marked.contains(e) && !aimed.contains(&e),
                     );
-                    let Some((item, taken)) = taken else {
+                    if took.is_empty() {
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
-                    };
+                    }
                     // Куча могла лежать в хранилище (переезд по ярусам, §12.195):
                     // снятое освобождает место, и следующий сдающий обязан это
                     // увидеть тем же тиком.
-                    note(&mut stock, from, -taken);
-                    let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
-                    commands
-                        .entity(cat_e)
-                        .insert((Carrying { item, count: taken }, Path { steps: path }));
+                    let mut taken = 0;
+                    for (c, n) in took {
+                        note(&mut stock, c, -n);
+                        taken += n;
+                    }
+                    let (to, goal) = store_leg(
+                        &map,
+                        &rules,
+                        &reach,
+                        &stacks,
+                        item,
+                        free - taken,
+                        spot,
+                        |e| marked.contains(e) && !aimed.contains(&e),
+                    );
+                    let path = reach.path_to(goal.0, goal.1).unwrap_or_default();
+                    commands.entity(cat_e).insert((
+                        Carrying { item, count: taken },
+                        Haul { to, aim: None },
+                        Path { steps: path },
+                    ));
                     continue;
                 };
+
+                // Остановка сбора (§12.466): груз в лапах, а адресат — куча, к
+                // которой кот зашёл по дороге на склад.
+                if let Some(pile) = pile_e {
+                    let reach = Reach::all(&map, &rules, (pos.x, pos.y));
+                    let Some(((cell, spot), _)) =
+                        nearest_store(&map, &rules, &bins, &reach, &stock, load.item)
+                    else {
+                        // Склад заполнился, пока кот шёл: груз при нём, его
+                        // разберёт обычная раздача (инвариант 8).
+                        commands.entity(cat_e).remove::<Haul>();
+                        continue;
+                    };
+                    let free = portion(
+                        carry,
+                        free_space(&map, &rules, &bins, &stock, cell, load.item),
+                    );
+                    let mut taken = load.count;
+                    for (c, n) in gather_at(
+                        &mut commands,
+                        &mut stacks,
+                        &mut things,
+                        cat_e,
+                        &worked_cells(&map, &rules, (pos.x, pos.y)),
+                        pile,
+                        load.item,
+                        free - taken,
+                        |e| marked.contains(e) && !aimed.contains(&e),
+                    ) {
+                        note(&mut stock, c, -n);
+                        taken += n;
+                    }
+                    let (to, goal) = store_leg(
+                        &map,
+                        &rules,
+                        &reach,
+                        &stacks,
+                        load.item,
+                        free - taken,
+                        spot,
+                        |e| marked.contains(e) && !aimed.contains(&e),
+                    );
+                    let path = reach.path_to(goal.0, goal.1).unwrap_or_default();
+                    commands.entity(cat_e).insert((
+                        Carrying {
+                            item: load.item,
+                            count: taken,
+                        },
+                        Haul { to, aim: None },
+                        Path { steps: path },
+                    ));
+                    continue;
+                }
 
                 // Пришёл на склад — сдаём, сколько влезло. Класть можно **и в
                 // клетку под лапами, и в любого соседа** (§12.142, §12.250):
@@ -1674,19 +1822,164 @@ fn take_needed(
                 .find(|(_, p, s)| (p.x, p.y) == c && s.item == item && s.count > 0)
                 .map(|(e, ..)| e)
         });
-        if let Some(taken) = take_from_pile(
-            commands,
-            stacks,
-            things,
-            cat,
-            found,
-            at,
-            portion(carry, need),
-        ) {
-            return Some(taken);
+        let want = portion(carry, need);
+        if let Some((item, taken)) = take_from_pile(commands, stacks, things, cat, found, at, want)
+        {
+            // Лапы не полны, а рядом лежит ещё того же (§12.466): по кучке
+            // в штуку раскоп иначе возили бы по штуке за ходку.
+            let more: i32 = top_up(
+                commands,
+                stacks,
+                things,
+                cat,
+                at,
+                item,
+                want - taken,
+                |_| true,
+            )
+            .iter()
+            .map(|&(_, n)| n)
+            .sum();
+            return Some((item, taken + more));
         }
     }
     None
+}
+
+/// Добрать в лапы того же типа с прочих куч, до которых кот дотягивается
+/// (§12.466). Ходка привязана к одной куче, а лом после разбора завала лежит
+/// кучками по штуке — без добора кот с пределом лап 4 носил бы по одной.
+///
+/// Клетки — в порядке `worked_cells`, как у `take_needed` (§11); `may` отсекает
+/// кучи, которые этой ходке брать нельзя. Возвращает, сколько снято и откуда:
+/// сдающий на склад правит по ним заполненность клеток (инвариант 11).
+#[allow(clippy::too_many_arguments)]
+fn top_up(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    things: &mut ThingsMut,
+    cat: Entity,
+    at: &[(i32, i32)],
+    item: usize,
+    want: i32,
+    may: impl Fn(Entity) -> bool,
+) -> Vec<((i32, i32), i32)> {
+    let mut left = want;
+    let mut took = Vec::new();
+    if left <= 0 {
+        return took;
+    }
+    // Куча одного типа на клетке одна (`settle_stacks` их сливает), так что
+    // порядок задают клетки, а не сущности.
+    let piles: Vec<(Entity, (i32, i32))> = at
+        .iter()
+        .flat_map(|&c| {
+            stacks
+                .iter()
+                .filter(|(e, p, s)| (p.x, p.y) == c && s.item == item && s.count > 0 && may(*e))
+                .map(move |(e, ..)| (e, c))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (pile, cell) in piles {
+        if left <= 0 {
+            break;
+        }
+        if let Some((_, n)) = take_from_pile(commands, stacks, things, cat, Some(pile), at, left) {
+            left -= n;
+            took.push((cell, n));
+        }
+    }
+    took
+}
+
+/// Насколько далеко кот заходит по дороге за соседней кучей того же типа
+/// (§12.466), в тиках пути: пара клеток. Дальше — уже отдельная ходка, и её
+/// раздаст обычная раздача по расстоянию (§12.14).
+const GATHER_DETOUR: i32 = 4 * STEP_TICKS as i32;
+
+/// Взять с кучи `pile` (если она того же типа) и добрать с соседних до `want`
+/// (§12.466). Возвращает, откуда и сколько снято.
+#[allow(clippy::too_many_arguments)]
+fn gather_at(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    things: &mut ThingsMut,
+    cat: Entity,
+    at: &[(i32, i32)],
+    pile: Entity,
+    item: usize,
+    want: i32,
+    may: impl Fn(Entity) -> bool,
+) -> Vec<((i32, i32), i32)> {
+    let mut took = Vec::new();
+    if want <= 0 {
+        return took;
+    }
+    let from = stacks
+        .get(pile)
+        .ok()
+        .filter(|(_, _, s)| s.item == item)
+        .map(|(_, p, _)| (p.x, p.y));
+    if let Some(from) = from
+        && let Some((_, n)) = take_from_pile(commands, stacks, things, cat, Some(pile), at, want)
+    {
+        took.push((from, n));
+    }
+    let got: i32 = took.iter().map(|&(_, n)| n).sum();
+    took.extend(top_up(
+        commands,
+        stacks,
+        things,
+        cat,
+        at,
+        item,
+        want - got,
+        may,
+    ));
+    took
+}
+
+/// Ближайшая куча этого типа, за которой стоит зайти по дороге (§12.466):
+/// не дальше `GATHER_DETOUR` от кота. Ничья — по клетке (§11).
+fn next_pile(
+    map: &BaseMap,
+    rules: &TileRules,
+    reach: &Reach,
+    stacks: &Query<(Entity, &Position, &mut Stack)>,
+    item: usize,
+    may: impl Fn(Entity) -> bool,
+) -> Option<(Entity, (i32, i32))> {
+    stacks
+        .iter()
+        .filter(|(e, _, s)| s.item == item && s.count > 0 && may(*e))
+        .filter_map(|(e, p, _)| {
+            let (spot, cost) = work_spot(map, rules, reach, (p.x, p.y), &[])?;
+            (cost <= GATHER_DETOUR).then_some((cost, p.y, p.x, e, spot))
+        })
+        .min_by_key(|&(cost, y, x, ..)| (cost, y, x))
+        .map(|(.., e, spot)| (e, spot))
+}
+
+/// Куда идти уборщику с грузом (§12.466): лапы не полны и рядом есть ещё
+/// помеченное того же типа — к той куче, иначе на склад (`store`).
+#[allow(clippy::too_many_arguments)]
+fn store_leg(
+    map: &BaseMap,
+    rules: &TileRules,
+    reach: &Reach,
+    stacks: &Query<(Entity, &Position, &mut Stack)>,
+    item: usize,
+    room: i32,
+    store: (i32, i32),
+    may: impl Fn(Entity) -> bool,
+) -> (HaulTo, (i32, i32)) {
+    if room > 0
+        && let Some((pile, spot)) = next_pile(map, rules, reach, stacks, item, may)
+    {
+        return (HaulTo::Store(Some(pile)), spot);
+    }
+    (HaulTo::Store(None), store)
 }
 
 // --- склад и кучи ----------------------------------------------------------

@@ -1010,3 +1010,25 @@ fn the_game_mode_survives_a_reload() {
         assert_eq!(*loaded.world.resource::<GameMode>(), mode);
     }
 }
+
+/// Снимок несёт метку сборки (§12.467), а снимок без неё — от сборки старше
+/// метки — грузится как прежде: поле необязательное, `FORMAT` тот же.
+#[test]
+fn a_save_carries_the_build_label() {
+    let sim = opened(Sim::new(CORE).expect("рулсет"));
+    let json = sim.save().expect("снимок");
+    let file: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(file["build"], Sim::build_id(), "в снимке метка этой сборки");
+    assert!(
+        Sim::build_id().starts_with("src:"),
+        "метка: {}",
+        Sim::build_id()
+    );
+
+    let mut old = file.clone();
+    old.as_object_mut().expect("объект").remove("build");
+    assert!(
+        Sim::load(CORE, &old.to_string()).is_ok(),
+        "снимок без метки грузится"
+    );
+}

@@ -2782,6 +2782,12 @@ impl Sim {
         Ok(sim)
     }
 
+    /// Метка сборки ядра (§12.467): из какого кода собран этот WASM. Та же
+    /// строка уходит в снимок партии полем `build`.
+    pub fn build_id() -> String {
+        crate::save::BUILD.to_string()
+    }
+
     /// Снять снимок партии (§12.45). Наружу — JSON-текст: главный поток кладёт
     /// его в `localStorage` или отдаёт файлом, воркеру хранить нечем.
     pub fn save(&self) -> Result<String, JsValue> {

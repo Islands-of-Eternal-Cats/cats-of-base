@@ -58,6 +58,12 @@ use crate::map::BaseMap;
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
 pub(crate) const FORMAT: u32 = 58;
 
+/// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
+/// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
+/// по ней видно, на каком коде он снят. Загрузку она **не проверяет**: снимок
+/// от другой сборки того же формата и рулсета законен.
+pub(crate) const BUILD: &str = env!("SP_BUILD");
+
 /// Что уходит в снимок. Порядок — как в `components.rs`: сперва компоненты,
 /// потом ресурсы состояния.
 ///
@@ -286,6 +292,11 @@ pub(crate) struct SaveFile {
     pub(crate) version: u32,
     /// Отпечаток рулсета, при котором снимок снят (`fingerprint`).
     pub(crate) ruleset: u64,
+    /// Метка сборки, снявшей снимок (`BUILD`, §12.467). Пусто — снимок старше
+    /// метки. Поле необязательно, поэтому `FORMAT` не двигается: форма мира та
+    /// же, а метка в загрузке не участвует.
+    #[serde(default)]
+    pub(crate) build: String,
     pub(crate) map: MapDto,
     pub(crate) state: StateDto,
     /// Сущности в порядке возрастания их `Entity::index()`. Порядок значим:
@@ -992,6 +1003,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
     SaveFile {
         version: FORMAT,
         ruleset,
+        build: BUILD.to_string(),
         map: MapDto {
             width: map.width,
             height: map.height,

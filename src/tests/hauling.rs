@@ -372,3 +372,25 @@ fn scarce_material_finishes_one_site_instead_of_starting_many() {
         "материала ровно на одну площадку; сдано: {spread:?}"
     );
 }
+
+/// Кучки по штуке рядом друг с другом кот набирает в лапы разом, а не по одной
+/// за ходку (§12.466): лом после разбора завала лежит именно так.
+#[test]
+fn a_site_trip_gathers_neighbouring_piles() {
+    let mut sim = sim_from(&["##########", "#a.......#", "#........#", "##########"]);
+    sim.set_cost(0, 3);
+    sim.set_carry("a", 4);
+    for (x, y) in [(7, 1), (7, 2), (8, 1)] {
+        sim.put_scrap(x, y, 1);
+    }
+    assert!(sim.add_blueprint(2, 3, 0));
+
+    let mut most = 0;
+    for _ in 0..200 {
+        sim.tick_n(1);
+        most = most.max(sim.carrying_of("a"));
+    }
+    assert_eq!(most, 3, "все три кучки — одной ходкой, а не по штуке");
+    assert_eq!(sim.tile(2, 3), 0, "площадка обеспечена — тайл построен");
+    assert_eq!(sim.scrap_total(), 0, "весь лом ушёл в стройку");
+}

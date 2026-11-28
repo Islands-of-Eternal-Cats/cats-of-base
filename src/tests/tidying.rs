@@ -562,3 +562,25 @@ fn the_shipped_ruleset_fills_a_freshly_built_storage() {
     // тройке из шапки (§12.53), потому что груз в лапах она уже учитывает.
     assert_eq!(stored + loose, all, "и ничего по дороге не потеряли");
 }
+
+/// Уборка набирает в лапы соседние кучки того же типа (§12.466): ходка
+/// привязана к одной куче, а раскоп оставляет их по штуке.
+#[test]
+fn tidying_gathers_neighbouring_piles() {
+    let mut sim = sim_from(&["#########", "#a......#", "#.......#", "#########"]);
+    sim.set_capacity(1, 20);
+    sim.force_tile(1, 2, 1);
+    sim.set_carry("a", 4);
+    for (x, y) in [(6, 1), (6, 2), (7, 1)] {
+        sim.put_scrap(x, y, 1);
+    }
+
+    let mut most = 0;
+    for _ in 0..300 {
+        sim.tick_n(1);
+        most = most.max(sim.carrying_of("a"));
+    }
+    assert_eq!(most, 3, "все три кучки — одной ходкой, а не по штуке");
+    assert_eq!(sim.scrap_at(1, 2), 3, "весь лом на складе");
+    assert_eq!(sim.carrying_of("a"), 0, "и не в лапах");
+}
