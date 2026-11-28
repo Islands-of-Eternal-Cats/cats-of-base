@@ -4837,3 +4837,16 @@ body.rail-wide #screenbar .door-label {
   font-size: 11px;
   padding: 2px 8px;
 }
+/* «+ в вылазку» (§12.469) — в правом нижнем углу шапки, как стрелка в
+   верхнем: шапка остаётся на всю ширину. */
+.squad-head .squad-join {
+  position: absolute;
+  z-index: 1;
+  right: 6px;
+  bottom: 6px;
+  font-size: 11px;
+  padding: 2px 8px;
+}
+.squad-head .squad-join.on {
+  color: var(--accent);
+}
