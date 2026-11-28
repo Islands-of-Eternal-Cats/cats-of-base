@@ -35,44 +35,67 @@ fn a_scientist_is_not_called_to_the_radio() {
     assert_eq!(sim.duty_of("c"), Some((1, 2)), "связь ведёт радист");
 }
 
-/// Специалиста в отряд не зачисляют: бойцом его делает смена специализации,
-/// а не зачисление мимо неё.
+/// Специалиста зачисляют в отряд (§12.484): отряд — явный выбор игрока, и он
+/// сильнее роли. Роль сохраняется: вычеркнутый снова специалист, а радист,
+/// пока в отряде, не дежурит.
 #[test]
-fn a_specialist_is_not_enlisted() {
+fn a_specialist_can_join_a_squad_and_keeps_its_role() {
     let (mut sim, _) = sim_with_radio();
-    for role in ["radio", "science"] {
-        assert!(sim.set_role("b", role));
-        assert!(!sim.enlist("b", 2, 1), "{role} в состав не идёт");
-    }
-    assert!(sim.set_role("b", ""));
-    assert!(sim.enlist("b", 2, 1), "без специализации — боец");
+    assert!(sim.set_role("b", "radio"));
+    assert!(sim.enlist("b", 2, 1), "радист зачислен");
+    assert_eq!(sim.role_key("b"), "radio", "роль цела");
+    assert!(!sim.is_on_call("b"), "в отряде не дежурит");
+    assert!(sim.dismiss("b"));
+    assert!(sim.is_on_call("b"), "вычеркнули — снова дежурит");
 }
 
-/// Специалист не свободный кот: свободными зовутся только руки, и заявка без
-/// отряда с ним отклоняется целиком.
+/// Специалиста берёт на одну вылазку явный выбор игрока (§12.480): он есть
+/// среди свободных, уходит бойцом, а вернувшись, остаётся при своей роли.
 #[test]
-fn a_specialist_is_not_free() {
+fn a_specialist_goes_when_picked_and_keeps_its_role() {
     let (mut sim, m) = sim_with_radio();
-    assert!(sim.free_cats().contains(&"b".to_string()));
-    assert!(sim.set_role("b", "science"));
+    sim.world.resource_mut::<MissionRules>().0[m].nearby = true;
+    assert!(sim.set_role("a", "science"));
+    assert!(sim.free_cats().contains(&"a".to_string()), "в списке есть");
     assert!(
-        !sim.free_cats().contains(&"b".to_string()),
-        "учёный не свободен"
+        sim.scavenge(m, vec!["a".to_string()], -1),
+        "явный выбор берёт"
     );
-    assert!(
-        !sim.scavenge(m, vec!["a".to_string(), "b".to_string()], -1),
-        "с учёным заявку не принимают"
-    );
+    sim.tick_n(5);
+    assert!(sim.is_away("a"), "ушёл бойцом");
+    sim.tick_n(120);
+    assert!(!sim.is_away("a"), "вернулся");
+    assert_eq!(sim.role_key("a"), "science", "и остался учёным");
 }
 
-/// Радист и учёный снимают кота из состава, учёный и «без специализации» —
+/// Автоматика специалиста не уводит (§12.480): автоосмотр берёт первого
+/// свободного, но не учёного, даже первого по `id`.
+#[test]
+fn automation_leaves_specialists_home() {
+    let (mut sim, m) = sim_with_radio();
+    {
+        let mut rules = sim.world.resource_mut::<MissionRules>();
+        rules.0[m].nearby = true;
+        rules.0[m].auto = true;
+    }
+    assert!(sim.set_role("a", "science"));
+    sim.tick_n(3);
+    assert!(!sim.is_away("a"), "учёного автоматика не взяла");
+    assert!(sim.is_away("b"), "ушёл следующий");
+}
+
+/// Состав роль не трогает (§12.484); учёный и «без специализации» снимают
 /// привязку радиста к столу вместе с дежурством.
 #[test]
 fn a_role_releases_what_it_excludes() {
     let (mut sim, _) = sim_with_radio();
     assert!(sim.enlist("a", 2, 1));
     assert!(sim.set_role("a", "science"));
-    assert_eq!(sim.enlisted_at("a"), None, "учёный ушёл из состава");
+    assert_eq!(
+        sim.enlisted_at("a"),
+        Some((2, 1)),
+        "учёный остался в отряде"
+    );
 
     assert!(sim.post_relay("c", 2, 1));
     assert!(sim.set_role("c", "radio"));
@@ -185,4 +208,22 @@ fn the_shipped_ruleset_names_known_roles() {
             r.role
         );
     }
+}
+
+/// Кот в деле вылазки роль не меняет (§12.479): одолженный радист держит
+/// связь, и «без специализации» сняла бы её посреди дела.
+#[test]
+fn a_lent_radio_keeps_its_role_until_the_raid_ends() {
+    let (mut sim, m) = sim_with_radio();
+    sim.launch(m, vec!["a".to_string()]);
+    sim.tick_n(15);
+    assert!(sim.is_lent("b"), "дежурного одолжили");
+    assert_eq!(sim.role_gate_of("b", ""), "lent");
+    assert!(!sim.set_role("b", ""), "сменить роль нельзя");
+    assert!(!sim.set_role("b", "science"));
+    assert_eq!(sim.role_gate_of("a", ""), "away", "ушедший тоже");
+
+    sim.tick_n(80);
+    assert_eq!(sim.raid_left(m), None, "вылазка закрыта");
+    assert!(sim.set_role("b", ""), "вернулась — можно");
 }

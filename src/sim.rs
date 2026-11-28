@@ -4149,20 +4149,6 @@ impl Sim {
             &mut self.world,
             format!("scavenge {def} {} {site}", units.join(",")),
         );
-        // Специалист бойцом не идёт (§12.475) — как и отрядом: заявка с ним
-        // отклоняется целиком, подрезать список значило бы решать за игрока.
-        let specialist = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            let named: Vec<Entity> = q
-                .iter(&self.world)
-                .filter(|(_, id)| units.contains(&id.0))
-                .map(|(e, _)| e)
-                .collect();
-            named.into_iter().any(|e| self.is_specialist(e))
-        };
-        if specialist {
-            return false;
-        }
         let aim = usize::try_from(site).ok();
         self.launch_at(def, units, None, aim, true)
     }
@@ -4947,12 +4933,9 @@ impl Sim {
             .filter(|(.., enlisted, squad, away, posted)| !enlisted && !squad && !away && !posted)
             .map(|(e, u, ..)| (e, u.0.clone()))
             .collect();
-        // Специалист бойцом не идёт (§12.475): свободными зовутся только руки.
-        let mut ids: Vec<String> = cats
-            .into_iter()
-            .filter(|&(e, _)| !self.is_specialist(e))
-            .map(|(_, id)| id)
-            .collect();
+        // Специалист в списке есть (§12.480): на одну вылазку его берёт явный
+        // выбор игрока. Не берёт его автоматика — `run_auto_outings`.
+        let mut ids: Vec<String> = cats.into_iter().map(|(_, id)| id).collect();
         ids.sort_unstable();
         ids
     }
@@ -5996,7 +5979,17 @@ impl Sim {
             if self.mission_on(def, None).is_some() {
                 continue;
             }
-            for cat in self.free_cats() {
+            // Специалиста автоматика не уводит (§12.480): его роль на базе —
+            // решение игрока, и снять её может только явный выбор.
+            let hands: Vec<String> = self
+                .free_cats()
+                .into_iter()
+                .filter(|id| {
+                    self.unit_on_base(id)
+                        .is_some_and(|e| !self.is_specialist(e))
+                })
+                .collect();
+            for cat in hands {
                 if self.launch_at(def, vec![cat], None, None, true) {
                     break;
                 }
@@ -6217,8 +6210,9 @@ impl Sim {
         }
     }
 
-    /// Специалист остаётся на базе (§12.475): в отряд его не зачисляют и
-    /// бойцом в вылазку не берут — ни отрядом, ни свободным.
+    /// Специалист остаётся на базе, пока игрок его не выбрал (§12.475,
+    /// §12.480, §12.484): автоматика без отряда (автоосмотр) его не уводит, а
+    /// отметка на вылазку и зачисление в отряд — уводят, и роль сохраняется.
     pub(crate) fn is_specialist(&self, cat: Entity) -> bool {
         self.role_of(cat) != Spec::Free
     }
@@ -6236,14 +6230,23 @@ impl Sim {
 
     /// Можно ли сейчас дать коту специализацию (§12.475): пустая строка —
     /// можно; `away` — в заявке или вне базы (состав ушедшего не переигрывают);
-    /// `unskilled` — не умеет её домен. «Без специализации» ворот не имеет.
-    /// Одно выражение на команду и снимок (`EntitySnap::role_gates`).
+    /// `lent` — держит связь вылазке, которая уже идёт (§12.479); `unskilled` —
+    /// не умеет её домен. Первые двое закрывают и «без специализации»: кот в
+    /// деле вылазки роль не меняет. Одно выражение на команду и снимок
+    /// (`EntitySnap::role_gates`, `role_lock`).
     pub(crate) fn role_gate(&self, cat: Entity, spec: Spec) -> &'static str {
-        if spec == Spec::Free {
-            return "";
-        }
         if self.world.get::<Squad>(cat).is_some() || self.world.get::<Away>(cat).is_some() {
             return "away";
+        }
+        // Радист, взятый вылазкой (одолженный) или сидящий за рацией своего
+        // отряда в поле: смена роли сняла бы связь посреди дела (§12.479).
+        if let Some(p) = self.world.get::<Posted>(cat)
+            && (p.lent || self.world.get::<OnDuty>(cat).is_some())
+        {
+            return "lent";
+        }
+        if spec == Spec::Free {
+            return "";
         }
         if !crate::roles::may_hold(
             self.world.resource::<SkillRules>(),
@@ -7686,8 +7689,8 @@ impl Sim {
     /// Выбрать коту специализацию (§12.475): `""` — без специализации,
     /// `radio` — радист, `science` — учёный.
     ///
-    /// Специалист остаётся на базе, поэтому радист и учёный снимают кота из
-    /// состава отряда (`Enlisted`). Учёный и «без специализации» снимают
+    /// Состав отряда роль не трогает (§12.484): отряд — выбор игрока, и он
+    /// сильнее роли. Учёный и «без специализации» снимают
     /// привязку радиста к столу вместе с дежурством; одолженного дежурного с
     /// идущей вылазки не снимают — связь ей уже обещана, кот вернётся домой
     /// обычным путём (как прежнее «снять с дежурства», §12.468). Радист
@@ -7715,10 +7718,9 @@ impl Sim {
         }
         let pinned = self.world.get::<Posted>(cat_e).is_some_and(|p| !p.lent);
         let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
+        // Состав роль не трогает (§12.484): боец отряда с ролью остаётся
+        // бойцом, а роль говорит, что он делает, когда его не выбрали.
         let mut cat = self.world.entity_mut(cat_e);
-        if spec != Spec::Free {
-            cat.remove::<Enlisted>();
-        }
         if spec != Spec::Radio && pinned {
             cat.remove::<Posted>();
             if on_duty {
@@ -7795,11 +7797,8 @@ impl Sim {
         if self.world.get::<Squad>(cat_e).is_some() {
             return false;
         }
-        // Специалист остаётся на базе (§12.475): бойцом его делают сменой
-        // специализации, а не зачислением мимо неё.
-        if self.is_specialist(cat_e) {
-            return false;
-        }
+        // Специалиста зачисляют тоже (§12.484): отряд — явный выбор игрока, и
+        // он сильнее роли. Роль сохраняется: вычеркнутый снова специалист.
         // Боец не сидит у рации (§12.278): зачисление снимает приписку радиста
         // вместе с дежурством, как это делает `unpost_relay`.
         let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
@@ -8787,7 +8786,7 @@ impl Sim {
             };
             // Специализация (§12.475) и её ворота — теми же `role_of` и
             // `role_gate`, что у команды; ворота по порядку `meta.roles`.
-            let roles: Vec<(String, Spec, Vec<&'static str>)> = {
+            let roles: Vec<(String, Spec, &'static str, Vec<&'static str>)> = {
                 let cats: Vec<(Entity, String)> = {
                     let mut q = self.world.query::<(Entity, &UnitId)>();
                     q.iter(&self.world)
@@ -8798,7 +8797,7 @@ impl Sim {
                 cats.into_iter()
                     .map(|(e, id)| {
                         let gates = offered.iter().map(|&r| self.role_gate(e, r)).collect();
-                        (id, self.role_of(e), gates)
+                        (id, self.role_of(e), self.role_gate(e, Spec::Free), gates)
                     })
                     .collect()
             };
@@ -9100,7 +9099,11 @@ impl Sim {
                     role: roles
                         .iter()
                         .find(|(who, ..)| *who == id.0)
-                        .map_or("", |(_, r, _)| r.key()),
+                        .map_or("", |(_, r, ..)| r.key()),
+                    role_lock: roles
+                        .iter()
+                        .find(|(who, ..)| *who == id.0)
+                        .map_or("", |(.., lock, _)| lock),
                     role_gates: roles
                         .iter()
                         .find(|(who, ..)| *who == id.0)

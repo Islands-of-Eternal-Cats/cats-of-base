@@ -964,7 +964,7 @@ fn a_sleeping_on_call_holds_nobody() {
 }
 
 /// Дежурный и привязанный — роли взаимоисключающие: привязка выводит из
-/// пула; «без специализации» снимает привязку, а радист — состав (§12.475).
+/// пула; «без специализации» снимает привязку, а боец отряда не дежурит.
 #[test]
 fn on_call_and_pinning_exclude_each_other() {
     let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
@@ -978,7 +978,7 @@ fn on_call_and_pinning_exclude_each_other() {
 
     sim.enlist("c", 1, 2);
     assert!(sim.set_role("c", "radio"));
-    assert_eq!(sim.enlisted_at("c"), None, "радист уходит из состава");
+    assert!(!sim.is_on_call("c"), "радист в отряде не дежурит (§12.484)");
 }
 
 /// Прогноз связи у отряда без радиста — тот дежурный, кого позовёт сбор, и
