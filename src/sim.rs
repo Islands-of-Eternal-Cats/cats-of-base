@@ -4648,6 +4648,7 @@ impl Sim {
             fit,
             unfit: self.unfit_of(x, y),
             operator: self.operator_of(x, y),
+            operator_lent: self.operator_lent_at(x, y),
             boost: self.boost_at(x, y),
             operator_boost: self.operator_boost_at(x, y),
             linked_spans: self.node_linked_spans(x, y),
@@ -5884,6 +5885,22 @@ impl Sim {
     /// он уже — по своей рации; ещё нет — по лучшей на базе: какую он займёт,
     /// решит дорога, а обещать меньше, чем рация даст, незачем.
     pub(crate) fn operator_boost_at(&mut self, x: i32, y: i32) -> i32 {
+        // Своего радиста нет — того дежурного, кого позовёт сбор (§12.468).
+        if !self.has_operator((x, y)) {
+            let Some(e) = self.on_call_pick() else {
+                return 0;
+            };
+            let map = self.world.resource::<BaseMap>();
+            let tiles = self.world.resource::<TileRules>();
+            let skills = self.world.resource::<SkillRules>();
+            let sk = self.world.get::<Skills>(e);
+            return road_boost(
+                crate::relay::relay_cells(map, tiles)
+                    .map(|r| crate::relay::duty_gain(tiles, map, skills, sk, r))
+                    .max()
+                    .unwrap_or(0),
+            );
+        }
         let mut q = self
             .world
             .query::<(&Posted, Option<&OnDuty>, Option<&Skills>, Option<&Away>)>();
@@ -5922,7 +5939,108 @@ impl Sim {
             .collect()
     }
 
+    /// Дежурный ли кот связист (§12.468): умеет «Связь», не снят игроком
+    /// (`OffCall`), не боец отряда и не привязанный радист. Одолженный —
+    /// по-прежнему дежурный. Одно выражение на зов и на снимок.
+    pub(crate) fn on_call(&self, cat: Entity) -> bool {
+        crate::relay::may_operate(
+            self.world.resource::<SkillRules>(),
+            self.world.get::<Skills>(cat),
+        ) && self.world.get::<OffCall>(cat).is_none()
+            && self.world.get::<Enlisted>(cat).is_none()
+            && self.world.get::<Posted>(cat).is_none_or(|p| p.lent)
+    }
+
+    /// Есть ли на базе рация, за которой дежурство что-то даёт: без неё
+    /// дежурного не зовут — срывать кота с дела ради стула за столом незачем.
+    fn useful_radio(&self) -> bool {
+        let map = self.world.resource::<BaseMap>();
+        let tiles = self.world.resource::<TileRules>();
+        crate::relay::relay_cells(map, tiles).any(|(x, y)| tiles.comms_of(map.tile_at(x, y)) > 0)
+    }
+
+    /// Дежурный связист, которого отряд позвал бы **сейчас** (§12.468):
+    /// дежурный (`on_call`), на базе, без приписки и не в заявке, готовый идти
+    /// тем же правилом, что боец (`ready_crew`: не ранен, не спит при «Беречь
+    /// себя»); при равенстве — первый по `id` (инвариант 9).
+    ///
+    /// **Одно выражение на зов и на прогноз** (инвариант 14): штаб обещает
+    /// связь ровно того кота, которого позовёт заявка.
+    pub(crate) fn on_call_pick(&mut self) -> Option<Entity> {
+        if !self.useful_radio() {
+            return None;
+        }
+        let cats: Vec<(Entity, String)> = {
+            let mut q = self
+                .world
+                .query_filtered::<(Entity, &UnitId), (Without<Posted>, Without<Squad>, Without<Away>)>();
+            q.iter(&self.world)
+                .map(|(e, id)| (e, id.0.clone()))
+                .collect()
+        };
+        let mut ids: Vec<String> = cats
+            .into_iter()
+            .filter(|&(e, _)| self.on_call(e))
+            .map(|(_, id)| id)
+            .collect();
+        ids.sort_unstable();
+        self.ready_crew(&ids).first().map(|&(e, _)| e)
+    }
+
+    /// Есть ли у стола **свой** радист на базе (§12.468): привязанный или уже
+    /// одолженный. Пленного не считаем — его не дождаться.
+    fn has_operator(&mut self, node: (i32, i32)) -> bool {
+        let mut q = self.world.query_filtered::<&Posted, Without<Away>>();
+        q.iter(&self.world).any(|p| p.spot == node)
+    }
+
+    /// Одолжить отряду дежурного связиста, если своего нет (§12.468).
+    ///
+    /// Одолженный, который до ухода отряда уснул, ранен или ушёл из базы,
+    /// приписку теряет: дежурного не ждут, а спящий держал бы сбор чужого
+    /// отряда. Вместо него зовётся следующий свободный.
+    fn lend_on_call(&mut self, node: (i32, i32)) {
+        if !self.is_node_at(node.0, node.1) {
+            return;
+        }
+        let lent: Vec<String> = {
+            let mut q = self.world.query::<(&UnitId, &Posted)>();
+            q.iter(&self.world)
+                .filter(|(_, p)| p.lent && p.spot == node)
+                .map(|(id, _)| id.0.clone())
+                .collect()
+        };
+        let fit: Vec<Entity> = self.ready_crew(&lent).into_iter().map(|(e, _)| e).collect();
+        let gone: Vec<Entity> = {
+            let mut q = self.world.query::<(Entity, &Posted)>();
+            q.iter(&self.world)
+                .filter(|(e, p)| p.lent && p.spot == node && !fit.contains(e))
+                .map(|(e, _)| e)
+                .collect()
+        };
+        for e in gone {
+            let on_duty = self.world.get::<OnDuty>(e).is_some();
+            let mut cat = self.world.entity_mut(e);
+            cat.remove::<Posted>();
+            if on_duty {
+                cat.remove::<(OnDuty, Path, Stride)>();
+            }
+        }
+        if self.has_operator(node) {
+            return;
+        }
+        if let Some(e) = self.on_call_pick() {
+            self.world.entity_mut(e).insert(Posted {
+                spot: node,
+                lent: true,
+            });
+        }
+    }
+
     /// Кто приписан радистом к этой рации (§12.278); пусто — никто.
+    ///
+    /// Своего нет — дежурный, которого позовёт сбор (§12.468), тем же
+    /// `on_call_pick`; признак «не свой» — `operator_lent`.
     pub(crate) fn operator_of(&mut self, x: i32, y: i32) -> String {
         let mut q = self.world.query::<(&UnitId, &Posted)>();
         let mut ids: Vec<String> = q
@@ -5931,7 +6049,34 @@ impl Sim {
             .map(|(id, _)| id.0.clone())
             .collect();
         ids.sort_unstable();
-        ids.into_iter().next().unwrap_or_default()
+        if let Some(id) = ids.into_iter().next() {
+            return id;
+        }
+        if !self.has_operator((x, y))
+            && let Some(e) = self.on_call_pick()
+        {
+            return self
+                .world
+                .get::<UnitId>(e)
+                .map(|u| u.0.clone())
+                .unwrap_or_default();
+        }
+        String::new()
+    }
+
+    /// Связь отряду даёт дежурный, а не привязанный радист (§12.468): уже
+    /// одолженный или тот, кого позовёт сбор. Виду — чтобы назвать её не своей.
+    pub(crate) fn operator_lent_at(&mut self, x: i32, y: i32) -> bool {
+        let mut q = self.world.query::<&Posted>();
+        let own: Vec<bool> = q
+            .iter(&self.world)
+            .filter(|p| p.spot == (x, y))
+            .map(|p| p.lent)
+            .collect();
+        if own.is_empty() {
+            return self.on_call_pick().is_some();
+        }
+        own.iter().all(|&l| l)
     }
 
     /// Ускорение дороги у отряда этой рации прямо сейчас (§12.278): вклады
@@ -7141,23 +7286,26 @@ impl Sim {
         // Прежний связист этого узла уступает: решение игрока свежее. Идущему к
         // рации снимаем и маршрут — иначе он дошагает до чужого места и встанет
         // там без дела, как это делает `unpost_relay`.
-        let others: Vec<(Entity, bool)> = {
+        let others: Vec<(Entity, bool, bool)> = {
             let mut q = self
                 .world
                 .query::<(Entity, Option<&OnDuty>, Option<&Posted>)>();
             q.iter(&self.world)
                 .filter(|(e, _, post)| *e != cat_e && post.is_some_and(|p| p.spot == (x, y)))
-                .map(|(e, duty, _)| (e, duty.is_some()))
+                .map(|(e, duty, post)| (e, duty.is_some(), post.is_some_and(|p| p.lent)))
                 .collect()
         };
-        for (e, on_duty) in others {
+        for (e, on_duty, lent) in others {
             let mut cat = self.world.entity_mut(e);
             cat.remove::<(Posted, OnDuty)>();
             if on_duty {
                 cat.remove::<(Path, Stride)>();
             }
-            // Уступивший рацию остаётся в отряде бойцом (§12.354).
-            self.back_to_squad(e, (x, y));
+            // Уступивший рацию остаётся в отряде бойцом (§12.354); одолженный
+            // дежурный (§12.468) в отряде не числился — он возвращается в пул.
+            if !lent {
+                self.back_to_squad(e, (x, y));
+            }
         }
         // Радист и боец — роли взаимоисключающие (§12.278): радист остаётся
         // на базе, и числиться заодно в отряде, который уходит, ему нельзя.
@@ -7180,10 +7328,68 @@ impl Sim {
         {
             return false;
         }
+        // Привязанный — бронь своего стола (§12.468): в общий пул он не идёт
+        // уже потому, что привязан (`on_call`).
         self.world
             .entity_mut(cat_e)
             .remove::<Enlisted>()
-            .insert(Posted { spot: (x, y) });
+            .insert(Posted {
+                spot: (x, y),
+                lent: false,
+            });
+        true
+    }
+
+    /// Сделать кота **дежурным связистом** или снять с дежурства (§12.468).
+    ///
+    /// Дежурный — служба базы: отряд, у которого нет своего радиста, зовёт его
+    /// на сбор и ведёт им связь одну вылазку. **По умолчанию дежурный каждый**,
+    /// кто умеет «Связь» и не привязан; эта команда нужна, чтобы снять кота с
+    /// дежурства (`OffCall`) или вернуть его. Ворота те же, что у привязки
+    /// (`relay::may_operate`), но проверяются только на включение: снятие
+    /// ворот не спрашивает, как у правил (§12.93).
+    ///
+    /// Дежурство исключает и бойца, и привязанного радиста: боец уходит с
+    /// отрядом, а привязанный — бронь своего стола. Поэтому включение снимает
+    /// и состав, и привязку, а кота, поданного в заявку (`Squad`), не трогает
+    /// вовсе. Снятие одолженного с вылазки не снимает: связь этой вылазке уже
+    /// обещана, кот вернётся домой обычным путём.
+    pub fn set_on_call(&mut self, unit_id: &str, on: bool) -> bool {
+        note(&mut self.world, format!("set_on_call {unit_id} {on}"));
+        let found = {
+            let mut q = self.world.query::<(Entity, &UnitId)>();
+            q.iter(&self.world)
+                .find(|(_, id)| id.0 == unit_id)
+                .map(|(e, _)| e)
+        };
+        let Some(cat_e) = found else {
+            return false;
+        };
+        if !on {
+            let was = self.on_call(cat_e);
+            self.world.entity_mut(cat_e).insert(OffCall);
+            return was;
+        }
+        if self.world.get::<Squad>(cat_e).is_some() || self.world.get::<Away>(cat_e).is_some() {
+            return false;
+        }
+        if !crate::relay::may_operate(
+            self.world.resource::<SkillRules>(),
+            self.world.get::<Skills>(cat_e),
+        ) {
+            return false;
+        }
+        let pinned = self.world.get::<Posted>(cat_e).is_some_and(|p| !p.lent);
+        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
+        let mut cat = self.world.entity_mut(cat_e);
+        cat.remove::<Enlisted>();
+        if pinned {
+            cat.remove::<Posted>();
+            if on_duty {
+                cat.remove::<(OnDuty, Path, Stride)>();
+            }
+        }
+        cat.remove::<OffCall>();
         true
     }
 
@@ -7207,13 +7413,15 @@ impl Sim {
         let Some(cat_e) = found else {
             return false;
         };
-        let Some(spot) = self.world.get::<Posted>(cat_e).map(|p| p.spot) else {
+        let Some((spot, lent)) = self.world.get::<Posted>(cat_e).map(|p| (p.spot, p.lent)) else {
             return false;
         };
         self.world
             .entity_mut(cat_e)
             .remove::<(Posted, OnDuty, Path, Stride)>();
-        self.back_to_squad(cat_e, spot);
+        if !lent {
+            self.back_to_squad(cat_e, spot);
+        }
         true
     }
 
@@ -7835,13 +8043,16 @@ impl Sim {
         // Радист собирающегося отряда бросает дело (§12.286) — до цепочки,
         // чтобы его посадил `gather_squad` этого же тика, а не перехватил
         // раздатчик подвоза.
-        let gathering: Vec<(i32, i32)> = {
+        // Столы по порядку клетки (§11): дежурного связиста (§12.468) при
+        // нехватке получает первый, а порядок обхода ECS недетерминирован.
+        let mut gathering: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world)
-                .filter(|m| m.left == 0)
+                .filter(|m| m.left == 0 && !m.solo)
                 .map(|m| m.node)
                 .collect()
         };
+        gathering.sort_unstable_by_key(|&(x, y)| (y, x));
         for node in gathering {
             self.summon_operators(node);
         }
@@ -8136,6 +8347,7 @@ impl Sim {
     /// стоит в цепочке ещё раньше и тем же тиком слал сорванного к пайку снова.
     /// Бойца сбор отпускает есть с §12.370, радиста — теперь тоже.
     fn summon_operators(&mut self, node: (i32, i32)) {
+        self.lend_on_call(node);
         let ops: Vec<String> = {
             let mut q = self.world.query_filtered::<(&Posted, &UnitId), (
                 Without<OnDuty>,
@@ -8229,6 +8441,19 @@ impl Sim {
                 let mut q = self.world.query::<(&UnitId, &Enlisted)>();
                 q.iter(&self.world)
                     .map(|(id, e)| (id.0.clone(), e.spot))
+                    .collect()
+            };
+            // Дежурные связисты (§12.468) — тем же выражением, что и зов.
+            let on_call: Vec<String> = {
+                let cats: Vec<(Entity, String)> = {
+                    let mut q = self.world.query::<(Entity, &UnitId)>();
+                    q.iter(&self.world)
+                        .map(|(e, id)| (e, id.0.clone()))
+                        .collect()
+                };
+                cats.into_iter()
+                    .filter(|&(e, _)| self.on_call(e))
+                    .map(|(_, id)| id)
                     .collect()
             };
             // Шаг, который кот делает прямо сейчас (§12.140), — тем же отдельным
@@ -8511,6 +8736,8 @@ impl Sim {
                     order_y: order.map_or(-1, |o| o.y),
                     post_x: post.map_or(-1, |p| p.spot.0),
                     post_y: post.map_or(-1, |p| p.spot.1),
+                    post_lent: post.is_some_and(|p| p.lent),
+                    on_call: on_call.contains(&id.0),
                     // В каком отряде числится (§12.61). Отдельно от дежурства:
                     // это разные решения игрока об одном и том же узле — «идёт
                     // отсюда» и «сидит здесь».

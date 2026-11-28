@@ -145,6 +145,9 @@ pub(crate) fn assign_relay(
     // Кто уже сидит: занятость держит сам `OnDuty`, отдельного реестра нет —
     // ровно как у лежанки (`Rest::spot`) и станка (`Craft::cell`, §12.96).
     posted: Query<(Entity, &OnDuty, Option<&Posted>)>,
+    // Одолженные дежурные (§12.468): их приписка живёт, пока жива вылазка
+    // стола.
+    lent: Query<(Entity, &Posted, Has<OnDuty>)>,
     free_cats: Query<
         (Entity, &UnitId, &Position, &Posted),
         (
@@ -180,6 +183,18 @@ pub(crate) fn assign_relay(
         .filter(|(_, m)| m.exit.is_some())
         .map(|(_, m)| m.node)
         .collect();
+
+    // Вылазки этого стола больше нет (вернулась, отозвана, распущена) —
+    // одолженный возвращается в пул (§12.468). Снимается здесь, в одном
+    // месте, как и само дежурство: «конец вылазки» отдельного крючка не имеет.
+    for (cat_e, post, on_duty) in &lent {
+        if post.lent && !briefing.contains(&post.spot) && !away_nodes.contains(&post.spot) {
+            commands.entity(cat_e).remove::<Posted>();
+            if on_duty {
+                commands.entity(cat_e).remove::<(OnDuty, Path, Stride)>();
+            }
+        }
+    }
 
     // Рации, на которых дежурство **что-то даёт**. Нулевой `comms` значит
     // «дежурить незачем», и кота сюда не зовут: гонять его к рации, от которой

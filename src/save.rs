@@ -112,6 +112,9 @@ pub(crate) const SAVED: &[&str] = &[
     // Приписка к узлу — конфигурация, а не задача (§12.60), но состояние мира:
     // без неё загруженная партия забыла бы, кого игрок посадил на связь.
     "Posted",
+    // Снятие с дежурства связиста (§12.468) — той же природы: без неё
+    // загруженная партия вернула бы в пул связи того, кого игрок из него вывел.
+    "OffCall",
     // Состав отряда на узле (§12.61) — той же природы: конфигурация, но
     // состояние мира. Без неё загруженная партия распустила бы все отряды.
     "Enlisted",
@@ -544,6 +547,15 @@ pub(crate) struct EntityDto {
     pub(crate) on_duty: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) posted: Option<(i32, i32)>,
+    /// Приписка временная — дежурный одолжен отряду на вылазку (§12.468).
+    /// Необязательное: у старого снимка все приписки свои, и `false` — ровно
+    /// это, поэтому `FORMAT` не двигается.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) lent: bool,
+    /// Снят с дежурства связиста (§12.468). Необязательное: в старом снимке
+    /// снятых не было, и каждый умеющий «Связь» стал дежурным по умолчанию.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) off_call: bool,
     /// В отряде какого узла кот числится (§12.61) — тоже клетка, а не ссылка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) enlisted: Option<(i32, i32)>,
@@ -900,6 +912,8 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 squad: e.get::<Squad>().and_then(|s| at(s.0)),
                 on_duty: e.get::<OnDuty>().map(|d| d.spot),
                 posted: e.get::<Posted>().map(|p| p.spot),
+                lent: e.get::<Posted>().is_some_and(|p| p.lent),
+                off_call: e.contains::<OffCall>(),
                 enlisted: e.get::<Enlisted>().map(|c| c.spot),
                 enrolled: e.get::<Enrolled>().map(|c| c.skill),
                 self_study: e.get::<SelfStudy>().map(|s| s.0.clone()),
@@ -1458,7 +1472,13 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
             e.insert(OnDuty { spot });
         }
         if let Some(spot) = dto.posted {
-            e.insert(Posted { spot });
+            e.insert(Posted {
+                spot,
+                lent: dto.lent,
+            });
+        }
+        if dto.off_call {
+            e.insert(OffCall);
         }
         if let Some(skill) = dto.enrolled {
             e.insert(Enrolled { skill });

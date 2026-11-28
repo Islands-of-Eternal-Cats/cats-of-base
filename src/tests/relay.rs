@@ -28,6 +28,14 @@ fn squad(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
+/// Снять котов с дежурства связиста (§12.468): по умолчанию дежурный каждый,
+/// кто умеет «Связь», а в схеме `sim_from` навыков нет — умеют все.
+fn off_call(sim: &mut Sim, ids: &[&str]) {
+    for id in ids {
+        sim.set_on_call(id, false);
+    }
+}
+
 // --- кого сажают и когда ----------------------------------------------------
 
 /// Пока вылазки нет, у рации никто не сидит: дежурство — задача без
@@ -42,12 +50,13 @@ fn no_raid_means_no_duty() {
     }
 }
 
-/// Отряд ушёл, рация свободна — и **никто не садится сам** (§12.76). Дежурство
-/// это решение игрока, а не работа, которую подберёт первый освободившийся: на
-/// базе из трёх котов «бонус из простоя» отнимал у стройки последние лапы.
+/// Отряд ушёл, рация свободна — и **снятый с дежурства не садится сам**
+/// (§12.76, §12.468). Связь — решение игрока, а не работа, которую подберёт
+/// первый освободившийся: игрок выводит кота из пула, и тот остаётся на стройке.
 #[test]
 fn nobody_takes_the_radio_on_their_own() {
     let (mut sim, m) = sim_with_comms(2, 60);
+    off_call(&mut sim, &["b", "c"]);
     sim.launch(m, squad(&["a"]));
     sim.tick_n(20);
     assert!(sim.is_away("a"), "отряд в поле");
@@ -248,6 +257,7 @@ fn an_operator_leads_only_his_own_squad() {
     sim.enlist("a", 1, 2);
     sim.enlist("b", 2, 2);
     sim.post_relay("c", 1, 2);
+    off_call(&mut sim, &["d"]);
     assert!(sim.launch_node(first, 1, 2, -1));
     assert!(sim.launch_node(second, 2, 2, -1));
     sim.tick_n(40);
@@ -324,6 +334,7 @@ fn operator_and_soldier_exclude_each_other() {
 fn an_empty_ether_costs_nothing_but_the_bonus() {
     let (mut sim, m, _) = sim_with_two_radios(2, 2, 200);
     sim.enlist("a", 1, 2);
+    off_call(&mut sim, &["b", "c", "d"]);
     sim.launch_node(m, 1, 2, -1);
     sim.tick_n(40);
 
@@ -871,4 +882,143 @@ fn an_enrolled_operator_is_not_pulled_back_to_the_desk() {
         assert!(t < 100, "отряд так и не ушёл: радист {:?}", sim.pos_of("d"));
     }
     assert!(sim.is_enrolled("d"), "приписка к парте пережила сбор");
+}
+
+// --- дежурный связист (§12.468) --------------------------------------------
+
+/// Отряд без своего радиста зовёт дежурного: тот садится за рацию на эту
+/// вылазку, а когда отряд вернулся, временная приписка снимается, и кот снова
+/// в пуле.
+#[test]
+fn an_on_call_operator_leads_a_squad_without_its_own() {
+    let (mut sim, m) = sim_with_comms(2, 30);
+    assert!(sim.set_on_call("b", true), "отметка встала");
+    sim.launch(m, squad(&["a"]));
+    sim.tick_n(15);
+    assert_eq!(sim.post_of("b"), Some((2, 1)), "дежурного позвали к столу");
+    assert!(sim.is_lent("b"), "и приписка временная");
+    assert_eq!(sim.duty_of("b"), Some((1, 2)), "он сел за рацию");
+    assert!(sim.covered_of(m).is_some_and(|c| c > 0), "связь копится");
+
+    sim.tick_n(60);
+    assert_eq!(sim.raid_left(m), None, "вылазка закрыта");
+    assert_eq!(sim.post_of("b"), None, "временная приписка снята");
+    assert_eq!(sim.duty_of("b"), None, "и от рации он встал");
+    assert!(sim.is_on_call("b"), "а в пуле дежурных остался");
+}
+
+/// Привязанный радист — бронь своего отряда: соседний отряд без радиста его
+/// не берёт, даже пока свой отряд дома.
+#[test]
+fn a_pinned_operator_is_not_borrowed() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
+    sim.post_relay("d", 1, 2);
+    sim.enlist("a", 2, 2);
+    assert!(sim.launch_node(first, 2, 2, -1), "заявка принята");
+    sim.tick_n(20);
+
+    assert!(sim.is_away("a"), "отряд ушёл без связи");
+    assert_eq!(sim.post_of("d"), Some((1, 2)), "привязка цела");
+    assert_eq!(sim.duty_of("d"), None, "к чужому отряду он не сел");
+}
+
+/// Дежурный один, а отрядов два: связь получает тот, кто раньше подал
+/// заявку, — его зовут тем же кликом.
+#[test]
+fn the_first_squad_gets_the_only_on_call() {
+    let (mut sim, first, second) = sim_with_two_radios(2, 2, 200);
+    off_call(&mut sim, &["c"]);
+    sim.enlist("a", 1, 2);
+    sim.enlist("b", 2, 2);
+    assert!(sim.launch_node(first, 2, 2, -1));
+    assert!(sim.launch_node(second, 1, 2, -1));
+    sim.tick_n(20);
+
+    assert_eq!(
+        sim.post_of("d"),
+        Some((2, 2)),
+        "дежурный ведёт первый отряд"
+    );
+    assert!(
+        sim.is_away("a") && sim.is_away("b"),
+        "второй ушёл без связи"
+    );
+}
+
+/// Дежурного не ждут: спящий дежурный приписку не получает, и отряд уходит
+/// без связи, а не держит сбор.
+#[test]
+fn a_sleeping_on_call_holds_nobody() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
+    sim.set_needs(100, 30, 1);
+    sim.set_on_call("d", true);
+    sim.set_energy("d", 0);
+    sim.enlist("a", 1, 2);
+    sim.tick_n(2);
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(20);
+
+    assert!(sim.is_away("a"), "отряд ушёл");
+    assert_eq!(sim.post_of("d"), None, "спящего не позвали");
+    assert!(!sim.unfit_of(1, 2).contains(&"d".to_string()));
+}
+
+/// Дежурный и привязанный — роли взаимоисключающие: привязка снимает
+/// отметку, отметка снимает привязку и состав.
+#[test]
+fn on_call_and_pinning_exclude_each_other() {
+    let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
+    sim.set_on_call("d", true);
+    assert!(sim.post_relay("d", 1, 2));
+    assert!(!sim.is_on_call("d"), "привязка сняла отметку");
+
+    assert!(sim.set_on_call("d", true));
+    assert_eq!(sim.post_of("d"), None, "отметка сняла привязку");
+
+    sim.enlist("c", 1, 2);
+    assert!(sim.set_on_call("c", true));
+    assert_eq!(sim.enlisted_at("c"), None, "и бойца из состава");
+}
+
+/// Прогноз связи у отряда без радиста — тот дежурный, кого позовёт сбор, и
+/// связь названа не своей.
+#[test]
+fn the_forecast_names_the_on_call_it_would_get() {
+    let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
+    sim.enlist("a", 1, 2);
+    off_call(&mut sim, &["b", "c", "d"]);
+    assert_eq!(sim.operator_of(1, 2), "", "дежурных нет — связи нет");
+    assert_eq!(sim.operator_boost_at(1, 2), 0);
+
+    sim.set_on_call("d", true);
+    assert_eq!(sim.operator_of(1, 2), "d");
+    assert!(sim.operator_lent_at(1, 2));
+    assert!(sim.operator_boost_at(1, 2) > 0, "дорога обещана короче");
+}
+
+/// Дежурный — по умолчанию каждый, кто умеет «Связь» и не привязан: отряд без
+/// радиста получает связь без единого клика игрока, первым по `id`.
+#[test]
+fn every_free_operator_is_on_call_by_default() {
+    let (mut sim, m) = sim_with_comms(2, 60);
+    assert!(
+        sim.is_on_call("b") && sim.is_on_call("c"),
+        "умеют «Связь» — дежурят"
+    );
+    sim.launch(m, squad(&["a"]));
+    sim.tick_n(20);
+
+    assert_eq!(sim.duty_of("b"), Some((1, 2)), "позвали первого по `id`");
+    assert_eq!(sim.post_of("c"), None, "второй остался при деле");
+}
+
+/// Без рации, за которой дежурство что-то даёт, дежурного не зовут: срывать
+/// кота с дела ради стула за столом незачем.
+#[test]
+fn no_radio_means_no_call() {
+    let (mut sim, m) = sim_with_comms(0, 60);
+    sim.launch(m, squad(&["a"]));
+    sim.tick_n(5);
+
+    assert_eq!(sim.post_of("b"), None, "без связи никого не позвали");
 }

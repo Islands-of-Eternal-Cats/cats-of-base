@@ -822,6 +822,10 @@ onPanelClick(raidWinEl, ".radio-pick", (b) => {
   });
   closeSlotPop();
 });
+// Отметка дежурного связиста (§12.468) — в том же списке слота радиста.
+onPanelClick(raidWinEl, ".oncall-pick", (b) => {
+  sendAction({ type: "setOnCall", id: b.dataset.id, on: !!b.dataset.on });
+});
 // Слот снаряжения (§12.293): открывает список вещей для слота, повторный клик
 // закрывает. Это осмотр, а не команда — мимо `sendAction`.
 onPanelClick(raidWinEl, ".crew-slot", (b) => {
@@ -10127,6 +10131,7 @@ const KEEPS_CELL = new Set([
   "move",
   "postRelay",
   "unpostRelay",
+  "setOnCall",
   "enlist",
   "dismiss",
   // Пометка «на склад» (§12.95) и отмена заказа (§12.96) — команды, кнопки
@@ -15381,9 +15386,24 @@ function buildDossier(roster) {
     );
     selfBtn.className = "tool toggle dos-self";
     row.appendChild(selfBtn);
+    // Дежурство связиста (§12.468) — у строки «Связи»: по умолчанию дежурит
+    // каждый, кто её умеет и не привязан; здесь его снимают и возвращают.
+    // Имя домена — то же, что `SKILL_RELAY` в ядре.
+    let callBtn = null;
+    if (def.id === "relay") {
+      callBtn = mkTool(
+        '<span class="dos-box"></span><span>дежурит</span>',
+        () => {
+          const me = (lastSnap?.entities ?? []).find((e) => e.id === dossierAt);
+          sendAction({ type: "setOnCall", id: dossierAt, on: !me?.on_call });
+        },
+      );
+      callBtn.className = "tool toggle dos-self dos-call";
+      row.appendChild(callBtn);
+    }
     row.appendChild(btn);
     left.appendChild(row);
-    ui.rows.push({ row, live, btn, selfBtn, def, i });
+    ui.rows.push({ row, live, btn, selfBtn, callBtn, def, i });
   });
 
   // Состояние (§12.341): бодрость, сытость, здоровье — всегда, в отличие от
@@ -15885,9 +15905,11 @@ function radioSlotButton(x, y, op) {
     slotPick.slot === "radio" &&
     slotPick.id === `@${x},${y}`;
   const edit = crewEditing(x, y);
-  const tip = op
-    ? `Радист: ${op.id}. ${edit ? "Клик — сменить или снять" : EDIT_HINT}`
-    : `Радист не назначен: отряд уйдёт без связи. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  const tip = op?.post_lent
+    ? `Дежурный радист: ${op.id} — ведёт отряд на этой вылазке и вернётся в пул (§12.468). ${edit ? "Клик — назначить своего" : EDIT_HINT}`
+    : op
+      ? `Радист: ${op.id}. ${edit ? "Клик — сменить или снять" : EDIT_HINT}`
+      : `Радист не назначен: отряд уйдёт без связи. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
   return (
     `<button class="tool crew-slot crew-radio ${op ? "worn" : "empty"}${open ? " open" : ""}${edit ? "" : " lock"}"` +
     ` data-id="@${x},${y}" data-slot="radio" data-tip="${esc(tip)}">${statGlyph("relay")}</button>`
@@ -15902,12 +15924,18 @@ function radioSlotHtml(n) {
     slotPick.slot === "radio" &&
     slotPick.id === `@${n.x},${n.y}`;
   const edit = crewEditing(n.x, n.y);
-  const tip = `Радист сидит за рацией на базе и сокращает отряду дорогу. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  // Своего радиста нет — связь даст дежурный, если будет свободен на сборе
+  // (§12.468). Кого позовут, считает ядро (`operator`, `operator_lent`).
+  const duty = n.operator_lent && n.operator ? n.operator : "";
+  const tip = duty
+    ? `Своего радиста нет: на сбор позовут дежурного ${duty}, если он будет свободен. Отряд его не ждёт. ${edit ? "Клик — назначить своего" : EDIT_HINT}`
+    : `Радист сидит за рацией на базе и сокращает отряду дорогу. Своего нет — позовут дежурного, если он есть. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  const text = duty ? `Радист · дежурный ${esc(duty)}` : "Радист · не назначен";
   return (
     `<button class="tool crew-slot crew-radio wide empty${open ? " open" : ""}${edit ? "" : " lock"}"` +
     ` data-id="@${n.x},${n.y}" data-slot="radio"` +
     ` data-tip="${esc(tip)}">` +
-    `${statGlyph("relay")}<span class="radio-text">Радист · не назначен</span></button>`
+    `${statGlyph("relay")}<span class="radio-text">${text}</span></button>`
   );
 }
 
@@ -15927,7 +15955,10 @@ function syncRadioPop(at, pop) {
     return;
   }
   const cats = (lastSnap?.entities ?? []).filter((e) => !e.away);
-  const cur = cats.find((e) => e.post_x === x && e.post_y === y);
+  // Свой радист — привязанный; одолженный дежурный (§12.468) своим не считается.
+  const cur = cats.find(
+    (e) => e.post_x === x && e.post_y === y && !e.post_lent,
+  );
   const busyAt = (cx, cy) => !!nodeAt(cx, cy)?.busy;
   const nameAt = (cx, cy) => nodeAt(cx, cy)?.name ?? "";
   const band = (e) =>
@@ -15995,7 +16026,9 @@ function syncRadioPop(at, pop) {
       meta.push(
         e.crew_x >= 0
           ? `из «${esc(nameAt(e.crew_x, e.crew_y))}»`
-          : `радист «${esc(nameAt(e.post_x, e.post_y))}»`,
+          : e.post_lent
+            ? `дежурный у «${esc(nameAt(e.post_x, e.post_y))}»`
+            : `радист «${esc(nameAt(e.post_x, e.post_y))}»`,
       );
     const facts = e.may_relay
       ? `${lvl.name} ${lvl.lvl}: дорога отряда ${roadCutWord(e.relay_boost ?? 0)}` +
@@ -16023,6 +16056,27 @@ function syncRadioPop(at, pop) {
     rows.push(
       '<div class="slot-row empty">На базе нет котов, кого посадить за рацию</div>',
     );
+  // Дежурные связисты (§12.468) — служба базы: связь любому отряду без своего
+  // радиста. Дежурный по умолчанию каждый, кто умеет «Связь» и не привязан
+  // (`on_call` из ядра); здесь его снимают с дежурства или возвращают.
+  const callers = cats.filter((e) => e.may_relay);
+  if (callers.length) {
+    rows.push('<div class="slot-group">Дежурные связисты · вся база</div>');
+    for (const e of callers) {
+      const on = !!e.on_call;
+      const tip = on
+        ? "Дежурный: ведёт связь отряду без своего радиста, если свободен на сборе. Клик — снять с дежурства"
+        : e.crew_x >= 0 || (e.post_x >= 0 && !e.post_lent)
+          ? "Не дежурит: числится в отряде. Клик — вернуть на дежурство, снимет привязку к столу и уберёт из состава"
+          : "Снят с дежурства. Клик — вернуть: связь любому отряду без своего радиста";
+      rows.push(
+        `<button class="tool slot-pick oncall-pick${on ? " on" : ""}" data-id="${esc(e.id)}" data-on="${on ? "" : "1"}"` +
+          ` data-tip="${esc(tip)}">` +
+          `<span class="slot-name">${esc(e.id)}</span>` +
+          `<span class="slot-meta">${on ? "дежурный ✓" : "—"}</span></button>`,
+      );
+    }
+  }
   setHtml(
     pop,
     `<div class="slot-head">${esc(node.name)} · радист</div>` + rows.join(""),
@@ -16165,7 +16219,12 @@ function syncDossier() {
       : "на базе с самого начала",
   );
 
-  for (const { row, live, btn, selfBtn, def, i } of ui.rows) {
+  // Рация открыта в палитре или стоит на базе — иначе дежурить негде, и
+  // галочка звала бы к постройке, которой нет (§12.126).
+  const radioOpen = (meta.palette ?? []).some(
+    (t, k) => t.relay && (lastSnap?.tiles_open ?? [])[k] !== false,
+  );
+  for (const { row, live, btn, selfBtn, callBtn, def, i } of ui.rows) {
     const s = e.skills?.[i];
     if (!s) continue;
     const learning = e.study === i;
@@ -16240,6 +16299,22 @@ function syncDossier() {
     selfBtn.hidden = !autoOpen.study || !skillOpen(i) || s.teach === "topped";
     selfBtn.classList.toggle("on", !!s.self_study);
     setHtml(selfBtn.firstChild, s.self_study ? "☑" : "☐");
+    if (callBtn) {
+      callBtn.hidden = !e.may_relay || !radioOpen;
+      callBtn.classList.toggle("on", !!e.on_call);
+      setHtml(callBtn.firstChild, e.on_call ? "☑" : "☐");
+      const tied = e.crew_x >= 0 || (e.post_x >= 0 && !e.post_lent);
+      liveTitle(
+        callBtn,
+        e.on_call
+          ? e.post_lent
+            ? "Дежурит: сейчас ведёт связь отряду на вылазке. Клик — снять с дежурства"
+            : "Дежурит: сядет за рацию для отряда без своего радиста, если свободен на сборе. Клик — снять с дежурства"
+          : tied
+            ? "Не дежурит: числится в отряде. Клик — вернуть на дежурство: снимет привязку к столу и уберёт из состава"
+            : "Снят с дежурства. Клик — вернуть: связь любому отряду без своего радиста",
+      );
+    }
     const selfWhy = s.self_study
       ? "Учится сам, когда нечем заняться"
       : "Учиться самому, когда нечем заняться: до потолка парты " +
@@ -19760,7 +19835,11 @@ function squadStats(away, raid, node, guide) {
       : 0
     : (node?.operator_boost ?? 0);
   if (boost > 0) {
-    const who = node?.operator ? ` · радист ${node.operator}` : "";
+    const who = node?.operator
+      ? node.operator_lent
+        ? ` · дежурный ${node.operator}, если будет свободен`
+        : ` · радист ${node.operator}`
+      : "";
     out.push(
       chip(
         "relay",

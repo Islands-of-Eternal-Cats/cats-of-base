@@ -2271,6 +2271,18 @@ impl Sim {
             .map(|(_, p)| p.spot)
     }
 
+    /// Дежурный ли кот связист (§12.468).
+    fn is_on_call(&mut self, unit: &str) -> bool {
+        let cat = self.entity_of(unit);
+        self.on_call(cat)
+    }
+
+    /// Временная ли приписка кота (§12.468): одолжен из пула дежурных.
+    fn is_lent(&mut self, unit: &str) -> bool {
+        let cat = self.entity_of(unit);
+        self.world.get::<Posted>(cat).is_some_and(|p| p.lent)
+    }
+
     /// В отряде какого узла кот числится (§12.61).
     /// Индекс заказа по `id` — для тестов на боевом рулсете.
     fn mission_index(&self, id: &str) -> Option<usize> {

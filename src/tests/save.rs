@@ -176,6 +176,8 @@ fn every_component_is_either_saved_or_skipped() {
     // за два тика стартовая тройка успевает не всегда, а реестр наполняется
     // самой вставкой. Тот же случай, что выше, и та же строчка.
     sim.world.register_component::<Trained>();
+    // Отметку дежурного связиста (§12.468) тоже читает только фасад.
+    sim.world.register_component::<OffCall>();
 
     let listed: BTreeSet<String> = SAVED
         .iter()
