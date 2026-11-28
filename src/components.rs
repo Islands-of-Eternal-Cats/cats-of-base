@@ -542,9 +542,12 @@ pub(crate) struct Mission {
     /// занимает, за столом не рассаживается, идёт прямо к ближайшему шлюзу —
     /// `node` у такой вылазки и есть этот шлюз.
     pub(crate) solo: bool,
-    /// Присоединённые столы (§12.364): отряды, ушедшие **одной** вылазкой с
-    /// отрядом `node`. Их слоты вылазка держит тоже, брифинг и радист — у
-    /// ведущего стола `node`. Пусто — обычная вылазка одного отряда.
+    /// Ведущий отряд вылазки — ключ отряда (`Teams::key`, §12.469); `None` —
+    /// вылазка без отрядов: свободные коты (§12.349) или их смесь на дальний
+    /// заказ. Стол (`node`) у вылазки свой и отряду не принадлежит.
+    pub(crate) crew: Option<(i32, i32)>,
+    /// Прочие отряды в составе вылазки (§12.364, §12.469) — их ключи. Стол у
+    /// вылазки один, брифинг и свой радист — у ведущего (`crew`).
     pub(crate) joined: Vec<(i32, i32)>,
     /// Сколько бодрости вылазка уже сняла с каждого кота отряда (§12.369).
     /// Плата копится по тикам от ухода до конца работы, а не падает разом:
@@ -564,15 +567,94 @@ pub(crate) struct Mission {
 }
 
 impl Mission {
-    /// Держит ли вылазка этот стол (§12.364): ведущий или присоединённый.
+    /// Держит ли вылазка этот стол (§12.469): стол у вылазки один.
     pub(crate) fn holds(&self, cell: (i32, i32)) -> bool {
-        self.node == cell || self.joined.contains(&cell)
+        !self.solo && self.node == cell
     }
 
-    /// Сколько слотов вылазок она занимает (§12.59, §12.364): по столу на
-    /// каждый отряд; свободные коты без стола (§12.349) — ни одного.
+    /// Ведёт ли вылазка этот отряд (§12.469): ведущий или присоединённый.
+    pub(crate) fn carries(&self, team: (i32, i32)) -> bool {
+        self.crew == Some(team) || self.joined.contains(&team)
+    }
+
+    /// Ключ вылазки для радиста и брифинга (§12.468, §12.469): ведущий отряд,
+    /// а у вылазки без отрядов — её стол. По нему приписывают радиста на
+    /// вылазку (`Posted::spot`) и узнают её в снимке.
+    pub(crate) fn key(&self) -> (i32, i32) {
+        self.crew.unwrap_or(self.node)
+    }
+
+    /// Сколько слотов вылазок она занимает (§12.59, §12.469): один стол;
+    /// «Пошарить рядом» (§12.349) — ни одного.
     pub(crate) fn slots(&self) -> usize {
-        if self.solo { 0 } else { 1 + self.joined.len() }
+        if self.solo { 0 } else { 1 }
+    }
+}
+
+/// Ключ отряда — пара `(TEAM_X, номер)` (§12.469). Отряд больше не клетка
+/// стола, но адресуется по-прежнему парой: так же, как прогноз «Пошарить
+/// рядом» адресуется клеткой-заглушкой `NEARBY_AT`. На карте такой клетки нет.
+pub(crate) const TEAM_X: i32 = -2000;
+
+/// Отряд (§12.469): имя и номер. Состав — `Enlisted` на котах, свой радист —
+/// `Posted` без `lent`, автоправило — `AutoRaids`; все трое по ключу отряда.
+#[derive(Clone, Debug)]
+pub(crate) struct Team {
+    /// Номер по порядку создания: не сдвигается, когда другие отряды удаляют.
+    pub(crate) serial: u32,
+    /// Имя игрока (§12.300); пусто — «Отряд N».
+    pub(crate) name: String,
+    /// Стол, которым отряд звали до §12.469: старые сейвы и тесты адресуют
+    /// отряд клеткой стола. На выбор стола не влияет.
+    pub(crate) alias: Option<(i32, i32)>,
+}
+
+/// Отряды базы (§12.469), по номерам.
+#[derive(Resource, Default, Clone)]
+pub(crate) struct Teams {
+    pub(crate) list: Vec<Team>,
+    /// Сколько номеров уже выдано: следующий — `issued + 1`.
+    pub(crate) issued: u32,
+}
+
+impl Teams {
+    pub(crate) fn key(serial: u32) -> (i32, i32) {
+        (TEAM_X, serial as i32)
+    }
+
+    pub(crate) fn keys(&self) -> Vec<(i32, i32)> {
+        self.list.iter().map(|t| Self::key(t.serial)).collect()
+    }
+
+    pub(crate) fn get(&self, key: (i32, i32)) -> Option<&Team> {
+        (key.0 == TEAM_X)
+            .then(|| self.list.iter().find(|t| t.serial as i32 == key.1))
+            .flatten()
+    }
+
+    pub(crate) fn get_mut(&mut self, key: (i32, i32)) -> Option<&mut Team> {
+        if key.0 != TEAM_X {
+            return None;
+        }
+        self.list.iter_mut().find(|t| t.serial as i32 == key.1)
+    }
+
+    pub(crate) fn by_alias(&self, cell: (i32, i32)) -> Option<(i32, i32)> {
+        self.list
+            .iter()
+            .find(|t| t.alias == Some(cell))
+            .map(|t| Self::key(t.serial))
+    }
+
+    /// Завести отряд и вернуть его ключ.
+    pub(crate) fn add(&mut self, alias: Option<(i32, i32)>) -> (i32, i32) {
+        self.issued += 1;
+        self.list.push(Team {
+            serial: self.issued,
+            name: String::new(),
+            alias,
+        });
+        Self::key(self.issued)
     }
 }
 
@@ -619,10 +701,72 @@ pub(crate) struct OnDuty {
 ///
 /// Приписка **не занятость**: в фильтрах «кот свободен» её нет, и работать она
 /// не мешает. Снимает её только игрок (`unpost`), и вместе с ней — дежурство.
+///
+/// **Приписка бывает временной** (§12.468): дежурного связиста
+/// отряд без своего радиста зовёт на сбор, и тот получает приписку с `lent`.
+/// Дальше он ведёт себя как привязанный, а когда вылазки стола больше нет,
+/// приписку снимает `assign_relay`, и кот возвращается в пул.
 #[derive(Component)]
 pub(crate) struct Posted {
     pub(crate) spot: (i32, i32),
+    /// Одолжен из пула дежурных на одну вылазку (§12.468), а не привязан
+    /// игроком.
+    pub(crate) lent: bool,
 }
+
+/// Специализация кота на базе (§12.475): кем он служит, когда не в поле.
+///
+/// Без специализации кот — обычные руки и боец. Специалист (радист, учёный)
+/// **остаётся на базе**: в отряд его не зачисляют и в вылазку бойцом не берут
+/// (`Sim::is_specialist`). Радист к тому же дежурит — его зовёт отряд без
+/// своего радиста (§12.468); учёный не дежурит.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Spec {
+    Free,
+    Radio,
+    Science,
+}
+
+impl Spec {
+    /// Специализации по порядку — тот же порядок, что `meta.roles` и
+    /// `EntitySnap::role_gates`. «Без специализации» сюда не входит: она есть
+    /// у каждого кота и ворот не имеет.
+    pub(crate) const ALL: [Spec; 2] = [Spec::Radio, Spec::Science];
+
+    /// Ключ для протокола и снимка: пустая строка — без специализации.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Spec::Free => "",
+            Spec::Radio => "radio",
+            Spec::Science => "science",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Spec> {
+        match key {
+            "" => Some(Spec::Free),
+            "radio" => Some(Spec::Radio),
+            "science" => Some(Spec::Science),
+            _ => None,
+        }
+    }
+
+    /// Домен, который специализация требует (уровень 1 и выше).
+    pub(crate) fn skill(self) -> Option<&'static str> {
+        match self {
+            Spec::Free => None,
+            Spec::Radio => Some(crate::skills::SKILL_RELAY),
+            Spec::Science => Some(crate::skills::SKILL_SCIENCE),
+        }
+    }
+}
+
+/// Специализация, **выбранная игроком** (§12.475). Нет компонента — роль по
+/// умолчанию (`Sim::role_of`): кто умеет «Связь», тот радист, как дежурный
+/// §12.468. Конфигурация без адреса, как `Enrolled`; задачи за ней нет.
+/// Заменила отметку `OffCall` (снят с дежурства) — та и есть `Role(Free)`.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Role(pub(crate) Spec);
 
 /// Кот **числится в отряде гаража** (§12.61, §12.152) — постоянный состав.
 ///
@@ -3759,6 +3903,9 @@ pub(crate) struct RecruitRule {
     /// С чем приходит надетым — индексы `items:` (§12.256). Личная вещь
     /// (анализатор Антенны) другого пути в мир не имеет.
     pub(crate) gear: Vec<usize>,
+    /// Специализация, с которой приходит (§12.478); `None` — умолчание
+    /// (`Sim::role_of`).
+    pub(crate) role: Option<Spec>,
 }
 
 /// Свойства кота, общие для всех и заданные рулсетом.

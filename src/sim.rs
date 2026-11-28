@@ -136,6 +136,9 @@ pub struct Sim {
     /// стола (`roster_of`, `unfit_of`), и чтобы не заводить второй экземпляр
     /// этой арифметики, состав подменяется. Вне `nearby_snaps` всегда пусто.
     pub(crate) crew_view: Option<((i32, i32), Vec<String>)>,
+    /// Ведущий отряд заявки, которую сейчас оформляет `launch_at` (§12.469):
+    /// живёт на время одного вызова, как `crew_view` — на время прогноза.
+    pub(crate) crew_key: Option<(i32, i32)>,
     /// Какие отряды игрок выбрал в штабе разом (§12.364) — состояние вида,
     /// как `nearby_pick`: по нему ядро считает прогноз общей вылазки.
     pub(crate) squad_pick: Vec<(i32, i32)>,
@@ -175,6 +178,8 @@ impl Sim {
         // добираем их по самому миру — открытым заказам и очагам. Историю
         // («был открыт, а теперь закрыт») старый снимок не знает и знать не может.
         sim.note_sites();
+        // Старый снимок (до §12.469) отрядов не знает: заводим их по столам.
+        sim.adopt_tables();
         Ok(sim)
     }
 
@@ -1508,25 +1513,155 @@ impl Sim {
     /// «клетка пуста» есть ровно у торгового поста (§12.98) и заведена под его
     /// контейнер; здесь она заперла бы вылазки насмерть при полном складе —
     /// уборке некуда везти, а команды «выбросить» в игре нет.
-    fn free_node_cell(&mut self) -> Option<(i32, i32)> {
+    ///
+    /// С §12.469 стол берёт **вылазка**, а не отряд: ближайший к `from` (к
+    /// составу), при равенстве — раньше построенный (порядок `node_cells`).
+    /// `from` не назван — первый свободный.
+    fn free_node_cell(&mut self, from: Option<(i32, i32)>) -> Option<(i32, i32)> {
         let taken: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world)
-                .flat_map(|m| std::iter::once(m.node).chain(m.joined.iter().copied()))
+                .filter(|m| !m.solo)
+                .map(|m| m.node)
                 .collect()
         };
-        self.node_cells_of()
+        let free: Vec<(i32, i32)> = self
+            .node_cells_of()
             .into_iter()
-            .find(|cell| !taken.contains(cell))
+            .filter(|cell| !taken.contains(cell))
+            .collect();
+        let Some(from) = from else {
+            return free.first().copied();
+        };
+        let map = self.world.resource::<BaseMap>();
+        let tiles = self.world.resource::<TileRules>();
+        let reach = Reach::all(map, tiles, from);
+        free.iter()
+            .enumerate()
+            .min_by_key(|&(i, c)| (reach.dist_at(c.0, c.1).unwrap_or(i32::MAX), i))
+            .map(|(_, &c)| c)
     }
 
-    /// Место брифинга ли в этой клетке — то есть можно ли адресовать по ней отряд
-    /// (§12.279). Отряд называют клеткой из `node_cells`, первой у объекта.
-    ///
-    /// Спрашивается список `node_cells`, а не тайл в клетке (§12.282): у
-    /// недостроенного стола стулья уже стоят, но отряда за ним ещё нет.
-    fn is_node_at(&mut self, x: i32, y: i32) -> bool {
-        self.node_cells_of().contains(&(x, y))
+    /// Ключи отрядов по номерам (§12.469).
+    pub(crate) fn squad_keys(&mut self) -> Vec<(i32, i32)> {
+        self.world.resource::<Teams>().keys()
+    }
+
+    /// Ключ отряда по адресу (§12.469). Адрес — ключ отряда или, как до
+    /// §12.469, клетка стола: тогда это отряд, которого звали этим столом
+    /// (`Team::alias`); `create` заводит такой, если его нет. Старые сейвы и
+    /// тесты адресуют отряд столом, а выбор стола для вылазки от этого не
+    /// зависит.
+    pub(crate) fn squad_at(&mut self, x: i32, y: i32, create: bool) -> Option<(i32, i32)> {
+        if x == TEAM_X {
+            return self.world.resource::<Teams>().get((x, y)).map(|_| (x, y));
+        }
+        if !self.node_cells_of().contains(&(x, y)) {
+            return None;
+        }
+        if let Some(key) = self.world.resource::<Teams>().by_alias((x, y)) {
+            return Some(key);
+        }
+        create.then(|| self.world.resource_mut::<Teams>().add(Some((x, y))))
+    }
+
+    /// Старый сейв (до §12.469) отрядов не знает: стол, на котором что-то
+    /// висит, — состав, радист, правило или имя, — становится отрядом, и всё
+    /// это вместе с его вылазкой переезжает со стола на отряд (ушедший отряд
+    /// стол помнит составом: `Enlisted` вылазку переживает). Вылазку саму по
+    /// себе признаком не берём: у нового снимка без отрядов это свободные
+    /// коты за столом, и отряда у неё нет. Пустой стол отряда не приводит
+    /// (§12.470): отряды заводит игрок, а пустой «Отряд 1» в штабе только
+    /// загораживал свободных котов. Зовёт его одна загрузка.
+    fn adopt_tables(&mut self) {
+        if self.world.resource::<Teams>().issued > 0 {
+            return;
+        }
+        let cells = self.node_cells_of();
+        for cell in cells {
+            let name = self
+                .node_structure(cell.0, cell.1)
+                .and_then(|e| self.world.get::<Structure>(e))
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            let held = !name.is_empty()
+                || self
+                    .world
+                    .query::<&Enlisted>()
+                    .iter(&self.world)
+                    .any(|e| e.spot == cell)
+                || self
+                    .world
+                    .query::<&Posted>()
+                    .iter(&self.world)
+                    .any(|p| p.spot == cell)
+                || self
+                    .world
+                    .resource::<AutoRaids>()
+                    .of(cell.0, cell.1)
+                    .is_some();
+            if !held {
+                continue;
+            }
+            let key = self.world.resource_mut::<Teams>().add(Some(cell));
+            if let Some(t) = self.world.resource_mut::<Teams>().get_mut(key) {
+                t.name = name;
+            }
+            {
+                let mut q = self.world.query::<&mut Enlisted>();
+                for mut e in q.iter_mut(&mut self.world) {
+                    if e.spot == cell {
+                        e.spot = key;
+                    }
+                }
+            }
+            {
+                let mut q = self.world.query::<&mut Posted>();
+                for mut p in q.iter_mut(&mut self.world) {
+                    if p.spot == cell {
+                        p.spot = key;
+                    }
+                }
+            }
+            {
+                let mut q = self.world.query::<&mut Mission>();
+                for mut m in q.iter_mut(&mut self.world) {
+                    if m.solo {
+                        continue;
+                    }
+                    if m.node == cell && m.crew.is_none() {
+                        m.crew = Some(key);
+                    }
+                    for j in m.joined.iter_mut() {
+                        if *j == cell {
+                            *j = key;
+                        }
+                    }
+                }
+            }
+            for r in self.world.resource_mut::<AutoRaids>().0.iter_mut() {
+                if (r.0, r.1) == cell {
+                    (r.0, r.1) = key;
+                }
+            }
+        }
+    }
+
+    /// Адрес отряда, данный клеткой стола, — в ключ (§12.469), без заведения
+    /// нового. Прочее (ключ, `NEARBY_AT`) — как есть.
+    pub(crate) fn alias(&mut self, x: i32, y: i32) -> (i32, i32) {
+        if x == TEAM_X {
+            return (x, y);
+        }
+        self.world
+            .resource::<Teams>()
+            .by_alias((x, y))
+            .unwrap_or((x, y))
+    }
+
+    /// Есть ли отряд с этим ключом (§12.469).
+    fn is_squad(&self, key: (i32, i32)) -> bool {
+        self.world.resource::<Teams>().get(key).is_some()
     }
 
     /// Объект-стол, держащий отряд этой клетки (§12.300). Отряд адресуется
@@ -1544,25 +1679,28 @@ impl Sim {
     /// Имена отрядов, как их видит игрок, в порядке отрядов (§12.300):
     /// данное игроком или номерное. Одно выражение на снимок и ворота имени.
     pub(crate) fn squad_labels(&mut self) -> Vec<String> {
-        let cells = self.node_cells_of();
-        cells
+        self.world
+            .resource::<Teams>()
+            .list
             .iter()
-            .enumerate()
-            .map(|(i, &(x, y))| {
-                let name = self
-                    .node_structure(x, y)
-                    .and_then(|e| self.world.get::<Structure>(e))
-                    .map(|s| s.name.clone())
-                    .unwrap_or_default();
-                squad_label(i + 1, &name)
-            })
+            .map(|t| squad_label(t.serial as usize, &t.name))
             .collect()
     }
 
     /// Свободно ли **это** место брифинга: вылазки за ним сейчас нет.
+    ///
+    /// С §12.469 по ключу отряда — «дома ли отряд», по клетке стола — «свободен
+    /// ли стол».
     fn node_is_free(&mut self, x: i32, y: i32) -> bool {
+        let team = x == TEAM_X;
         let mut q = self.world.query::<&Mission>();
-        !q.iter(&self.world).any(|m| m.holds((x, y)))
+        !q.iter(&self.world).any(|m| {
+            if team {
+                m.carries((x, y))
+            } else {
+                m.holds((x, y))
+            }
+        })
     }
 
     /// Постоянный состав отряда этого узла, по `id` (§12.61).
@@ -1577,6 +1715,7 @@ impl Sim {
         {
             return ids.clone();
         }
+        let (x, y) = self.alias(x, y);
         let mut q = self.world.query::<(&UnitId, &Enlisted)>();
         let mut crew: Vec<String> = q
             .iter(&self.world)
@@ -1722,6 +1861,7 @@ pub(crate) fn spawn_cat(
     skills: &[(usize, i32)],
     stats: &[(usize, i32)],
     gear: &[usize],
+    role: Option<Spec>,
 ) -> Entity {
     let carry = world.resource::<UnitRules>().carry;
     let energy_max = world.resource::<NeedRules>().max;
@@ -1813,6 +1953,11 @@ pub(crate) fn spawn_cat(
         if !outfit.is_empty() {
             cat.insert(Outfit(outfit));
         }
+    }
+    // Специализация, с которой кот приходит (§12.478): тот же выбор, что
+    // делает игрок слотом, только поставленный контентом.
+    if let Some(spec) = role {
+        cat.insert(Role(spec));
     }
     cat.id()
 }
@@ -2441,6 +2586,7 @@ impl Sim {
                         .filter_map(|(id, &n)| faction_index(id).map(|f| (f, n)))
                         .collect(),
                     gear: r.gear.iter().filter_map(|id| item_index(id)).collect(),
+                    role: Spec::from_key(&r.role).filter(|&s| s != Spec::Free),
                 })
                 .collect(),
         ));
@@ -2500,6 +2646,7 @@ impl Sim {
         // И автовылазок тоже: узел, только что построенный, никуда сам не ходит
         // (§12.67). Правило — решение игрока, а не свойство рации.
         world.insert_resource(AutoRaids::default());
+        world.insert_resource(Teams::default());
         // И наборов у ящиков: свежий ящик принимает всё, потому что «принимает
         // всё» и «не выбрано ничего» — одно состояние (§12.195). Пустой список
         // здесь значит именно это, а не «ни один ящик ничего не берёт».
@@ -2622,13 +2769,18 @@ impl Sim {
                 &[],
                 &stats,
                 &gear,
+                None,
             );
             // Стартовый отряд (§12.207): приписка та же, что ставит игрок в
             // штабе, — просто поставленная контентом. Задачи за ней нет
             // (`Enlisted` — конфигурация), значит цепочка о ней и не узнает,
             // пока игрок не отправит отряд.
             if let Some([x, y]) = u.garage {
-                world.entity_mut(cat).insert(Enlisted { spot: (x, y) });
+                let key = match world.resource::<Teams>().by_alias((x, y)) {
+                    Some(key) => key,
+                    None => world.resource_mut::<Teams>().add(Some((x, y))),
+                };
+                world.entity_mut(cat).insert(Enlisted { spot: key });
             }
         }
 
@@ -2760,6 +2912,7 @@ impl Sim {
             ruleset: fingerprint(ruleset_yaml),
             nearby_pick: Vec::new(),
             crew_view: None,
+            crew_key: None,
             squad_pick: Vec::new(),
         };
         // Разведанные участки (§12.320) — сразу, по доводу `note_seen` выше:
@@ -2853,6 +3006,17 @@ impl Sim {
             // Ярлыки тем-ворот (§12.93): вид обязан назвать отказ по имени темы,
             // а не «нужна какая-то наука». Ищем тему по `id` из рулсета — имён
             // технологий в ядре нет, они контент.
+            roles: self
+                .offered_roles()
+                .into_iter()
+                .map(|r| crate::snapshot::RoleDef {
+                    id: r.key(),
+                    skill: r
+                        .skill()
+                        .and_then(|k| self.world.resource::<SkillRules>().index_of(k))
+                        .map_or(-1, |i| i as i32),
+                })
+                .collect(),
             auto_gates: {
                 // Порядок — из `AutoRules::gates`, и он же `def` новости о
                 // правиле (§12.202): второй список из трёх строк в JS увёл бы
@@ -3945,14 +4109,28 @@ impl Sim {
     #[cfg(test)]
     pub(crate) fn launch(&mut self, def: usize, units: Vec<String>) -> bool {
         note(&mut self.world, format!("launch {def} {}", units.join(",")));
-        self.launch_at(def, units, None, None, false)
+        self.launch_legacy(def, units, None)
     }
 
     /// То же, но с названным участком (§12.198) — для тестов зачистки.
     #[cfg(test)]
     pub(crate) fn launch_to(&mut self, def: usize, units: Vec<String>, site: usize) -> bool {
         note(&mut self.world, format!("launch_to {def} {site}"));
-        self.launch_at(def, units, None, Some(site), false)
+        self.launch_legacy(def, units, Some(site))
+    }
+
+    /// Тестовая форма заявки (§12.469): стол — первый свободный, а отряд —
+    /// тот, которого звали этим столом (`Team::alias`), заведённый, если его
+    /// нет: тесты до §12.469 сажали радиста «к столу» и отправляли котов
+    /// списком, то есть отрядом стола. Сам стол с §12.470 отряда не приводит.
+    #[cfg(test)]
+    fn launch_legacy(&mut self, def: usize, units: Vec<String>, site: Option<usize>) -> bool {
+        self.crew_key = self
+            .free_node_cell(None)
+            .and_then(|t| self.squad_at(t.0, t.1, true));
+        let ok = self.launch_at(def, units, None, site, false);
+        self.crew_key = None;
+        ok
     }
 
     /// Кого игрок отметил в «Окрестностях» штаба (§12.349): только для
@@ -3999,7 +4177,10 @@ impl Sim {
     /// автовылазки.
     pub fn launch_node(&mut self, def: usize, x: i32, y: i32, site: i32) -> bool {
         note(&mut self.world, format!("launch_node {def} {x} {y} {site}"));
-        if !self.is_node_at(x, y) || !self.node_is_free(x, y) {
+        let Some((x, y)) = self.squad_at(x, y, true) else {
+            return false;
+        };
+        if !self.node_is_free(x, y) {
             return false;
         }
         // Отряд на автомиссии расписан (§12.400, отменяет автопаузу §12.72):
@@ -4025,7 +4206,36 @@ impl Sim {
         // слот на всё время сна.
         let units = self.roster_of(x, y);
         let aim = usize::try_from(site).ok();
-        self.launch_at(def, units, Some((x, y)), aim, false)
+        self.launch_crew(def, units, vec![(x, y)], aim)
+    }
+
+    /// Заявка вылазки отрядами `teams` (первый — ведущий) и котами `units`
+    /// (§12.469): стол берёт сама вылазка — свободный, ближайший к составу.
+    /// Без отрядов — вылазка свободных котов на дальний заказ (этап 3).
+    fn launch_crew(
+        &mut self,
+        def: usize,
+        units: Vec<String>,
+        teams: Vec<(i32, i32)>,
+        aim: Option<usize>,
+    ) -> bool {
+        let from = self.node_crew(&units).first().map(|&(_, at)| at);
+        let Some(table) = self.free_node_cell(from) else {
+            return false;
+        };
+        self.crew_key = teams.first().copied();
+        let ok = self.launch_at(def, units, Some(table), aim, false);
+        self.crew_key = None;
+        if ok && teams.len() > 1 {
+            let mut q = self.world.query::<&mut Mission>();
+            if let Some(mut m) = q
+                .iter_mut(&mut self.world)
+                .find(|m| !m.solo && m.node == table)
+            {
+                m.joined = teams[1..].to_vec();
+            }
+        }
+        ok
     }
 
     /// Какие отряды выбраны в штабе разом (§12.364): только для прогноза
@@ -4062,7 +4272,7 @@ impl Sim {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|&[x, y]| (x, y))
+            .filter_map(|&[x, y]| self.squad_at(x, y, true))
             .collect();
         let Some((cells, extra)) = self.combo_of(&pick, &units) else {
             return units.is_empty()
@@ -4084,28 +4294,12 @@ impl Sim {
         {
             return false;
         }
-        let lead = cells[0];
         let mut units = self.rosters_of(&cells);
         units.extend(extra);
         units.sort_unstable();
         units.dedup();
         let aim = usize::try_from(site).ok();
-        if !self.launch_at(def, units, Some(lead), aim, false) {
-            return false;
-        }
-        let joined = cells[1..].to_vec();
-        let mission_e = {
-            let mut q = self.world.query::<(Entity, &Mission)>();
-            q.iter(&self.world)
-                .find(|(_, m)| m.node == lead)
-                .map(|(e, _)| e)
-        };
-        if let Some(e) = mission_e
-            && let Some(mut m) = self.world.get_mut::<Mission>(e)
-        {
-            m.joined = joined;
-        }
-        true
+        self.launch_crew(def, units, cells, aim)
     }
 
     /// Кто из списка уйдёт прямо сейчас — сущность и клетка (§12.70).
@@ -4509,6 +4703,7 @@ impl Sim {
         named: bool,
         plan: &OutfitPlan,
     ) -> NodeSnap {
+        let (x, y) = self.alias(x, y);
         let forces = self.node_forces(x, y);
         let (shares, fails) = self.node_outcomes(x, y);
         // «Станет», когда отряд доберёт приписанное (§12.293).
@@ -4648,6 +4843,7 @@ impl Sim {
             fit,
             unfit: self.unfit_of(x, y),
             operator: self.operator_of(x, y),
+            operator_lent: self.operator_lent_at(x, y),
             boost: self.boost_at(x, y),
             operator_boost: self.operator_boost_at(x, y),
             linked_spans: self.node_linked_spans(x, y),
@@ -4722,14 +4918,24 @@ impl Sim {
     /// Свободные коты на базе (§12.349) — не в отряде, не на вылазке, по `id`.
     /// Те же, кого пускает заявка без стола (`launch_at`).
     pub(crate) fn free_cats(&mut self) -> Vec<String> {
-        let mut q = self
-            .world
-            .query::<(&UnitId, Has<Enlisted>, Has<Squad>, Has<Away>)>();
-        let mut ids: Vec<String> = q
+        let mut q = self.world.query::<(
+            Entity,
+            &UnitId,
+            Has<Enlisted>,
+            Has<Squad>,
+            Has<Away>,
+            Has<Posted>,
+        )>();
+        // Радист — свой или одолженный на вылазку (§12.468) — не свободен:
+        // он держит связь отряду и в вылазку бойцом не идёт.
+        let cats: Vec<(Entity, String)> = q
             .iter(&self.world)
-            .filter(|(_, enlisted, squad, away)| !enlisted && !squad && !away)
-            .map(|(u, ..)| u.0.clone())
+            .filter(|(.., enlisted, squad, away, posted)| !enlisted && !squad && !away && !posted)
+            .map(|(e, u, ..)| (e, u.0.clone()))
             .collect();
+        // Специалист в списке есть (§12.480): на одну вылазку его берёт явный
+        // выбор игрока. Не берёт его автоматика — `run_auto_outings`.
+        let mut ids: Vec<String> = cats.into_iter().map(|(_, id)| id).collect();
         ids.sort_unstable();
         ids
     }
@@ -4759,7 +4965,9 @@ impl Sim {
     /// считают без подмены, по настоящим отрядам.
     pub(crate) fn combo_snap(&mut self) -> Option<NodeSnap> {
         let (cells, extra) = self.combo_of(&self.squad_pick.clone(), &self.nearby_pick.clone())?;
-        let lead = cells[0];
+        // Смесь без отрядов (§12.469) прогнозом не бывает: одних свободных
+        // котов считает «Окрестности» (`outskirts_snap`).
+        let &lead = cells.first()?;
         let mut units = self.rosters_of(&cells);
         units.extend(extra.iter().cloned());
         units.sort_unstable();
@@ -4800,7 +5008,8 @@ impl Sim {
     ) -> Option<(Vec<(i32, i32)>, Vec<String>)> {
         let mut out: Vec<(i32, i32)> = Vec::new();
         for &c in cells {
-            if self.is_node_at(c.0, c.1) && !out.contains(&c) {
+            let c = self.alias(c.0, c.1);
+            if self.is_squad(c) && !out.contains(&c) {
                 out.push(c);
             }
         }
@@ -4812,7 +5021,9 @@ impl Sim {
             .collect();
         extra.sort_unstable();
         extra.dedup();
-        (!out.is_empty() && (out.len() >= 2 || !extra.is_empty())).then_some((out, extra))
+        // Вылазка из одних свободных котов на дальний заказ (§12.469, этап 3)
+        // тоже смесь: отрядов ноль.
+        (out.len() >= 2 || !extra.is_empty()).then_some((out, extra))
     }
 
     /// Объединённый состав нескольких отрядов, по `id` (§12.364).
@@ -5027,7 +5238,7 @@ impl Sim {
                     None => return false,
                 }
             }
-            None => match self.free_node_cell() {
+            None => match self.free_node_cell(None) {
                 Some(spot) => spot,
                 None => return false,
             },
@@ -5051,6 +5262,7 @@ impl Sim {
             abilities: 0,
             gather: 0,
             solo,
+            crew: self.crew_key,
             joined: Vec::new(),
             drained: 0,
             harmed: 0,
@@ -5089,7 +5301,8 @@ impl Sim {
             }
         }
         if !solo {
-            self.summon_operators(node);
+            let key = self.crew_key.unwrap_or(node);
+            self.summon_operators(key);
         }
         // Маршрут к месту за столом прокладывает та же система, что держит
         // сбор дальше (§12.279): место зависит от номера кота во **всём**
@@ -5145,10 +5358,12 @@ impl Sim {
     /// зачистки разных очагов не различить, а у стола вылазка всегда одна.
     pub fn cancel_mission_at(&mut self, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("cancel_mission_at {x} {y}"));
+        // Адрес — стол вылазки или отряд в ней (§12.469).
+        let team = self.alias(x, y);
         let mut q = self.world.query::<(Entity, &Mission)>();
         let Some(mission_e) = q
             .iter(&self.world)
-            .find(|(_, m)| m.holds((x, y)))
+            .find(|(_, m)| m.holds((x, y)) || m.carries(team))
             .map(|(e, _)| e)
         else {
             return false;
@@ -5163,11 +5378,7 @@ impl Sim {
         let nodes: Vec<(i32, i32)> = self
             .world
             .get::<Mission>(mission_e)
-            .map(|m| {
-                std::iter::once(m.node)
-                    .chain(m.joined.iter().copied())
-                    .collect()
-            })
+            .map(|m| m.crew.into_iter().chain(m.joined.iter().copied()).collect())
             .unwrap_or_default();
         // Отзыв автоотряда снимает правило (§12.440, до него — усыплял,
         // §12.77): оставленное, оно завело бы заявку заново тем же тиком.
@@ -5230,6 +5441,7 @@ impl Sim {
             &rule.skills,
             &rule.stats,
             &rule.gear,
+            rule.role,
         );
         // Новичок меняет память базы сразу (`Seen`, `Mastery`): найм идёт и на
         // паузе, а наблюдатель в цепочке ждал бы первого тика — и лаборатория,
@@ -5601,9 +5813,9 @@ impl Sim {
     /// ждёт готовности, как порог ждёт материала (§12.30).
     pub fn set_auto_raid(&mut self, def: i32, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("auto_raid {def} {x} {y}"));
-        if !self.is_node_at(x, y) {
+        let Some((x, y)) = self.squad_at(x, y, def >= 0) else {
             return false;
-        }
+        };
         // Ворота автоматики (§12.93); снятие (`def < 0`) проходит всегда.
         if def >= 0
             && !self
@@ -5634,15 +5846,16 @@ impl Sim {
     /// отряд; пустая строка — имя принято.
     pub fn rename_squad(&mut self, x: i32, y: i32, name: &str) -> String {
         note(&mut self.world, format!("rename_squad {x} {y} {name}"));
-        let cells = self.node_cells_of();
-        let Some(i) = cells.iter().position(|&c| c == (x, y)) else {
+        let Some(key) = self.squad_at(x, y, true) else {
             return "nonode".into();
         };
-        let Some(e) = self.node_structure(x, y) else {
+        let keys = self.squad_keys();
+        let Some(i) = keys.iter().position(|&c| c == key) else {
             return "nonode".into();
         };
+        let serial = key.1 as usize;
         let mut name = tidy_squad_name(name);
-        if numbered_as(&name) == Some(i + 1) {
+        if numbered_as(&name) == Some(serial) {
             name.clear();
         }
         if !name.is_empty() {
@@ -5653,8 +5866,8 @@ impl Sim {
                 return why.into();
             }
         }
-        if let Some(mut s) = self.world.get_mut::<Structure>(e) {
-            s.name = name;
+        if let Some(t) = self.world.resource_mut::<Teams>().get_mut(key) {
+            t.name = name;
         }
         String::new()
     }
@@ -5691,19 +5904,18 @@ impl Sim {
         }
         // Очередь — в порядке отрядов (§12.284): два отряда на одном заказе
         // уходят по номерам, а не по тому, кто выше на карте.
-        let order = self.node_cells_of();
-        rules.sort_by_key(|&(x, y, _)| {
-            order
-                .iter()
-                .position(|&c| c == (x, y))
-                .unwrap_or(usize::MAX)
-        });
+        // С §12.469 правило живёт на отряде, а стол берётся свободный: не
+        // хватает столов — правила ждут по номерам отрядов.
+        rules.sort_by_key(|&(x, y, _)| (x != TEAM_X, y));
         for (x, y, def) in rules {
-            if !self.is_node_at(x, y) {
+            if !self.is_squad((x, y)) {
                 self.world.resource_mut::<AutoRaids>().clear(x, y);
                 continue;
             }
             if !self.node_is_free(x, y) || !self.squad_is_fit(x, y) {
+                continue;
+            }
+            if self.free_node_cell(None).is_none() {
                 continue;
             }
             // Приписанной вещи нет на базе — правило ждёт (§12.270): уведи оно
@@ -5767,7 +5979,17 @@ impl Sim {
             if self.mission_on(def, None).is_some() {
                 continue;
             }
-            for cat in self.free_cats() {
+            // Специалиста автоматика не уводит (§12.480): его роль на базе —
+            // решение игрока, и снять её может только явный выбор.
+            let hands: Vec<String> = self
+                .free_cats()
+                .into_iter()
+                .filter(|id| {
+                    self.unit_on_base(id)
+                        .is_some_and(|e| !self.is_specialist(e))
+                })
+                .collect();
+            for cat in hands {
                 if self.launch_at(def, vec![cat], None, None, true) {
                     break;
                 }
@@ -5806,6 +6028,7 @@ impl Sim {
     /// **Одно выражение на правило и на снимок** (§12.116): игрок видит причину
     /// простоя ровно тогда, когда правило и правда стоит из-за неё.
     pub(crate) fn auto_outcome_full(&mut self, x: i32, y: i32, def: usize) -> bool {
+        let (x, y) = self.alias(x, y);
         let (share, failed) = self.auto_forecast(x, y, def);
         !failed && share >= 100
     }
@@ -5824,6 +6047,7 @@ impl Sim {
     /// выбор, которого у него не просили. Ровно поэтому правило ждёт полного
     /// состава, хотя кнопка ждать перестала.
     pub(crate) fn squad_is_fit(&mut self, x: i32, y: i32) -> bool {
+        let (x, y) = self.alias(x, y);
         !self.roster_of(x, y).is_empty() && self.unfit_of(x, y).is_empty()
     }
 
@@ -5840,6 +6064,7 @@ impl Sim {
     /// разово и видит голых котов в штабе, а правило гоняло бы их без
     /// комбинезонов на каждом круге.
     pub(crate) fn undressed_of(&mut self, x: i32, y: i32) -> Vec<String> {
+        let (x, y) = self.alias(x, y);
         let plan = self.outfit_plan();
         let mut q = self
             .world
@@ -5863,6 +6088,7 @@ impl Sim {
     /// оборвёт посередине. Кнопка игрока не ждёт — это прямой приказ, и
     /// учителя снимает с кафедры `launch_at`, как с любой работы.
     pub(crate) fn teaching_of(&mut self, x: i32, y: i32) -> Vec<String> {
+        let (x, y) = self.alias(x, y);
         let mut q = self
             .world
             .query::<(&UnitId, Option<&Enlisted>, Option<&Posted>, &Study)>();
@@ -5884,6 +6110,23 @@ impl Sim {
     /// он уже — по своей рации; ещё нет — по лучшей на базе: какую он займёт,
     /// решит дорога, а обещать меньше, чем рация даст, незачем.
     pub(crate) fn operator_boost_at(&mut self, x: i32, y: i32) -> i32 {
+        let (x, y) = self.alias(x, y);
+        // Своего радиста нет — того дежурного, кого позовёт сбор (§12.468).
+        if !self.has_operator((x, y)) {
+            let Some(e) = self.on_call_pick() else {
+                return 0;
+            };
+            let map = self.world.resource::<BaseMap>();
+            let tiles = self.world.resource::<TileRules>();
+            let skills = self.world.resource::<SkillRules>();
+            let sk = self.world.get::<Skills>(e);
+            return road_boost(
+                crate::relay::relay_cells(map, tiles)
+                    .map(|r| crate::relay::duty_gain(tiles, map, skills, sk, r))
+                    .max()
+                    .unwrap_or(0),
+            );
+        }
         let mut q = self
             .world
             .query::<(&Posted, Option<&OnDuty>, Option<&Skills>, Option<&Away>)>();
@@ -5922,8 +6165,197 @@ impl Sim {
             .collect()
     }
 
+    /// Дежурный ли кот связист (§12.468): умеет «Связь», не выбрал игрок ему
+    /// другую специализацию (§12.475: «без специализации» или «учёный»), не
+    /// боец отряда и не привязанный радист. Одолженный — по-прежнему дежурный.
+    /// Одно выражение на зов и на снимок.
+    pub(crate) fn on_call(&self, cat: Entity) -> bool {
+        crate::relay::may_operate(
+            self.world.resource::<SkillRules>(),
+            self.world.get::<Skills>(cat),
+        ) && self
+            .world
+            .get::<Role>(cat)
+            .is_none_or(|r| r.0 == Spec::Radio)
+            && self.world.get::<Enlisted>(cat).is_none()
+            && self.world.get::<Posted>(cat).is_none_or(|p| p.lent)
+    }
+
+    /// Специализация кота (§12.475): выбранная игроком (`Role`), а без выбора —
+    /// по умолчанию: привязанный радист и умеющий «Связь» — радисты, боец
+    /// отряда — без специализации.
+    ///
+    /// Умолчание действует, только когда «Связь» есть в рулсете: в синтетических
+    /// схемах навыков нет, `may_operate` там правда у каждого, и умолчание
+    /// сделало бы специалистами всех котов разом. Дежурный там по-прежнему
+    /// каждый (`on_call`) — как до §12.475.
+    pub(crate) fn role_of(&self, cat: Entity) -> Spec {
+        if let Some(r) = self.world.get::<Role>(cat) {
+            return r.0;
+        }
+        let rules = self.world.resource::<SkillRules>();
+        if rules.index_of(crate::skills::SKILL_RELAY).is_none() {
+            return Spec::Free;
+        }
+        if self.world.get::<Posted>(cat).is_some_and(|p| !p.lent) {
+            return Spec::Radio;
+        }
+        if self.world.get::<Enlisted>(cat).is_some() {
+            return Spec::Free;
+        }
+        if crate::relay::may_operate(rules, self.world.get::<Skills>(cat)) {
+            Spec::Radio
+        } else {
+            Spec::Free
+        }
+    }
+
+    /// Специалист остаётся на базе, пока игрок его не выбрал (§12.475,
+    /// §12.480, §12.484): автоматика без отряда (автоосмотр) его не уводит, а
+    /// отметка на вылазку и зачисление в отряд — уводят, и роль сохраняется.
+    pub(crate) fn is_specialist(&self, cat: Entity) -> bool {
+        self.role_of(cat) != Spec::Free
+    }
+
+    /// Специализации, которые есть в этом рулсете (§12.475): те, чей домен в
+    /// нём заведён, по порядку `Spec::ALL`. Одно выражение на `meta.roles` и
+    /// порядок `EntitySnap::role_gates`.
+    pub(crate) fn offered_roles(&self) -> Vec<Spec> {
+        let rules = self.world.resource::<SkillRules>();
+        Spec::ALL
+            .into_iter()
+            .filter(|r| r.skill().is_some_and(|k| rules.index_of(k).is_some()))
+            .collect()
+    }
+
+    /// Можно ли сейчас дать коту специализацию (§12.475): пустая строка —
+    /// можно; `away` — в заявке или вне базы (состав ушедшего не переигрывают);
+    /// `lent` — держит связь вылазке, которая уже идёт (§12.479); `unskilled` —
+    /// не умеет её домен. Первые двое закрывают и «без специализации»: кот в
+    /// деле вылазки роль не меняет. Одно выражение на команду и снимок
+    /// (`EntitySnap::role_gates`, `role_lock`).
+    pub(crate) fn role_gate(&self, cat: Entity, spec: Spec) -> &'static str {
+        if self.world.get::<Squad>(cat).is_some() || self.world.get::<Away>(cat).is_some() {
+            return "away";
+        }
+        // Радист, взятый вылазкой (одолженный) или сидящий за рацией своего
+        // отряда в поле: смена роли сняла бы связь посреди дела (§12.479).
+        if let Some(p) = self.world.get::<Posted>(cat)
+            && (p.lent || self.world.get::<OnDuty>(cat).is_some())
+        {
+            return "lent";
+        }
+        if spec == Spec::Free {
+            return "";
+        }
+        if !crate::roles::may_hold(
+            self.world.resource::<SkillRules>(),
+            self.world.get::<Skills>(cat),
+            spec,
+        ) {
+            return "unskilled";
+        }
+        ""
+    }
+
+    /// Есть ли на базе рация, за которой дежурство что-то даёт: без неё
+    /// дежурного не зовут — срывать кота с дела ради стула за столом незачем.
+    pub(crate) fn useful_radio(&self) -> bool {
+        let map = self.world.resource::<BaseMap>();
+        let tiles = self.world.resource::<TileRules>();
+        crate::relay::relay_cells(map, tiles).any(|(x, y)| tiles.comms_of(map.tile_at(x, y)) > 0)
+    }
+
+    /// Дежурный связист, которого отряд позвал бы **сейчас** (§12.468):
+    /// дежурный (`on_call`), на базе, без приписки и не в заявке, готовый идти
+    /// тем же правилом, что боец (`ready_crew`: не ранен, не спит при «Беречь
+    /// себя»); при равенстве — первый по `id` (инвариант 9).
+    ///
+    /// **Одно выражение на зов и на прогноз** (инвариант 14): штаб обещает
+    /// связь ровно того кота, которого позовёт заявка.
+    pub(crate) fn on_call_pick(&mut self) -> Option<Entity> {
+        if !self.useful_radio() {
+            return None;
+        }
+        let cats: Vec<(Entity, String)> = {
+            let mut q = self
+                .world
+                .query_filtered::<(Entity, &UnitId), (Without<Posted>, Without<Squad>, Without<Away>)>();
+            q.iter(&self.world)
+                .map(|(e, id)| (e, id.0.clone()))
+                .collect()
+        };
+        // Прогноз по отмеченным (`crew_view`, §12.349, §12.364): кто идёт
+        // бойцом, радистом не сядет — заявка даст ему `Squad` раньше зова, и
+        // прогноз без этого среза обещал бы связь, которой не будет (§12.472).
+        let going: Vec<String> = self
+            .crew_view
+            .as_ref()
+            .map(|(_, units)| units.clone())
+            .unwrap_or_default();
+        let mut ids: Vec<String> = cats
+            .into_iter()
+            .filter(|&(e, _)| self.on_call(e))
+            .map(|(_, id)| id)
+            .filter(|id| !going.contains(id))
+            .collect();
+        ids.sort_unstable();
+        self.ready_crew(&ids).first().map(|&(e, _)| e)
+    }
+
+    /// Есть ли у стола **свой** радист на базе (§12.468): привязанный или уже
+    /// одолженный. Пленного не считаем — его не дождаться.
+    fn has_operator(&mut self, node: (i32, i32)) -> bool {
+        let mut q = self.world.query_filtered::<&Posted, Without<Away>>();
+        q.iter(&self.world).any(|p| p.spot == node)
+    }
+
+    /// Одолжить отряду дежурного связиста, если своего нет (§12.468).
+    ///
+    /// Одолженный, который до ухода отряда уснул, ранен или ушёл из базы,
+    /// приписку теряет: дежурного не ждут, а спящий держал бы сбор чужого
+    /// отряда. Вместо него зовётся следующий свободный.
+    fn lend_on_call(&mut self, node: (i32, i32)) {
+        let lent: Vec<String> = {
+            let mut q = self.world.query::<(&UnitId, &Posted)>();
+            q.iter(&self.world)
+                .filter(|(_, p)| p.lent && p.spot == node)
+                .map(|(id, _)| id.0.clone())
+                .collect()
+        };
+        let fit: Vec<Entity> = self.ready_crew(&lent).into_iter().map(|(e, _)| e).collect();
+        let gone: Vec<Entity> = {
+            let mut q = self.world.query::<(Entity, &Posted)>();
+            q.iter(&self.world)
+                .filter(|(e, p)| p.lent && p.spot == node && !fit.contains(e))
+                .map(|(e, _)| e)
+                .collect()
+        };
+        for e in gone {
+            let on_duty = self.world.get::<OnDuty>(e).is_some();
+            let mut cat = self.world.entity_mut(e);
+            cat.remove::<Posted>();
+            if on_duty {
+                cat.remove::<(OnDuty, Path, Stride)>();
+            }
+        }
+        if self.has_operator(node) {
+            return;
+        }
+        if let Some(e) = self.on_call_pick() {
+            self.world.entity_mut(e).insert(Posted {
+                spot: node,
+                lent: true,
+            });
+        }
+    }
+
     /// Кто приписан радистом к этой рации (§12.278); пусто — никто.
+    ///
+    /// Своего нет — дежурный, которого позовёт сбор (§12.468), тем же
+    /// `on_call_pick`; признак «не свой» — `operator_lent`.
     pub(crate) fn operator_of(&mut self, x: i32, y: i32) -> String {
+        let (x, y) = self.alias(x, y);
         let mut q = self.world.query::<(&UnitId, &Posted)>();
         let mut ids: Vec<String> = q
             .iter(&self.world)
@@ -5931,13 +6363,42 @@ impl Sim {
             .map(|(id, _)| id.0.clone())
             .collect();
         ids.sort_unstable();
-        ids.into_iter().next().unwrap_or_default()
+        if let Some(id) = ids.into_iter().next() {
+            return id;
+        }
+        if !self.has_operator((x, y))
+            && let Some(e) = self.on_call_pick()
+        {
+            return self
+                .world
+                .get::<UnitId>(e)
+                .map(|u| u.0.clone())
+                .unwrap_or_default();
+        }
+        String::new()
+    }
+
+    /// Связь отряду даёт дежурный, а не привязанный радист (§12.468): уже
+    /// одолженный или тот, кого позовёт сбор. Виду — чтобы назвать её не своей.
+    pub(crate) fn operator_lent_at(&mut self, x: i32, y: i32) -> bool {
+        let (x, y) = self.alias(x, y);
+        let mut q = self.world.query::<&Posted>();
+        let own: Vec<bool> = q
+            .iter(&self.world)
+            .filter(|p| p.spot == (x, y))
+            .map(|p| p.lent)
+            .collect();
+        if own.is_empty() {
+            return self.on_call_pick().is_some();
+        }
+        own.iter().all(|&l| l)
     }
 
     /// Ускорение дороги у отряда этой рации прямо сейчас (§12.278): вклады
     /// дошедших дежурных **на этой клетке**, тем же `duty_gain` и `road_boost`,
     /// какими копит `run_missions` (инвариант 14).
     pub(crate) fn boost_at(&mut self, x: i32, y: i32) -> i32 {
+        let (x, y) = self.alias(x, y);
         let mut q = self
             .world
             .query_filtered::<(&OnDuty, &Posted, Option<&Skills>), Without<Path>>();
@@ -5961,6 +6422,7 @@ impl Sim {
     /// (инвариант 14). До §12.184 вид выводил его вычитанием `ready` из
     /// состава, и с прогнозом по всему составу такое вычитание даёт пусто.
     pub(crate) fn unfit_of(&mut self, x: i32, y: i32) -> Vec<String> {
+        let (x, y) = self.alias(x, y);
         // «Пошарить рядом» (§12.349): держит кота то же, что не пускает
         // заявку, — `ready_crew` (не на базе, ранен, спит при «Беречь себя»).
         if let Some((at, ids)) = self.crew_view.clone()
@@ -7122,11 +7584,11 @@ impl Sim {
     /// Вернёт false, если кота нет, он не на базе или в клетке не узел связи.
     pub fn post_relay(&mut self, unit_id: &str, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("post_relay {unit_id} {x} {y}"));
-        // Радист приписан к **отряду** — к его столу (§12.285), — а рацию
-        // выберет сам, свободную и ближайшую.
-        if !self.is_node_at(x, y) {
+        // Радист приписан к **отряду** (§12.285, §12.469), а рацию выберет
+        // сам, свободную и ближайшую.
+        let Some((x, y)) = self.squad_at(x, y, true) else {
             return false;
-        }
+        };
         let Some(cat_e) = self.unit_on_base(unit_id) else {
             return false;
         };
@@ -7141,23 +7603,26 @@ impl Sim {
         // Прежний связист этого узла уступает: решение игрока свежее. Идущему к
         // рации снимаем и маршрут — иначе он дошагает до чужого места и встанет
         // там без дела, как это делает `unpost_relay`.
-        let others: Vec<(Entity, bool)> = {
+        let others: Vec<(Entity, bool, bool)> = {
             let mut q = self
                 .world
                 .query::<(Entity, Option<&OnDuty>, Option<&Posted>)>();
             q.iter(&self.world)
                 .filter(|(e, _, post)| *e != cat_e && post.is_some_and(|p| p.spot == (x, y)))
-                .map(|(e, duty, _)| (e, duty.is_some()))
+                .map(|(e, duty, post)| (e, duty.is_some(), post.is_some_and(|p| p.lent)))
                 .collect()
         };
-        for (e, on_duty) in others {
+        for (e, on_duty, lent) in others {
             let mut cat = self.world.entity_mut(e);
             cat.remove::<(Posted, OnDuty)>();
             if on_duty {
                 cat.remove::<(Path, Stride)>();
             }
-            // Уступивший рацию остаётся в отряде бойцом (§12.354).
-            self.back_to_squad(e, (x, y));
+            // Уступивший рацию остаётся в отряде бойцом (§12.354); одолженный
+            // дежурный (§12.468) в отряде не числился — он возвращается в пул.
+            if !lent {
+                self.back_to_squad(e, (x, y));
+            }
         }
         // Радист и боец — роли взаимоисключающие (§12.278): радист остаётся
         // на базе, и числиться заодно в отряде, который уходит, ему нельзя.
@@ -7167,10 +7632,7 @@ impl Sim {
         }
         // Отряд уже в деле — радиста ему берут только из свободных: боец или
         // радист другого отряда перешёл бы сюда посреди чужой вылазки.
-        let node_busy = {
-            let mut q = self.world.query::<&Mission>();
-            q.iter(&self.world).any(|m| m.holds((x, y)))
-        };
+        let node_busy = !self.node_is_free(x, y);
         if node_busy
             && (self.world.get::<Enlisted>(cat_e).is_some()
                 || self
@@ -7180,10 +7642,92 @@ impl Sim {
         {
             return false;
         }
+        // Привязанный — бронь своего стола (§12.468): в общий пул он не идёт
+        // уже потому, что привязан (`on_call`). Выбранная игроком другая
+        // специализация уступает радисту (§12.475): посадить за рацию — то же
+        // решение, что назвать радистом.
+        let chosen = self.world.get::<Role>(cat_e).is_some();
+        let mut cat = self.world.entity_mut(cat_e);
+        cat.remove::<Enlisted>().insert(Posted {
+            spot: (x, y),
+            lent: false,
+        });
+        if chosen {
+            cat.insert(Role(Spec::Radio));
+        }
+        true
+    }
+
+    /// Завести отряд кнопкой «Новый отряд» (§12.469): пустой, с номером по
+    /// порядку. Постройки отряду не нужно. Вернёт ключ новым отряда.
+    pub fn new_squad(&mut self) -> Vec<i32> {
+        note(&mut self.world, String::from("new_squad"));
+        let key = self.world.resource_mut::<Teams>().add(None);
+        vec![key.0, key.1]
+    }
+
+    /// Удалить отряд (§12.469): только дома. Его коты становятся свободными,
+    /// свой радист — дежурным, правило снимается. Вернёт false, если отряда
+    /// нет или он на вылазке.
+    pub fn delete_squad(&mut self, x: i32, y: i32) -> bool {
+        note(&mut self.world, format!("delete_squad {x} {y}"));
+        let Some(key) = self.squad_at(x, y, false) else {
+            return false;
+        };
+        if !self.node_is_free(key.0, key.1) {
+            return false;
+        }
         self.world
-            .entity_mut(cat_e)
-            .remove::<Enlisted>()
-            .insert(Posted { spot: (x, y) });
+            .resource_mut::<Teams>()
+            .list
+            .retain(|t| Teams::key(t.serial) != key);
+        self.world.resource_mut::<AutoRaids>().clear(key.0, key.1);
+        self.drop_orphan_crews();
+        true
+    }
+
+    /// Выбрать коту специализацию (§12.475): `""` — без специализации,
+    /// `radio` — радист, `science` — учёный.
+    ///
+    /// Состав отряда роль не трогает (§12.484): отряд — выбор игрока, и он
+    /// сильнее роли. Учёный и «без специализации» снимают
+    /// привязку радиста к столу вместе с дежурством; одолженного дежурного с
+    /// идущей вылазки не снимают — связь ей уже обещана, кот вернётся домой
+    /// обычным путём (как прежнее «снять с дежурства», §12.468). Радист
+    /// привязку сохраняет: привязанный и есть радист.
+    ///
+    /// Ворота — `role_gate`; «без специализации» ворот не имеет, как снятие
+    /// правил (§12.93). Вернёт false, если кота нет, ключ чужой или ворота
+    /// закрыты.
+    pub fn set_role(&mut self, unit_id: &str, role: &str) -> bool {
+        note(&mut self.world, format!("set_role {unit_id} {role}"));
+        let Some(spec) = Spec::from_key(role) else {
+            return false;
+        };
+        let found = {
+            let mut q = self.world.query::<(Entity, &UnitId)>();
+            q.iter(&self.world)
+                .find(|(_, id)| id.0 == unit_id)
+                .map(|(e, _)| e)
+        };
+        let Some(cat_e) = found else {
+            return false;
+        };
+        if !self.role_gate(cat_e, spec).is_empty() {
+            return false;
+        }
+        let pinned = self.world.get::<Posted>(cat_e).is_some_and(|p| !p.lent);
+        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
+        // Состав роль не трогает (§12.484): боец отряда с ролью остаётся
+        // бойцом, а роль говорит, что он делает, когда его не выбрали.
+        let mut cat = self.world.entity_mut(cat_e);
+        if spec != Spec::Radio && pinned {
+            cat.remove::<Posted>();
+            if on_duty {
+                cat.remove::<(OnDuty, Path, Stride)>();
+            }
+        }
+        cat.insert(Role(spec));
         true
     }
 
@@ -7207,13 +7751,15 @@ impl Sim {
         let Some(cat_e) = found else {
             return false;
         };
-        let Some(spot) = self.world.get::<Posted>(cat_e).map(|p| p.spot) else {
+        let Some((spot, lent)) = self.world.get::<Posted>(cat_e).map(|p| (p.spot, p.lent)) else {
             return false;
         };
         self.world
             .entity_mut(cat_e)
             .remove::<(Posted, OnDuty, Path, Stride)>();
-        self.back_to_squad(cat_e, spot);
+        if !lent {
+            self.back_to_squad(cat_e, spot);
+        }
         true
     }
 
@@ -7221,7 +7767,7 @@ impl Sim {
     /// внутри отряда, и снятие роли не значит ухода из него. Стол снесли или
     /// кот уже подан в заявку — остаётся свободным.
     fn back_to_squad(&mut self, cat_e: Entity, spot: (i32, i32)) {
-        if self.is_node_at(spot.0, spot.1) && self.world.get::<Squad>(cat_e).is_none() {
+        if self.is_squad(spot) && self.world.get::<Squad>(cat_e).is_none() {
             self.world.entity_mut(cat_e).insert(Enlisted { spot });
         }
     }
@@ -7242,15 +7788,17 @@ impl Sim {
     /// есть отзыв (`cancel_mission`).
     pub fn enlist(&mut self, unit_id: &str, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("enlist {unit_id} {x} {y}"));
-        if !self.is_node_at(x, y) {
+        let Some((x, y)) = self.squad_at(x, y, true) else {
             return false;
-        }
+        };
         let Some(cat_e) = self.unit_on_base(unit_id) else {
             return false;
         };
         if self.world.get::<Squad>(cat_e).is_some() {
             return false;
         }
+        // Специалиста зачисляют тоже (§12.484): отряд — явный выбор игрока, и
+        // он сильнее роли. Роль сохраняется: вычеркнутый снова специалист.
         // Боец не сидит у рации (§12.278): зачисление снимает приписку радиста
         // вместе с дежурством, как это делает `unpost_relay`.
         let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
@@ -7782,7 +8330,7 @@ impl Sim {
     /// Ушедших (`Squad`) не трогаем: вылазка держит свой стол сама (§12.22), и
     /// приписку снимет следующий тик после их возвращения.
     fn drop_orphan_crews(&mut self) {
-        let nodes = self.node_cells_of();
+        let nodes = self.squad_keys();
         let orphans: Vec<(Entity, bool, bool)> = {
             let mut q = self.world.query_filtered::<
                 (Entity, Option<&Enlisted>, Option<&Posted>),
@@ -7793,7 +8341,7 @@ impl Sim {
                     (
                         e,
                         en.is_some_and(|c| !nodes.contains(&c.spot)),
-                        po.is_some_and(|c| !nodes.contains(&c.spot)),
+                        po.is_some_and(|c| !c.lent && !nodes.contains(&c.spot)),
                     )
                 })
                 .filter(|&(_, en, po)| en || po)
@@ -7835,13 +8383,16 @@ impl Sim {
         // Радист собирающегося отряда бросает дело (§12.286) — до цепочки,
         // чтобы его посадил `gather_squad` этого же тика, а не перехватил
         // раздатчик подвоза.
-        let gathering: Vec<(i32, i32)> = {
+        // Столы по порядку клетки (§11): дежурного связиста (§12.468) при
+        // нехватке получает первый, а порядок обхода ECS недетерминирован.
+        let mut gathering: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world)
-                .filter(|m| m.left == 0)
-                .map(|m| m.node)
+                .filter(|m| m.left == 0 && !m.solo)
+                .map(Mission::key)
                 .collect()
         };
+        gathering.sort_unstable_by_key(|&(x, y)| (y, x));
         for node in gathering {
             self.summon_operators(node);
         }
@@ -8107,6 +8658,7 @@ impl Sim {
                 &[],
                 &cat.stats,
                 &cat.gear,
+                None,
             );
             came = true;
         }
@@ -8136,6 +8688,7 @@ impl Sim {
     /// стоит в цепочке ещё раньше и тем же тиком слал сорванного к пайку снова.
     /// Бойца сбор отпускает есть с §12.370, радиста — теперь тоже.
     fn summon_operators(&mut self, node: (i32, i32)) {
+        self.lend_on_call(node);
         let ops: Vec<String> = {
             let mut q = self.world.query_filtered::<(&Posted, &UnitId), (
                 Without<OnDuty>,
@@ -8229,6 +8782,36 @@ impl Sim {
                 let mut q = self.world.query::<(&UnitId, &Enlisted)>();
                 q.iter(&self.world)
                     .map(|(id, e)| (id.0.clone(), e.spot))
+                    .collect()
+            };
+            // Специализация (§12.475) и её ворота — теми же `role_of` и
+            // `role_gate`, что у команды; ворота по порядку `meta.roles`.
+            let roles: Vec<(String, Spec, &'static str, Vec<&'static str>)> = {
+                let cats: Vec<(Entity, String)> = {
+                    let mut q = self.world.query::<(Entity, &UnitId)>();
+                    q.iter(&self.world)
+                        .map(|(e, id)| (e, id.0.clone()))
+                        .collect()
+                };
+                let offered = self.offered_roles();
+                cats.into_iter()
+                    .map(|(e, id)| {
+                        let gates = offered.iter().map(|&r| self.role_gate(e, r)).collect();
+                        (id, self.role_of(e), self.role_gate(e, Spec::Free), gates)
+                    })
+                    .collect()
+            };
+            // Дежурные связисты (§12.468) — тем же выражением, что и зов.
+            let on_call: Vec<String> = {
+                let cats: Vec<(Entity, String)> = {
+                    let mut q = self.world.query::<(Entity, &UnitId)>();
+                    q.iter(&self.world)
+                        .map(|(e, id)| (e, id.0.clone()))
+                        .collect()
+                };
+                cats.into_iter()
+                    .filter(|&(e, _)| self.on_call(e))
+                    .map(|(_, id)| id)
                     .collect()
             };
             // Шаг, который кот делает прямо сейчас (§12.140), — тем же отдельным
@@ -8511,6 +9094,21 @@ impl Sim {
                     order_y: order.map_or(-1, |o| o.y),
                     post_x: post.map_or(-1, |p| p.spot.0),
                     post_y: post.map_or(-1, |p| p.spot.1),
+                    post_lent: post.is_some_and(|p| p.lent),
+                    on_call: on_call.contains(&id.0),
+                    role: roles
+                        .iter()
+                        .find(|(who, ..)| *who == id.0)
+                        .map_or("", |(_, r, ..)| r.key()),
+                    role_lock: roles
+                        .iter()
+                        .find(|(who, ..)| *who == id.0)
+                        .map_or("", |(.., lock, _)| lock),
+                    role_gates: roles
+                        .iter()
+                        .find(|(who, ..)| *who == id.0)
+                        .map(|(.., g)| g.clone())
+                        .unwrap_or_default(),
                     // В каком отряде числится (§12.61). Отдельно от дежурства:
                     // это разные решения игрока об одном и том же узле — «идёт
                     // отсюда» и «сидит здесь».
@@ -8980,8 +9578,10 @@ impl Sim {
                 }
                 missions.push(MissionSnap {
                     def: m.def,
-                    x: m.node.0,
-                    y: m.node.1,
+                    // Ключ вылазки (§12.469): ведущий отряд, а без отрядов — стол.
+                    // По нему вид узнаёт вылазку отряда и радиста на брифинге.
+                    x: m.key().0,
+                    y: m.key().1,
                     left: m.left,
                     total: span,
                     squad: mine().map(|(_, id, ..)| id.clone()).collect(),
@@ -9039,7 +9639,7 @@ impl Sim {
                     solo: m.solo,
                     joined: m.joined.clone(),
                     comms,
-                    manned: manned.contains(&m.node),
+                    manned: manned.contains(&m.key()),
                     trails: traits.road_cut,
                     samples: traits.work_toll,
                     gather: rule.map_or(100, |r| crate::missions::gather(traits, r.squad_max)),
@@ -9347,18 +9947,18 @@ impl Sim {
         // обязана называть его словом — иначе кнопка вылазки берёт отряд ниоткуда.
         let nodes: Vec<NodeSnap> = {
             let plan = self.outfit_plan();
-            let cells = self.node_cells_of();
+            let keys = self.squad_keys();
             let labels = self.squad_labels();
-            cells
-                .into_iter()
+            keys.into_iter()
                 .zip(labels)
-                .enumerate()
-                .map(|(i, ((x, y), name))| {
-                    let named = name != squad_label(i + 1, "");
+                .map(|((x, y), name)| {
+                    let named = name != squad_label(y as usize, "");
                     self.node_snap(x, y, name, named, &plan)
                 })
                 .collect()
         };
+        let tables = self.node_count();
+        let tables_busy = self.raids_running();
         // «Пошарить рядом» и «Окрестности» (§12.349).
         let nearby = self.nearby_snaps();
         let free_ids = self.free_cats();
@@ -9372,18 +9972,27 @@ impl Sim {
                 q.iter(&self.world).map(|u| u.0.clone()).collect()
             };
             for (def, rule) in rules.iter().enumerate() {
+                // Тем же `on_base`, что стоит в шапке, — второй арифметики
+                // «сколько у базы есть» не заводим.
+                let short: Vec<NeedSnap> = rule
+                    .cost
+                    .iter()
+                    .filter_map(|&(item, need)| {
+                        let have = stock.get(item).map_or(0, |s| s.on_base);
+                        (have < need).then_some(NeedSnap {
+                            item,
+                            left: need - have,
+                        })
+                    })
+                    .collect();
                 recruits.push(RecruitSnap {
                     hired: hired.contains(&rule.id),
                     unlocked: fame >= rule.requires,
                     welcome: self.world.resource::<Standing>().covers(&rule.needs),
                     met: self.world.resource::<RecruitsMet>().met(def),
                     affordable: self.storage_covers(&rule.cost),
-                    // Тем же `on_base`, что стоит в шапке, — второй арифметики
-                    // «сколько у базы есть» не заводим.
-                    tidy: rule
-                        .cost
-                        .iter()
-                        .all(|&(item, need)| stock.get(item).map_or(0, |s| s.on_base) >= need),
+                    tidy: short.is_empty(),
+                    short,
                 });
             }
         }
@@ -9737,6 +10346,7 @@ impl Sim {
             missions,
             raids,
             relays,
+            radio_ready: self.useful_radio(),
             musters,
             exits,
             exit_open,
@@ -9746,6 +10356,8 @@ impl Sim {
             cells_far,
             watch: self.watch(),
             nodes,
+            tables,
+            tables_busy,
             nearby,
             free: free_ids,
             outskirts,

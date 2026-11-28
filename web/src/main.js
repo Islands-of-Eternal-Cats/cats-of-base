@@ -582,7 +582,52 @@ onPanelClick(raidWinEl, ".crew-pick", (b) => {
   raidHome = false;
   raidWinAt = { x, y };
   nearbyPick.clear();
+  squadJoin.clear();
   syncNearbyPick();
+  renderRaidWindow();
+});
+// Новый отряд (§12.469): пустая группа, постройки не нужно. Новый отряд сразу
+// выбран и открыт в правке — набирать состав.
+onPanelClick(raidWinEl, ".squad-new", () => {
+  sendAction({ type: "newSquad" });
+});
+// Отряд в вылазку выбранного (§12.469): осмотр выбора, мир не меняет.
+onPanelClick(raidWinEl, ".squad-join", (b) => {
+  const k = `${b.dataset.x},${b.dataset.y}`;
+  if (squadJoin.has(k)) squadJoin.delete(k);
+  else squadJoin.add(k);
+  renderRaidWindow();
+});
+// Удалить отряд (§12.469): только дома; коты становятся свободными. Первый
+// клик взводит крестик, второй удаляет (§12.471); клик мимо снимает взвод.
+let squadDelArmed = null;
+const jk0 = (s) => `${s.x},${s.y}`;
+// Клик мимо снимает взвод крестика отряда.
+document.addEventListener(
+  "mousedown",
+  (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (squadDelArmed !== null && !t?.closest(".squad-del"))
+      squadDelArmed = null;
+  },
+  true,
+);
+onPanelClick(raidWinEl, ".squad-del", (b) => {
+  if (b.classList.contains("off")) return;
+  const k = `${b.dataset.x},${b.dataset.y}`;
+  if (squadDelArmed !== k) {
+    squadDelArmed = k;
+    renderRaidWindow();
+    return;
+  }
+  squadDelArmed = null;
+  sendAction({
+    type: "deleteSquad",
+    x: Number(b.dataset.x),
+    y: Number(b.dataset.y),
+  });
+  crewEdit = null;
+  raidWinAt = null;
   renderRaidWindow();
 });
 // Правка состава (§12.359): карандаш в шапке отряда включает режим и выбирает
@@ -600,6 +645,7 @@ onPanelClick(raidWinEl, ".squad-edit", (b) => {
     raidHome = false;
     raidWinAt = { x, y };
     nearbyPick.clear();
+    squadJoin.clear();
     syncNearbyPick();
     // Свёрнутый состав правят развёрнутым: «−» стоит на строках.
     if (squadFolds.delete(`${x},${y}`))
@@ -678,9 +724,9 @@ raidWinEl.addEventListener("pointerdown", (e) => {
   // (§12.22). Радист тащится от места радиста своего отряда (§12.393).
   if (!cat || cat.away) return;
   const from =
-    cat.post_x >= 0 && nodeAt(cat.post_x, cat.post_y)
+    cat.post_x !== -1 && nodeAt(cat.post_x, cat.post_y)
       ? { x: cat.post_x, y: cat.post_y, radio: true }
-      : cat.crew_x >= 0
+      : cat.crew_x !== -1
         ? { x: cat.crew_x, y: cat.crew_y, radio: false }
         : null;
   if (from && nodeAt(from.x, from.y)?.busy) return;
@@ -822,9 +868,19 @@ onPanelClick(raidWinEl, ".radio-pick", (b) => {
   });
   closeSlotPop();
 });
+// Строка списка специализации (§12.475): «без специализации», радист, учёный.
+// В штабе и в «Личном деле» — одна команда.
+function pickRole(b) {
+  if (b.classList.contains("off") || !slotPick) return;
+  sendAction({ type: "setRole", id: slotPick.id, role: b.dataset.role ?? "" });
+  closeSlotPop();
+}
+onPanelClick(raidWinEl, ".role-pick", pickRole);
 // Слот снаряжения (§12.293): открывает список вещей для слота, повторный клик
 // закрывает. Это осмотр, а не команда — мимо `sendAction`.
 onPanelClick(raidWinEl, ".crew-slot", (b) => {
+  // Назначение радиста отряду скрыто (§12.483).
+  if (b.dataset.slot === "radio" && HIDE_SQUAD_RADIO) return;
   // Радист — часть состава (§12.354), и меняют его тоже только в правке
   // (§12.359). Слот снаряжения — нет: он про кота, а не про отряд.
   if (
@@ -845,6 +901,7 @@ onPanelClick(dossierEl, ".dos-slot", (card) => {
   if (b && toggleSlot(b, "dos")) syncDossier();
 });
 onPanelClick(dossierEl, ".slot-pick", pickSlotItem);
+onPanelClick(dossierEl, ".role-pick", pickRole);
 onPanelClick(dossierEl, ".slot-teach", teachFromSlot);
 dossierEl.addEventListener("mousedown", (e) => {
   if (!e.target.closest(".slot-pop, .dos-slot")) closeSlotPop();
@@ -869,6 +926,7 @@ onPanelClick(raidWinEl, ".squad-sel", (b, e) => {
   raidHome = again;
   raidWinAt = again ? null : { x, y };
   nearbyPick.clear();
+  squadJoin.clear();
   syncNearbyPick();
   // Карту выбор отряда не трогает (§12.355): участок выбирает игрок, и
   // прыжок к участку правила отряда уводил его от заказов, которые он смотрел.
@@ -900,8 +958,12 @@ onPanelClick(raidWinEl, ".nearby-pick", (b) => {
   // свободного снимает выбор отряда. Взять свободного с отрядом ядро умеет
   // (§12.365, `launch_nodes`), но вид это не собирает — в отряд зачисляют «+»
   // в правке состава.
-  raidHome = true;
+  // С §12.469 отмеченный свободный идёт **вместе** с выбранным отрядом
+  // дома — одна вылазка, один стол. Отряд в деле или правиле смеси не берёт:
+  // тогда отметка, как раньше, снимает выбор отряда.
   const id = b.dataset.id;
+  const sel = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
+  if (!sel || sel.busy || squadRuled(sel)) raidHome = true;
   if (nearbyPick.has(id)) nearbyPick.delete(id);
   else nearbyPick.add(id);
   syncNearbyPick();
@@ -912,14 +974,14 @@ onPanelClick(raidWinEl, ".nearby-go", (b) => {
   const def = Number(b.dataset.def);
   const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
   if (!units.length) return;
-  sendAction({
-    type: "scavenge",
-    mission: def,
-    units,
-    // Куда идти у зачистки (§12.198) — как у кнопки отряда.
-    site: b.dataset.site == null ? -1 : Number(b.dataset.site),
-  });
+  const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
+  // Дальний заказ свободные коты берут со столом (§12.469): та же вылазка, что
+  // у отряда, только без отрядов. «Пошарить рядом» — как раньше, без стола.
+  if (!(meta.missions ?? [])[def]?.nearby)
+    sendAction({ type: "launchNodes", mission: def, cells: [], units, site });
+  else sendAction({ type: "scavenge", mission: def, units, site });
   nearbyPick.clear();
+  squadJoin.clear();
   syncNearbyPick();
 });
 onPanelClick(raidWinEl, ".raid-go", (b) => {
@@ -934,14 +996,39 @@ onPanelClick(raidWinEl, ".raid-go", (b) => {
   // Отряд идёт один (§12.391): ни других отрядов (§12.368), ни свободных
   // котов (§12.365) вид к нему не присоединяет, хотя ядро умеет
   // (`launch_nodes`).
+  const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
+  const x = Number(b.dataset.x);
+  const y = Number(b.dataset.y);
+  // Отряд с добавленными отрядами и отмеченными свободными котами — одна
+  // вылазка (§12.469).
+  const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+  const joins = [...squadJoin]
+    .map((k) => k.split(",").map(Number))
+    .filter(([jx, jy]) => {
+      const n = nodeAt(jx, jy);
+      return n && !n.busy && !squadRuled(n) && !(jx === x && jy === y);
+    });
+  if (units.length || joins.length) {
+    sendAction({
+      type: "launchNodes",
+      mission: Number(b.dataset.def),
+      cells: [x, y, ...joins.flat()],
+      units,
+      site,
+    });
+    nearbyPick.clear();
+    squadJoin.clear();
+    syncNearbyPick();
+    return;
+  }
   sendAction({
     type: "launch",
     mission: Number(b.dataset.def),
-    x: Number(b.dataset.x),
-    y: Number(b.dataset.y),
+    x,
+    y,
     // Куда идти (§12.198): у зачистки кнопка своя на каждый очаг, у обычного
     // заказа участка нет вовсе — ядро возьмёт место самого заказа.
-    site: b.dataset.site == null ? -1 : Number(b.dataset.site),
+    site,
   });
 });
 // Отзыв ещё не ушедшего отряда (§12.193: пока отряд собирается у
@@ -1265,9 +1352,19 @@ let dragTo = null; // текущий угол рамки; переживает �
 // всем идущим отрядам разом (§12.60).
 let relays = 0;
 // Есть ли на базе рация, за которой дежурить есть зачем (§12.285): радист
-// отряда садится за любую. Сила связи — у тайла (`comms`), счёт — ядро.
-const radioOnBase = () =>
-  relays > 0 && (meta?.palette ?? []).some((d) => d?.relay && d.comms > 0);
+// отряда садится за любую. Считает ядро (`radio_ready`, §12.477) тем же
+// выражением, каким зов решает, звать ли радиста.
+const radioOnBase = () => !!lastSnap?.radio_ready;
+// Радист есть, а рации нет (§12.477): сесть ему некуда, отряды уходят без
+// связи. Стройку называем, только когда рация открыта в палитре (§12.126).
+function noRadioWhy() {
+  if (radioOnBase()) return "";
+  const i = (meta?.palette ?? []).findIndex((d) => d?.relay && d.comms > 0);
+  const name = i >= 0 ? meta.palette[i].label || meta.palette[i].id : "рация";
+  return i >= 0 && (lastSnap?.tiles_open ?? [])[i] !== false
+    ? `рации на базе нет — отряды уходят без связи. Поставьте «${name}»`
+    : "рации на базе нет — отряды уходят без связи";
+}
 // Сколько на базе мест брифинга — сколько у базы отрядов и сколько вылазок разом
 // (§12.279; до него — гаражи, §12.152). Снесли все столы, и не уйдёт ни один.
 // Считает ядро (`musters` в снимке) теми же объектами, по которым держит слоты
@@ -5048,7 +5145,7 @@ function jobLabel(e) {
     case "wait_pupil":
       return "ждёт ученика";
     case "relay":
-      return going ? "идёт к рации" : "держит связь с отрядом";
+      return going ? "идёт к рации" : "держит связь с группой";
     case "build":
       return going ? "идёт на площадку" : "строит";
     case "demolish":
@@ -5628,6 +5725,21 @@ function renderCellPanel(snap) {
 // а не по обходу снапшота, ровно по той же причине, по какой сортирует
 // `roster_of`, — список игрок читает глазами, и он не должен переставляться сам
 // собой от кадра к кадру.
+// Долгая работа, которую вылазка оборвёт на уходе (§12.231): наука, мастерская,
+// парта. Не отказ, а цена решения — жёлтым. Одно выражение на состав отряда и
+// на свободных со специалистами (§12.481): учёный, который исследует, — ровно
+// тот, кого игрок не хочет увести, не заметив.
+function isToil(e) {
+  return (
+    !e.away &&
+    (e.job === "research" ||
+      e.job === "craft" ||
+      atStudy(e) ||
+      e.job === "teach" ||
+      e.job === "wait_pupil")
+  );
+}
+
 function crewList(snap, x, y) {
   const node = nodeAt(x, y);
   const here = (e) => e.crew_x === x && e.crew_y === y;
@@ -5758,14 +5870,7 @@ function crewList(snap, x, y) {
     // пойдёт), а цена решения (§12.231), поэтому цвет свой, не красный. Во всех
     // группах (§12.234): свободного и чужого кота берут в отряд одним кликом,
     // и оборвёт это ту же работу — выбор «брать ли» стоит как раз перед ними.
-    const toil =
-      !e.away &&
-      !hurt &&
-      (e.job === "research" ||
-        e.job === "craft" ||
-        atStudy(e) ||
-        e.job === "teach" ||
-        e.job === "wait_pupil");
+    const toil = !hurt && isToil(e);
     // Подсказка отвечает на вопрос своей группы. Своим — почему кот не пойдёт;
     // чужим — что клик их **заберёт**: перенос стоит один клик и молча снимает
     // прежнюю приписку (см. шапку функции), и это ровно то, что игрок делает не
@@ -5863,7 +5968,7 @@ function crewList(snap, x, y) {
     // Рации у каждого кота больше нет (§12.357): радист у отряда один, и
     // спрашивает о нём слот под составом (`radioSlotHtml`), а не столбик
     // одинаковых кнопок. У самого радиста слот стоит в его строке.
-    const kit = gearSlots(e);
+    const kit = (op ? "" : roleSlot(e)) + gearSlots(e);
     const edit = crewEditButton(e, x, y, mine || op, off);
     if (op && radioOnBase())
       return {
@@ -6325,8 +6430,9 @@ function renderMissionPanel(list) {
   // и говорит об этом дверь «Вылазки» (§12.166), а не пустая панель.
   // «Пошарить рядом» (§12.349) стоит в панели той же строкой, что вылазка
   // отряда: отличается он только тем, что отряд собирать не нужно.
-  const near = raidsOut.filter((m) => m.solo);
-  if ((!nodes.length && !near.length) || !meta) {
+  // С §12.469 панель — «Вылазки»: строка на вылазку, а не на отряд. Отряд
+  // дома — не новость, он в штабе; вылазка — это и есть то, что идёт.
+  if (!raidsOut.length || !meta) {
     missionEl.hidden = true;
     return;
   }
@@ -6334,22 +6440,8 @@ function renderMissionPanel(list) {
   // то есть про базу, а не про этот отряд; кто дежурит и что это даёт, говорит
   // панель самой рации (§12.80). Механику связи ещё предстоит переделать — до
   // тех пор дублировать её здесь тем более незачем.
-  const parts = ['<div class="cat-name">Отряды</div>'];
-  for (const node of nodes) {
-    const raid = raidsOut.find((m) => missionHolds(m, node.x, node.y));
-    parts.push(squadRow(node, raid));
-  }
-  for (const m of near) {
-    // Отряда у них нет — строку подписывают имена ушедших.
-    const home = {
-      name: (m.squad ?? []).join(", "),
-      x: NEARBY_X,
-      y: NEARBY_Y,
-      auto: -1,
-      crew: m.squad ?? [],
-    };
-    parts.push(squadRow(home, m));
-  }
+  const parts = ['<div class="cat-name">Вылазки</div>'];
+  for (const m of raidsOut) parts.push(squadRow(raidHead(m), m));
   missionEl.innerHTML = parts.join("");
   missionEl.hidden = false;
 }
@@ -6395,6 +6487,36 @@ const SITE_PHASE = {
   travel: "сюда идёт",
   work: "здесь работает",
 };
+
+// Кто ведёт вылазку (§12.469): отряды поимённо, свободные — числом; правило
+// и клик в штаб — у ведущего отряда, а у вылазки без отрядов — по её ключу.
+function raidHead(m) {
+  const lead = nodeAt(m.x, m.y);
+  const teams = [
+    lead,
+    ...(m.joined ?? []).map(([x, y]) => nodeAt(x, y)),
+  ].filter(Boolean);
+  const inTeams = new Set(teams.flatMap((n) => n.crew ?? []));
+  const free = (m.squad ?? []).filter((id) => !inTeams.has(id));
+  const name =
+    [
+      ...teams.map((n) => n.name),
+      free.length
+        ? teams.length
+          ? `+ ${plural(free.length, "свободный", "свободных", "свободных")}`
+          : free.join(", ")
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ") || "Вылазка";
+  return {
+    name,
+    x: lead ? lead.x : NEARBY_X,
+    y: lead ? lead.y : NEARBY_Y,
+    auto: lead ? lead.auto : -1,
+    crew: m.squad ?? [],
+  };
+}
 
 function squadRow(node, m) {
   const def = m ? (meta.missions ?? [])[m.def] : null;
@@ -7751,6 +7873,12 @@ function renderTradePanel(list) {
 // расписанию идут в ядре как шли, прячется только их подача — как изложить
 // записку в лоре, ещё не решено. Вернуть — `HIDE_NOTE = false`.
 const HIDE_NOTE = true;
+// Радиста к отряду игрок пока не назначает (§12.483): связь ведут только
+// дежурные (§12.468). Ядро не тронуто — `post_relay` цел, прячется подача:
+// слот радиста под составом, его список и зона броска. Привязанный радист из
+// старой партии виден строкой, но сменить его отсюда нельзя.
+// Вернуть — `HIDE_SQUAD_RADIO = false`.
+const HIDE_SQUAD_RADIO = true;
 function renderNotePanel(list, tick = 0) {
   const notes = list ?? [];
   if (HIDE_NOTE || !notes.length || !meta) {
@@ -9204,7 +9332,7 @@ function command(global, add) {
     if (hand === "nearby") openRaidWindow(null, null, selectedUnits);
     else {
       const e = lastSnap?.entities?.find((u) => u.id === selectedUnits[0]);
-      if (e && e.crew_x >= 0) openRaidWindow(e.crew_x, e.crew_y);
+      if (e && e.crew_x !== -1) openRaidWindow(e.crew_x, e.crew_y);
       else openRaidWindow();
     }
     return;
@@ -10127,6 +10255,9 @@ const KEEPS_CELL = new Set([
   "move",
   "postRelay",
   "unpostRelay",
+  "setRole",
+  "newSquad",
+  "deleteSquad",
   "enlist",
   "dismiss",
   // Пометка «на склад» (§12.95) и отмена заказа (§12.96) — команды, кнопки
@@ -11526,7 +11657,15 @@ function syncRecruitButtons(list) {
     // Нанятый кандидат уникален и второй раз не придёт (§4.2, §12.94), поэтому строка
     // его — не выбор, а память. Убираем совсем: список найма про тех, кого
     // ещё можно позвать.
-    b.hidden = !!r.hired;
+    // Кандидат, до которого известность не доросла, не показывается вовсе
+    // (§12.474): кандидаты открываются по одному с ростом известности, и
+    // витрина всего списка с первого отклика отнимала бы у каждого его
+    // появление. Известность монотонна (§12.24), так что открывшийся не
+    // пропадёт. О тех, кто ещё впереди, говорит одна строка без имён —
+    // `syncHireWindow`.
+    b.hidden = !!r.hired || !r.unlocked;
+    const waits = r.hired || r.unlocked ? "" : "1";
+    if ((b.dataset.waits ?? "") !== waits) b.dataset.waits = waits;
     const ready = !r.hired && r.unlocked && r.welcome && r.affordable;
     // ⚠️ Гасим **классом**, а не `disabled` (§12.53, §12.71): по выключенному
     // элементу браузер не шлёт событий мыши, и причина отказа — та самая, что
@@ -11535,12 +11674,40 @@ function syncRecruitButtons(list) {
     // Тот же образец, что у кнопок сделки (`syncTradeButtons`, §12.100).
     b.classList.toggle("off", !ready);
     b.classList.toggle("on", ready);
-    // Ступень в списке: можно сейчас · хватит после уборки на склад · нельзя
-    // (известность, репутация или платы нет на базе вовсе). Раскладывает
-    // `orderNewFirst` — одним проходом (§12.201).
+    // Ступень в списке — по тому, **чем чинится отказ** (§12.473): можно
+    // сейчас · хватит после уборки на склад · не хватает платы (добыть или
+    // купить — минуты) · ждёт известности (вылазки) · не доверяют (репутация
+    // фракции — долго, а на чужой ветке развилки и никогда). Несколько причин
+    // сразу — решает самая долгая: про детали молчим, пока не решён главный
+    // блокер, тот же порядок, что «сбор до прогноза» у автовылазки.
     const open = !r.hired && r.unlocked && r.welcome;
-    const rank = ready ? "0" : open && r.tidy ? "1" : "2";
+    const block = r.welcome
+      ? null
+      : trustBlocker((meta.recruits ?? [])[i]?.needs);
+    const rank = ready
+      ? "0"
+      : open && r.tidy
+        ? "1"
+        : open
+          ? "lack"
+          : !r.welcome
+            ? `trust:${block?.faction ?? -1}`
+            : "fame";
     if (b.dataset.rank !== rank) b.dataset.rank = rank;
+    // Недостачу пишем словом у строки, а не только в подсказке: в группе «Не
+    // хватает» это её главный ответ — сколько добыть. Считает ядро
+    // (`RecruitSnap::short`, тот же `on_base`, что у `tidy`).
+    const shortEl = b.querySelector(":scope > .hire-short");
+    const shortHtml =
+      rank === "lack" && r.short?.length
+        ? "не хватает " +
+          r.short.map((n) => `${itemGlyph(n.item)}${n.left}`).join(" ")
+        : "";
+    if (shortEl && b.dataset.short !== shortHtml) {
+      b.dataset.short = shortHtml;
+      shortEl.innerHTML = shortHtml;
+      shortEl.hidden = !shortHtml;
+    }
     // Своего присылают тем, кому доверяют (§12.43), и репутацией за него не
     // платят — платит склад. Поэтому причин отказа три и они разные.
     // Кандидат, которого база уже держала открытым (§12.272, `RecruitSnap::met`),
@@ -11548,12 +11715,13 @@ function syncRecruitButtons(list) {
     // словом остаётся здесь.
     const gap = r.welcome ? null : trustGap((meta.recruits ?? [])[i]?.needs);
     const distrust = gap && r.met ? `Отношения испортились: ${gap}` : gap;
+    // Порядок причин — тот же, что у групп: самая долгая первой.
     const why = r.hired
       ? "Уже на базе"
-      : !r.unlocked
-        ? `Откликнется при известности ${b.dataset.requires}`
-        : distrust
-          ? distrust
+      : distrust
+        ? distrust
+        : !r.unlocked
+          ? `Откликнется при известности ${b.dataset.requires}`
           : !r.affordable
             ? `${r.tidy ? "Хватит, когда уберут на склад" : "На складе нечем заплатить"}: ${payHint((meta.recruits ?? [])[i]?.cost)}`
             : "Нанять";
@@ -11935,6 +12103,16 @@ function syncWikiMark(btn, key) {
 /// насколько не хватает. Само «дают или нет» решает ядро (`welcome`); здесь
 /// только слова для игрока: молчащая кнопка читается как поломка (§12.24).
 function trustGap(needs) {
+  const b = trustBlocker(needs);
+  if (!b) return null;
+  const f = (meta.factions ?? [])[b.faction];
+  return `${f?.label || f?.id} вам не доверяет: нужно ${b.want}, у вас ${b.have}`;
+}
+
+// Первая фракция, чьего доверия не хватает, числами: `trustGap` пишет из неё
+// фразу, а окно «Найм» группирует по ней кандидатов (§12.473). Само «дают или
+// нет» по-прежнему решает ядро (`welcome`) — здесь только **кто** и **сколько**.
+function trustBlocker(needs) {
   const factions = meta.factions ?? [];
   // `BTreeMap` из рулсета приезжает сюда как `Map`, а не как объект — тот же
   // случай, что у цены и добычи (см. `costChips`). `Object.entries` на нём молча
@@ -11945,9 +12123,7 @@ function trustGap(needs) {
     const i = factions.findIndex((f) => f.id === id);
     if (i < 0) continue;
     const have = standing[i] ?? 0;
-    if (have < want) {
-      return `${factions[i].label || id} вам не доверяет: нужно ${want}, у вас ${have}`;
-    }
+    if (have < want) return { faction: i, want, have };
   }
   return null;
 }
@@ -12005,6 +12181,18 @@ function gateHint() {
   if (exits === 0)
     return `выйти некуда: на базе нет постройки «${named("gate", "шлюз")}» — отстройте её заново`;
   return null;
+}
+
+// Все столы брифинга заняты: чинится временем или стройкой. Стройку называем,
+// только когда стол открыт в палитре — звать к кнопке, которой нет, нельзя
+// (§12.126); имя — то, что стоит в палитре (штамп, §12.358).
+function tablesBusyWhy() {
+  const wait = "все столы брифинга заняты — дождитесь, пока закончится вылазка";
+  const table = (meta?.palette ?? []).findIndex((d) => d?.muster);
+  if (table < 0 || (lastSnap?.tiles_open ?? [])[table] === false) return wait;
+  const st = structOfTile(table);
+  const t = st >= 0 ? meta.structures[st] : meta.palette[table];
+  return `${wait}, или поставьте ещё «${t?.label || t?.id || "стол брифинга"}»`;
 }
 
 // Заказ, которого сейчас нет вовсе (§12.40, §12.199): известность не дошла
@@ -12386,9 +12574,12 @@ function raidGate(i, node) {
         : `приходи один: пойти может только ${esc(def.alone)}, и один`
       : `только ${esc(def.alone)}, один и без отряда — снимите выбор отряда`
     : node.nearby && !def.nearby
-      ? gates?.unlocked && !nodes.length
-        ? "дальние вылазки — только отрядом: нужен стол брифинга"
-        : "дальние вылазки — только отрядом: выберите отряд слева"
+      ? // Свободные коты на дальний заказ идут со столом (§12.469).
+        !(lastSnap?.tables ?? 0)
+        ? "дальним вылазкам нужен стол брифинга"
+        : (lastSnap?.tables_busy ?? 0) >= (lastSnap?.tables ?? 0)
+          ? tablesBusyWhy()
+          : null
       : null;
   const ready =
     !crewWhy &&
@@ -14056,32 +14247,64 @@ function syncHireWindow() {
       "Детали на полу годятся только на стройку";
     if (hireWarnEl.textContent !== why) hireWarnEl.textContent = why;
   }
-  // Два списка, а не группа «Только что открылись» (§12.241): «Можно нанять» —
-  // сперва кликом сейчас, под ними те, кому хватит после уборки на склад;
-  // «Нанять нельзя» — известность, репутация или платы на базе нет вовсе.
-  // Новизну несёт кольцо на самой строке: списков здесь два, и третья группа
-  // поверх них делила бы кандидатов по другому признаку.
+  // Группы по тому, чем чинится отказ (§12.473), а не группа «Только что
+  // открылись» (§12.241): «Можно нанять» — сперва кликом сейчас, под ними те,
+  // кому хватит после уборки на склад; «Не хватает платы» — добыть или купить;
+  // по заголовку на фракцию, которая не доверяет; и в конце строкой без имён —
+  // сколько ещё откликнется с ростом известности (§12.474). Новизну несёт кольцо на самой строке: ещё одна группа поверх
+  // этих делила бы кандидатов по другому признаку.
   const fresh = newlyOpen("recruit");
   recruitButtons.forEach((b, i) => b.classList.toggle("fresh", fresh.has(i)));
   const shown = recruitButtons.filter((b) => !b.hidden);
-  const rank = (b) => Number(b.dataset.rank ?? 2);
+  const rank = (b) => b.dataset.rank ?? "fame";
   const can = [
-    ...shown.filter((b) => rank(b) === 0),
-    ...shown.filter((b) => rank(b) === 1),
+    ...shown.filter((b) => rank(b) === "0"),
+    ...shown.filter((b) => rank(b) === "1"),
   ];
-  const cannot = shown.filter((b) => rank(b) === 2);
+  const lack = shown.filter((b) => rank(b) === "lack");
+  // Ещё не откликнувшиеся — одной строкой без имён (§12.474): сколько и при
+  // какой известности следующий. Имя и параметры — спойлер того, что ещё не
+  // случилось, а число — повод идти на вылазку.
+  const waiting = recruitButtons.filter((b) => b.dataset.waits === "1");
+  const next = Math.min(...waiting.map((b) => Number(b.dataset.requires ?? 0)));
+  const ahead = waiting.length
+    ? `Ещё ${plural(waiting.length, "кандидат откликнется", "кандидата откликнутся", "кандидатов откликнутся")} ` +
+      `с ростом известности — следующий при ★ ${next}, у вас ★ ${fame}`
+    : "";
+  if (hireHeads.fame.textContent !== ahead) hireHeads.fame.textContent = ahead;
+  hireHeads.fame.hidden = !ahead;
   hireHeads.can.hidden = !can.length;
-  hireHeads.cannot.hidden = !cannot.length;
+  hireHeads.lack.hidden = !lack.length;
+  // «Не доверяют» — заголовком на фракцию (§12.473, по образцу `trustLines`
+  // в штабе, §12.246): причина у всех её кандидатов одна, и пишется она один
+  // раз. Строки при этом остаются — кандидат уникален, и его параметры и есть
+  // то, ради чего игрок пойдёт качать репутацию.
+  const trust = [];
+  hireHeads.trust.forEach((h, f) => {
+    const rows = shown.filter((b) => b.dataset.rank === `trust:${f}`);
+    h.hidden = !rows.length;
+    if (rows.length) {
+      const fac = (meta.factions ?? [])[f];
+      const text = `${fac?.label || fac?.id || "?"} — не доверяют · у вас ${standing[f] ?? 0}`;
+      if (h.textContent !== text) h.textContent = text;
+    }
+    trust.push(h, ...rows);
+  });
+  // Подстраховка: фракции, которую вид не нашёл, нет — но строка не теряется.
+  const stray = shown.filter((b) => b.dataset.rank === "trust:-1");
   // Все дети до единого, скрытые в конце: `orderChildren` сверяет длины (§12.201).
   orderChildren(hireList, [
     hireHeads.can,
     ...can,
-    hireHeads.cannot,
-    ...cannot,
-    hireHeads.empty,
+    hireHeads.lack,
+    ...lack,
+    ...trust,
+    ...stray,
+    hireHeads.fame,
     ...recruitButtons.filter((b) => b.hidden),
   ]);
-  setEmptyLine(hireHeads, recruitButtons, "Все кандидаты уже на базе");
+  // Строки «Все кандидаты уже на базе» нет (§12.474): нанят последний — дверь
+  // прячется, а открытое окно закрывается само (`left` в `syncDoors`).
 }
 
 function setEmptyLine(heads, buttons, text) {
@@ -14122,6 +14345,14 @@ function doorTileClosed(snap, has) {
 function tileEverBuilt(snap, has) {
   const def = (meta?.palette ?? []).findIndex(has);
   return def >= 0 && !!(snap.tiles_built ?? [])[def];
+}
+
+// Стоял ли хоть раз какой-нибудь стол брифинга (§12.485): столов в палитре
+// несколько (пыльный после ремонта, палитровый, большой), а `tileEverBuilt`
+// берёт первый.
+function mustersEverBuilt(snap) {
+  const built = snap?.tiles_built ?? [];
+  return (meta?.palette ?? []).some((d, i) => d?.muster && built[i]);
 }
 
 function syncDoors(snap) {
@@ -14808,14 +15039,16 @@ function buildHireWindow() {
   };
   hireHeads = {
     can: head("Можно нанять", "cat-sub crew-head"),
-    cannot: head("Нанять нельзя", "cat-sub crew-head"),
-    empty: head("", "cat-sub"),
+    lack: head("Не хватает платы", "cat-sub crew-head"),
+    fame: head("", "cat-sub hire-ahead"),
+    trust: (meta.factions ?? []).map(() => head("", "cat-sub crew-head")),
   };
   recruitButtons.length = 0;
   (meta.recruits ?? []).forEach((r, i) => {
     const b = mkTool(
       wikiMark(`recruit:${r.id}`) +
         `<span class="sw sw-hire"></span><span>${esc(r.label || r.id)}</span>` +
+        `<span class="hire-short" hidden></span>` +
         costChips(r.cost),
       // Погашенная классом кнопка события мыши шлёт — тем и ценна (§12.53), —
       // поэтому отказ проверяем сами: причина уже написана в подсказке, а
@@ -15412,6 +15645,15 @@ function buildDossier(roster) {
   ui.slots = document.createElement("div");
   ui.slots.className = "dos-slots";
   right.appendChild(ui.slots);
+  // Специализация (§12.475) — первой карточкой: роль меняет поведение кота
+  // сильнее вещи. Видна, когда коту есть из чего выбрать (`roleChoosable`).
+  ui.roleCard = null;
+  if ((meta.roles ?? []).length) {
+    ui.roleCard = document.createElement("div");
+    ui.roleCard.className = "dos-slot";
+    ui.roleCard.dataset.key = "slot@role";
+    ui.slots.appendChild(ui.roleCard);
+  }
   ui.slotCards = slotsInPlay().map(({ id, label }) => {
     const card = document.createElement("div");
     card.className = "dos-slot";
@@ -15723,6 +15965,8 @@ function toggleSlot(b, host) {
 
 // Строка списка — приписка (`Sim::set_outfit` сам заменяет прежнюю вещь слота).
 function pickSlotItem(b) {
+  // Строки ролей (§12.475) носят тот же класс ради вида — у них свой обработчик.
+  if (b.classList.contains("role-pick")) return;
   if (b.classList.contains("off") || !slotPick) return;
   sendAction({
     type: "setOutfit",
@@ -15746,6 +15990,11 @@ function syncSlotPop(host) {
   // а котов, и адрес у него — отряд, а не кот.
   if (mine && slotPick.slot === "radio") {
     syncRadioPop(at, pop);
+    return;
+  }
+  // Слот специализации (§12.475) — тот же узел и жест, список ролей.
+  if (mine && slotPick.slot === "role") {
+    syncRolePop(at, pop, host);
     return;
   }
   const e =
@@ -15879,15 +16128,163 @@ function crewAddButton(e, why, from = "") {
   );
 }
 
+// Специализация кота (§12.475): подпись и глиф — у вида, список и ворота — из
+// ядра (`meta.roles`, `role`, `role_gates`). Глиф — значок домена в строке
+// отряда (`STAT_GLYPHS`): рация у радиста, колба у учёного.
+const ROLE_LABEL = { radio: "Радист", science: "Учёный" };
+const ROLE_GLYPH = { radio: "relay", science: "science" };
+const ROLE_DOES = {
+  "": "обычные руки — работает на базе и ходит на вылазки",
+  radio: "остаётся на базе и дежурит у рации — связь отряду без своего радиста",
+  science: "остаётся на базе — в отряд не идёт и за рацию не садится",
+};
+// Почему роль сейчас не сменить (`role_lock` из ядра, §12.479).
+const ROLE_LOCK = {
+  away: "На вылазке — специализацию меняют, когда вернётся",
+  lent: "Держит связь вылазке — специализацию меняют, когда она вернётся",
+};
+function roleLabel(role) {
+  return ROLE_LABEL[role] ?? "Без специализации";
+}
+function roleGlyph(role) {
+  return statGlyph(ROLE_GLYPH[role] ?? "force");
+}
+
+// Есть ли коту из чего выбрать: хоть одна специализация открыта или уже
+// стоит. Нет — слота нет вовсе: кнопка, открывающая пустой список, — отказ
+// без причины (§12.53).
+function roleChoosable(e) {
+  if (e.role) return true;
+  return (e.role_gates ?? []).some((g) => g === "");
+}
+
+// Слот специализации в строке кота — та же кнопка, что у вещей (§12.293).
+// Пунктир — без специализации: выбрать можно, но не выбрано.
+function roleSlot(e, host = "raid") {
+  if (!(meta.roles ?? []).length || !roleChoosable(e)) return "";
+  const open =
+    slotPick?.host === host && slotPick.id === e.id && slotPick.slot === "role";
+  const idle = e.role === "radio" ? noRadioWhy() : "";
+  // Кот в деле вылазки роль не меняет (§12.479): ворота — из ядра.
+  const lock = ROLE_LOCK[e.role_lock ?? ""] ?? "";
+  const tip =
+    `${roleLabel(e.role)}: ${idle || ROLE_DOES[e.role ?? ""]}.` +
+    (lock ? ` ${lock}` : " Клик — выбрать специализацию");
+  const cls = [
+    "tool crew-slot role-slot",
+    e.role ? "worn" : "empty",
+    idle ? "short" : "",
+    open ? "open" : "",
+    lock ? "off" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    `<button class="${cls}" data-id="${esc(e.id)}" data-slot="role" data-tip="${esc(tip)}">` +
+    roleGlyph(e.role) +
+    "</button>"
+  );
+}
+
+// Карточка специализации в «Личном деле» (§12.475): тот же слот и словом рядом.
+function dossierRoleHtml(e) {
+  return (
+    roleSlot(e, "dos") +
+    '<div class="dos-slot-text">' +
+    '<div class="dos-slot-label">Специализация</div>' +
+    `<div class="dos-slot-item${e.role ? "" : " empty"}">${esc(roleLabel(e.role))}</div>` +
+    (e.role === "radio" && noRadioWhy()
+      ? `<div class="cat-sub bad">${esc(noRadioWhy())}</div>`
+      : `<div class="cat-sub">${esc(ROLE_DOES[e.role ?? ""])}</div>`) +
+    "</div>"
+  );
+}
+
+// Список специализаций (§12.475): каждая открытая рулсетом и «без
+// специализации». Недоступная стоит погашенной с причиной словом — заодно
+// отвечает, чему кота учить.
+function syncRolePop(at, pop, host) {
+  const e = (lastSnap?.entities ?? []).find((c) => c.id === slotPick.id);
+  const anchor =
+    e &&
+    at.root.querySelector(
+      `.crew-slot[data-id="${CSS.escape(e.id)}"][data-slot="role"]`,
+    );
+  // Роль заперта вылазкой (§12.479) — список закрывается, как у ушедшего.
+  if (!e || !anchor || e.role_lock) {
+    slotPick = null;
+    pop.hidden = true;
+    return;
+  }
+  const squad = e.crew_x !== -1 ? nodeAt(e.crew_x, e.crew_y) : null;
+  const pinned =
+    e.post_x !== -1 && !e.post_lent ? nodeAt(e.post_x, e.post_y) : null;
+  const row = (role, why) => {
+    const cur = (e.role ?? "") === role;
+    const cost = [];
+    if (role && squad) cost.push(`уйдёт из «${squad.name}»`);
+    if (role !== "radio" && pinned)
+      cost.push(`снимется с рации «${pinned.name}»`);
+    const tip = cur
+      ? `Сейчас: ${ROLE_DOES[role]}`
+      : why ||
+        `${roleLabel(role)}: ${ROLE_DOES[role]}` +
+          (cost.length ? `. ${cost.join(", ")}` : "");
+    return (
+      `<button class="tool slot-pick role-pick${cur ? " on" : ""}${why || cur ? " off" : ""}"` +
+      ` data-role="${role}" data-tip="${esc(tip)}">` +
+      roleGlyph(role) +
+      `<span class="slot-name">${esc(roleLabel(role))}</span>` +
+      `<span class="slot-meta">${cur ? "сейчас" : why ? esc(why) : ""}</span></button>`
+    );
+  };
+  const rows = (meta.roles ?? []).map((r, k) => {
+    const gate = (e.role_gates ?? [])[k] ?? "";
+    const skill = (meta.skills ?? [])[r.skill];
+    const why =
+      gate === "unskilled"
+        ? `нужна «${skill?.label ?? skill?.id ?? r.id}» 1`
+        : gate === "away"
+          ? "не на базе"
+          : gate === "lent"
+            ? "держит связь"
+            : "";
+    return row(r.id, why);
+  });
+  rows.push(row("", ""));
+  setHtml(
+    pop,
+    `<div class="slot-head">${esc(e.id)} · специализация</div>` + rows.join(""),
+  );
+  pop.hidden = false;
+  const card = host === "dos" && anchor.closest(".dos-slot");
+  const r = (card || anchor).getBoundingClientRect();
+  const below = r.bottom + 4 + pop.offsetHeight <= innerHeight - 8;
+  const left = `${Math.round(
+    card ? r.left : Math.min(r.right + 6, innerWidth - pop.offsetWidth - 8),
+  )}px`;
+  const top = `${Math.round(
+    card
+      ? below
+        ? r.bottom + 4
+        : r.top - 4 - pop.offsetHeight
+      : Math.max(8, Math.min(r.top, innerHeight - pop.offsetHeight - 8)),
+  )}px`;
+  if (pop.style.left !== left) pop.style.left = left;
+  if (pop.style.top !== top) pop.style.top = top;
+}
+
 function radioSlotButton(x, y, op) {
   const open =
     slotPick?.host === "raid" &&
     slotPick.slot === "radio" &&
     slotPick.id === `@${x},${y}`;
-  const edit = crewEditing(x, y);
-  const tip = op
-    ? `Радист: ${op.id}. ${edit ? "Клик — сменить или снять" : EDIT_HINT}`
-    : `Радист не назначен: отряд уйдёт без связи. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  const edit = crewEditing(x, y) && !HIDE_SQUAD_RADIO;
+  const tip = op?.post_lent
+    ? `Дежурный радист: ${op.id} — ведёт отряд на этой вылазке и вернётся в пул (§12.468). ${edit ? "Клик — назначить своего" : EDIT_HINT}`
+    : op
+      ? `Радист: ${op.id}. ${edit ? "Клик — сменить или снять" : EDIT_HINT}`
+      : `Радист не назначен: отряд уйдёт без связи. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
   return (
     `<button class="tool crew-slot crew-radio ${op ? "worn" : "empty"}${open ? " open" : ""}${edit ? "" : " lock"}"` +
     ` data-id="@${x},${y}" data-slot="radio" data-tip="${esc(tip)}">${statGlyph("relay")}</button>`
@@ -15902,12 +16299,18 @@ function radioSlotHtml(n) {
     slotPick.slot === "radio" &&
     slotPick.id === `@${n.x},${n.y}`;
   const edit = crewEditing(n.x, n.y);
-  const tip = `Радист сидит за рацией на базе и сокращает отряду дорогу. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  // Своего радиста нет — связь даст дежурный, если будет свободен на сборе
+  // (§12.468). Кого позовут, считает ядро (`operator`, `operator_lent`).
+  const duty = n.operator_lent && n.operator ? n.operator : "";
+  const tip = duty
+    ? `Своего радиста нет: на сбор позовут дежурного ${duty}, если он будет свободен. Отряд его не ждёт. ${edit ? "Клик — назначить своего" : EDIT_HINT}`
+    : `Радист сидит за рацией на базе и сокращает отряду дорогу. Своего нет — позовут дежурного, если он есть. ${edit ? "Клик — выбрать" : EDIT_HINT}`;
+  const text = duty ? `Радист · дежурный ${esc(duty)}` : "Радист · не назначен";
   return (
     `<button class="tool crew-slot crew-radio wide empty${open ? " open" : ""}${edit ? "" : " lock"}"` +
     ` data-id="@${n.x},${n.y}" data-slot="radio"` +
     ` data-tip="${esc(tip)}">` +
-    `${statGlyph("relay")}<span class="radio-text">Радист · не назначен</span></button>`
+    `${statGlyph("relay")}<span class="radio-text">${text}</span></button>`
   );
 }
 
@@ -15927,7 +16330,10 @@ function syncRadioPop(at, pop) {
     return;
   }
   const cats = (lastSnap?.entities ?? []).filter((e) => !e.away);
-  const cur = cats.find((e) => e.post_x === x && e.post_y === y);
+  // Свой радист — привязанный; одолженный дежурный (§12.468) своим не считается.
+  const cur = cats.find(
+    (e) => e.post_x === x && e.post_y === y && !e.post_lent,
+  );
   const busyAt = (cx, cy) => !!nodeAt(cx, cy)?.busy;
   const nameAt = (cx, cy) => nodeAt(cx, cy)?.name ?? "";
   const band = (e) =>
@@ -15935,7 +16341,7 @@ function syncRadioPop(at, pop) {
       ? 3
       : e.crew_x === x && e.crew_y === y
         ? 1
-        : e.crew_x >= 0 || e.post_x >= 0
+        : e.crew_x !== -1 || e.post_x !== -1
           ? 2
           : 0;
   const heads = [
@@ -15976,7 +16382,7 @@ function syncRadioPop(at, pop) {
         ? "Ранен"
         : node.busy && b !== 0
           ? `«${node.name}» в деле — радиста берут только из свободных`
-          : e.crew_x >= 0 && busyAt(e.crew_x, e.crew_y)
+          : e.crew_x !== -1 && busyAt(e.crew_x, e.crew_y)
             ? `«${nameAt(e.crew_x, e.crew_y)}» в деле — состав не переигрывают`
             : "";
     const meta = [];
@@ -15993,9 +16399,11 @@ function syncRadioPop(at, pop) {
       );
     if (b === 2)
       meta.push(
-        e.crew_x >= 0
+        e.crew_x !== -1
           ? `из «${esc(nameAt(e.crew_x, e.crew_y))}»`
-          : `радист «${esc(nameAt(e.post_x, e.post_y))}»`,
+          : e.post_lent
+            ? `дежурный у «${esc(nameAt(e.post_x, e.post_y))}»`
+            : `радист «${esc(nameAt(e.post_x, e.post_y))}»`,
       );
     const facts = e.may_relay
       ? `${lvl.name} ${lvl.lvl}: дорога отряда ${roadCutWord(e.relay_boost ?? 0)}` +
@@ -16046,6 +16454,17 @@ function closeSlotPop() {
 
 function syncDossierGear(ui, e) {
   let any = ui.slotCards.length > 0;
+  if (ui.roleCard) {
+    const show = roleChoosable(e);
+    ui.roleCard.hidden = !show;
+    if (show) {
+      setHtml(ui.roleCard, dossierRoleHtml(e));
+      const b = ui.roleCard.firstElementChild;
+      ui.roleCard.classList.toggle("off", !!b?.classList.contains("off"));
+      ui.roleCard.classList.toggle("open", !!b?.classList.contains("open"));
+      any = true;
+    }
+  }
   for (const { card, id, label } of ui.slotCards) {
     setHtml(card, dossierSlotHtml(e, id, label));
     const b = card.firstElementChild;
@@ -16125,7 +16544,14 @@ function syncDossier() {
   // Шапка: кто это, в каком отряде и чем занят прямо сейчас. Занятие берём тем
   // же `jobLabel`, что и панель, — второго словаря занятий не заводим.
   const squad = nodeNameAt(e.crew_x, e.crew_y);
-  const job = e.stuck ? "не может дойти" : jobLabel(e);
+  // Вылазка — своё, а не отряда (§12.469): кот может уйти и без отряда, и с
+  // чужими. Её имя — к занятию, отряд стоит отдельно у имени.
+  const raid = (lastSnap?.missions ?? []).find((m) =>
+    (m.squad ?? []).includes(e.id),
+  );
+  const job =
+    (e.stuck ? "не может дойти" : jobLabel(e)) +
+    (raid ? ` · на вылазке «${esc(missionLabel(raid.def))}»` : "");
   setHtml(ui.portrait, portraitHtml(e.sprite));
   liveTitle(ui.portrait, "Показать на карте");
   // Разделитель — при имени, а не при отряде: подчёркивание двери обязано
@@ -18778,6 +19204,9 @@ function openRaidWindow(x, y, pick = null) {
 const NEARBY_X = -1000;
 const NEARBY_Y = -1000;
 let nearbyPick = new Set();
+// Отряды, добавленные к выбранному в одну вылазку (§12.469): ключи «x,y».
+// Живут вместе с выбором отряда — смена выбора их снимает.
+const squadJoin = new Set();
 // Единственный кот базы, если он свободен (§12.373): в списке штаба больше
 // никого нет — ни в отрядах, ни на вылазке, ни в плену. Иначе `null`.
 function soloFreeCat() {
@@ -18811,8 +19240,8 @@ function anyLooseCat() {
   return (lastSnap?.entities ?? []).some(
     (e) =>
       !e.away &&
-      !(e.crew_x >= 0) &&
-      !(e.post_x >= 0 && nodeAt(e.post_x, e.post_y)),
+      !(e.crew_x !== -1) &&
+      !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
   );
 }
 function applyJoinFocus() {
@@ -18833,6 +19262,7 @@ function applyJoinFocus() {
   raidWinAt = { x: f.x, y: f.y };
   raidHome = false;
   nearbyPick.clear();
+  squadJoin.clear();
   syncNearbyPick();
 }
 // Каким `soloFreeCat` был в прошлый раз: автовыбор срабатывает на **смене**
@@ -18851,6 +19281,15 @@ function missionHolds(m, x, y) {
 // же `NodeSnap`, что у отряда, — по этим котам. Мир это не меняет.
 function syncNearbyPick() {
   worker.postMessage({ type: "setNearbyPick", units: [...nearbyPick] });
+}
+// Какие отряды выбраны в смесь (§12.469) — для прогноза `combo`; шлём только
+// на изменении: окно рисуется каждым снимком.
+let squadPickSent = "";
+function syncSquadPick(cells) {
+  const key = cells.join(",");
+  if (key === squadPickSent) return;
+  squadPickSent = key;
+  worker.postMessage({ type: "setSquadPick", cells });
 }
 // Штаб смотрит на окрестности (§12.349): вход — значок базы на карте, вкладка
 // «Окрестности» и клик свободным котом по шлюзу. Пока столов нет, окно
@@ -19035,6 +19474,12 @@ function buildRaidWindow(key) {
     '<div class="raidwin-tabs" hidden></div>' +
     '<div class="raidwin-body">' +
     '<div class="raidwin-col raidwin-crew">' +
+    // Столы и отряды (§12.469): стол — слот вылазки, отряд заводится кнопкой.
+    '<div class="raidwin-tables">' +
+    '<span class="tables-count"></span>' +
+    '<button class="tool squad-new" data-key="squad-new"' +
+    ' data-tip="Новый отряд: группа котов без постройки. Стол вылазка возьмёт свободный сама">+ Отряд</button>' +
+    "</div>" +
     // Заголовка «Кто идёт» у колонки нет (§12.333): сводка отряда под именем
     // отряда сама и есть ответ, а подпись над ней повторяла шапку окна.
     '<div class="raidwin-sum"></div>' +
@@ -19060,6 +19505,8 @@ function buildRaidWindow(key) {
     "</div>";
   const q = (sel) => raidWinEl.querySelector(sel);
   raidUi = {
+    tables: q(".tables-count"),
+    tablesRow: q(".raidwin-tables"),
     pop: q(".slot-pop"),
     at: key,
     tabs: q(".raidwin-tabs"),
@@ -19388,6 +19835,7 @@ function buildSiteGraph(holder) {
       if (!orders) {
         raidHome = true;
         nearbyPick.clear();
+        squadJoin.clear();
         syncNearbyPick();
       }
       mapPick = i;
@@ -19572,6 +20020,7 @@ function renderRaidWindow() {
   // отметки — так ловятся все дороги к отряду разом, карта включительно.
   if (sel && nearbyPick.size) {
     nearbyPick.clear();
+    squadJoin.clear();
     syncNearbyPick();
   }
   if (!raidUi) buildRaidWindow("one");
@@ -19595,6 +20044,44 @@ function renderRaidWindow() {
     setHtml(raidUi.rule, sel.auto >= 0 ? ruleRow(sel) : "");
   }
   syncCrewRows(sel);
+  // Столы (§12.469): сколько дальних вылазок база держит разом и сколько идёт.
+  const tables = lastSnap?.tables ?? 0;
+  // До первого стола строки нет вовсе (§12.485): дальних заказов ещё нет, и
+  // причина про стол не относится ни к одной кнопке, а отряд без стола ничего
+  // не даёт сверх свободных котов. «Хоть раз стоял» — снос стола строку не
+  // прячет: отряды уже есть, и «столов нет» тогда правда.
+  raidUi.tablesRow.hidden = !(tables || mustersEverBuilt(lastSnap));
+  setHtml(
+    raidUi.tables,
+    tables
+      ? `столы ${lastSnap?.tables_busy ?? 0}/${tables}`
+      : "столов нет — дальние вылазки ждут стола брифинга",
+  );
+  // Отряд и отмеченные свободные коты — одна вылазка (§12.469): ядро считает
+  // её прогноз по ним вместе (`combo`), и карточка обещает ровно эту смесь.
+  const joins = sel
+    ? [...squadJoin]
+        .map((k) => k.split(",").map(Number))
+        .filter(([x, y]) => {
+          const n = nodeAt(x, y);
+          return n && !n.busy && !squadRuled(n) && n !== sel;
+        })
+    : [];
+  syncSquadPick(
+    sel && (nearbyPick.size || joins.length)
+      ? [sel.x, sel.y, ...joins.flat()]
+      : [],
+  );
+  const mixed =
+    sel && (nearbyPick.size || joins.length) && lastSnap?.combo
+      ? {
+          ...lastSnap.combo,
+          name: sel.name,
+          auto: sel.auto,
+          x: sel.x,
+          y: sel.y,
+        }
+      : null;
 
   // Колонка заказов — одна: прогноз по выбранному отряду или по отмеченным
   // свободным (`outskirtsNode`), сверху идущая вылазка выбранного отряда.
@@ -19604,7 +20091,7 @@ function renderRaidWindow() {
   // Прогноз со свободными годится только «Пошарить рядом»: на дальние заказы
   // их не берут (§12.371), и карточка такого заказа считает отряд без них
   // (`squad`), иначе сила и доля обещали бы вылазку, которой не будет.
-  syncRaidCards(sel && raid ? raid : null, sel ?? outskirtsNode());
+  syncRaidCards(sel && raid ? raid : null, mixed ?? sel ?? outskirtsNode());
   // Список вещей слота (§12.293) — один на всю колонку.
   syncSlotPop("raid");
   // Карта — **после карточек**: прокрутка к выбранному участку ищет их узлы.
@@ -19760,7 +20247,11 @@ function squadStats(away, raid, node, guide) {
       : 0
     : (node?.operator_boost ?? 0);
   if (boost > 0) {
-    const who = node?.operator ? ` · радист ${node.operator}` : "";
+    const who = node?.operator
+      ? node.operator_lent
+        ? ` · дежурный ${node.operator}, если будет свободен`
+        : ` · радист ${node.operator}`
+      : "";
     out.push(
       chip(
         "relay",
@@ -19883,15 +20374,21 @@ function crewGroups(sel) {
         }));
         // Пустое место радиста — слот (§12.357): клик открывает список
         // кандидатов, как пустой слот снаряжения.
-        if (g.op && !rows.length)
+        if (g.op && !rows.length) {
+          if (HIDE_SQUAD_RADIO) continue;
           rows.push({ id: `${n.x},${n.y}:radio`, html: radioSlotHtml(n) });
+        }
         groups.push({
           key: `sq${n.x},${n.y}:${g.op ? "op" : "crew"}`,
           head: g.op && g.rows.length ? g.head : "",
           // Состав — зона броска (§12.392), радист — нет: у него свой слот.
           // Отряд в деле — тоже зона: на нём бросок отвечает причиной. Место
           // радиста — своя зона: бросок туда сажает за рацию (§12.393).
-          drop: g.op ? `radio@${n.x},${n.y}` : `${n.x},${n.y}`,
+          drop: g.op
+            ? HIDE_SQUAD_RADIO
+              ? null
+              : `radio@${n.x},${n.y}`
+            : `${n.x},${n.y}`,
           rows,
         });
       }
@@ -19902,7 +20399,8 @@ function crewGroups(sel) {
   const free = lastSnap?.free ?? [];
   const cats = (lastSnap?.entities ?? [])
     .filter(
-      (e) => !(e.crew_x >= 0) && !(e.post_x >= 0 && nodeAt(e.post_x, e.post_y)),
+      (e) =>
+        !(e.crew_x !== -1) && !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const picked = cats.filter((e) => nearbyPick.has(e.id));
@@ -19921,8 +20419,17 @@ function crewGroups(sel) {
   // своя группа на вылазку, внизу вместе с отрядами в деле. Туда же —
   // свободные, взятые с отрядом (§12.365): к столу они не приписаны, и в
   // составе отряда их нет.
-  const outOf = (e) => missionsOut.find((m) => m.squad.includes(e.id));
+  // Дежурный, одолженный вылазке без отрядов (§12.468, §12.469), — тоже её:
+  // приписан он к ключу вылазки, а у такой вылазки ключ — стол, не отряд, и
+  // шапки отряда, под которой он встал бы радистом, нет.
+  const outOf = (e) =>
+    missionsOut.find(
+      (m) =>
+        m.squad.includes(e.id) ||
+        (e.post_lent && e.post_x === m.x && e.post_y === m.y),
+    );
   const freeGroups = [];
+  const outskirtsUnfit = new Set(lastSnap?.outskirts?.unfit ?? []);
   const rowOf = (e) => {
     const note = why(e);
     // Клик по строке всегда отмечает кота идти без отряда (§12.359): зачисляет
@@ -19930,34 +20437,71 @@ function crewGroups(sel) {
     // зачисляла в него, и осмотр кота становился приказом незаметно.
     const can = free.includes(e.id);
     const on = can && nearbyPick.has(e.id);
+    // Специалист остаётся на базе, пока его не выбрали (§12.475, §12.480):
+    // отметка берёт его бойцом на одну вылазку, роль при этом сохраняется.
+    const spec = !e.away && !!e.role;
+    const duty = spec && e.on_call;
+    const keeps = spec
+      ? `. Специализация «${roleLabel(e.role)}» сохранится`
+      : "";
     // Отметка снимает выбор отряда (§12.391): идут отряд или свободные.
     const tip = can
       ? on
         ? "Не пойдёт без отряда: клик"
         : sel && !sel.busy
-          ? "Отметить: пойдёт без отряда — выбор отряда снимется"
-          : "Отметить: пойдёт без отряда"
+          ? `Отметить: пойдёт без отряда — выбор отряда снимется${keeps}`
+          : `Отметить: пойдёт без отряда${keeps}`
       : `Не пойдёт: ${note || "занят"}`;
+    // Радисту некуда сесть (§12.477) — причина словом, красным, вместо занятия:
+    // она и объясняет, почему отряд ушёл без связи.
+    const stranded = spec && e.role === "radio" && !radioOnBase();
+    // Отмеченный, но сейчас не готовый (спит, ранен; §12.482): та же рамка,
+    // что у неготового бойца отряда. Список — из ядра (`outskirts.unfit`, тем
+    // же выражением, что ворота). «Пошарить рядом» уходит без него, дальняя
+    // вылазка ждёт — слова верны для обоих: «сейчас не пойдёт».
+    const unready = on && (outskirtsUnfit?.has(e.id) ?? false);
+    const noteText = stranded
+      ? "рации нет — связи не будет"
+      : unready
+        ? `${note || "не готов"} — сейчас не пойдёт`
+        : duty && !note
+          ? "дежурит у рации"
+          : note;
     const pick =
-      `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${can ? "" : " off"}"` +
+      `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${unready ? " idle" : ""}${can ? "" : " off"}"` +
       ` data-key="npick@${esc(e.id)}" data-id="${esc(e.id)}"` +
       ` data-tip="${esc(tip)}">` +
       portraitHtml(e.sprite, "crew-face", catFacts(e)) +
       '<span class="crew-text">' +
       `<span class="crew-id">${esc(e.id)}${guideMark(e, led, null, guide)}</span>` +
       fieldLine(e, led, null, guide) +
-      `<i class="crew-note${can ? " quiet" : ""}">${note ? esc(note) : "&nbsp;"}</i>` +
+      `<i class="crew-note${stranded || unready ? " bad" : !wounded.has(e.id) && isToil(e) ? " toil" : can || spec ? " quiet" : ""}">${noteText ? esc(noteText) : "&nbsp;"}</i>` +
       "</span></button>";
+    // Кот уже в вылазке, но ещё на базе (собирается, идёт к шлюзу): ядро его
+    // не зачислит (`Squad`), и «+» обязан сказать это словом (§12.53).
     const add = e.away
       ? ""
-      : crewAddButton(e, wounded.has(e.id) ? "ранен" : "");
-    return { id: `free:${e.id}`, html: pick + gearSlots(e) + add };
+      : crewAddButton(
+          e,
+          wounded.has(e.id)
+            ? "ранен"
+            : outOf(e)
+              ? "уже собирается на вылазку"
+              : "",
+        );
+    return {
+      id: `free:${e.id}`,
+      html: pick + roleSlot(e) + gearSlots(e) + add,
+    };
   };
   const rows = [];
+  // Специалисты дома (§12.475, было «Дежурные радисты» §12.472) — своей
+  // группой над «Без отряда»: это служба базы, а не свободные руки.
+  const duty = [];
   const raidRows = new Map();
   for (const e of cats) {
     const m = outOf(e);
-    if (!m) rows.push(rowOf(e));
+    if (!m) (e.role && !e.away ? duty : rows).push(rowOf(e));
     else {
       if (!raidRows.has(m)) raidRows.set(m, []);
       raidRows.get(m).push(rowOf(e));
@@ -19965,6 +20509,12 @@ function crewGroups(sel) {
   }
   // Тащат кота из отряда — «Без отряда» стоит и пустой: это зона броска
   // (§12.392), и без неё вычеркнуть последнего свободного было бы некуда.
+  if (duty.length)
+    freeGroups.push({
+      key: "duty",
+      head: "Специалисты · остаются на базе",
+      rows: duty,
+    });
   if (rows.length || crewDrag?.from)
     freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
@@ -19976,8 +20526,12 @@ function crewGroups(sel) {
           key: `out${m.def}@${m.x},${m.y}`,
           head: `${backIn(m)}${missionLabel(m.def)} · ${squadMark(m)}`,
           // Свободные, ушедшие с отрядом (§12.365), своей полосы не носят:
-          // вылазка у них общая, и о ней говорит полоса отряда.
-          trip: m.solo ? { m, node: null } : null,
+          // вылазка у них общая, и о ней говорит полоса отряда. Вылазка без
+          // отрядов (§12.469: свободные за столом на дальний заказ) — носит,
+          // как «Пошарить рядом»: иначе о добыче и вердикте не говорит никто.
+          trip: nodes.some((n) => n.busy && missionHolds(m, n.x, n.y))
+            ? null
+            : { m, node: null },
           rows: r,
         },
       ],
@@ -20097,7 +20651,58 @@ function syncCrewRows(sel) {
       // Поле переименования (§12.359) — соседом в той же шапке; без него в
       // списке `orderChildren` перекладывал бы узлы каждым кадром.
       const extra = squadEdit && squadEdit.head === head ? squadEdit.extra : [];
-      orderChildren(head, [fold, edit, b, ...extra]);
+      // Добавить отряд в вылазку выбранного (§12.469): у прочих отрядов дома,
+      // пока выбран отряд дома. Отряд входит целиком.
+      const join = mk(`join:${g.key}`, "tool squad-join", "button");
+      join.dataset.key = `join@${g.sel.x},${g.sel.y}`;
+      join.dataset.x = g.sel.x;
+      join.dataset.y = g.sel.y;
+      const jk = `${g.sel.x},${g.sel.y}`;
+      join.hidden = !(
+        sel &&
+        !sel.busy &&
+        !g.sel.on &&
+        !g.sel.busy &&
+        !g.sel.ruled
+      );
+      const joined = squadJoin.has(jk);
+      join.classList.toggle("on", joined);
+      const jtxt = joined ? "✓ в вылазке" : "+ в вылазку";
+      if (join.textContent !== jtxt) join.textContent = jtxt;
+      const jtip = joined
+        ? "Пойдёт одной вылазкой с выбранным отрядом. Клик — убрать"
+        : `Добавить весь отряд в вылазку «${sel?.name ?? ""}»: один стол, один брифинг, радист — свой у ведущего`;
+      if (join.dataset.tip !== jtip) join.dataset.tip = jtip;
+      // Удалить отряд (§12.469, §12.471) — крестиком рядом с карандашом, у
+      // любого отряда дома. Первый клик взводит его («удалить отряд?»),
+      // второй удаляет: цена — распущенный состав, — а кнопка стоит в шаге от
+      // выбора отряда. Взведённый помнит модульная переменная, а не узел:
+      // узел живёт, но `_html` у него пишется по ней.
+      const del = mk(`del:${g.key}`, "tool squad-del", "button");
+      del.dataset.key = `del@${g.sel.x},${g.sel.y}`;
+      del.dataset.x = g.sel.x;
+      del.dataset.y = g.sel.y;
+      del.hidden = !!g.sel.busy;
+      const armed = squadDelArmed === jk0(g.sel);
+      del.classList.toggle("armed", armed);
+      const dhtml = armed
+        ? "удалить отряд?"
+        : '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">' +
+          '<path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor"' +
+          ' stroke-width="1.6" stroke-linecap="round"/></svg>';
+      if (del._html !== dhtml) {
+        del._html = dhtml;
+        del.innerHTML = dhtml;
+      }
+      const dtip = armed
+        ? "Ещё клик — удалить: коты станут свободными, радист — дежурным, правило снимется"
+        : "Удалить отряд";
+      if (del.dataset.tip !== dtip) del.dataset.tip = dtip;
+      // Стрелка, карандаш и крестик — одним рядом в правом верхнем углу:
+      // ширина «Готово» и «удалить отряд?» меняется, и ряд раздвигается сам.
+      const tools = mk(`tools:${g.key}`, "squad-tools");
+      orderChildren(tools, [del, edit, fold]);
+      orderChildren(head, [tools, join, b, ...extra]);
       order.push(head);
       continue;
     }
@@ -20206,7 +20811,7 @@ function tripHtml(m, node) {
       `<button class="tool raid-stop crew-stop" data-key="stop${m.def}@${m.x},${m.y}"` +
         ` data-def="${m.def}" data-x="${m.x}" data-y="${m.y}"${m.solo ? ' data-solo="1"' : ""}` +
         ` data-tip="${
-          m.solo
+          m.solo || !node
             ? "Ещё не ушли — вернуть котов и отменить заявку"
             : "Отряд ещё не ушёл — вернуть его и отменить заявку"
         }">Отменить</button>`,
@@ -20234,7 +20839,14 @@ function syncRaidCards(raid, node) {
   // и «Отменить», пока не ушли. «Пошарить рядом» не исключение: ядро держит
   // на нём несколько вылазок (§12.363, ради будущих патрулей), но вид
   // отправляет на заказ одну.
-  const going = (i) => missionsOut.some((t) => t.def === i);
+  // Заказ чужого правила, отряд которого ещё ждёт сбора (§12.486), — тоже
+  // «ушли»: вылазки ещё нет, но заказ расписан (§12.400), и карточка ответила
+  // бы только «Нельзя · эту вылазку уже ведёт». Правило стоит слева, в
+  // «Автомиссиях». Зачистка не в счёт — целей у неё несколько (как `leadBy`).
+  const ruledElsewhere = (i) =>
+    !meta.missions[i]?.cleanses &&
+    nodes.some((o) => o !== node && o.auto === i);
+  const going = (i) => missionsOut.some((t) => t.def === i) || ruledElsewhere(i);
   const nothing =
     // Пустая колонка читается как поломка окна, а не как «пока нечего»
     // (§12.79): с сокрытием по известности список впервые в принципе умеет
@@ -20573,6 +21185,50 @@ function missionSidesRow(def, drops = []) {
 // Одна карточка заказа: что получим, чем рискуем и почему нельзя. Всё, что
 // зависит от состава, идёт из `raidGate`, то есть из ядра, — а всё, что зависит
 // только от заказа (добыча, раны, репутация), из палитры.
+// Строка «уводит последних дежурных» (§12.472): кто из дежурных радистов дома
+// уходит этим составом (`node.crew` из ядра) и остаётся ли хоть один. Пусто —
+// говорить не о чем: дежурные не уходят или кто-то остаётся у рации.
+function radioDrainOf(node) {
+  const crew = new Set(node?.crew ?? []);
+  const duty = (lastSnap?.entities ?? []).filter(
+    (e) => e.on_call && !e.away && !e.captive,
+  );
+  const going = duty.filter((e) => crew.has(e.id));
+  if (!going.length || going.length < duty.length) return "";
+  const names = going.map((e) => e.id).join(", ");
+  return going.length > 1
+    ? `${names} — последние дежурные радисты: у других вылазок связи не будет`
+    : `${names} — последний дежурный радист: у других вылазок связи не будет`;
+}
+
+// Учёные в составе (§12.480): роль «Учёный» у кого-то из идущих — лаборатория
+// на время вылазки без них. Состав — из ядра (`node.crew`), роль — его же.
+function labDrainOf(node) {
+  const crew = new Set(node?.crew ?? []);
+  const going = (lastSnap?.entities ?? []).filter(
+    (e) => crew.has(e.id) && !e.away,
+  );
+  const names = (role, more = () => true) =>
+    going
+      .filter((e) => e.role === role && more(e))
+      .map((e) => e.id)
+      .join(", ");
+  const lab = names("science");
+  // Радист в отряде не дежурит (§12.484): `on_call` у бойца отряда ложен, и
+  // «последний дежурный» (§12.472) о нём молчит. Слова без рода.
+  const radio = names("radio", (e) => e.crew_x !== -1);
+  return [
+    lab
+      ? `Специализация «Учёный» у ${lab}: на время вылазки лаборатория останется без этих рук`
+      : "",
+    radio
+      ? `Специализация «Радист» у ${radio}: пока в отряде — не дежурит у рации`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
+
 function raidCard(i, node) {
   const def = (meta.missions ?? [])[i] ?? {};
   const g0 = raidGate(i, node);
@@ -20846,6 +21502,17 @@ function raidCard(i, node) {
   // уходит целиком или никак, значит дома не остаётся никто — либо идут все,
   // либо не идёт никто, и тогда причина названа строкой выше поимённо.
   if (g.reason) rows.push(`<div class="raidwin-why">${esc(g.reason)}</div>`);
+  // Уводит последних дежурных радистов (§12.472): без строки это видно только
+  // по тому, что следующая вылазка идёт дольше. Состав — тот, что посчитало
+  // ядро (`node.crew`), дежурство — его же флаг (`on_call`).
+  const radioLeft = radioDrainOf(node);
+  if (radioLeft)
+    rows.push(`<div class="cat-sub raidwin-radio">${esc(radioLeft)}</div>`);
+  // Учёный, взятый на вылазку явным выбором (§12.480): цена — лаборатория
+  // без этих рук. Слова нейтральные: у учёного бывает любой пол.
+  const labLeft = labDrainOf(node);
+  if (labLeft)
+    rows.push(`<div class="cat-sub raidwin-radio">${esc(labLeft)}</div>`);
 
   // Причина отказа висит и на самой кнопке (§12.181): строку под заказом занятый
   // узел больше не пишет — она повторялась в каждой карточке колонки, — и без

@@ -338,6 +338,14 @@ onmessage = (e) => {
     // судьбу конкретного кота. Это **конфигурация**, а не разовая посадка: за
     // рацию его сажает раздатчик и возвращает после голода и сна.
     sim.post_relay(m.id, m.x, m.y);
+  } else if (m.type === "newSquad" && sim) {
+    // Отряд — группа котов, не постройка (§12.469).
+    sim.new_squad();
+  } else if (m.type === "deleteSquad" && sim) {
+    sim.delete_squad(m.x, m.y);
+  } else if (m.type === "setRole" && sim) {
+    // Специализация кота (§12.475): "" · "radio" · "science".
+    sim.set_role(m.id, m.role ?? "");
   } else if (m.type === "unpostRelay" && sim) {
     // Отмена снимает и текущее дежурство: иначе связист досидел бы до конца
     // вылазки, и игрок решил бы, что кнопка не сработала.

@@ -199,20 +199,21 @@ fn a_torn_down_table_disbands_the_gathering_squad() {
     assert!(!sim.in_squad("a") && !sim.in_squad("b"));
 }
 
-/// Снесённый стол распускает и **постоянный состав**: приписка к клетке, где
-/// стола больше нет, прятала котов из штаба — ни в отряде, ни среди свободных.
+/// Снесённый стол **не распускает отряд** (§12.469): состав и свой радист
+/// живут на отряде, а стол — только слот вылазки.
 #[test]
-fn a_torn_down_table_releases_its_crew_and_operator() {
+fn a_torn_down_table_keeps_the_squad() {
     let mut sim = hall_with_radio();
     let node = sim.node_cells_of()[0];
     assert!(sim.enlist("a", node.0, node.1));
     assert!(sim.enlist("b", node.0, node.1));
+    assert!(sim.post_relay("c", node.0, node.1));
 
     sim.force_tile(3, 2, 0); // стол снесли
     sim.tick_n(1);
-    assert_eq!(sim.enlisted_at("a"), None);
-    assert_eq!(sim.enlisted_at("b"), None);
-    assert_eq!(sim.post_of("c"), None, "радист без стола не радист");
+    assert_eq!(sim.enlisted_at("a"), Some(node), "состав цел");
+    assert_eq!(sim.enlisted_at("b"), Some(node));
+    assert_eq!(sim.post_of("c"), Some(node), "и свой радист");
 }
 
 /// Брифинг (§12.280): севший отряд сидит за столом `brief` тиков и только
@@ -509,6 +510,10 @@ fn two_squads() -> (Sim, (i32, i32), (i32, i32)) {
     let def = sim.structure_index("muster").expect("место брифинга");
     sim.force_structure(def, 4, 2);
     let order = sim.node_cells_of();
+    // Отряд — не стол (§12.469): по отряду на каждый стол заводим явно.
+    for &(x, y) in &order {
+        sim.squad_at(x, y, true);
+    }
     (sim, order[0], order[1])
 }
 
@@ -575,18 +580,14 @@ fn a_long_squad_name_is_refused() {
     assert_eq!(sim.rename_squad(9, 9, "Альфа"), "nonode", "не отряд");
 }
 
-/// Снесённый стол уносит имя вместе с отрядом: новый стол на том же месте —
-/// новый отряд, и чужого имени он не наследует.
+/// Имя живёт на отряде, а не на столе (§12.469): снос стола имени не уносит.
 #[test]
-fn a_rebuilt_table_does_not_inherit_the_name() {
+fn the_name_outlives_the_table() {
     let (mut sim, _, second) = two_squads();
     assert_eq!(sim.rename_squad(second.0, second.1, "Мусорщики"), "");
     // Столешница посередине штампа 3×3 якорем в (4, 2).
     sim.force_tile(5, 3, 0);
     sim.tick_n(1);
     assert_eq!(sim.node_cells_of().len(), 1, "стол снесён");
-
-    let def = sim.structure_index("muster").expect("место брифинга");
-    sim.force_structure(def, 4, 2);
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+    assert_eq!(sim.squad_labels(), ["Отряд 1", "Мусорщики"]);
 }
