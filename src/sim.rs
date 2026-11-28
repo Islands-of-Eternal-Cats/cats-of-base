@@ -1625,34 +1625,6 @@ impl Sim {
         }
     }
 
-    /// Завести отряд кнопкой «Новый отряд» (§12.469): пустой, с номером по
-    /// порядку. Постройки отряду не нужно. Вернёт ключ новым отряда.
-    pub fn new_squad(&mut self) -> Vec<i32> {
-        note(&mut self.world, String::from("new_squad"));
-        let key = self.world.resource_mut::<Teams>().add(None);
-        vec![key.0, key.1]
-    }
-
-    /// Удалить отряд (§12.469): только дома. Его коты становятся свободными,
-    /// свой радист — дежурным, правило снимается. Вернёт false, если отряда
-    /// нет или он на вылазке.
-    pub fn delete_squad(&mut self, x: i32, y: i32) -> bool {
-        note(&mut self.world, format!("delete_squad {x} {y}"));
-        let Some(key) = self.squad_at(x, y, false) else {
-            return false;
-        };
-        if !self.node_is_free(key.0, key.1) {
-            return false;
-        }
-        self.world
-            .resource_mut::<Teams>()
-            .list
-            .retain(|t| Teams::key(t.serial) != key);
-        self.world.resource_mut::<AutoRaids>().clear(key.0, key.1);
-        self.drop_orphan_crews();
-        true
-    }
-
     /// Адрес отряда, данный клеткой стола, — в ключ (§12.469), без заведения
     /// нового. Прочее (ключ, `NEARBY_AT`) — как есть.
     pub(crate) fn alias(&mut self, x: i32, y: i32) -> (i32, i32) {
@@ -4906,10 +4878,12 @@ impl Sim {
     pub(crate) fn free_cats(&mut self) -> Vec<String> {
         let mut q = self
             .world
-            .query::<(&UnitId, Has<Enlisted>, Has<Squad>, Has<Away>)>();
+            .query::<(&UnitId, Has<Enlisted>, Has<Squad>, Has<Away>, Has<Posted>)>();
+        // Радист — свой или одолженный на вылазку (§12.468) — не свободен:
+        // он держит связь отряду и в вылазку бойцом не идёт.
         let mut ids: Vec<String> = q
             .iter(&self.world)
-            .filter(|(_, enlisted, squad, away)| !enlisted && !squad && !away)
+            .filter(|(_, enlisted, squad, away, posted)| !enlisted && !squad && !away && !posted)
             .map(|(u, ..)| u.0.clone())
             .collect();
         ids.sort_unstable();
@@ -7524,6 +7498,34 @@ impl Sim {
                 spot: (x, y),
                 lent: false,
             });
+        true
+    }
+
+    /// Завести отряд кнопкой «Новый отряд» (§12.469): пустой, с номером по
+    /// порядку. Постройки отряду не нужно. Вернёт ключ новым отряда.
+    pub fn new_squad(&mut self) -> Vec<i32> {
+        note(&mut self.world, String::from("new_squad"));
+        let key = self.world.resource_mut::<Teams>().add(None);
+        vec![key.0, key.1]
+    }
+
+    /// Удалить отряд (§12.469): только дома. Его коты становятся свободными,
+    /// свой радист — дежурным, правило снимается. Вернёт false, если отряда
+    /// нет или он на вылазке.
+    pub fn delete_squad(&mut self, x: i32, y: i32) -> bool {
+        note(&mut self.world, format!("delete_squad {x} {y}"));
+        let Some(key) = self.squad_at(x, y, false) else {
+            return false;
+        };
+        if !self.node_is_free(key.0, key.1) {
+            return false;
+        }
+        self.world
+            .resource_mut::<Teams>()
+            .list
+            .retain(|t| Teams::key(t.serial) != key);
+        self.world.resource_mut::<AutoRaids>().clear(key.0, key.1);
+        self.drop_orphan_crews();
         true
     }
 

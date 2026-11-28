@@ -585,6 +585,23 @@ onPanelClick(raidWinEl, ".crew-pick", (b) => {
   syncNearbyPick();
   renderRaidWindow();
 });
+// Новый отряд (§12.469): пустая группа, постройки не нужно. Новый отряд сразу
+// выбран и открыт в правке — набирать состав.
+onPanelClick(raidWinEl, ".squad-new", () => {
+  sendAction({ type: "newSquad" });
+});
+// Удалить отряд (§12.469): только дома; коты становятся свободными.
+onPanelClick(raidWinEl, ".squad-del", (b) => {
+  if (b.classList.contains("off")) return;
+  sendAction({
+    type: "deleteSquad",
+    x: Number(b.dataset.x),
+    y: Number(b.dataset.y),
+  });
+  crewEdit = null;
+  raidWinAt = null;
+  renderRaidWindow();
+});
 // Правка состава (§12.359): карандаш в шапке отряда включает режим и выбирает
 // отряд, повторный клик («Готово») выключает. Это вид, а не мир — мимо
 // `sendAction`.
@@ -904,7 +921,11 @@ onPanelClick(raidWinEl, ".nearby-pick", (b) => {
   // свободного снимает выбор отряда. Взять свободного с отрядом ядро умеет
   // (§12.365, `launch_nodes`), но вид это не собирает — в отряд зачисляют «+»
   // в правке состава.
-  raidHome = true;
+  // С §12.469 отмеченный свободный идёт **вместе** с выбранным отрядом
+  // дома — одна вылазка, один стол. Отряд в деле или правиле смеси не берёт:
+  // тогда отметка, как раньше, снимает выбор отряда.
+  const sel = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
+  if (!sel || sel.busy || squadRuled(sel)) raidHome = true;
   const id = b.dataset.id;
   if (nearbyPick.has(id)) nearbyPick.delete(id);
   else nearbyPick.add(id);
@@ -916,13 +937,12 @@ onPanelClick(raidWinEl, ".nearby-go", (b) => {
   const def = Number(b.dataset.def);
   const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
   if (!units.length) return;
-  sendAction({
-    type: "scavenge",
-    mission: def,
-    units,
-    // Куда идти у зачистки (§12.198) — как у кнопки отряда.
-    site: b.dataset.site == null ? -1 : Number(b.dataset.site),
-  });
+  const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
+  // Дальний заказ свободные коты берут со столом (§12.469): та же вылазка, что
+  // у отряда, только без отрядов. «Пошарить рядом» — как раньше, без стола.
+  if (!(meta.missions ?? [])[def]?.nearby)
+    sendAction({ type: "launchNodes", mission: def, cells: [], units, site });
+  else sendAction({ type: "scavenge", mission: def, units, site });
   nearbyPick.clear();
   syncNearbyPick();
 });
@@ -938,14 +958,31 @@ onPanelClick(raidWinEl, ".raid-go", (b) => {
   // Отряд идёт один (§12.391): ни других отрядов (§12.368), ни свободных
   // котов (§12.365) вид к нему не присоединяет, хотя ядро умеет
   // (`launch_nodes`).
+  const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
+  const x = Number(b.dataset.x);
+  const y = Number(b.dataset.y);
+  // Отряд с отмеченными свободными котами — одна вылазка (§12.469).
+  const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+  if (units.length) {
+    sendAction({
+      type: "launchNodes",
+      mission: Number(b.dataset.def),
+      cells: [x, y],
+      units,
+      site,
+    });
+    nearbyPick.clear();
+    syncNearbyPick();
+    return;
+  }
   sendAction({
     type: "launch",
     mission: Number(b.dataset.def),
-    x: Number(b.dataset.x),
-    y: Number(b.dataset.y),
+    x,
+    y,
     // Куда идти (§12.198): у зачистки кнопка своя на каждый очаг, у обычного
     // заказа участка нет вовсе — ядро возьмёт место самого заказа.
-    site: b.dataset.site == null ? -1 : Number(b.dataset.site),
+    site,
   });
 });
 // Отзыв ещё не ушедшего отряда (§12.193: пока отряд собирается у
@@ -10132,6 +10169,8 @@ const KEEPS_CELL = new Set([
   "postRelay",
   "unpostRelay",
   "setOnCall",
+  "newSquad",
+  "deleteSquad",
   "enlist",
   "dismiss",
   // Пометка «на склад» (§12.95) и отмена заказа (§12.96) — команды, кнопки
@@ -12391,9 +12430,12 @@ function raidGate(i, node) {
         : `приходи один: пойти может только ${esc(def.alone)}, и один`
       : `только ${esc(def.alone)}, один и без отряда — снимите выбор отряда`
     : node.nearby && !def.nearby
-      ? gates?.unlocked && !nodes.length
-        ? "дальние вылазки — только отрядом: нужен стол брифинга"
-        : "дальние вылазки — только отрядом: выберите отряд слева"
+      ? // Свободные коты на дальний заказ идут со столом (§12.469).
+        !(lastSnap?.tables ?? 0)
+        ? "дальним вылазкам нужен стол брифинга"
+        : (lastSnap?.tables_busy ?? 0) >= (lastSnap?.tables ?? 0)
+          ? "все столы брифинга заняты — дождитесь, пока вернётся вылазка"
+          : null
       : null;
   const ready =
     !crewWhy &&
@@ -18927,6 +18969,15 @@ function missionHolds(m, x, y) {
 function syncNearbyPick() {
   worker.postMessage({ type: "setNearbyPick", units: [...nearbyPick] });
 }
+// Какие отряды выбраны в смесь (§12.469) — для прогноза `combo`; шлём только
+// на изменении: окно рисуется каждым снимком.
+let squadPickSent = "";
+function syncSquadPick(cells) {
+  const key = cells.join(",");
+  if (key === squadPickSent) return;
+  squadPickSent = key;
+  worker.postMessage({ type: "setSquadPick", cells });
+}
 // Штаб смотрит на окрестности (§12.349): вход — значок базы на карте, вкладка
 // «Окрестности» и клик свободным котом по шлюзу. Пока столов нет, окно
 // другим и не бывает.
@@ -19110,6 +19161,12 @@ function buildRaidWindow(key) {
     '<div class="raidwin-tabs" hidden></div>' +
     '<div class="raidwin-body">' +
     '<div class="raidwin-col raidwin-crew">' +
+    // Столы и отряды (§12.469): стол — слот вылазки, отряд заводится кнопкой.
+    '<div class="raidwin-tables">' +
+    '<span class="tables-count"></span>' +
+    '<button class="tool squad-new" data-key="squad-new"' +
+    ' data-tip="Новый отряд: группа котов без постройки. Стол вылазка возьмёт свободный сама">+ Отряд</button>' +
+    "</div>" +
     // Заголовка «Кто идёт» у колонки нет (§12.333): сводка отряда под именем
     // отряда сама и есть ответ, а подпись над ней повторяла шапку окна.
     '<div class="raidwin-sum"></div>' +
@@ -19135,6 +19192,7 @@ function buildRaidWindow(key) {
     "</div>";
   const q = (sel) => raidWinEl.querySelector(sel);
   raidUi = {
+    tables: q(".tables-count"),
     pop: q(".slot-pop"),
     at: key,
     tabs: q(".raidwin-tabs"),
@@ -19670,6 +19728,27 @@ function renderRaidWindow() {
     setHtml(raidUi.rule, sel.auto >= 0 ? ruleRow(sel) : "");
   }
   syncCrewRows(sel);
+  // Столы (§12.469): сколько дальних вылазок база держит разом и сколько идёт.
+  const tables = lastSnap?.tables ?? 0;
+  setHtml(
+    raidUi.tables,
+    tables
+      ? `столы ${lastSnap?.tables_busy ?? 0}/${tables}`
+      : "столов нет — дальние вылазки ждут стола брифинга",
+  );
+  // Отряд и отмеченные свободные коты — одна вылазка (§12.469): ядро считает
+  // её прогноз по ним вместе (`combo`), и карточка обещает ровно эту смесь.
+  syncSquadPick(sel && nearbyPick.size ? [sel.x, sel.y] : []);
+  const mixed =
+    sel && nearbyPick.size && lastSnap?.combo
+      ? {
+          ...lastSnap.combo,
+          name: sel.name,
+          auto: sel.auto,
+          x: sel.x,
+          y: sel.y,
+        }
+      : null;
 
   // Колонка заказов — одна: прогноз по выбранному отряду или по отмеченным
   // свободным (`outskirtsNode`), сверху идущая вылазка выбранного отряда.
@@ -19679,7 +19758,7 @@ function renderRaidWindow() {
   // Прогноз со свободными годится только «Пошарить рядом»: на дальние заказы
   // их не берут (§12.371), и карточка такого заказа считает отряд без них
   // (`squad`), иначе сила и доля обещали бы вылазку, которой не будет.
-  syncRaidCards(sel && raid ? raid : null, sel ?? outskirtsNode());
+  syncRaidCards(sel && raid ? raid : null, mixed ?? sel ?? outskirtsNode());
   // Список вещей слота (§12.293) — один на всю колонку.
   syncSlotPop("raid");
   // Карта — **после карточек**: прокрутка к выбранному участку ищет их узлы.
@@ -20176,7 +20255,16 @@ function syncCrewRows(sel) {
       // Поле переименования (§12.359) — соседом в той же шапке; без него в
       // списке `orderChildren` перекладывал бы узлы каждым кадром.
       const extra = squadEdit && squadEdit.head === head ? squadEdit.extra : [];
-      orderChildren(head, [fold, edit, b, ...extra]);
+      // Удалить отряд (§12.469) — только в правке и только дома.
+      const del = mk(`del:${g.key}`, "tool squad-del", "button");
+      del.dataset.key = `del@${g.sel.x},${g.sel.y}`;
+      del.dataset.x = g.sel.x;
+      del.dataset.y = g.sel.y;
+      del.hidden = !editing;
+      if (del.textContent !== "Удалить") del.textContent = "Удалить";
+      const dtip = "Удалить отряд: коты станут свободными, правило снимется";
+      if (del.dataset.tip !== dtip) del.dataset.tip = dtip;
+      orderChildren(head, [fold, edit, del, b, ...extra]);
       order.push(head);
       continue;
     }

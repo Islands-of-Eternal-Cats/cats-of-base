@@ -338,6 +338,11 @@ onmessage = (e) => {
     // судьбу конкретного кота. Это **конфигурация**, а не разовая посадка: за
     // рацию его сажает раздатчик и возвращает после голода и сна.
     sim.post_relay(m.id, m.x, m.y);
+  } else if (m.type === "newSquad" && sim) {
+    // Отряд — группа котов, не постройка (§12.469).
+    sim.new_squad();
+  } else if (m.type === "deleteSquad" && sim) {
+    sim.delete_squad(m.x, m.y);
   } else if (m.type === "setOnCall" && sim) {
     // Дежурный связист (§12.468): служба базы, а не отряда.
     sim.set_on_call(m.id, !!m.on);

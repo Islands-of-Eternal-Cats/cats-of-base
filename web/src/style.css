@@ -4818,3 +4818,22 @@ body.rail-wide #screenbar .door-label {
     background: transparent;
   }
 }
+
+/* Столы и отряды в штабе (§12.469): счёт столов слева, «+ Отряд» справа. */
+.raidwin-tables {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.raidwin-tables .squad-new {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+.squad-head .squad-del {
+  font-size: 11px;
+  padding: 2px 8px;
+}
