@@ -9824,18 +9824,27 @@ impl Sim {
                 q.iter(&self.world).map(|u| u.0.clone()).collect()
             };
             for (def, rule) in rules.iter().enumerate() {
+                // Тем же `on_base`, что стоит в шапке, — второй арифметики
+                // «сколько у базы есть» не заводим.
+                let short: Vec<NeedSnap> = rule
+                    .cost
+                    .iter()
+                    .filter_map(|&(item, need)| {
+                        let have = stock.get(item).map_or(0, |s| s.on_base);
+                        (have < need).then_some(NeedSnap {
+                            item,
+                            left: need - have,
+                        })
+                    })
+                    .collect();
                 recruits.push(RecruitSnap {
                     hired: hired.contains(&rule.id),
                     unlocked: fame >= rule.requires,
                     welcome: self.world.resource::<Standing>().covers(&rule.needs),
                     met: self.world.resource::<RecruitsMet>().met(def),
                     affordable: self.storage_covers(&rule.cost),
-                    // Тем же `on_base`, что стоит в шапке, — второй арифметики
-                    // «сколько у базы есть» не заводим.
-                    tidy: rule
-                        .cost
-                        .iter()
-                        .all(|&(item, need)| stock.get(item).map_or(0, |s| s.on_base) >= need),
+                    tidy: short.is_empty(),
+                    short,
                 });
             }
         }

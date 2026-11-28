@@ -4881,3 +4881,32 @@ body.rail-wide #screenbar .door-label {
 .squad-head .squad-join.on {
   color: var(--accent);
 }
+
+/* Окно «Найм», группа «Не хватает платы» (§12.473): недостача словом перед
+   ценой — сколько добыть, а не сколько стоит. Встаёт справа вместо цены, а цена
+   жмётся к ней. */
+.hire-short {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--warn);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.hire-short[hidden] {
+  display: none;
+}
+.hire-short:not([hidden]) + .cost {
+  margin-left: 0;
+}
+
+/* «Ещё N кандидатов откликнутся …» (§12.474): строка, а не заголовок группы —
+   без капители и с отступом сверху, под последней группой. */
+.cat-sub.hire-ahead {
+  margin-top: 10px;
+  text-transform: none;
+  letter-spacing: normal;
+  font-style: italic;
+}
