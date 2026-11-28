@@ -601,13 +601,18 @@ onPanelClick(raidWinEl, ".squad-join", (b) => {
 // Удалить отряд (§12.469): только дома; коты становятся свободными. Первый
 // клик взводит крестик, второй удаляет (§12.471); клик мимо снимает взвод.
 let squadDelArmed = null;
+// Взведённый дежурный радист (§12.472): `id` кота, которого второй клик
+// возьмёт бойцом.
+let radioArmed = null;
 const jk0 = (s) => `${s.x},${s.y}`;
+// Клик мимо снимает оба взвода — и крестик отряда, и дежурного.
 document.addEventListener(
   "mousedown",
   (e) => {
-    if (squadDelArmed === null) return;
-    if (e.target instanceof Element && e.target.closest(".squad-del")) return;
-    squadDelArmed = null;
+    const t = e.target instanceof Element ? e.target : null;
+    if (squadDelArmed !== null && !t?.closest(".squad-del"))
+      squadDelArmed = null;
+    if (radioArmed !== null && !t?.closest(".nearby-pick")) radioArmed = null;
   },
   true,
 );
@@ -953,9 +958,19 @@ onPanelClick(raidWinEl, ".nearby-pick", (b) => {
   // С §12.469 отмеченный свободный идёт **вместе** с выбранным отрядом
   // дома — одна вылазка, один стол. Отряд в деле или правиле смеси не берёт:
   // тогда отметка, как раньше, снимает выбор отряда.
+  const id = b.dataset.id;
+  // Дежурного радиста бойцом берут вторым кликом (§12.472): первый взводит
+  // строку («взять бойцом?»), иначе база теряет связь незаметно — дежурный
+  // выглядит обычным свободным котом.
+  const cat = (lastSnap?.entities ?? []).find((e) => e.id === id);
+  if (!nearbyPick.has(id) && cat?.on_call && radioArmed !== id) {
+    radioArmed = id;
+    renderRaidWindow();
+    return;
+  }
+  radioArmed = null;
   const sel = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
   if (!sel || sel.busy || squadRuled(sel)) raidHome = true;
-  const id = b.dataset.id;
   if (nearbyPick.has(id)) nearbyPick.delete(id);
   else nearbyPick.add(id);
   syncNearbyPick();
@@ -20176,23 +20191,36 @@ function crewGroups(sel) {
     // зачисляла в него, и осмотр кота становился приказом незаметно.
     const can = free.includes(e.id);
     const on = can && nearbyPick.has(e.id);
+    // Дежурный радист бойцом — вторым кликом (§12.472): взведённая строка
+    // говорит, чем база за это заплатит.
+    const armed = can && !on && radioArmed === e.id;
+    const duty = !e.away && e.on_call;
     // Отметка снимает выбор отряда (§12.391): идут отряд или свободные.
     const tip = can
       ? on
         ? "Не пойдёт без отряда: клик"
-        : sel && !sel.busy
-          ? "Отметить: пойдёт без отряда — выбор отряда снимется"
-          : "Отметить: пойдёт без отряда"
+        : armed
+          ? "Ещё клик — взять бойцом: у рации он не сядет, пока не вернётся"
+          : duty
+            ? "Дежурный радист: бойцом — двумя кликами"
+            : sel && !sel.busy
+              ? "Отметить: пойдёт без отряда — выбор отряда снимется"
+              : "Отметить: пойдёт без отряда"
       : `Не пойдёт: ${note || "занят"}`;
+    const noteText = armed
+      ? "взять бойцом? ещё клик"
+      : duty && !note
+        ? "дежурит у рации"
+        : note;
     const pick =
-      `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${can ? "" : " off"}"` +
+      `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${armed ? " armed" : ""}${can ? "" : " off"}"` +
       ` data-key="npick@${esc(e.id)}" data-id="${esc(e.id)}"` +
       ` data-tip="${esc(tip)}">` +
       portraitHtml(e.sprite, "crew-face", catFacts(e)) +
       '<span class="crew-text">' +
       `<span class="crew-id">${esc(e.id)}${guideMark(e, led, null, guide)}</span>` +
       fieldLine(e, led, null, guide) +
-      `<i class="crew-note${can ? " quiet" : ""}">${note ? esc(note) : "&nbsp;"}</i>` +
+      `<i class="crew-note${can && !armed ? " quiet" : ""}">${noteText ? esc(noteText) : "&nbsp;"}</i>` +
       "</span></button>";
     const add = e.away
       ? ""
@@ -20200,10 +20228,14 @@ function crewGroups(sel) {
     return { id: `free:${e.id}`, html: pick + gearSlots(e) + add };
   };
   const rows = [];
+  // Дежурные радисты дома (§12.472) — своей группой над «Без отряда»: это
+  // служба базы, а не свободные руки, и в общем списке их уводили бойцами
+  // незаметно.
+  const duty = [];
   const raidRows = new Map();
   for (const e of cats) {
     const m = outOf(e);
-    if (!m) rows.push(rowOf(e));
+    if (!m) (e.on_call && !e.away ? duty : rows).push(rowOf(e));
     else {
       if (!raidRows.has(m)) raidRows.set(m, []);
       raidRows.get(m).push(rowOf(e));
@@ -20211,6 +20243,8 @@ function crewGroups(sel) {
   }
   // Тащат кота из отряда — «Без отряда» стоит и пустой: это зона броска
   // (§12.392), и без неё вычеркнуть последнего свободного было бы некуда.
+  if (duty.length)
+    freeGroups.push({ key: "duty", head: "Дежурные радисты", rows: duty });
   if (rows.length || crewDrag?.from)
     freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
@@ -20874,6 +20908,22 @@ function missionSidesRow(def, drops = []) {
 // Одна карточка заказа: что получим, чем рискуем и почему нельзя. Всё, что
 // зависит от состава, идёт из `raidGate`, то есть из ядра, — а всё, что зависит
 // только от заказа (добыча, раны, репутация), из палитры.
+// Строка «уводит последних дежурных» (§12.472): кто из дежурных радистов дома
+// уходит этим составом (`node.crew` из ядра) и остаётся ли хоть один. Пусто —
+// говорить не о чем: дежурные не уходят или кто-то остаётся у рации.
+function radioDrainOf(node) {
+  const crew = new Set(node?.crew ?? []);
+  const duty = (lastSnap?.entities ?? []).filter(
+    (e) => e.on_call && !e.away && !e.captive,
+  );
+  const going = duty.filter((e) => crew.has(e.id));
+  if (!going.length || going.length < duty.length) return "";
+  const names = going.map((e) => e.id).join(", ");
+  return going.length > 1
+    ? `${names} — последние дежурные радисты: у других вылазок связи не будет`
+    : `${names} — последний дежурный радист: у других вылазок связи не будет`;
+}
+
 function raidCard(i, node) {
   const def = (meta.missions ?? [])[i] ?? {};
   const g0 = raidGate(i, node);
@@ -21147,6 +21197,12 @@ function raidCard(i, node) {
   // уходит целиком или никак, значит дома не остаётся никто — либо идут все,
   // либо не идёт никто, и тогда причина названа строкой выше поимённо.
   if (g.reason) rows.push(`<div class="raidwin-why">${esc(g.reason)}</div>`);
+  // Уводит последних дежурных радистов (§12.472): без строки это видно только
+  // по тому, что следующая вылазка идёт дольше. Состав — тот, что посчитало
+  // ядро (`node.crew`), дежурство — его же флаг (`on_call`).
+  const radioLeft = radioDrainOf(node);
+  if (radioLeft)
+    rows.push(`<div class="cat-sub raidwin-radio">${esc(radioLeft)}</div>`);
 
   // Причина отказа висит и на самой кнопке (§12.181): строку под заказом занятый
   // узел больше не пишет — она повторялась в каждой карточке колонки, — и без

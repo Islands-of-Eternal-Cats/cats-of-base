@@ -6166,10 +6166,19 @@ impl Sim {
                 .map(|(e, id)| (e, id.0.clone()))
                 .collect()
         };
+        // Прогноз по отмеченным (`crew_view`, §12.349, §12.364): кто идёт
+        // бойцом, радистом не сядет — заявка даст ему `Squad` раньше зова, и
+        // прогноз без этого среза обещал бы связь, которой не будет (§12.472).
+        let going: Vec<String> = self
+            .crew_view
+            .as_ref()
+            .map(|(_, units)| units.clone())
+            .unwrap_or_default();
         let mut ids: Vec<String> = cats
             .into_iter()
             .filter(|&(e, _)| self.on_call(e))
             .map(|(_, id)| id)
+            .filter(|id| !going.contains(id))
             .collect();
         ids.sort_unstable();
         self.ready_crew(&ids).first().map(|&(e, _)| e)

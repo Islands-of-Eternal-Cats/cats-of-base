@@ -1174,6 +1174,19 @@ main#stage.mode-cursor #mode-banner {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+/* Взведённый дежурный радист (§12.472): второй клик возьмёт его бойцом. Цвет —
+   цена решения, а не отказ, поэтому `--warn`, а не красный. */
+.raidwin-crew .crew-row:has(> .nearby-pick.armed) {
+  border-color: var(--warn);
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+.nearby-pick.armed .crew-note {
+  color: var(--warn);
+}
+/* Строка в карточке заказа: состав уводит последних дежурных (§12.472). */
+.raidwin-radio {
+  color: var(--warn);
+}
 /* Перетаскивание котов (§12.392): призрак под курсором и зоны броска. */
 .crew-ghost {
   position: fixed;

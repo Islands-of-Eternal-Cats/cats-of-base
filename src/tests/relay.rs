@@ -1022,3 +1022,20 @@ fn no_radio_means_no_call() {
 
     assert_eq!(sim.post_of("b"), None, "без связи никого не позвали");
 }
+
+/// Дежурный, отмеченный бойцом, связи не даёт (§12.472): заявка возьмёт его в
+/// состав раньше зова, и прогноз, обещавший связь с ним, обманывал бы.
+#[test]
+fn an_on_call_picked_as_a_fighter_gives_no_link() {
+    let (mut sim, _) = sim_with_comms(2, 60);
+    off_call(&mut sim, &["a", "c"]);
+    sim.set_nearby_pick(squad(&["a"]));
+    let node = sim.outskirts_snap();
+    assert_eq!(node.operator, "b", "дежурный остаётся дома — связь его");
+    assert!(node.operator_boost > 0);
+
+    sim.set_nearby_pick(squad(&["a", "b"]));
+    let node = sim.outskirts_snap();
+    assert_eq!(node.operator, "", "единственный дежурный идёт бойцом");
+    assert_eq!(node.operator_boost, 0, "и дорогу короче не обещают");
+}
