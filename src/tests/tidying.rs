@@ -356,6 +356,30 @@ fn a_shared_pile_leaves_nothing_in_paws() {
     }
 }
 
+/// Место на подъёме мерится по всем клеткам, до которых кот дотянется с
+/// прохода, а не по одной ближайшей (§12.487): почти полная клетка рядом с
+/// пустой не режет ходку до своего остатка, и груз раскладывается по обеим.
+#[test]
+fn a_nearly_full_cell_does_not_cut_the_load() {
+    let mut sim = sim_from(&["######.##", "#a......#", "######.##"]);
+    sim.set_capacity(1, 10);
+    sim.force_tile(6, 0, 1);
+    sim.force_tile(6, 2, 1);
+    sim.put_scrap(6, 0, 8); // осталось два места
+    sim.set_carry("a", 8);
+    sim.put_scrap(2, 1, 8);
+
+    let mut most = 0;
+    for _ in 0..300 {
+        sim.tick_n(1);
+        most = most.max(sim.carrying_of("a"));
+    }
+    assert_eq!(most, 8, "кот взял полные лапы за одну ходку");
+    assert_eq!(sim.scrap_at(6, 0) + sim.scrap_at(6, 2), 16, "всё на складе");
+    assert_eq!(sim.scrap_at(2, 1), 0, "на полу не осталось");
+    assert_eq!(sim.carrying_of("a"), 0, "и не в лапах");
+}
+
 // --- очередь: пост вперёд прочих (§12.98) ----------------------------------
 
 /// Куча в ячейке торгового поста разбирается раньше ближней кучи на полу:

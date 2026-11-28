@@ -14347,6 +14347,14 @@ function tileEverBuilt(snap, has) {
   return def >= 0 && !!(snap.tiles_built ?? [])[def];
 }
 
+// Стоял ли хоть раз какой-нибудь стол брифинга (§12.485): столов в палитре
+// несколько (пыльный после ремонта, палитровый, большой), а `tileEverBuilt`
+// берёт первый.
+function mustersEverBuilt(snap) {
+  const built = snap?.tiles_built ?? [];
+  return (meta?.palette ?? []).some((d, i) => d?.muster && built[i]);
+}
+
 function syncDoors(snap) {
   const topics = snap.topics ?? [];
   const recruits = snap.recruits ?? [];
@@ -19498,6 +19506,7 @@ function buildRaidWindow(key) {
   const q = (sel) => raidWinEl.querySelector(sel);
   raidUi = {
     tables: q(".tables-count"),
+    tablesRow: q(".raidwin-tables"),
     pop: q(".slot-pop"),
     at: key,
     tabs: q(".raidwin-tabs"),
@@ -20037,6 +20046,11 @@ function renderRaidWindow() {
   syncCrewRows(sel);
   // Столы (§12.469): сколько дальних вылазок база держит разом и сколько идёт.
   const tables = lastSnap?.tables ?? 0;
+  // До первого стола строки нет вовсе (§12.485): дальних заказов ещё нет, и
+  // причина про стол не относится ни к одной кнопке, а отряд без стола ничего
+  // не даёт сверх свободных котов. «Хоть раз стоял» — снос стола строку не
+  // прячет: отряды уже есть, и «столов нет» тогда правда.
+  raidUi.tablesRow.hidden = !(tables || mustersEverBuilt(lastSnap));
   setHtml(
     raidUi.tables,
     tables
@@ -20825,7 +20839,14 @@ function syncRaidCards(raid, node) {
   // и «Отменить», пока не ушли. «Пошарить рядом» не исключение: ядро держит
   // на нём несколько вылазок (§12.363, ради будущих патрулей), но вид
   // отправляет на заказ одну.
-  const going = (i) => missionsOut.some((t) => t.def === i);
+  // Заказ чужого правила, отряд которого ещё ждёт сбора (§12.486), — тоже
+  // «ушли»: вылазки ещё нет, но заказ расписан (§12.400), и карточка ответила
+  // бы только «Нельзя · эту вылазку уже ведёт». Правило стоит слева, в
+  // «Автомиссиях». Зачистка не в счёт — целей у неё несколько (как `leadBy`).
+  const ruledElsewhere = (i) =>
+    !meta.missions[i]?.cleanses &&
+    nodes.some((o) => o !== node && o.auto === i);
+  const going = (i) => missionsOut.some((t) => t.def === i) || ruledElsewhere(i);
   const nothing =
     // Пустая колонка читается как поломка окна, а не как «пока нечего»
     // (§12.79): с сокрытием по известности список впервые в принципе умеет

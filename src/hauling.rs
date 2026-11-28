@@ -1615,7 +1615,11 @@ pub(crate) fn work_hauls(
                     // лежать разные типы, а помечена была одна (§12.21). Добор
                     // с соседних куч (§12.466) — только помеченных на склад и
                     // не тех, к которым уже идёт другой носильщик.
-                    let free = portion(carry, free_space(&map, &rules, &bins, &stock, cell, item));
+                    let tier = rules.priority_of(map.tile_at(cell.0, cell.1));
+                    let free = portion(
+                        carry,
+                        room_at(&map, &rules, &bins, &stock, spot, tier, item),
+                    );
                     let took = gather_at(
                         &mut commands,
                         &mut stacks,
@@ -1670,9 +1674,10 @@ pub(crate) fn work_hauls(
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
                     };
+                    let tier = rules.priority_of(map.tile_at(cell.0, cell.1));
                     let free = portion(
                         carry,
-                        free_space(&map, &rules, &bins, &stock, cell, load.item),
+                        room_at(&map, &rules, &bins, &stock, spot, tier, load.item),
                     );
                     let mut taken = load.count;
                     for (c, n) in gather_at(
@@ -1718,24 +1723,44 @@ pub(crate) fn work_hauls(
                 // тут была всегда. Из нескольких — **высший ярус** (§12.195):
                 // стоя на полу между складом и стеллажом, кот дотягивается до
                 // обоих, и сданное в низший тем же тиком поехало бы вверх.
-                let cell = worked_cells(&map, &rules, (pos.x, pos.y))
-                    .into_iter()
-                    .filter(|&c| free_space(&map, &rules, &bins, &stock, c, load.item) > 0)
-                    .min_by_key(|&c| -rules.priority_of(map.tile_at(c.0, c.1)));
-                if let Some(cell) = cell {
-                    let free = free_space(&map, &rules, &bins, &stock, cell, load.item);
-                    let given = load.count.min(free);
-                    spill(&mut commands, &mut stacks, cell, load.item, given);
-                    shift(
-                        &mut things,
-                        Place::Paws(cat_e),
-                        Place::Floor(cell.0, cell.1),
-                        load.item,
-                        given,
-                        Pick::Spent,
-                    );
-                    note(&mut stock, cell, given);
-                    keep_rest(&mut commands, cat_e, load.item, load.count - given);
+                // Не влезло в одну клетку — остаток идёт в соседние того же
+                // яруса (§12.487): место на подъёме мерилось по ним же, и груз,
+                // взятый под них, иначе остался бы в лапах.
+                let worked = worked_cells(&map, &rules, (pos.x, pos.y));
+                let tier = worked
+                    .iter()
+                    .filter(|&&c| free_space(&map, &rules, &bins, &stock, c, load.item) > 0)
+                    .map(|&c| rules.priority_of(map.tile_at(c.0, c.1)))
+                    .max();
+                let mut left = load.count;
+                if let Some(tier) = tier {
+                    for cell in worked {
+                        if left == 0 {
+                            break;
+                        }
+                        if rules.priority_of(map.tile_at(cell.0, cell.1)) != tier {
+                            continue;
+                        }
+                        let free = free_space(&map, &rules, &bins, &stock, cell, load.item);
+                        let given = left.min(free);
+                        if given <= 0 {
+                            continue;
+                        }
+                        spill(&mut commands, &mut stacks, cell, load.item, given);
+                        shift(
+                            &mut things,
+                            Place::Paws(cat_e),
+                            Place::Floor(cell.0, cell.1),
+                            load.item,
+                            given,
+                            Pick::Spent,
+                        );
+                        note(&mut stock, cell, given);
+                        left -= given;
+                    }
+                }
+                if left != load.count {
+                    keep_rest(&mut commands, cat_e, load.item, left);
                 }
                 commands.entity(cat_e).remove::<Haul>();
             }
@@ -2163,6 +2188,27 @@ pub(crate) fn free_space(
     }
     map.index(at.0, at.1)
         .map_or(0, |i| rules.capacity_of(map.cells[i]) - stock[i])
+}
+
+/// Сколько поместится, если сдавать **стоя на `spot`** (§12.487): груз кладут
+/// с прохода в любую клетку досягаемости (§12.142, §12.250), значит и мерить
+/// место надо по всем, а не по одной ближайшей. Считаются только клетки яруса
+/// `tier` — того, ради которого кот туда идёт: сданное ниже поехало бы вверх
+/// следующей же уборкой (§12.195).
+pub(crate) fn room_at(
+    map: &BaseMap,
+    rules: &TileRules,
+    bins: &Bins,
+    stock: &[i32],
+    spot: (i32, i32),
+    tier: i32,
+    item: usize,
+) -> i32 {
+    worked_cells(map, rules, spot)
+        .into_iter()
+        .filter(|&c| rules.priority_of(map.tile_at(c.0, c.1)) == tier)
+        .map(|c| free_space(map, rules, bins, stock, c, item).max(0))
+        .sum()
 }
 
 /// Лучший ярус хранения для каждого из типов: докуда вещь этого типа ещё
