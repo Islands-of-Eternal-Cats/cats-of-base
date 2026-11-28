@@ -4915,7 +4915,9 @@ impl Sim {
     /// считают без подмены, по настоящим отрядам.
     pub(crate) fn combo_snap(&mut self) -> Option<NodeSnap> {
         let (cells, extra) = self.combo_of(&self.squad_pick.clone(), &self.nearby_pick.clone())?;
-        let lead = cells[0];
+        // Смесь без отрядов (§12.469) прогнозом не бывает: одних свободных
+        // котов считает «Окрестности» (`outskirts_snap`).
+        let &lead = cells.first()?;
         let mut units = self.rosters_of(&cells);
         units.extend(extra.iter().cloned());
         units.sort_unstable();

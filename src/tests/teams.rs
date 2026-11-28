@@ -162,3 +162,13 @@ fn squads_survive_a_save() {
     assert_ne!(three, one, "номера не переиспользуются");
     assert_eq!(three.1, 3);
 }
+
+/// Прогноз смеси без отрядов не роняет снимок (§12.469): одних свободных
+/// котов считает «Окрестности», а смесь молчит. Здесь паниковал `cells[0]`.
+#[test]
+fn a_free_only_pick_has_no_combo_forecast() {
+    let mut sim = base(1);
+    sim.set_nearby_pick(squad(&["a"]));
+    sim.set_squad_pick(vec![]);
+    assert!(sim.combo_snap().is_none());
+}
