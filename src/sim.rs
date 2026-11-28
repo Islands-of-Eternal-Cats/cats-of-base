@@ -1565,11 +1565,14 @@ impl Sim {
         create.then(|| self.world.resource_mut::<Teams>().add(Some((x, y))))
     }
 
-    /// Первый стол на базе приводит первый отряд (§12.469): прежде стол и был
-    /// отрядом, и игрок, починивший пыльный стол, ждёт отряд за ним. Пока
-    /// номеров не выдавали, а столы есть, каждый стол становится отрядом
-    /// (старый сейв: состав, радист, правило и имя переезжают со стола на
-    /// отряд). Дальше отряды заводит игрок.
+    /// Старый сейв (до §12.469) отрядов не знает: стол, на котором что-то
+    /// висит, — состав, радист, правило или имя, — становится отрядом, и всё
+    /// это вместе с его вылазкой переезжает со стола на отряд (ушедший отряд
+    /// стол помнит составом: `Enlisted` вылазку переживает). Вылазку саму по
+    /// себе признаком не берём: у нового снимка без отрядов это свободные
+    /// коты за столом, и отряда у неё нет. Пустой стол отряда не приводит
+    /// (§12.470): отряды заводит игрок, а пустой «Отряд 1» в штабе только
+    /// загораживал свободных котов. Зовёт его одна загрузка.
     fn adopt_tables(&mut self) {
         if self.world.resource::<Teams>().issued > 0 {
             return;
@@ -1581,6 +1584,25 @@ impl Sim {
                 .and_then(|e| self.world.get::<Structure>(e))
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
+            let held = !name.is_empty()
+                || self
+                    .world
+                    .query::<&Enlisted>()
+                    .iter(&self.world)
+                    .any(|e| e.spot == cell)
+                || self
+                    .world
+                    .query::<&Posted>()
+                    .iter(&self.world)
+                    .any(|p| p.spot == cell)
+                || self
+                    .world
+                    .resource::<AutoRaids>()
+                    .of(cell.0, cell.1)
+                    .is_some();
+            if !held {
+                continue;
+            }
             let key = self.world.resource_mut::<Teams>().add(Some(cell));
             if let Some(t) = self.world.resource_mut::<Teams>().get_mut(key) {
                 t.name = name;
@@ -4079,13 +4101,14 @@ impl Sim {
     }
 
     /// Тестовая форма заявки (§12.469): стол — первый свободный, а отряд —
-    /// тот, которого звали этим столом (`Team::alias`), если такой есть: тесты
-    /// до §12.469 сажали радиста «к столу» и отправляли котов списком.
+    /// тот, которого звали этим столом (`Team::alias`), заведённый, если его
+    /// нет: тесты до §12.469 сажали радиста «к столу» и отправляли котов
+    /// списком, то есть отрядом стола. Сам стол с §12.470 отряда не приводит.
     #[cfg(test)]
     fn launch_legacy(&mut self, def: usize, units: Vec<String>, site: Option<usize>) -> bool {
         self.crew_key = self
             .free_node_cell(None)
-            .and_then(|t| self.world.resource::<Teams>().by_alias(t));
+            .and_then(|t| self.squad_at(t.0, t.1, true));
         let ok = self.launch_at(def, units, None, site, false);
         self.crew_key = None;
         ok
@@ -8221,7 +8244,6 @@ impl Sim {
         // Перед тиком, потому что игрок нажал бы её между тиками, и заявка
         // обязана застать `gather_squad` этого же тика — иначе отряд теряет тик
         // на ровном месте.
-        self.adopt_tables();
         self.drop_orphan_crews();
         self.run_auto_raids();
         // Кот выходит сам (§12.435) — там же и по тому же доводу: это заявка

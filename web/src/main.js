@@ -598,9 +598,28 @@ onPanelClick(raidWinEl, ".squad-join", (b) => {
   else squadJoin.add(k);
   renderRaidWindow();
 });
-// Удалить отряд (§12.469): только дома; коты становятся свободными.
+// Удалить отряд (§12.469): только дома; коты становятся свободными. Первый
+// клик взводит крестик, второй удаляет (§12.471); клик мимо снимает взвод.
+let squadDelArmed = null;
+const jk0 = (s) => `${s.x},${s.y}`;
+document.addEventListener(
+  "mousedown",
+  (e) => {
+    if (squadDelArmed === null) return;
+    if (e.target instanceof Element && e.target.closest(".squad-del")) return;
+    squadDelArmed = null;
+  },
+  true,
+);
 onPanelClick(raidWinEl, ".squad-del", (b) => {
   if (b.classList.contains("off")) return;
+  const k = `${b.dataset.x},${b.dataset.y}`;
+  if (squadDelArmed !== k) {
+    squadDelArmed = k;
+    renderRaidWindow();
+    return;
+  }
+  squadDelArmed = null;
   sendAction({
     type: "deleteSquad",
     x: Number(b.dataset.x),
@@ -704,9 +723,9 @@ raidWinEl.addEventListener("pointerdown", (e) => {
   // (§12.22). Радист тащится от места радиста своего отряда (§12.393).
   if (!cat || cat.away) return;
   const from =
-    cat.post_x >= 0 && nodeAt(cat.post_x, cat.post_y)
+    cat.post_x !== -1 && nodeAt(cat.post_x, cat.post_y)
       ? { x: cat.post_x, y: cat.post_y, radio: true }
-      : cat.crew_x >= 0
+      : cat.crew_x !== -1
         ? { x: cat.crew_x, y: cat.crew_y, radio: false }
         : null;
   if (from && nodeAt(from.x, from.y)?.busy) return;
@@ -5108,7 +5127,7 @@ function jobLabel(e) {
     case "wait_pupil":
       return "ждёт ученика";
     case "relay":
-      return going ? "идёт к рации" : "держит связь с отрядом";
+      return going ? "идёт к рации" : "держит связь с группой";
     case "build":
       return going ? "идёт на площадку" : "строит";
     case "demolish":
@@ -9281,7 +9300,7 @@ function command(global, add) {
     if (hand === "nearby") openRaidWindow(null, null, selectedUnits);
     else {
       const e = lastSnap?.entities?.find((u) => u.id === selectedUnits[0]);
-      if (e && e.crew_x >= 0) openRaidWindow(e.crew_x, e.crew_y);
+      if (e && e.crew_x !== -1) openRaidWindow(e.crew_x, e.crew_y);
       else openRaidWindow();
     }
     return;
@@ -16044,7 +16063,7 @@ function syncRadioPop(at, pop) {
       ? 3
       : e.crew_x === x && e.crew_y === y
         ? 1
-        : e.crew_x >= 0 || e.post_x >= 0
+        : e.crew_x !== -1 || e.post_x !== -1
           ? 2
           : 0;
   const heads = [
@@ -16085,7 +16104,7 @@ function syncRadioPop(at, pop) {
         ? "Ранен"
         : node.busy && b !== 0
           ? `«${node.name}» в деле — радиста берут только из свободных`
-          : e.crew_x >= 0 && busyAt(e.crew_x, e.crew_y)
+          : e.crew_x !== -1 && busyAt(e.crew_x, e.crew_y)
             ? `«${nameAt(e.crew_x, e.crew_y)}» в деле — состав не переигрывают`
             : "";
     const meta = [];
@@ -16102,7 +16121,7 @@ function syncRadioPop(at, pop) {
       );
     if (b === 2)
       meta.push(
-        e.crew_x >= 0
+        e.crew_x !== -1
           ? `из «${esc(nameAt(e.crew_x, e.crew_y))}»`
           : e.post_lent
             ? `дежурный у «${esc(nameAt(e.post_x, e.post_y))}»`
@@ -16144,7 +16163,7 @@ function syncRadioPop(at, pop) {
       const on = !!e.on_call;
       const tip = on
         ? "Дежурный: ведёт связь отряду без своего радиста, если свободен на сборе. Клик — снять с дежурства"
-        : e.crew_x >= 0 || (e.post_x >= 0 && !e.post_lent)
+        : e.crew_x !== -1 || (e.post_x !== -1 && !e.post_lent)
           ? "Не дежурит: числится в отряде. Клик — вернуть на дежурство, снимет привязку к столу и уберёт из состава"
           : "Снят с дежурства. Клик — вернуть: связь любому отряду без своего радиста";
       rows.push(
@@ -16388,7 +16407,7 @@ function syncDossier() {
       callBtn.hidden = !e.may_relay || !radioOpen;
       callBtn.classList.toggle("on", !!e.on_call);
       setHtml(callBtn.firstChild, e.on_call ? "☑" : "☐");
-      const tied = e.crew_x >= 0 || (e.post_x >= 0 && !e.post_lent);
+      const tied = e.crew_x !== -1 || (e.post_x !== -1 && !e.post_lent);
       liveTitle(
         callBtn,
         e.on_call
@@ -18974,8 +18993,8 @@ function anyLooseCat() {
   return (lastSnap?.entities ?? []).some(
     (e) =>
       !e.away &&
-      !(e.crew_x >= 0) &&
-      !(e.post_x >= 0 && nodeAt(e.post_x, e.post_y)),
+      !(e.crew_x !== -1) &&
+      !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
   );
 }
 function applyJoinFocus() {
@@ -20121,7 +20140,7 @@ function crewGroups(sel) {
   const free = lastSnap?.free ?? [];
   const cats = (lastSnap?.entities ?? [])
     .filter(
-      (e) => !(e.crew_x >= 0) && !(e.post_x >= 0 && nodeAt(e.post_x, e.post_y)),
+      (e) => !(e.crew_x !== -1) && !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const picked = cats.filter((e) => nearbyPick.has(e.id));
@@ -20140,7 +20159,15 @@ function crewGroups(sel) {
   // своя группа на вылазку, внизу вместе с отрядами в деле. Туда же —
   // свободные, взятые с отрядом (§12.365): к столу они не приписаны, и в
   // составе отряда их нет.
-  const outOf = (e) => missionsOut.find((m) => m.squad.includes(e.id));
+  // Дежурный, одолженный вылазке без отрядов (§12.468, §12.469), — тоже её:
+  // приписан он к ключу вылазки, а у такой вылазки ключ — стол, не отряд, и
+  // шапки отряда, под которой он встал бы радистом, нет.
+  const outOf = (e) =>
+    missionsOut.find(
+      (m) =>
+        m.squad.includes(e.id) ||
+        (e.post_lent && e.post_x === m.x && e.post_y === m.y),
+    );
   const freeGroups = [];
   const rowOf = (e) => {
     const note = why(e);
@@ -20195,8 +20222,12 @@ function crewGroups(sel) {
           key: `out${m.def}@${m.x},${m.y}`,
           head: `${backIn(m)}${missionLabel(m.def)} · ${squadMark(m)}`,
           // Свободные, ушедшие с отрядом (§12.365), своей полосы не носят:
-          // вылазка у них общая, и о ней говорит полоса отряда.
-          trip: m.solo ? { m, node: null } : null,
+          // вылазка у них общая, и о ней говорит полоса отряда. Вылазка без
+          // отрядов (§12.469: свободные за столом на дальний заказ) — носит,
+          // как «Пошарить рядом»: иначе о добыче и вердикте не говорит никто.
+          trip: nodes.some((n) => n.busy && missionHolds(m, n.x, n.y))
+            ? null
+            : { m, node: null },
           rows: r,
         },
       ],
@@ -20338,16 +20369,36 @@ function syncCrewRows(sel) {
         ? "Пойдёт одной вылазкой с выбранным отрядом. Клик — убрать"
         : `Добавить весь отряд в вылазку «${sel?.name ?? ""}»: один стол, один брифинг, радист — свой у ведущего`;
       if (join.dataset.tip !== jtip) join.dataset.tip = jtip;
-      // Удалить отряд (§12.469) — только в правке и только дома.
+      // Удалить отряд (§12.469, §12.471) — крестиком рядом с карандашом, у
+      // любого отряда дома. Первый клик взводит его («удалить отряд?»),
+      // второй удаляет: цена — распущенный состав, — а кнопка стоит в шаге от
+      // выбора отряда. Взведённый помнит модульная переменная, а не узел:
+      // узел живёт, но `_html` у него пишется по ней.
       const del = mk(`del:${g.key}`, "tool squad-del", "button");
       del.dataset.key = `del@${g.sel.x},${g.sel.y}`;
       del.dataset.x = g.sel.x;
       del.dataset.y = g.sel.y;
-      del.hidden = !editing;
-      if (del.textContent !== "Удалить") del.textContent = "Удалить";
-      const dtip = "Удалить отряд: коты станут свободными, правило снимется";
+      del.hidden = !!g.sel.busy;
+      const armed = squadDelArmed === jk0(g.sel);
+      del.classList.toggle("armed", armed);
+      const dhtml = armed
+        ? "удалить отряд?"
+        : '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">' +
+          '<path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor"' +
+          ' stroke-width="1.6" stroke-linecap="round"/></svg>';
+      if (del._html !== dhtml) {
+        del._html = dhtml;
+        del.innerHTML = dhtml;
+      }
+      const dtip = armed
+        ? "Ещё клик — удалить: коты станут свободными, радист — дежурным, правило снимется"
+        : "Удалить отряд";
       if (del.dataset.tip !== dtip) del.dataset.tip = dtip;
-      orderChildren(head, [fold, edit, del, join, b, ...extra]);
+      // Стрелка, карандаш и крестик — одним рядом в правом верхнем углу:
+      // ширина «Готово» и «удалить отряд?» меняется, и ряд раздвигается сам.
+      const tools = mk(`tools:${g.key}`, "squad-tools");
+      orderChildren(tools, [del, edit, fold]);
+      orderChildren(head, [tools, join, b, ...extra]);
       order.push(head);
       continue;
     }
@@ -20456,7 +20507,7 @@ function tripHtml(m, node) {
       `<button class="tool raid-stop crew-stop" data-key="stop${m.def}@${m.x},${m.y}"` +
         ` data-def="${m.def}" data-x="${m.x}" data-y="${m.y}"${m.solo ? ' data-solo="1"' : ""}` +
         ` data-tip="${
-          m.solo
+          m.solo || !node
             ? "Ещё не ушли — вернуть котов и отменить заявку"
             : "Отряд ещё не ушёл — вернуть его и отменить заявку"
         }">Отменить</button>`,

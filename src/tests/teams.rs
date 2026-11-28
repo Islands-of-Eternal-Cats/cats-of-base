@@ -39,6 +39,22 @@ fn a_squad_needs_no_table() {
     );
 }
 
+/// Стол отряда не приводит (§12.470): пустой «Отряд 1» за первым столом
+/// загораживал свободных котов, а отряды заводит игрок.
+#[test]
+fn a_table_brings_no_squad() {
+    let mut sim = base(1);
+    sim.tick_n(5);
+    assert!(sim.squad_labels().is_empty(), "стол стоит, отрядов нет");
+    let raid = sim.set_mission(1, 30, &[(0, 5)]);
+    assert!(
+        sim.launch_nodes(raid, vec![], squad(&["a"]), -1),
+        "свободные идут за стол без отряда"
+    );
+    sim.tick_n(5);
+    assert!(sim.squad_labels().is_empty(), "и вылазка отряда не заводит");
+}
+
 /// Стол берёт вылазка: два отряда на один стол — уходит первый, второму
 /// отказ, пока стол занят.
 #[test]
