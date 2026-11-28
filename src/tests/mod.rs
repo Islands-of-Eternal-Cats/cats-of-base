@@ -44,6 +44,7 @@ mod skills;
 mod stats;
 mod structures;
 mod study;
+mod teams;
 mod tech_tree;
 mod terrain;
 mod things;
@@ -151,6 +152,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     // Автовылазок тоже нет: узел ходит сам только по правилу игрока (§12.67).
     // Включает `set_auto_raid`.
     world.insert_resource(AutoRaids::default());
+    world.insert_resource(Teams::default());
     // Наборов у ящиков нет: пустой список — это «все клетки принимают всё»
     // (§12.195), то есть поведение до ящиков. Набор заводит `set_bin`.
     world.insert_resource(Bins::default());
@@ -318,6 +320,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         ruleset: 0,
         nearby_pick: Vec::new(),
         crew_view: None,
+        crew_key: None,
         squad_pick: Vec::new(),
     }
 }
@@ -2264,11 +2267,26 @@ impl Sim {
     }
 
     /// К какому узлу кот приписан игроком (§12.60).
+    ///
+    /// С §12.469 приписка называет отряд; отряд, которого звали столом,
+    /// отвечается этим столом (`Team::alias`) — тесты адресуют отряд столом.
     fn post_of(&mut self, unit: &str) -> Option<(i32, i32)> {
-        let mut q = self.world.query::<(&UnitId, &Posted)>();
-        q.iter(&self.world)
-            .find(|(id, _)| id.0 == unit)
-            .map(|(_, p)| p.spot)
+        let spot = {
+            let mut q = self.world.query::<(&UnitId, &Posted)>();
+            q.iter(&self.world)
+                .find(|(id, _)| id.0 == unit)
+                .map(|(_, p)| p.spot)
+        };
+        spot.map(|k| self.table_of(k))
+    }
+
+    /// Стол, которым звали отряд (`Team::alias`), а не нашли — сам ключ.
+    fn table_of(&self, key: (i32, i32)) -> (i32, i32) {
+        self.world
+            .resource::<Teams>()
+            .get(key)
+            .and_then(|t| t.alias)
+            .unwrap_or(key)
     }
 
     /// Дежурный ли кот связист (§12.468).
@@ -2290,15 +2308,19 @@ impl Sim {
     }
 
     fn enlisted_at(&mut self, unit: &str) -> Option<(i32, i32)> {
-        let mut q = self.world.query::<(&UnitId, &Enlisted)>();
-        q.iter(&self.world)
-            .find(|(id, _)| id.0 == unit)
-            .map(|(_, c)| c.spot)
+        let spot = {
+            let mut q = self.world.query::<(&UnitId, &Enlisted)>();
+            q.iter(&self.world)
+                .find(|(id, _)| id.0 == unit)
+                .map(|(_, c)| c.spot)
+        };
+        spot.map(|k| self.table_of(k))
     }
 
     /// Постоянный состав отряда этого гаража — ровно то, что возьмёт
     /// `launch_node` и что увидит в панели игрок (§12.61, §12.152).
     fn roster_at(&mut self, x: i32, y: i32) -> Vec<String> {
+        let (x, y) = self.alias(x, y);
         let mut q = self.world.query::<(&UnitId, &Enlisted)>();
         let mut crew: Vec<String> = q
             .iter(&self.world)
@@ -3683,6 +3705,7 @@ impl Sim {
 
     /// Правило автовылазки на этой клетке, если оно есть (§12.67).
     fn auto_raid_at(&mut self, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = self.alias(x, y);
         self.world.resource::<AutoRaids>().of(x, y)
     }
 

@@ -152,6 +152,8 @@ pub(crate) const SAVED: &[&str] = &[
     "Stocking",
     // Автовылазки — то же правило игрока, только про узел связи (§12.67).
     "AutoRaids",
+    // Отряды (§12.469): имя и номер — решения игрока, состав держат коты.
+    "Teams",
     // Автопродажа излишков — третье правило того же рода (§12.87). Забыть его
     // тише всех: партия грузится, база копит лом, и не происходит ничего.
     "Selling",
@@ -343,6 +345,12 @@ pub(crate) struct StateDto {
     /// поэтому не двигается.
     #[serde(default)]
     pub(crate) auto_raids: Vec<(i32, i32, usize, bool)>,
+    /// Отряды (§12.469): номер, имя, стол-псевдоним. Необязательное: старый
+    /// снимок отрядов не знает, и `Sim::adopt_tables` заводит их по столам.
+    #[serde(default)]
+    pub(crate) teams: Vec<(u32, String, Option<(i32, i32)>)>,
+    #[serde(default)]
+    pub(crate) teams_issued: u32,
     /// Наборы ящиков: клетка и что игрок велел в ней держать (§12.195). Пустых
     /// наборов здесь не бывает — «принимает всё» это отсутствие записи.
     #[serde(default)]
@@ -819,6 +827,10 @@ pub(crate) struct MissionDto {
     /// Присоединённые столы (§12.364). `FORMAT` 52.
     #[serde(default)]
     pub(crate) joined: Vec<(i32, i32)>,
+    /// Ведущий отряд (§12.469); у старого снимка — нет, и `adopt_tables`
+    /// узнает его по столу.
+    #[serde(default)]
+    pub(crate) crew: Option<(i32, i32)>,
     /// Уже снятые бодрость и здоровье (§12.369). `FORMAT` 53.
     #[serde(default)]
     pub(crate) drained: i32,
@@ -990,6 +1002,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     gather: m.gather,
                     solo: m.solo,
                     joined: m.joined.clone(),
+                    crew: m.crew,
                     drained: m.drained,
                     harmed: m.harmed,
                 }),
@@ -1036,6 +1049,13 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 .iter()
                 .map(|&(x, y, def)| (x, y, def, true))
                 .collect(),
+            teams: world
+                .resource::<Teams>()
+                .list
+                .iter()
+                .map(|t| (t.serial, t.name.clone(), t.alias))
+                .collect(),
+            teams_issued: world.resource::<Teams>().issued,
             bins: world.resource::<Bins>().0.clone(),
             blights: world
                 .resource::<Blights>()
@@ -1224,6 +1244,19 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
         .map(|&(x, y, def, _)| (x, y, def))
         .collect();
     world.resource_mut::<Bins>().0 = s.bins.clone();
+    {
+        let mut teams = world.resource_mut::<Teams>();
+        teams.issued = s.teams_issued;
+        teams.list = s
+            .teams
+            .iter()
+            .map(|(serial, name, alias)| Team {
+                serial: *serial,
+                name: name.clone(),
+                alias: *alias,
+            })
+            .collect();
+    }
     // Длину держит рулсет, а не снимок: у мира ровно столько участков, сколько
     // их в `sites:`, и приехавший список кладётся поверх — короткий не укоротит
     // карту, длинный не удлинит. Отпечаток рулсета (`fingerprint`) уже отверг бы
@@ -1602,6 +1635,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 abilities: m.abilities,
                 gather: m.gather,
                 solo: m.solo,
+                crew: m.crew,
                 joined: m.joined.clone(),
                 drained: m.drained,
                 harmed: m.harmed,

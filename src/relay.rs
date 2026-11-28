@@ -176,12 +176,12 @@ pub(crate) fn assign_relay(
     let briefing: Vec<(i32, i32)> = missions
         .iter()
         .filter(|(_, m)| m.exit.is_none())
-        .map(|(_, m)| m.node)
+        .map(|(_, m)| m.key())
         .collect();
     let away_nodes: Vec<(i32, i32)> = missions
         .iter()
         .filter(|(_, m)| m.exit.is_some())
-        .map(|(_, m)| m.node)
+        .map(|(_, m)| m.key())
         .collect();
 
     // Вылазки этого стола больше нет (вернулась, отозвана, распущена) —

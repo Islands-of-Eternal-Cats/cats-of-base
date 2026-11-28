@@ -1,0 +1,164 @@
+//! Отряд — группа котов, стол — слот вылазки (§12.469).
+//!
+//! Схема: коридор, столы-шлюзы (тайл 1) в нижнем ряду, коты в верхнем. Отряд
+//! заводится кнопкой (`new_squad`) и адресуется ключом, а не клеткой стола.
+
+use super::*;
+
+fn squad(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+/// Мир с `tables` столами в нижнем ряду и котами `a`, `b`, `c` наверху.
+fn base(tables: i32) -> Sim {
+    let mut sim = sim_from(&["#######", "#a.b.c#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    for i in 0..tables {
+        sim.force_tile(1 + i, 2, 1);
+    }
+    sim
+}
+
+fn key(v: Vec<i32>) -> (i32, i32) {
+    (v[0], v[1])
+}
+
+/// Отряд заводится без постройки, и отрядов может быть больше, чем столов.
+#[test]
+fn a_squad_needs_no_table() {
+    let mut sim = base(1);
+    let one = key(sim.new_squad());
+    let two = key(sim.new_squad());
+    assert!(sim.enlist("a", one.0, one.1));
+    assert!(sim.enlist("b", two.0, two.1));
+    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+    assert_eq!(
+        sim.roster_at(two.0, two.1),
+        squad(&["b"]),
+        "отряд из одного кота законен"
+    );
+}
+
+/// Стол берёт вылазка: два отряда на один стол — уходит первый, второму
+/// отказ, пока стол занят.
+#[test]
+fn one_table_one_raid() {
+    let mut sim = base(1);
+    let first = sim.set_mission(1, 30, &[(0, 5)]);
+    let second = sim.set_mission(1, 30, &[(0, 5)]);
+    let one = key(sim.new_squad());
+    let two = key(sim.new_squad());
+    sim.enlist("a", one.0, one.1);
+    sim.enlist("b", two.0, two.1);
+
+    assert!(sim.launch_node(first, one.0, one.1, -1), "первый взял стол");
+    assert!(
+        !sim.launch_node(second, two.0, two.1, -1),
+        "все столы заняты"
+    );
+    assert_eq!(sim.raid_count(), 1);
+}
+
+/// Два стола — две вылазки разом, и каждый отряд садится за ближайший к себе.
+#[test]
+fn each_raid_takes_the_nearest_free_table() {
+    let mut sim = base(5);
+    let first = sim.set_mission(1, 30, &[(0, 5)]);
+    let one = key(sim.new_squad());
+    sim.enlist("c", one.0, one.1); // кот у правого края
+    assert!(sim.launch_node(first, one.0, one.1, -1));
+    let table = sim.mission_node(first).expect("вылазка");
+    assert!(
+        table.0 >= 4,
+        "стол ближе к коту, а не первый по карте: {table:?}"
+    );
+}
+
+/// Удалённый отряд отпускает котов: они становятся свободными. Отряд на
+/// вылазке не удаляется.
+#[test]
+fn deleting_a_squad_frees_its_cats() {
+    let mut sim = base(1);
+    let def = sim.set_mission(1, 60, &[(0, 5)]);
+    let one = key(sim.new_squad());
+    sim.enlist("a", one.0, one.1);
+    sim.launch_node(def, one.0, one.1, -1);
+    assert!(!sim.delete_squad(one.0, one.1), "отряд в деле не удаляют");
+
+    sim.tick_n(200);
+    assert_eq!(sim.raid_left(def), None, "вылазка вернулась");
+    assert!(sim.delete_squad(one.0, one.1));
+    assert_eq!(sim.enlisted_at("a"), None, "кот свободен");
+    assert!(sim.squad_labels().is_empty());
+}
+
+/// Смесь (этап 2): отряд и свободный кот уходят одной вылазкой за одним столом.
+#[test]
+fn a_squad_and_a_free_cat_go_together() {
+    let mut sim = base(2);
+    let def = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.set_squad_range(def, 1, 3);
+    let one = key(sim.new_squad());
+    sim.enlist("a", one.0, one.1);
+    assert!(sim.launch_nodes(def, vec![one.0, one.1], squad(&["c"]), -1));
+    sim.tick_n(30);
+    assert!(sim.is_away("a") && sim.is_away("c"), "ушли вместе");
+    assert_eq!(sim.raid_count(), 1, "одной вылазкой, одним столом");
+}
+
+/// Свободные коты на дальний заказ (этап 3): та же вылазка без отрядов — со
+/// столом и брифингом.
+#[test]
+fn free_cats_take_a_table_for_a_far_raid() {
+    let mut sim = base(1);
+    let def = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.set_squad_range(def, 1, 3);
+    assert!(sim.launch_nodes(def, vec![], squad(&["a", "b"]), -1));
+    assert_eq!(sim.mission_node(def), Some((1, 2)), "заняли стол");
+    sim.tick_n(30);
+    assert!(sim.is_away("a") && sim.is_away("b"));
+}
+
+/// Правило отряда ждёт свободного стола, а не своего: стол занят чужой
+/// вылазкой — ждёт; освободился — уходит.
+#[test]
+fn a_rule_waits_for_a_free_table() {
+    let mut sim = base(1);
+    let long = sim.set_mission(1, 60, &[(0, 5)]);
+    let short = sim.set_mission(1, 20, &[(0, 5)]);
+    let one = key(sim.new_squad());
+    let two = key(sim.new_squad());
+    sim.enlist("a", one.0, one.1);
+    sim.enlist("b", two.0, two.1);
+    assert!(sim.launch_node(long, one.0, one.1, -1));
+    sim.set_auto_raid(short as i32, two.0, two.1);
+    sim.tick_n(5);
+    assert!(!sim.in_squad("b"), "стол занят — правило ждёт");
+    let mut t = 0;
+    while !sim.in_squad("b") {
+        sim.tick_n(1);
+        t += 1;
+        assert!(t < 400, "правило так и не дождалось стола");
+    }
+}
+
+/// Отряды переживают сохранение: номер, имя и состав (§12.469).
+#[test]
+fn squads_survive_a_save() {
+    let yaml = include_str!("../../assets/rulesets/core.yaml");
+    let mut sim = opened(Sim::new(yaml).expect("рулсет"));
+    let one = key(sim.new_squad());
+    let two = key(sim.new_squad());
+    assert_eq!(sim.rename_squad(two.0, two.1, "Мусорщики"), "");
+    let cat = sim.unit_ids()[0].clone();
+    assert!(sim.enlist(&cat, two.0, two.1));
+    let before = sim.squad_labels();
+
+    let json = sim.save().expect("снимок");
+    let mut loaded = Sim::load_from(yaml, &json).expect("загрузка");
+    assert_eq!(loaded.squad_labels(), before);
+    assert_eq!(loaded.enlisted_at(&cat), Some(two));
+    let three = key(loaded.new_squad());
+    assert_ne!(three, one, "номера не переиспользуются");
+    assert_eq!(three.1, 3);
+}

@@ -855,6 +855,9 @@ pub(crate) fn gather_squad(
         // §12.279). Правило то же, по которому снесённый станок уносит свой
         // заказ (§12.96): вылазка живёт в объекте, а объекта больше нет.
         let node = mission.node;
+        // Радист вылазки приписан к её ключу (§12.469): к ведущему отряду, а у
+        // вылазки без отрядов — к столу.
+        let key = mission.key();
         let seats = seat_order(seats_at(map, &tiles, &owners, node, TileRules::is_muster));
         if !tiles.is_muster(map.tile_at(node.0, node.1)) || seats.is_empty() {
             for &(cat_e, ..) in &squad {
@@ -879,7 +882,7 @@ pub(crate) fn gather_squad(
         // столом продолжают состав, по `id`.
         let mut ops: Vec<&str> = operators
             .iter()
-            .filter(|(p, _)| p.spot == node)
+            .filter(|(p, _)| p.spot == key)
             .map(|(_, id)| id.0.as_str())
             .collect();
         ops.sort_unstable();
@@ -896,7 +899,7 @@ pub(crate) fn gather_squad(
             let ops_seated = seated_ops
                 .iter()
                 .filter(|(_, p, id, at, duty, path)| {
-                    p.spot == node
+                    p.spot == key
                         && Some(duty.spot) == op_seat(id.0.as_str())
                         && (at.x, at.y) == duty.spot
                         && path.is_none_or(|p| p.steps.is_empty())
@@ -905,7 +908,7 @@ pub(crate) fn gather_squad(
             // Радиста, пришедшего к столу, сажаем на его стул: `OnDuty` на
             // стуле — та же занятость, что у рации, и раздатчики его не тронут.
             for (cat_e, p, id, at) in &free_ops {
-                if p.spot != node {
+                if p.spot != key {
                     continue;
                 }
                 let Some(seat) = op_seat(id.0.as_str()) else {
@@ -1169,7 +1172,7 @@ pub(crate) fn run_missions(
             let road = |left: i32| phase(trip, span, left);
             let here = road(mission.left);
             if here != Phase::Work && mission.left > 0 {
-                let node = mission.node;
+                let node = mission.key();
                 let duty_here: i32 = duty_at
                     .iter()
                     .filter(|(spot, _)| *spot == node)
@@ -1499,7 +1502,7 @@ pub(crate) fn run_missions(
         // Приписанный к отряду радист (§12.278, §12.285) держит сбор, пока не
         // сел: отряд без связи, которую игрок назначил, не уходит. Пленного не
         // ждём — его не дождаться, — и не ждём, когда рации нет свободной.
-        let node = mission.node;
+        let node = mission.key();
         let seated_elsewhere = duty
             .iter()
             .filter(|(_, d, _, p)| {

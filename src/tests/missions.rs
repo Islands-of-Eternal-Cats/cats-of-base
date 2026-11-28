@@ -1217,20 +1217,24 @@ fn clearing_the_rule_stops_the_next_raid_but_not_the_running_one() {
     assert_eq!(sim.raids_done().len(), 1, "сходили ровно раз");
 }
 
-/// Правило на снесённой рации убирает за собой само: узла нет — нет и строки.
-/// Та же оговорка, из-за которой §12.65 пришлось убирать заказ снятого порога.
+/// Правило живёт на отряде, а не на столе (§12.469): снесли единственный стол —
+/// вылазок нет, но правило ждёт; поставили стол снова — отряд уходит сам.
 #[test]
-fn a_rule_on_a_demolished_node_disappears() {
+fn a_rule_outlives_its_table() {
     let mut sim = sim_with_nodes(1);
     let def = sim.set_mission(1, 30, &[(0, 5)]);
     sim.enlist("a", 1, 2);
     sim.set_auto_raid(def as i32, 1, 2);
 
-    // Рации больше нет: клетка стала обычным полом.
+    // Стола больше нет: клетка стала обычным полом.
     sim.force_tile(1, 2, 0);
     sim.tick_n(10);
-    assert_eq!(sim.raid_count(), 0, "без узла вылазки не идут");
-    assert!(sim.auto_raid_at(1, 2).is_none(), "и правило не осталось");
+    assert_eq!(sim.raid_count(), 0, "без стола вылазки не идут");
+    assert_eq!(sim.auto_raid_at(1, 2), Some(def), "а правило осталось");
+
+    sim.force_tile(1, 2, 1);
+    sim.tick_n(5);
+    assert_eq!(sim.raid_count(), 1, "стол вернулся — отряд ушёл сам");
 }
 
 /// Правило ждёт не состава, а **исхода** (§12.117): на заказе, который одному

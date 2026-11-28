@@ -635,7 +635,7 @@ pub(crate) fn assign_study(
     let gathering: Vec<(i32, i32)> = missions
         .iter()
         .filter(|m| m.left == 0)
-        .map(|m| m.node)
+        .map(|m| m.key())
         .collect();
     let mut idle: Vec<(&str, Entity, (i32, i32), usize, i32, i32)> = free_cats
         .iter()
@@ -943,7 +943,7 @@ pub(crate) fn assign_self_study(
     let gathering: Vec<(i32, i32)> = missions
         .iter()
         .filter(|m| m.left == 0)
-        .map(|m| m.node)
+        .map(|m| m.key())
         .collect();
     let mut free: Vec<_> = idle
         .iter()
