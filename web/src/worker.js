@@ -343,9 +343,9 @@ onmessage = (e) => {
     sim.new_squad();
   } else if (m.type === "deleteSquad" && sim) {
     sim.delete_squad(m.x, m.y);
-  } else if (m.type === "setOnCall" && sim) {
-    // Дежурный связист (§12.468): служба базы, а не отряда.
-    sim.set_on_call(m.id, !!m.on);
+  } else if (m.type === "setRole" && sim) {
+    // Специализация кота (§12.475): "" · "radio" · "science".
+    sim.set_role(m.id, m.role ?? "");
   } else if (m.type === "unpostRelay" && sim) {
     // Отмена снимает и текущее дежурство: иначе связист досидел бы до конца
     // вылазки, и игрок решил бы, что кнопка не сработала.

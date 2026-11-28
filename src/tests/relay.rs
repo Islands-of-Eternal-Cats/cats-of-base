@@ -32,7 +32,7 @@ fn squad(ids: &[&str]) -> Vec<String> {
 /// кто умеет «Связь», а в схеме `sim_from` навыков нет — умеют все.
 fn off_call(sim: &mut Sim, ids: &[&str]) {
     for id in ids {
-        sim.set_on_call(id, false);
+        sim.set_role(id, "");
     }
 }
 
@@ -892,7 +892,7 @@ fn an_enrolled_operator_is_not_pulled_back_to_the_desk() {
 #[test]
 fn an_on_call_operator_leads_a_squad_without_its_own() {
     let (mut sim, m) = sim_with_comms(2, 30);
-    assert!(sim.set_on_call("b", true), "отметка встала");
+    assert!(sim.set_role("b", "radio"), "отметка встала");
     sim.launch(m, squad(&["a"]));
     sim.tick_n(15);
     assert_eq!(sim.post_of("b"), Some((2, 1)), "дежурного позвали к столу");
@@ -951,7 +951,7 @@ fn the_first_squad_gets_the_only_on_call() {
 fn a_sleeping_on_call_holds_nobody() {
     let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
     sim.set_needs(100, 30, 1);
-    sim.set_on_call("d", true);
+    sim.set_role("d", "radio");
     sim.set_energy("d", 0);
     sim.enlist("a", 1, 2);
     sim.tick_n(2);
@@ -963,21 +963,22 @@ fn a_sleeping_on_call_holds_nobody() {
     assert!(!sim.unfit_of(1, 2).contains(&"d".to_string()));
 }
 
-/// Дежурный и привязанный — роли взаимоисключающие: привязка снимает
-/// отметку, отметка снимает привязку и состав.
+/// Дежурный и привязанный — роли взаимоисключающие: привязка выводит из
+/// пула; «без специализации» снимает привязку, а радист — состав (§12.475).
 #[test]
 fn on_call_and_pinning_exclude_each_other() {
     let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
-    sim.set_on_call("d", true);
+    sim.set_role("d", "radio");
     assert!(sim.post_relay("d", 1, 2));
-    assert!(!sim.is_on_call("d"), "привязка сняла отметку");
+    assert!(!sim.is_on_call("d"), "привязка вывела из пула");
 
-    assert!(sim.set_on_call("d", true));
-    assert_eq!(sim.post_of("d"), None, "отметка сняла привязку");
+    assert!(sim.set_role("d", ""));
+    assert_eq!(sim.post_of("d"), None, "без специализации — без привязки");
+    assert!(!sim.is_on_call("d"), "и не дежурит");
 
     sim.enlist("c", 1, 2);
-    assert!(sim.set_on_call("c", true));
-    assert_eq!(sim.enlisted_at("c"), None, "и бойца из состава");
+    assert!(sim.set_role("c", "radio"));
+    assert_eq!(sim.enlisted_at("c"), None, "радист уходит из состава");
 }
 
 /// Прогноз связи у отряда без радиста — тот дежурный, кого позовёт сбор, и
@@ -990,7 +991,7 @@ fn the_forecast_names_the_on_call_it_would_get() {
     assert_eq!(sim.operator_of(1, 2), "", "дежурных нет — связи нет");
     assert_eq!(sim.operator_boost_at(1, 2), 0);
 
-    sim.set_on_call("d", true);
+    sim.set_role("d", "radio");
     assert_eq!(sim.operator_of(1, 2), "d");
     assert!(sim.operator_lent_at(1, 2));
     assert!(sim.operator_boost_at(1, 2) > 0, "дорога обещана короче");

@@ -68,6 +68,7 @@ mod needs;
 mod path;
 mod relay;
 mod research;
+mod roles;
 mod ruleset;
 mod save;
 mod schedule;

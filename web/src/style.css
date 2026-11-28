@@ -1174,15 +1174,6 @@ main#stage.mode-cursor #mode-banner {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* Взведённый дежурный радист (§12.472): второй клик возьмёт его бойцом. Цвет —
-   цена решения, а не отказ, поэтому `--warn`, а не красный. */
-.raidwin-crew .crew-row:has(> .nearby-pick.armed) {
-  border-color: var(--warn);
-  box-shadow: inset 0 0 0 1px var(--warn);
-}
-.nearby-pick.armed .crew-note {
-  color: var(--warn);
-}
 /* Строка в карточке заказа: состав уводит последних дежурных (§12.472). */
 .raidwin-radio {
   color: var(--warn);
@@ -1359,6 +1350,21 @@ body.crew-dragging * {
 }
 .crew-slot.off {
   opacity: 0.35;
+}
+/* Радисту некуда сесть (§12.477): красная рация в слоте — и рамка, и глиф. */
+.crew-slot.role-slot.short {
+  border-color: var(--bad);
+  color: var(--bad);
+  opacity: 1;
+}
+/* Радисту некуда сесть (§12.477): причина в карточке «Личного дела». */
+.dos-slot .cat-sub.bad {
+  color: var(--bad);
+}
+/* Текущая специализация в списке (§12.475): выбрана, а не погашена отказом. */
+.slot-pop .role-pick.on {
+  border-color: var(--accent);
+  opacity: 1;
 }
 /* Список вещей для слота: всплывает справа от кнопки, поверх окна штаба. */
 .slot-pop {

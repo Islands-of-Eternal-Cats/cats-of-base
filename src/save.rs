@@ -114,7 +114,7 @@ pub(crate) const SAVED: &[&str] = &[
     "Posted",
     // Снятие с дежурства связиста (§12.468) — той же природы: без неё
     // загруженная партия вернула бы в пул связи того, кого игрок из него вывел.
-    "OffCall",
+    "Role",
     // Состав отряда на узле (§12.61) — той же природы: конфигурация, но
     // состояние мира. Без неё загруженная партия распустила бы все отряды.
     "Enlisted",
@@ -560,9 +560,14 @@ pub(crate) struct EntityDto {
     /// это, поэтому `FORMAT` не двигается.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lent: bool,
-    /// Снят с дежурства связиста (§12.468). Необязательное: в старом снимке
-    /// снятых не было, и каждый умеющий «Связь» стал дежурным по умолчанию.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Специализация, выбранная игроком (§12.475): ключ `Spec::key`, `None` —
+    /// не выбирал, действует умолчание. Необязательное, поэтому `FORMAT` не
+    /// двигается: старый снимок её не знает, и действует умолчание.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
+    /// Бывшая отметка «снят с дежурства» (§12.468) — только читается: это
+    /// выбор «без специализации» (§12.475). Пишется теперь `role`.
+    #[serde(default, skip_serializing)]
     pub(crate) off_call: bool,
     /// В отряде какого узла кот числится (§12.61) — тоже клетка, а не ссылка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -925,7 +930,8 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 on_duty: e.get::<OnDuty>().map(|d| d.spot),
                 posted: e.get::<Posted>().map(|p| p.spot),
                 lent: e.get::<Posted>().is_some_and(|p| p.lent),
-                off_call: e.contains::<OffCall>(),
+                role: e.get::<Role>().map(|r| r.0.key().to_string()),
+                off_call: false,
                 enlisted: e.get::<Enlisted>().map(|c| c.spot),
                 enrolled: e.get::<Enrolled>().map(|c| c.skill),
                 self_study: e.get::<SelfStudy>().map(|s| s.0.clone()),
@@ -1510,8 +1516,10 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 lent: dto.lent,
             });
         }
-        if dto.off_call {
-            e.insert(OffCall);
+        if let Some(spec) = dto.role.as_deref().and_then(Spec::from_key) {
+            e.insert(Role(spec));
+        } else if dto.off_call {
+            e.insert(Role(Spec::Free));
         }
         if let Some(skill) = dto.enrolled {
             e.insert(Enrolled { skill });

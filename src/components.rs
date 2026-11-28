@@ -714,15 +714,59 @@ pub(crate) struct Posted {
     pub(crate) lent: bool,
 }
 
-/// Кот **снят с дежурства связиста** волей игрока (§12.468).
+/// Специализация кота на базе (§12.475): кем он служит, когда не в поле.
 ///
-/// Дежурный — по умолчанию каждый, кто умеет «Связь» (`relay::may_operate`)
-/// и не привязан ни к отряду бойцом, ни к столу радистом: отряд, у которого нет
-/// своего радиста, зовёт такого на сбор (`summon_operators` выдаёт временную
-/// приписку `Posted::lent`). Отметка — единственное, что выводит кота из пула:
-/// конфигурация без адреса, как `Enrolled`.
-#[derive(Component)]
-pub(crate) struct OffCall;
+/// Без специализации кот — обычные руки и боец. Специалист (радист, учёный)
+/// **остаётся на базе**: в отряд его не зачисляют и в вылазку бойцом не берут
+/// (`Sim::is_specialist`). Радист к тому же дежурит — его зовёт отряд без
+/// своего радиста (§12.468); учёный не дежурит.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Spec {
+    Free,
+    Radio,
+    Science,
+}
+
+impl Spec {
+    /// Специализации по порядку — тот же порядок, что `meta.roles` и
+    /// `EntitySnap::role_gates`. «Без специализации» сюда не входит: она есть
+    /// у каждого кота и ворот не имеет.
+    pub(crate) const ALL: [Spec; 2] = [Spec::Radio, Spec::Science];
+
+    /// Ключ для протокола и снимка: пустая строка — без специализации.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Spec::Free => "",
+            Spec::Radio => "radio",
+            Spec::Science => "science",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Spec> {
+        match key {
+            "" => Some(Spec::Free),
+            "radio" => Some(Spec::Radio),
+            "science" => Some(Spec::Science),
+            _ => None,
+        }
+    }
+
+    /// Домен, который специализация требует (уровень 1 и выше).
+    pub(crate) fn skill(self) -> Option<&'static str> {
+        match self {
+            Spec::Free => None,
+            Spec::Radio => Some(crate::skills::SKILL_RELAY),
+            Spec::Science => Some(crate::skills::SKILL_SCIENCE),
+        }
+    }
+}
+
+/// Специализация, **выбранная игроком** (§12.475). Нет компонента — роль по
+/// умолчанию (`Sim::role_of`): кто умеет «Связь», тот радист, как дежурный
+/// §12.468. Конфигурация без адреса, как `Enrolled`; задачи за ней нет.
+/// Заменила отметку `OffCall` (снят с дежурства) — та и есть `Role(Free)`.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Role(pub(crate) Spec);
 
 /// Кот **числится в отряде гаража** (§12.61, §12.152) — постоянный состав.
 ///
@@ -3859,6 +3903,9 @@ pub(crate) struct RecruitRule {
     /// С чем приходит надетым — индексы `items:` (§12.256). Личная вещь
     /// (анализатор Антенны) другого пути в мир не имеет.
     pub(crate) gear: Vec<usize>,
+    /// Специализация, с которой приходит (§12.478); `None` — умолчание
+    /// (`Sim::role_of`).
+    pub(crate) role: Option<Spec>,
 }
 
 /// Свойства кота, общие для всех и заданные рулсетом.

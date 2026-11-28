@@ -35,6 +35,7 @@ mod paths;
 mod record;
 mod relay;
 mod research;
+mod roles;
 mod sampling;
 mod save;
 mod seen;
@@ -1994,6 +1995,7 @@ impl Sim {
                     &[],
                     &cat.stats,
                     &cat.gear,
+                    None,
                 );
             }
         }
@@ -2290,6 +2292,18 @@ impl Sim {
     }
 
     /// Дежурный ли кот связист (§12.468).
+    /// Специализация кота ключом (§12.475): `""` · `radio` · `science`.
+    fn role_key(&mut self, unit: &str) -> &'static str {
+        let cat = self.entity_of(unit);
+        self.role_of(cat).key()
+    }
+
+    /// Ворота специализации ровно так, как их видит слот в штабе (§12.475).
+    fn role_gate_of(&mut self, unit: &str, role: &str) -> &'static str {
+        let cat = self.entity_of(unit);
+        self.role_gate(cat, Spec::from_key(role).expect("ключ роли"))
+    }
+
     fn is_on_call(&mut self, unit: &str) -> bool {
         let cat = self.entity_of(unit);
         self.on_call(cat)
@@ -3444,6 +3458,8 @@ impl Sim {
             needs: Vec::new(),
             // Личных вещей у кандидата тоже нет (§12.256).
             gear: Vec::new(),
+            // Специализации тоже нет — действует умолчание (§12.478).
+            role: None,
         });
         rules.0.len() - 1
     }
