@@ -6436,8 +6436,18 @@ function raidKey(def, site) {
   return meta?.missions?.[def]?.cleanses ? `${def}@${site}` : `${def}`;
 }
 
+/// Сюжетный выход (`auto` у заказа, §12.435) — **сцена, а не вылазка**
+/// (§12.490): решения в нём нет (уходит сам, один кот, без риска), и полоса
+/// «осталось 7 · работают» обещала механику, к которой игроку нечего
+/// приложить. Ядро ведёт его обычной миссией, а вид прячет из панели
+/// «Вылазки» и из штаба: игрок смотрит, как кот выходит, на карте, а
+/// вернувшись, кот докладывает (§12.436).
+function sceneRaid(m) {
+  return !!meta?.missions?.[m?.def]?.auto;
+}
+
 function renderMissionPanel(list) {
-  const raidsOut = list ?? [];
+  const raidsOut = (list ?? []).filter((m) => !sceneRaid(m));
   // Идущие вылазки — по заказу, а не по счёту: кнопка гасится именно у своей
   // (§12.59). У зачистки ключ — заказ и очаг (§12.315): в разные очаги идут
   // разные отряды, и занят только тот, куда уже пошли.
@@ -14607,7 +14617,13 @@ function syncDoors(snap) {
     if (exitSeen === null) exitSeen = exitNow;
     else if (exitNow && !exitSeen) {
       exitSeen = true;
-      whenWikiFree(() => openRaidWindow());
+      // Снаружи ещё никто не был, а сюжетный выход ждёт свободного кота
+      // (§12.490): штаб откроет его доклад, а сейчас смотреть на карту —
+      // там кот идёт к шлюзу.
+      const scene =
+        lastSnap?.home_met === false &&
+        (meta?.missions ?? []).some((d) => d.auto);
+      if (!scene) whenWikiFree(() => openRaidWindow());
     }
     raidDoor.hidden = !exitSeen;
     const nogate = gateHint();
@@ -20542,6 +20558,14 @@ function crewGroups(sel) {
   if (rows.length || crewDrag?.from)
     freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
+    // Сцена (§12.490): ни срока, ни полосы добычи — кот просто снаружи.
+    if (sceneRaid(m)) {
+      busy.push({
+        eta: Infinity,
+        groups: [{ key: `out${m.def}@${m.x},${m.y}`, head: "Снаружи", rows: r }],
+      });
+      continue;
+    }
     if (raidLead.has(m)) {
       // Свёрнутый отряд прячет и тех, кто ушёл с ним.
       const home = raidLead.get(m);
