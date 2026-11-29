@@ -12576,7 +12576,7 @@ function raidGate(i, node) {
     : node.nearby && !def.nearby
       ? // Свободные коты на дальний заказ идут со столом (§12.469).
         !(lastSnap?.tables ?? 0)
-        ? "дальним вылазкам нужен стол брифинга"
+        ? "дальним вылазкам нужен хотя бы один стол брифинга на базе"
         : (lastSnap?.tables_busy ?? 0) >= (lastSnap?.tables ?? 0)
           ? tablesBusyWhy()
           : null
@@ -19827,17 +19827,8 @@ function buildSiteGraph(holder) {
       // Неразведанный участок не выбирается (§12.320): колонке нечего о нём
       // сказать, а подпись под картой назвала бы его по имени.
       if (g.classList.contains("fog")) return;
-      // Участок без заказов — отправлять туда некого и не на что: выбор
-      // отряда и отметки свободных котов снимаются.
-      const orders = (meta?.missions ?? []).some(
-        (_, k) => shownRaid(k) && raidAtSite(k, i),
-      );
-      if (!orders) {
-        raidHome = true;
-        nearbyPick.clear();
-        squadJoin.clear();
-        syncNearbyPick();
-      }
+      // Выбор отряда и отметки свободных котов участок не трогает (§12.488):
+      // смотреть карту — осмотр, а не отказ от состава.
       mapPick = i;
       mapHome = false;
       readNews(
