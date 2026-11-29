@@ -4874,19 +4874,6 @@ body.rail-wide #screenbar .door-label {
   border-color: var(--bad, #e06c6c);
   color: var(--bad, #e06c6c);
 }
-/* «+ в вылазку» (§12.469) — в правом нижнем углу шапки, как стрелка в
-   верхнем: шапка остаётся на всю ширину. */
-.squad-head .squad-join {
-  position: absolute;
-  z-index: 1;
-  right: 6px;
-  bottom: 6px;
-  font-size: 11px;
-  padding: 2px 8px;
-}
-.squad-head .squad-join.on {
-  color: var(--accent);
-}
 
 /* Окно «Найм», группа «Не хватает платы» (§12.473): недостача словом перед
    ценой — сколько добыть, а не сколько стоит. Встаёт справа вместо цены, а цена

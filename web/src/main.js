@@ -572,31 +572,16 @@ onPanelClick(raidWinEl, ".crew-pick", (b) => {
   // выбирает отряд этого кота. Менять состав — «+» и «−» в режиме правки:
   // одна и та же строка зачисляла, исключала или переводила из соседнего
   // отряда, смотря что было выбрано раньше, и выбор этот на глаза не попадался.
+  // Отряд, уже взятый в вылазку, строка не снимает: снимает шапка (§12.489).
   const x = Number(b.dataset.x);
   const y = Number(b.dataset.y);
-  if (!raidHome && raidWinAt?.x === x && raidWinAt?.y === y) return;
-  // Кот отряда на автомиссии отряд не выбирает (§12.438).
-  if (squadRuled(nodeAt(x, y))) return;
-  // Выбранная База переживает смену отряда (§12.355).
-  mapHome = atHome();
-  raidHome = false;
-  raidWinAt = { x, y };
-  nearbyPick.clear();
-  squadJoin.clear();
-  syncNearbyPick();
-  renderRaidWindow();
+  if (squadPicked(x, y)) return;
+  pickSquad(x, y);
 });
 // Новый отряд (§12.469): пустая группа, постройки не нужно. Новый отряд сразу
 // выбран и открыт в правке — набирать состав.
 onPanelClick(raidWinEl, ".squad-new", () => {
   sendAction({ type: "newSquad" });
-});
-// Отряд в вылазку выбранного (§12.469): осмотр выбора, мир не меняет.
-onPanelClick(raidWinEl, ".squad-join", (b) => {
-  const k = `${b.dataset.x},${b.dataset.y}`;
-  if (squadJoin.has(k)) squadJoin.delete(k);
-  else squadJoin.add(k);
-  renderRaidWindow();
 });
 // Удалить отряд (§12.469): только дома; коты становятся свободными. Первый
 // клик взводит крестик, второй удаляет (§12.471); клик мимо снимает взвод.
@@ -906,32 +891,66 @@ onPanelClick(dossierEl, ".slot-teach", teachFromSlot);
 dossierEl.addEventListener("mousedown", (e) => {
   if (!e.target.closest(".slot-pop, .dos-slot")) closeSlotPop();
 });
-// Шапка отряда в общем списке (§12.349): выбрать его — пойдёт он; отметки
-// свободных снимаются, повторный клик снимает выбор.
+// Шапка отряда в общем списке (§12.349, §12.489): клик берёт отряд в
+// вылазку, повторный снимает. Отрядов дома и свободных котов в одной вылазке
+// бывает сколько угодно — первый взятый отряд ведущий (`launch_nodes`).
 onPanelClick(raidWinEl, ".squad-sel", (b, e) => {
   if (e.target.closest(".squad-rename")) return;
-  const x = Number(b.dataset.x);
-  const y = Number(b.dataset.y);
+  pickSquad(Number(b.dataset.x), Number(b.dataset.y));
+});
+// Взят ли отряд в вылазку: ведущий или добавленный (§12.489).
+function squadPicked(x, y) {
+  return (
+    (!raidHome && raidWinAt?.x === x && raidWinAt?.y === y) ||
+    squadJoin.has(`${x},${y}`)
+  );
+}
+// Выбор отряда в штабе (§12.489) — одно выражение на шапку и строку кота.
+// Отряд дома прибавляется к выбору (или снимается с него), отряд в деле
+// выбирается один: его колонка — карточка идущей вылазки, смешивать его не с
+// кем. Правку состава любая смена выбора снимает (§12.359).
+function pickSquad(x, y) {
+  const n = nodeAt(x, y);
   // Отряд правила не выбирается (§12.438): причина — в подсказке шапки.
-  if (squadRuled(nodeAt(x, y))) return;
-  // Отряд в деле повторным кликом не снимается (§12.362): его колонка — одна
-  // карточка вылазки, и снятый выбор подменял её чужими заказами.
-  const again =
-    !raidHome &&
-    raidWinAt?.x === x &&
-    raidWinAt?.y === y &&
-    !nodeAt(x, y)?.busy;
+  if (!n || squadRuled(n)) return;
+  const key = `${x},${y}`;
+  const lead = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
+  const leadHere = lead && lead.x === x && lead.y === y;
   // Выбранная База переживает смену отряда (§12.355).
   mapHome = atHome();
-  raidHome = again;
-  raidWinAt = again ? null : { x, y };
-  nearbyPick.clear();
-  squadJoin.clear();
+  crewEdit = null;
+  if (n.busy) {
+    // Отряд в деле повторным кликом не снимается (§12.362): снятый выбор
+    // подменял его карточку вылазки чужими заказами.
+    raidHome = false;
+    raidWinAt = { x, y };
+    nearbyPick.clear();
+    squadJoin.clear();
+  } else if (leadHere) {
+    // Снят ведущий — ведёт следующий взятый, иначе идут одни отмеченные.
+    const [next] = squadJoin;
+    if (next) {
+      squadJoin.delete(next);
+      const [nx, ny] = next.split(",").map(Number);
+      raidWinAt = { x: nx, y: ny };
+    } else {
+      raidHome = true;
+      raidWinAt = null;
+    }
+  } else if (squadJoin.has(key)) {
+    squadJoin.delete(key);
+  } else if (lead && !lead.busy) {
+    squadJoin.add(key);
+  } else {
+    // Ведущего нет или он в деле — этот отряд становится ведущим; отметки
+    // свободных остаются (у отряда в деле их не бывает).
+    raidHome = false;
+    raidWinAt = { x, y };
+    squadJoin.clear();
+  }
   syncNearbyPick();
-  // Карту выбор отряда не трогает (§12.355): участок выбирает игрок, и
-  // прыжок к участку правила отряда уводил его от заказов, которые он смотрел.
   renderRaidWindow();
-});
+}
 // Свёрнутые отряды штаба (§12.353): ключ — клетка стола «x,y». Это вид, а не
 // мир, поэтому живёт в `localStorage` рядом с прочими настройками вида.
 const squadFolds = new Set(
@@ -954,16 +973,16 @@ onPanelClick(raidWinEl, ".squad-fold", (b) => {
 // отряда — зачисляет только «+» в режиме правки.
 onPanelClick(raidWinEl, ".nearby-pick", (b) => {
   if (b.classList.contains("off")) return;
-  // На заказ идёт **либо** отряд, **либо** свободные коты (§12.391): отметка
-  // свободного снимает выбор отряда. Взять свободного с отрядом ядро умеет
-  // (§12.365, `launch_nodes`), но вид это не собирает — в отряд зачисляют «+»
-  // в правке состава.
-  // С §12.469 отмеченный свободный идёт **вместе** с выбранным отрядом
-  // дома — одна вылазка, один стол. Отряд в деле или правиле смеси не берёт:
-  // тогда отметка, как раньше, снимает выбор отряда.
+  // Отмеченный свободный идёт **вместе** с выбранными отрядами дома — одна
+  // вылазка (§12.489). Отряд в деле или на правиле смеси не берёт: тогда
+  // отметка снимает его выбор. Правку состава отметка снимает (§12.359).
   const id = b.dataset.id;
   const sel = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
-  if (!sel || sel.busy || squadRuled(sel)) raidHome = true;
+  if (!sel || sel.busy || squadRuled(sel)) {
+    raidHome = true;
+    squadJoin.clear();
+  }
+  crewEdit = null;
   if (nearbyPick.has(id)) nearbyPick.delete(id);
   else nearbyPick.add(id);
   syncNearbyPick();
@@ -993,14 +1012,11 @@ onPanelClick(raidWinEl, ".raid-go", (b) => {
   // отвечает на неё свой обработчик: без этой проверки один клик отдал бы две
   // команды — отзыв и новую заявку.
   if (b.classList.contains("raid-stop")) return;
-  // Отряд идёт один (§12.391): ни других отрядов (§12.368), ни свободных
-  // котов (§12.365) вид к нему не присоединяет, хотя ядро умеет
-  // (`launch_nodes`).
   const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
   const x = Number(b.dataset.x);
   const y = Number(b.dataset.y);
-  // Отряд с добавленными отрядами и отмеченными свободными котами — одна
-  // вылазка (§12.469).
+  // Ведущий отряд с добавленными отрядами и отмеченными свободными котами —
+  // одна вылазка (§12.489): `launch_nodes`, первый стол ведущий.
   const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
   const joins = [...squadJoin]
     .map((k) => k.split(",").map(Number))
@@ -20014,11 +20030,11 @@ function renderRaidWindow() {
     crewEdit = null;
     if (slotPick?.slot === "radio") slotPick = null;
   }
-  // Отряд или свободные, не вместе (§12.391): выбранный отряд снимает
-  // отметки — так ловятся все дороги к отряду разом, карта включительно.
-  if (sel && nearbyPick.size) {
+  // Отряды и свободные идут вместе (§12.489, отменяет §12.391), но отряд в
+  // деле смеси не берёт: ушёл ведущий — выбор остальных снимается.
+  if ((!sel || sel.busy) && squadJoin.size) squadJoin.clear();
+  if (sel?.busy && nearbyPick.size) {
     nearbyPick.clear();
-    squadJoin.clear();
     syncNearbyPick();
   }
   if (!raidUi) buildRaidWindow("one");
@@ -20055,8 +20071,9 @@ function renderRaidWindow() {
       ? `столы ${lastSnap?.tables_busy ?? 0}/${tables}`
       : "столов нет — дальние вылазки ждут стола брифинга",
   );
-  // Отряд и отмеченные свободные коты — одна вылазка (§12.469): ядро считает
-  // её прогноз по ним вместе (`combo`), и карточка обещает ровно эту смесь.
+  // Выбранные отряды и отмеченные свободные коты — одна вылазка (§12.489):
+  // ядро считает её прогноз по ним вместе (`combo`), и карточка обещает ровно
+  // эту смесь.
   const joins = sel
     ? [...squadJoin]
         .map((k) => k.split(",").map(Number))
@@ -20086,9 +20103,6 @@ function renderRaidWindow() {
   // Без выбора своей вылазки у колонки нет: ушедшие без отряда стоят слева
   // своими группами, а карточка «Свалки» над пустым участком выглядела бы
   // его заказом.
-  // Прогноз со свободными годится только «Пошарить рядом»: на дальние заказы
-  // их не берут (§12.371), и карточка такого заказа считает отряд без них
-  // (`squad`), иначе сила и доля обещали бы вылазку, которой не будет.
   syncRaidCards(sel && raid ? raid : null, mixed ?? sel ?? outskirtsNode());
   // Список вещей слота (§12.293) — один на всю колонку.
   syncSlotPop("raid");
@@ -20300,7 +20314,9 @@ function crewGroups(sel) {
   const eta = (m) => (m.away ? m.left : m.total);
   for (const n of nodes) {
     const groups = [];
-    const on = sel === n;
+    // Взят в вылазку — ведущий или добавленный (§12.489): одна рамка на обоих.
+    const on =
+      sel === n || (!!sel && !sel.busy && squadJoin.has(`${n.x},${n.y}`));
     const raid = missionsOut.find((m) => missionHolds(m, n.x, n.y));
     if (n.auto >= 0) ruled.push(groups);
     else if (n.busy && raid) busy.push({ eta: eta(raid), groups });
@@ -20442,12 +20458,12 @@ function crewGroups(sel) {
     const keeps = spec
       ? `. Специализация «${roleLabel(e.role)}» сохранится`
       : "";
-    // Отметка снимает выбор отряда (§12.391): идут отряд или свободные.
+    // Отметка идёт вместе с выбранными отрядами (§12.489).
     const tip = can
       ? on
-        ? "Не пойдёт без отряда: клик"
+        ? "Не пойдёт: клик"
         : sel && !sel.busy
-          ? `Отметить: пойдёт без отряда — выбор отряда снимется${keeps}`
+          ? `Отметить: пойдёт вместе с выбранными отрядами${keeps}`
           : `Отметить: пойдёт без отряда${keeps}`
       : `Не пойдёт: ${note || "занят"}`;
     // Радисту некуда сесть (§12.477) — причина словом, красным, вместо занятия:
@@ -20649,28 +20665,6 @@ function syncCrewRows(sel) {
       // Поле переименования (§12.359) — соседом в той же шапке; без него в
       // списке `orderChildren` перекладывал бы узлы каждым кадром.
       const extra = squadEdit && squadEdit.head === head ? squadEdit.extra : [];
-      // Добавить отряд в вылазку выбранного (§12.469): у прочих отрядов дома,
-      // пока выбран отряд дома. Отряд входит целиком.
-      const join = mk(`join:${g.key}`, "tool squad-join", "button");
-      join.dataset.key = `join@${g.sel.x},${g.sel.y}`;
-      join.dataset.x = g.sel.x;
-      join.dataset.y = g.sel.y;
-      const jk = `${g.sel.x},${g.sel.y}`;
-      join.hidden = !(
-        sel &&
-        !sel.busy &&
-        !g.sel.on &&
-        !g.sel.busy &&
-        !g.sel.ruled
-      );
-      const joined = squadJoin.has(jk);
-      join.classList.toggle("on", joined);
-      const jtxt = joined ? "✓ в вылазке" : "+ в вылазку";
-      if (join.textContent !== jtxt) join.textContent = jtxt;
-      const jtip = joined
-        ? "Пойдёт одной вылазкой с выбранным отрядом. Клик — убрать"
-        : `Добавить весь отряд в вылазку «${sel?.name ?? ""}»: один стол, один брифинг, радист — свой у ведущего`;
-      if (join.dataset.tip !== jtip) join.dataset.tip = jtip;
       // Удалить отряд (§12.469, §12.471) — крестиком рядом с карандашом, у
       // любого отряда дома. Первый клик взводит его («удалить отряд?»),
       // второй удаляет: цена — распущенный состав, — а кнопка стоит в шаге от
@@ -20700,7 +20694,7 @@ function syncCrewRows(sel) {
       // ширина «Готово» и «удалить отряд?» меняется, и ряд раздвигается сам.
       const tools = mk(`tools:${g.key}`, "squad-tools");
       orderChildren(tools, [del, edit, fold]);
-      orderChildren(head, [tools, join, b, ...extra]);
+      orderChildren(head, [tools, b, ...extra]);
       order.push(head);
       continue;
     }
@@ -20844,7 +20838,8 @@ function syncRaidCards(raid, node) {
   const ruledElsewhere = (i) =>
     !meta.missions[i]?.cleanses &&
     nodes.some((o) => o !== node && o.auto === i);
-  const going = (i) => missionsOut.some((t) => t.def === i) || ruledElsewhere(i);
+  const going = (i) =>
+    missionsOut.some((t) => t.def === i) || ruledElsewhere(i);
   const nothing =
     // Пустая колонка читается как поломка окна, а не как «пока нечего»
     // (§12.79): с сокрытием по известности список впервые в принципе умеет
