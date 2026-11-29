@@ -13106,8 +13106,15 @@ function tripStackSvg(m, tags) {
       : "";
   const right = x0 + (n - 1) * step + STACK_R;
   const badge = `<g transform="translate(${(right + 2).toFixed(1)},${-STACK_R - 3}) scale(0.75)">${tagsSvg(tags)}</g>`;
+  // Первое, что отряд **правда несёт**: образец без прибора сбора ядро везёт
+  // строкой с нулём (`loot_count`), и первая строка набора (по имени, `sample`
+  // раньше `scrap`) рисовала бы колбу у отряда без пробоотборника. Доля — та же
+  // округлённая вниз арифметика, что на возвращении.
+  const carried = (m.loot ?? []).find(
+    ([, n]) => Math.floor((n * Math.min(100, m.share)) / 100) > 0,
+  );
   const item =
-    m.phase === "back" && !m.failed && m.share > 0 ? m.loot?.[0]?.[0] : null;
+    m.phase === "back" && !m.failed && m.share > 0 ? carried?.[0] : null;
   const it = item != null ? (meta?.items ?? [])[item] : null;
   const loot =
     it && ITEM_GLYPHS[it.id]
