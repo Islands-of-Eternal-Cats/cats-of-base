@@ -20303,7 +20303,7 @@ function crewGroups(sel) {
   // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
   // встают строками под составом этого отряда, а не своей группой с той же
   // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.
-  const raidHome = new Map();
+  const raidLead = new Map();
   for (const n of nodes) {
     const groups = [];
     const on = sel === n;
@@ -20344,9 +20344,9 @@ function crewGroups(sel) {
     if (
       n.busy &&
       raid &&
-      (!raidHome.has(raid) || (raid.x === n.x && raid.y === n.y))
+      (!raidLead.has(raid) || (raid.x === n.x && raid.y === n.y))
     )
-      raidHome.set(raid, folded ? null : groups);
+      raidLead.set(raid, folded ? null : groups);
     groups.push({
       key: `sq${n.x},${n.y}`,
       sel: {
@@ -20528,9 +20528,9 @@ function crewGroups(sel) {
   if (rows.length || crewDrag?.from)
     freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
-    if (raidHome.has(m)) {
+    if (raidLead.has(m)) {
       // Свёрнутый отряд прячет и тех, кто ушёл с ним.
-      const home = raidHome.get(m);
+      const home = raidLead.get(m);
       if (home)
         home.push({ key: `outj${m.def}@${m.x},${m.y}`, head: "", rows: r });
       continue;
