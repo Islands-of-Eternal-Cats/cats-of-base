@@ -19716,7 +19716,10 @@ function buildSiteGraph(holder) {
   // есть `pace` пути в один конец. Рамка полотна — по всем гексам карты.
   const home = hexXY(meta?.outskirts?.home ?? [0, 0]);
   const at = (s) => hexXY(s.at ?? [0, 0]);
-  const pts = [home, ...all.flatMap((s) => [at(s), ...(s.road ?? []).map(hexXY)])];
+  const pts = [
+    home,
+    ...all.flatMap((s) => [at(s), ...(s.road ?? []).map(hexXY)]),
+  ];
   const minX = Math.min(...pts.map((p) => p[0]));
   const minY = Math.min(...pts.map((p) => p[1]));
   const w = (Math.max(...pts.map((p) => p[0])) - minX) * SITE_STEP + SITE_R * 6;
@@ -19733,7 +19736,10 @@ function buildSiteGraph(holder) {
   // Сглаживание только скругляет углы: значок стоит на доле пути (`way`), и
   // срок от формы кривой не зависит.
   const routeOf = (s) =>
-    (s.route?.length ? s.route : [meta?.outskirts?.home ?? [0, 0], s.at ?? [0, 0]])
+    (s.route?.length
+      ? s.route
+      : [meta?.outskirts?.home ?? [0, 0], s.at ?? [0, 0]]
+    )
       .map(hexXY)
       .map(P);
   const roadLines = all.map((s) => {
@@ -19814,7 +19820,9 @@ function buildSiteGraph(holder) {
   // Участок на втором кольце — в двух шагах пути от базы, ровно.
   const homeHex = meta?.outskirts?.home ?? [0, 0];
   const far = Math.max(
-    ...all.flatMap((s) => [s.at ?? [0, 0], ...(s.road ?? [])].map((c) => hexDistance(homeHex, c))),
+    ...all.flatMap((s) =>
+      [s.at ?? [0, 0], ...(s.road ?? [])].map((c) => hexDistance(homeHex, c)),
+    ),
   );
   const ringHex = (r) =>
     "M" +
@@ -20381,7 +20389,17 @@ function crewGroups(sel) {
   // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
   // встают строками под составом этого отряда, а не своей группой с той же
   // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.
-  const raidLead = new Map();
+  // Вылазка в деле — один блок: полоса вылазки один раз, под ней все её
+  // отряды (ведущий первым) и свободные коты, ушедшие с ними (§12.489).
+  const raidBlocks = new Map();
+  const blockOf = (m) => {
+    let b = raidBlocks.get(m);
+    if (!b) {
+      b = { m, lead: [], rest: [], free: null };
+      raidBlocks.set(m, b);
+    }
+    return b;
+  };
   for (const n of nodes) {
     const groups = [];
     // Взят в вылазку — ведущий или добавленный (§12.489): одна рамка на обоих.
@@ -20389,11 +20407,12 @@ function crewGroups(sel) {
       sel === n || (!!sel && !sel.busy && squadJoin.has(`${n.x},${n.y}`));
     const raid = missionsOut.find((m) => missionHolds(m, n.x, n.y));
     if (n.auto >= 0) ruled.push(groups);
-    else if (n.busy && raid) busy.push({ eta: eta(raid), groups });
-    else idle.push(groups);
-    // У отряда в деле заказ, стадия и срок — подписью над шапкой, как у
-    // котов «Пошарить рядом»: в строке имени срок обрезался.
-    if (n.busy && raid)
+    else if (n.busy && raid) {
+      const b = blockOf(raid);
+      (raid.x === n.x && raid.y === n.y ? b.lead : b.rest).push(groups);
+    } else idle.push(groups);
+    // Отряд на автомиссии в поле — своей полосой в «Автомиссиях».
+    if (n.auto >= 0 && n.busy && raid)
       groups.push({
         key: `sqm${n.x},${n.y}`,
         head: `${backIn(raid)}${missionLabel(raid.def)} · ${squadMark(raid)}`,
@@ -20401,11 +20420,12 @@ function crewGroups(sel) {
         trip: { m: raid, node: n },
         rows: [],
       });
+    // Отряд в деле: заказ, стадия и срок — подписью над блоком вылазки (ниже).
     // Отряд с правилом дома (§12.400) называет свой круг той же подписью над
     // шапкой — «Автомиссии» без заказа не отвечают на «куда они ходят», — а
     // под ней ⏸/▶ и ×: на паузе отряд стоит в «Свободны», и вернуть его на
     // круг надо оттуда же.
-    else if (n.auto >= 0)
+    if (n.auto >= 0 && !(n.busy && raid))
       groups.push({
         key: `sqa${n.x},${n.y}`,
         // Подпись — в одной строке с кнопками (`rule` в `syncCrewRows`), а не
@@ -20421,12 +20441,6 @@ function crewGroups(sel) {
     const count = folded
       ? ` · ${plural(n.crew.length, "кот", "кота", "котов")}`
       : "";
-    if (
-      n.busy &&
-      raid &&
-      (!raidLead.has(raid) || (raid.x === n.x && raid.y === n.y))
-    )
-      raidLead.set(raid, folded ? null : groups);
     groups.push({
       key: `sq${n.x},${n.y}`,
       sel: {
@@ -20612,15 +20626,14 @@ function crewGroups(sel) {
     if (sceneRaid(m)) {
       busy.push({
         eta: Infinity,
-        groups: [{ key: `out${m.def}@${m.x},${m.y}`, head: "Снаружи", rows: r }],
+        groups: [
+          { key: `out${m.def}@${m.x},${m.y}`, head: "Снаружи", rows: r },
+        ],
       });
       continue;
     }
-    if (raidLead.has(m)) {
-      // Свёрнутый отряд прячет и тех, кто ушёл с ним.
-      const home = raidLead.get(m);
-      if (home)
-        home.push({ key: `outj${m.def}@${m.x},${m.y}`, head: "", rows: r });
+    if (raidBlocks.has(m)) {
+      raidBlocks.get(m).free = r;
       continue;
     }
     busy.push({
@@ -20638,6 +20651,31 @@ function crewGroups(sel) {
         },
       ],
     });
+  }
+  for (const b of raidBlocks.values()) {
+    const m = b.m;
+    const lead = b.lead[0]?.[0];
+    const node = lead
+      ? nodes.find((n) => `sq${n.x},${n.y}` === lead.key)
+      : null;
+    const groups = [
+      {
+        key: `sqm${m.def}@${m.x},${m.y}`,
+        head: `${backIn(m)}${missionLabel(m.def)} · ${squadMark(m)}`,
+        bare: true,
+        trip: { m, node: node ?? null },
+        rows: [],
+      },
+      ...b.lead.flat(),
+      ...b.rest.flat(),
+    ];
+    if (b.free?.length)
+      groups.push({
+        key: `outj${m.def}@${m.x},${m.y}`,
+        head: "",
+        rows: b.free,
+      });
+    busy.push({ eta: eta(m), groups });
   }
   busy.sort((a, b) => a.eta - b.eta);
   // Три раздела словом (свободны · автомиссии · на вылазках): без них граница
