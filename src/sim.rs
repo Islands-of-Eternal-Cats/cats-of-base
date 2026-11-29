@@ -1971,10 +1971,11 @@ impl Sim {
 
         let mut rs: Ruleset = serde_yaml::from_str(ruleset_yaml)
             .map_err(|e| JsValue::from_str(&format!("ruleset parse error: {e}")))?;
-        // Дорогу заказа на участке пишет участок (§12.292): переносим её до
-        // того, как заказ прочтут правила и палитра `meta`, — иначе вид и ядро
-        // увидели бы разные числа.
-        rs.take_roads_from_sites();
+        // Дорогу участка считают гексы (§12.491), а заказ на участке берёт её
+        // у участка (§12.292): прокладываем до того, как заказ прочтут правила
+        // и палитра `meta`, — иначе вид и ядро увидели бы разные числа.
+        rs.lay_roads()
+            .map_err(|e| JsValue::from_str(&format!("ruleset roads: {e}")))?;
 
         let (w, h) = (rs.grid.width, rs.grid.height);
         let tile_index = |id: &str| rs.tiles.iter().position(|t| t.id == id).map(|i| i as i16);

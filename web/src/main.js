@@ -13017,7 +13017,7 @@ function syncRaidTrips() {
   const seen = new Set();
   missionsOut.forEach((m) => {
     // Вдоль дороги участка идёт только **его собственный** заказ — тот, чью
-    // дорогу пишет участок (`take_roads_from_sites`). Зачистка очага (§12.198)
+    // дорогу пишет участок (`lay_roads`). Зачистка очага (§12.198)
     // приходит на участок со своей дорогой и работает в кружке (§12.322).
     const walks =
       (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
@@ -19647,6 +19647,14 @@ function tagsSvg(tags) {
     .join("");
 }
 
+// Гекс карты штаба (§12.491) — точка полотна в единицах шага: осевые `[q, r]`,
+// «вершиной вверх», сосед `[1, 0]` справа, `[0, 1]` снизу-справа.
+const hexXY = (c) => [c[0] + c[1] / 2, (c[1] * Math.sqrt(3)) / 2];
+// Шаги между гексами — только для колец дальности: дорогу считает ядро.
+const hexDistance = (a, b) => {
+  const [dq, dr] = [a[0] - b[0], a[1] - b[1]];
+  return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+};
 // Плавная кривая по ломаной (Чайкин) с сохранёнными концами. Результат — та же
 // ломаная, только густая: `pointAlong` и пунктир едут по ней без второй арифметики.
 function smoothTrail(line) {
@@ -19662,15 +19670,6 @@ function smoothTrail(line) {
     out = next;
   }
   return out;
-}
-// Путь от базы — дуга: прямые из одной точки читались схемой. Изгиб постоянный
-// и малый, а положение значка считается долей пути, так что срок он не меняет.
-function bowedTrail(a, b) {
-  const mid = [
-    (a[0] + b[0]) / 2 - (b[1] - a[1]) * 0.14,
-    (a[1] + b[1]) / 2 + (b[0] - a[0]) * 0.14,
-  ];
-  return smoothTrail([a, mid, b]);
 }
 const siteName = (label, y) => {
   const w = label.length * 7 + 12;
@@ -19699,14 +19698,13 @@ function siteGlyph(id, size) {
 function buildSiteGraph(holder) {
   const all = meta?.sites ?? [];
   if (!holder || !all.length) return [];
-  // Рамка полотна — по всем точкам карты: участкам, изгибам дорог и базе
-  // (§12.292). Масштаб честный (сторож `the_shipped_ruleset_draws_roads_to_scale`),
-  // поэтому шаг сетки один на всю карту и растягивать её по осям нельзя.
-  const home = meta?.outskirts?.home ?? [0, 0];
-  const pts = [
-    home,
-    ...all.flatMap((s) => [s.at ?? [0, 0], ...(s.road ?? [])]),
-  ];
+  // Карта на гексах (§12.491): `home`, `at` и `road` — осевые координаты
+  // `[q, r]`, а дорогу по ним считает ядро (`Ruleset::lay_roads`). Вид только
+  // переводит гекс в точку полотна: шаг между центрами соседей — единица, то
+  // есть `pace` пути в один конец. Рамка полотна — по всем гексам карты.
+  const home = hexXY(meta?.outskirts?.home ?? [0, 0]);
+  const at = (s) => hexXY(s.at ?? [0, 0]);
+  const pts = [home, ...all.flatMap((s) => [at(s), ...(s.road ?? []).map(hexXY)])];
   const minX = Math.min(...pts.map((p) => p[0]));
   const minY = Math.min(...pts.map((p) => p[1]));
   const w = (Math.max(...pts.map((p) => p[0])) - minX) * SITE_STEP + SITE_R * 6;
@@ -19715,16 +19713,26 @@ function buildSiteGraph(holder) {
     (p[0] - minX) * SITE_STEP + SITE_R * 3,
     (p[1] - minY) * SITE_STEP + SITE_R * 3,
   ];
-  const px = (i) => P(all[i].at ?? [0, 0])[0];
-  const py = (i) => P(all[i].at ?? [0, 0])[1];
-  // Путь отряда к участку — от базы до `at` и дальше вдоль дороги (§12.292).
+  const px = (i) => P(at(all[i]))[0];
+  const py = (i) => P(at(all[i]))[1];
+  // Путь отряда — **те самые гексы**, по которым ядро посчитало срок
+  // (`route`: от базы до `at` и дальше вдоль дороги), через их центры.
   // Назад отряд идёт им же, поэтому одного списка точек хватает на обе стадии.
-  const roadLines = all.map((s) =>
-    (s.road ?? []).length
-      ? smoothTrail([s.at ?? [0, 0], ...s.road].map(P))
-      : [],
-  );
-  siteApproaches = all.map((s) => bowedTrail(P(home), P(s.at ?? [0, 0])));
+  // Сглаживание только скругляет углы: значок стоит на доле пути (`way`), и
+  // срок от формы кривой не зависит.
+  const routeOf = (s) =>
+    (s.route?.length ? s.route : [meta?.outskirts?.home ?? [0, 0], s.at ?? [0, 0]])
+      .map(hexXY)
+      .map(P);
+  const roadLines = all.map((s) => {
+    const r = routeOf(s);
+    const n = (s.road ?? []).length;
+    return n ? smoothTrail(r.slice(r.length - n - 1)) : [];
+  });
+  siteApproaches = all.map((s) => {
+    const r = routeOf(s);
+    return smoothTrail(r.slice(0, r.length - (s.road ?? []).length));
+  });
   siteSpots = all.map((_, i) => [px(i), py(i)]);
   siteTrails = all.map((_, i) => [
     ...siteApproaches[i],
@@ -19750,32 +19758,62 @@ function buildSiteGraph(holder) {
       if (a < b) edges.push([a, b]);
     }),
   );
-  // Поле карты — клетками масштаба (§12.301): клетка — единица полотна, то
-  // есть `pace` тиков пути в один конец (§12.292), и линии сетки проходят
-  // через базу. Масштаб честный (его стережёт сторож дорог), значит клетки
-  // можно считать глазами: «до Логова две клетки — 120 туда и обратно».
-  // Ядро сетки не знает: это подача, как и сами `at`.
+  // Поле карты — гексами масштаба (§12.301, §12.491): шаг между центрами
+  // соседних гексов — единица полотна, то есть `pace` тиков пути в один конец
+  // (§12.292), и база стоит в центре гекса. Это не подача: дорогу до участка
+  // ядро считает шагами по этим самым гексам (`lay_roads`), так что гексы
+  // можно считать глазами — «до Логова два гекса, 120 туда и обратно» — и
+  // путь отряда идёт через их центры. Ориентация «вершиной вверх» — та же,
+  // что у значков участков (`siteHex`).
   const pace = meta?.outskirts?.pace ?? 0;
+  // Плитка узора — два ряда гексов: ширина шаг, высота √3 шага. Гексы,
+  // задевающие плитку, рисуются целиком — лишнее режет сам узор, а ребро на
+  // шве плитки рисуют обе соседние, и обрезанных половин линии не остаётся.
+  const hexR = SITE_STEP / Math.sqrt(3);
+  const hexTile = hexR * 3;
+  const hexCells = [
+    [0, 0],
+    [SITE_STEP, 0],
+    [-SITE_STEP / 2, hexR * 1.5],
+    [SITE_STEP / 2, hexR * 1.5],
+    [SITE_STEP * 1.5, hexR * 1.5],
+    [0, hexTile],
+    [SITE_STEP, hexTile],
+  ];
   const field =
-    `<defs><pattern id="map-grid" width="${SITE_STEP}" height="${SITE_STEP}" ` +
+    `<defs><pattern id="map-grid" width="${SITE_STEP}" height="${hexTile.toFixed(2)}" ` +
     `patternUnits="userSpaceOnUse" x="${hx}" y="${hy}">` +
-    `<path class="map-gridline" d="M${SITE_STEP} 0 L0 0 L0 ${SITE_STEP}"/></pattern></defs>` +
+    hexCells
+      .map(
+        ([x, y]) =>
+          `<path class="map-gridline" transform="translate(${x.toFixed(2)},${y.toFixed(2)})" d="${siteHex(hexR)}"/>`,
+      )
+      .join("") +
+    `</pattern></defs>` +
     `<rect class="map-field" width="${w}" height="${h}" rx="10"/>` +
     // Местность — между полем и сеткой (§12.305): клетки масштаба читаются поверх.
     `<image class="map-terrain" href="${terrainTexture(SITE_LAND, SITE_LAND)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" pointer-events="none"/>` +
     `<rect class="map-field-grid" width="${w}" height="${h}" rx="10" fill="url(#map-grid)"/>` +
     (pace > 0
-      ? `<text class="map-scale" x="10" y="${h - 10}">клетка и кольцо — ${pace} пути в один конец</text>`
+      ? `<text class="map-scale" x="10" y="${h - 10}">гекс и кольцо — ${pace} пути в один конец</text>`
       : "");
-  // Кольца вокруг базы — та же мера, что и клетки (§12.310): участок на втором
-  // кольце в двух единицах пути от базы. Обводят с запасом, по самой дальней точке.
+  // Кольца вокруг базы — та же мера, что и гексы (§12.310, §12.491): кольцо k —
+  // все гексы в k шагах от базы, то есть шестиугольник углами по шести осям.
+  // Участок на втором кольце — в двух шагах пути от базы, ровно.
+  const homeHex = meta?.outskirts?.home ?? [0, 0];
   const far = Math.max(
-    ...pts.map((p) => Math.hypot(p[0] - home[0], p[1] - home[1])),
+    ...all.flatMap((s) => [s.at ?? [0, 0], ...(s.road ?? [])].map((c) => hexDistance(homeHex, c))),
   );
+  const ringHex = (r) =>
+    "M" +
+    Array.from({ length: 6 }, (_, k) => {
+      const a = (Math.PI / 3) * k;
+      return `${(hx + Math.cos(a) * r).toFixed(1)} ${(hy + Math.sin(a) * r).toFixed(1)}`;
+    }).join(" L") +
+    " Z";
   const rings = Array.from(
-    { length: Math.ceil(far) + 1 },
-    (_, k) =>
-      `<circle class="map-range" cx="${hx}" cy="${hy}" r="${(k + 1) * SITE_STEP}"/>`,
+    { length: far + 1 },
+    (_, k) => `<path class="map-range" d="${ringHex((k + 1) * SITE_STEP)}"/>`,
   ).join("");
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">` +

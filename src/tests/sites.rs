@@ -938,59 +938,99 @@ fn the_shipped_ruleset_lets_the_first_squad_answer_a_fresh_blight() {
     );
 }
 
-// --- дальность на карте (§12.292) -----------------------------------------
+// --- дальность на карте: гексы (§12.292, §12.491) ---------------------------
 
-/// Карта штаба не врёт про дальность (§12.292): путь от базы до участка — до
-/// `at` и дальше вдоль `road` — в масштабе `pace` сходится с дорогой участка в
-/// одну сторону. Ядро координат не читает, поэтому разойтись им ничто не
-/// мешает, кроме этого сторожа: сдвинутый кружок молча сделал бы «Свалку»
-/// на экране дальше «Логова», а значок отряда шёл бы к ней медленнее.
+/// Дорога участка — шаги по гексам (§12.491): прямая от базы до `at` плюс
+/// `road`, каждая клетка соседняя с предыдущей, и `travel` туда и обратно по
+/// `pace` на шаг. Сторож §12.292 держал в согласии число и картинку; теперь
+/// число из клеток выводится, и сторожить остаётся сам вывод.
 ///
-/// Разбирает **сам YAML**, а не мир `Sim::new`, по доводу сторожа дерева
-/// (§12.134): конструктор дорогу с участка на заказ уже перенёс, и
-/// продублированная в заказе дорога в нём не видна.
+/// Заказ на участке своей дороги не пишет: YAML разбирается **сам**, по доводу
+/// сторожа дерева (§12.134) — конструктор дорогу с участка на заказ уже
+/// перенёс, и продублированная в заказе дорога в нём не видна.
 #[test]
-fn the_shipped_ruleset_draws_roads_to_scale() {
-    let rs: crate::ruleset::Ruleset =
+fn the_shipped_ruleset_walks_roads_by_hex() {
+    let mut rs: crate::ruleset::Ruleset =
         serde_yaml::from_str(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет");
-    let pace = rs.outskirts.pace;
-    assert!(pace > 0, "у карты нет масштаба — сторожить нечего");
-    let home = rs.outskirts.home;
-    let dist = |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
-
-    for s in rs.sites.iter().filter(|s| s.travel > 0) {
-        let mut len = dist(home, s.at);
-        let mut from = s.at;
-        for &p in &s.road {
-            len += dist(from, p);
-            from = p;
-        }
-        let drawn = len * pace as f32;
-        let road = s.travel as f32 / 2.0;
-        assert!(
-            (drawn - road).abs() <= pace as f32 * 0.1,
-            "«{}»: на карте {drawn:.0} тиков в одну сторону, а дорога {road:.0}",
-            s.label
-        );
-    }
     for m in rs.missions.iter().filter(|m| !m.site.is_empty()) {
-        let site = rs
-            .sites
-            .iter()
-            .find(|s| s.id == m.site)
-            .expect("участок заказа");
         assert!(
-            site.travel > 0,
-            "у «{}» есть заказ «{}», а дороги до него нет",
-            site.label,
-            m.label
+            rs.sites.iter().any(|s| s.id == m.site),
+            "у «{}» участок «{}», которого нет",
+            m.label,
+            m.site
         );
         assert_eq!(
             m.travel, 0,
-            "«{}» пишет свою дорогу, а её пишет участок «{}»",
-            m.label, site.label
+            "«{}» пишет свою дорогу, а её считают гексы участка",
+            m.label
         );
     }
+    let pace = rs.outskirts.pace;
+    assert!(pace > 0, "у карты нет масштаба — дороги нулевые");
+    rs.lay_roads().expect("дороги прокладываются");
+    let home = rs.outskirts.home;
+    for s in &rs.sites {
+        assert_eq!(
+            s.route.first(),
+            Some(&home),
+            "«{}»: путь не от базы",
+            s.label
+        );
+        assert!(
+            s.route
+                .windows(2)
+                .all(|w| crate::hex::hex_adjacent(w[0], w[1])),
+            "«{}»: путь рвётся: {:?}",
+            s.label,
+            s.route
+        );
+        assert_eq!(s.route[crate::hex::hex_distance(home, s.at) as usize], s.at);
+        assert_eq!(
+            s.travel,
+            2 * pace * (s.route.len() as i32 - 1),
+            "«{}»",
+            s.label
+        );
+        assert!(s.travel > 0, "«{}» стоит на гексе базы", s.label);
+    }
+    // Два участка в одном гексе — один кружок поверх другого.
+    for (i, a) in rs.sites.iter().enumerate() {
+        for b in &rs.sites[i + 1..] {
+            assert_ne!(a.at, b.at, "«{}» и «{}» в одном гексе", a.label, b.label);
+        }
+    }
+}
+
+/// Разрыв в `road` — ошибка контента, а не короткая дорога (§12.491):
+/// прокладка отказывает, и рулсет не читается.
+#[test]
+fn a_broken_hex_road_is_refused() {
+    let mut rs: crate::ruleset::Ruleset =
+        serde_yaml::from_str(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет");
+    let road = rs
+        .sites
+        .iter_mut()
+        .find(|s| !s.road.is_empty())
+        .expect("участок-дорога");
+    road.road.insert(1, [40, 40]);
+    assert!(rs.lay_roads().is_err());
+}
+
+/// Прямая по гексам: концы на месте, длина — расстояние плюс один, шаги
+/// соседние, и ответ не зависит от вызова (§11).
+#[test]
+fn a_hex_line_walks_neighbour_to_neighbour() {
+    use crate::hex::{HEX_DIRS, hex_adjacent, hex_distance, hex_line};
+    for &a in &[[0, 0], [2, -1], [-3, 4]] {
+        for &b in &[[0, 0], [1, -1], [5, -2], [-4, 1], [0, 3]] {
+            let line = hex_line(a, b);
+            assert_eq!(line.len() as i32, hex_distance(a, b) + 1);
+            assert_eq!((line[0], *line.last().unwrap()), (a, b));
+            assert!(line.windows(2).all(|w| hex_adjacent(w[0], w[1])));
+            assert_eq!(line, hex_line(a, b));
+        }
+    }
+    assert!(HEX_DIRS.iter().all(|&d| hex_distance([0, 0], d) == 1));
 }
 
 /// Дорога заказа на участке приходит с участка (§12.292) — и в правила, и в

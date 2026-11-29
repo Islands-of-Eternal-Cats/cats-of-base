@@ -60,6 +60,7 @@ mod gear;
 mod goals;
 mod hauling;
 mod health;
+mod hex;
 mod jobs;
 mod map;
 mod missions;
