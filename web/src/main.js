@@ -9558,7 +9558,7 @@ function modeChrome() {
     if (buildTile === RUBBLE_TOOL) {
       return {
         key: "erase",
-        label: "РАСЧИСТКА: клик или рамка · Esc — выход",
+        label: "РАСЧИСТКА: клик или рамка · Esc или ПКМ — выход",
         color: COLORS.erase,
         tint: null,
       };
@@ -9566,7 +9566,7 @@ function modeChrome() {
     if (buildTile < 0) {
       return {
         key: "erase",
-        label: "СНОС: клик или рамка · Esc — выход",
+        label: "СНОС: клик или рамка · Esc или ПКМ — выход",
         color: COLORS.erase,
         tint: null,
       };
@@ -10163,11 +10163,24 @@ app.canvas.addEventListener("gesturechange", (e) => {
 app.canvas.addEventListener("gestureend", (e) => e.preventDefault());
 app.ticker.add((t) => easeZoom(t.deltaMS));
 app.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-let camDrag = null; // { id, x, y } — тянут правой или средней кнопкой
+// Тянут правой или средней кнопкой: { id, x, y, button, sx, sy, moved }.
+// Короткий правый клик без протяжки — шаг назад из режима стройки, как Escape
+// (§12.492): жанровый жест «положить инструмент». Протяжка дальше порога —
+// сдвиг камеры, и клика уже нет.
+let camDrag = null;
+const CAM_CLICK_SLOP = 6;
 app.canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 1 && e.button !== 2) return;
   e.preventDefault();
-  camDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  camDrag = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    button: e.button,
+    sx: e.clientX,
+    sy: e.clientY,
+    moved: false,
+  };
   app.canvas.setPointerCapture(e.pointerId);
 });
 app.canvas.addEventListener("pointermove", (e) => {
@@ -10175,9 +10188,17 @@ app.canvas.addEventListener("pointermove", (e) => {
   panBy(e.clientX - camDrag.x, e.clientY - camDrag.y);
   camDrag.x = e.clientX;
   camDrag.y = e.clientY;
+  if (
+    Math.hypot(e.clientX - camDrag.sx, e.clientY - camDrag.sy) > CAM_CLICK_SLOP
+  )
+    camDrag.moved = true;
 });
 const endCamDrag = (e) => {
-  if (camDrag && e.pointerId === camDrag.id) camDrag = null;
+  if (!camDrag || e.pointerId !== camDrag.id) return;
+  const click =
+    e.type === "pointerup" && camDrag.button === 2 && !camDrag.moved;
+  camDrag = null;
+  if (click && mode !== "cursor") stepOutOfBuild();
 };
 app.canvas.addEventListener("pointerup", endCamDrag);
 app.canvas.addEventListener("pointercancel", endCamDrag);
@@ -10536,16 +10557,7 @@ window.addEventListener("keydown", (e) => {
     // Инструмент в руке кладётся первым нажатием, раздел «Постройка»
     // сворачивается вторым — вместе с ним уходит и режим.
     if (mode !== "cursor") {
-      if (toolInHand() && openSection === "Постройка") {
-        selectBuildIdle();
-      } else if (toolInHand() && openSection === "Приказы") {
-        // «Расчистить» и «Снести» (§12.451): инструмент кладётся, панель
-        // «Приказов» остаётся — её свернёт следующее нажатие.
-        selectCursor();
-      } else {
-        openOnly(null);
-        if (mode !== "cursor") selectCursor();
-      }
+      stepOutOfBuild();
       return;
     }
     // Режима нет — снимаем выделение целиком: и клетку, и котов. Клика,
@@ -21935,6 +21947,22 @@ function toolInHand() {
   return mode === "build" && (buildStruct >= 0 || buildTile !== null);
 }
 
+// Шаг назад из режима стройки — один на Escape и короткий правый клик
+// (§12.492): инструмент в руке кладётся первым шагом, раздел сворачивается
+// вторым — вместе с ним уходит и режим.
+function stepOutOfBuild() {
+  if (toolInHand() && openSection === "Постройка") {
+    selectBuildIdle();
+  } else if (toolInHand() && openSection === "Приказы") {
+    // «Расчистить» и «Снести» (§12.451): инструмент кладётся, панель
+    // «Приказов» остаётся — её свернёт следующий шаг.
+    selectCursor();
+  } else {
+    openOnly(null);
+    if (mode !== "cursor") selectCursor();
+  }
+}
+
 // Повторный щелчок по взятому инструменту кладёт его из рук (§12.307), а вместе
 // с ним гаснут рамка кнопки и зелёный прогноз. Раздел остаётся раскрытым и режим
 // стройки цел: игрок передумал насчёт инструмента, а не насчёт стройки.
@@ -22045,6 +22073,11 @@ app.ticker.add((t) => lighting.frame(units, t.deltaMS, speed));
 // ⚠️ **Штаб время не останавливает** (§12.306): в нём ждут сбора отряда после
 // «Отправить», и на паузе отряд стоял, а игрок решал, что игра зависла.
 // **«Наука» тоже** (§12.309): там смотрят, как идёт начатая тема.
+//
+// ⚠️ **Режим стройки — тоже участник** (§12.492): игроки забывали из него
+// выйти и играли прямо в нём, каждым кликом ставя чертежи. Замерший мир
+// забыть нельзя, а выход из режима и есть «коты, стройте». Снял паузу в
+// режиме сам — это решение игрока, выход его не перебивает, как у окон.
 const RUNNING_WINDOWS = new Set(["raid", "sci"]);
 let modalWas = false;
 let modalResume = null;
@@ -22052,7 +22085,8 @@ function syncModalPause() {
   const open =
     WINDOWS.some(([key, isOpen]) => !RUNNING_WINDOWS.has(key) && isOpen()) ||
     !finaleEl.hidden ||
-    !menuEl.hidden;
+    !menuEl.hidden ||
+    (gameLive && mode !== "cursor");
   if (open === modalWas) return;
   modalWas = open;
   if (open) {
