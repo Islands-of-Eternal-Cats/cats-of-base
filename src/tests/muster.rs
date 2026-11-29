@@ -500,6 +500,36 @@ fn a_sleeping_operator_holds_the_briefing() {
     assert!(!sim.is_away("a"), "отряд дома");
 }
 
+/// Состав вырос, пока радист уже сидел за столом (отозвали и тут же отправили
+/// снова, с новым бойцом): номер его стула сдвинулся, и радист обязан
+/// пересесть. Иначе он сидит на чужом стуле, брифинг не начинается никогда, и
+/// отряд стоит, пока радист не свалится без сил.
+#[test]
+fn a_grown_squad_moves_its_operator_to_the_next_chair() {
+    let mut sim = hall_with_radio();
+    let def = sim.set_mission(2, 60, &[]);
+    assert!(sim.launch(def, squad(&["a"])));
+    // Радист сел на второй стул — после единственного бойца.
+    let mut seated = false;
+    for _ in 0..300 {
+        sim.tick_n(1);
+        if sim.duty_of("c").is_some() && sim.pos_of("c") == sim.duty_of("c").unwrap() {
+            seated = true;
+            break;
+        }
+    }
+    assert!(seated, "радист сел за стол");
+    let first = sim.duty_of("c");
+    assert!(sim.cancel_mission(def));
+    assert!(sim.launch(def, squad(&["a", "b"])));
+    assert!(leaves_within(&mut sim, 600), "отряд ушёл, радист пересел");
+    assert_ne!(
+        first,
+        Some(SEAT_OP),
+        "сперва радист сидел не на третьем стуле"
+    );
+}
+
 // --- имя отряда (§12.300) ---------------------------------------------------
 
 /// Боевой рулсет и второй стол в северной комнате: два отряда.

@@ -919,6 +919,26 @@ pub(crate) fn gather_squad(
                     .entity(cat_e)
                     .insert((OnDuty { spot: seat }, Path { steps }));
             }
+            // Сидящего не на своём стуле — пересаживаем. Номер стула радиста
+            // продолжает состав, и состав, выросший при сидящем радисте
+            // (отозвали и тут же отправили снова, с новым бойцом), сдвигает
+            // его стул: `OnDuty` держит прежний, `free_ops` его не видит, и
+            // брифинг ждал бы, пока радист не свалится без сил.
+            for (cat_e, p, id, at, duty, _) in &seated_ops {
+                if p.spot != key {
+                    continue;
+                }
+                let Some(seat) = op_seat(id.0.as_str()) else {
+                    continue;
+                };
+                if duty.spot == seat {
+                    continue;
+                }
+                let steps = find_path(map, &tiles, (at.x, at.y), seat).unwrap_or_default();
+                commands
+                    .entity(cat_e)
+                    .insert((OnDuty { spot: seat }, Path { steps }));
+            }
             if seated == ids.len() && ops_seated == ops.len() && seated > 0 {
                 if mission.brief >= tiles.brief_of(map.tile_at(node.0, node.1)) {
                     mission.exit = nearest_exit(map, &tiles, node);
