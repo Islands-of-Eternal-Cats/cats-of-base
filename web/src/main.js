@@ -20300,6 +20300,10 @@ function crewGroups(sel) {
   // правило расписало их, на чужой заказ они не идут, — и дома, и в поле.
   const ruled = [];
   const eta = (m) => (m.away ? m.left : m.total);
+  // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
+  // встают строками под составом этого отряда, а не своей группой с той же
+  // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.
+  const raidHome = new Map();
   for (const n of nodes) {
     const groups = [];
     const on = sel === n;
@@ -20337,6 +20341,12 @@ function crewGroups(sel) {
     const count = folded
       ? ` · ${plural(n.crew.length, "кот", "кота", "котов")}`
       : "";
+    if (
+      n.busy &&
+      raid &&
+      (!raidHome.has(raid) || (raid.x === n.x && raid.y === n.y))
+    )
+      raidHome.set(raid, folded ? null : groups);
     groups.push({
       key: `sq${n.x},${n.y}`,
       sel: {
@@ -20518,6 +20528,13 @@ function crewGroups(sel) {
   if (rows.length || crewDrag?.from)
     freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
+    if (raidHome.has(m)) {
+      // Свёрнутый отряд прячет и тех, кто ушёл с ним.
+      const home = raidHome.get(m);
+      if (home)
+        home.push({ key: `outj${m.def}@${m.x},${m.y}`, head: "", rows: r });
+      continue;
+    }
     busy.push({
       eta: eta(m),
       groups: [
@@ -20525,13 +20542,10 @@ function crewGroups(sel) {
           // На «Пошарить рядом» вылазок по заказу бывает несколько (§12.363).
           key: `out${m.def}@${m.x},${m.y}`,
           head: `${backIn(m)}${missionLabel(m.def)} · ${squadMark(m)}`,
-          // Свободные, ушедшие с отрядом (§12.365), своей полосы не носят:
-          // вылазка у них общая, и о ней говорит полоса отряда. Вылазка без
-          // отрядов (§12.469: свободные за столом на дальний заказ) — носит,
-          // как «Пошарить рядом»: иначе о добыче и вердикте не говорит никто.
-          trip: nodes.some((n) => n.busy && missionHolds(m, n.x, n.y))
-            ? null
-            : { m, node: null },
+          // Сюда доходят только вылазки без отрядов (§12.469: свободные за
+          // столом на дальний заказ, «Пошарить рядом») — полосу носят они
+          // сами, иначе о добыче и вердикте не говорит никто.
+          trip: { m, node: null },
           rows: r,
         },
       ],
