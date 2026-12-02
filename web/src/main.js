@@ -1061,13 +1061,21 @@ onPanelClick(raidWinEl, ".raid-stop", (b) =>
     def: b.dataset.solo ? Number(b.dataset.def) : null,
   }),
 );
-onPanelClick(raidWinEl, ".raid-auto", (b) =>
-  sendAction({
-    type: "setAutoRaid",
-    mission: Number(b.dataset.def),
-    x: Number(b.dataset.x),
-    y: Number(b.dataset.y),
-  }),
+// Причина погашенного «↻» у сборной (§12.493).
+const AUTO_ONE_SQUAD =
+  "Автовылазка ходит одним отрядом — зачислите котов в этот отряд, " +
+  "а сборную отправляйте кнопкой «Отправить»";
+onPanelClick(
+  raidWinEl,
+  ".raid-auto",
+  (b) =>
+    !b.classList.contains("off") &&
+    sendAction({
+      type: "setAutoRaid",
+      mission: Number(b.dataset.def),
+      x: Number(b.dataset.x),
+      y: Number(b.dataset.y),
+    }),
 );
 // Переключение узла внутри окна — осмотр, а не команда: `sendAction` тут не при
 // чём. Отряды листаются на месте, чтобы «перекинуть кота с узла на узел» не
@@ -20169,6 +20177,9 @@ function renderRaidWindow() {
           auto: sel.auto,
           x: sel.x,
           y: sel.y,
+          // Сборная (§12.493): правило автовылазки ходит одним отрядом, и
+          // ставить его со смеси карточка не даёт — `raidCard` гасит «↻».
+          mixed: true,
         }
       : null;
 
@@ -20600,7 +20611,7 @@ function crewGroups(sel) {
   };
   const rows = [];
   // Специалисты дома (§12.475, было «Дежурные радисты» §12.472) — своей
-  // группой над «Без отряда»: это служба базы, а не свободные руки.
+  // группой под «Без отряда»: это служба базы, а не свободные руки.
   const duty = [];
   const raidRows = new Map();
   for (const e of cats) {
@@ -20613,14 +20624,14 @@ function crewGroups(sel) {
   }
   // Тащат кота из отряда — «Без отряда» стоит и пустой: это зона броска
   // (§12.392), и без неё вычеркнуть последнего свободного было бы некуда.
+  if (rows.length || crewDrag?.from)
+    freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   if (duty.length)
     freeGroups.push({
       key: "duty",
       head: "Специалисты · остаются на базе",
       rows: duty,
     });
-  if (rows.length || crewDrag?.from)
-    freeGroups.push({ key: "free", head: "Без отряда", drop: "free", rows });
   for (const [m, r] of raidRows) {
     // Сцена (§12.490): ни срока, ни полосы добычи — кот просто снаружи.
     if (sceneRaid(m)) {
@@ -21687,10 +21698,17 @@ function raidCard(i, node) {
       ? `<button class="tool raid-icon raid-auto" data-key="off${i}@${at}" data-def="-1"` +
         ` data-x="${node.x}" data-y="${node.y}"` +
         ' data-tip="Забыть правило совсем">×</button>'
-      : `<button class="tool raid-icon raid-auto"` +
-        ` data-key="auto${i}@${at}" data-def="${i}"` +
-        ` data-x="${node.x}" data-y="${node.y}"` +
-        ' data-tip="Ходить сюда самому, как только отряд готов">↻</button>';
+      : node.mixed
+        ? // Правило — это один отряд (§12.493): сборную отправляют руками,
+          // а повторять умеет только постоянная группа.
+          `<button class="tool raid-icon raid-auto off"` +
+          ` data-key="automix${i}@${at}" data-def="${i}"` +
+          ` data-x="${node.x}" data-y="${node.y}"` +
+          ` data-tip="${esc(AUTO_ONE_SQUAD)}">↻</button>`
+        : `<button class="tool raid-icon raid-auto"` +
+          ` data-key="auto${i}@${at}" data-def="${i}"` +
+          ` data-x="${node.x}" data-y="${node.y}"` +
+          ' data-tip="Ходить сюда самому, как только отряд готов">↻</button>';
 
   return (
     `<div class="raidwin-card${g.ready ? "" : " off"}">` +

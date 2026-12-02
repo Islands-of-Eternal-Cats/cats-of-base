@@ -188,3 +188,20 @@ fn a_free_only_pick_has_no_combo_forecast() {
     sim.set_squad_pick(vec![]);
     assert!(sim.combo_snap().is_none());
 }
+
+/// Пустой отряд со свободными котами не ведёт: уходят одни свободные, а
+/// отряд остаётся дома и свободен.
+#[test]
+fn an_empty_squad_does_not_lead_free_cats() {
+    let mut sim = base(2);
+    let def = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.set_squad_range(def, 1, 3);
+    let one = key(sim.new_squad());
+    assert!(sim.launch_nodes(def, vec![one.0, one.1], squad(&["a", "b"]), -1));
+    let other = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.enlist("c", one.0, one.1);
+    assert!(
+        sim.launch_node(other, one.0, one.1, -1),
+        "пустой отряд в ту вылазку не ушёл"
+    );
+}

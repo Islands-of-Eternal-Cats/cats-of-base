@@ -4278,7 +4278,8 @@ impl Sim {
         let Some((cells, extra)) = self.combo_of(&pick, &units) else {
             return units.is_empty()
                 && pick
-                    .first()
+                    .iter()
+                    .find(|&&(x, y)| !self.roster_of(x, y).is_empty())
                     .is_some_and(|&(x, y)| self.launch_node(def, x, y, site));
         };
         // Названный свободный кот, которого свободным уже нет (ушёл, зачислен),
@@ -5010,7 +5011,9 @@ impl Sim {
         let mut out: Vec<(i32, i32)> = Vec::new();
         for &c in cells {
             let c = self.alias(c.0, c.1);
-            if self.is_squad(c) && !out.contains(&c) {
+            // Пустой отряд в вылазку не берётся: вести ему некого, а ведущим
+            // он увёл бы с собой своего радиста и стол.
+            if self.is_squad(c) && !out.contains(&c) && !self.roster_of(c.0, c.1).is_empty() {
                 out.push(c);
             }
         }
