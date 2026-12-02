@@ -56,7 +56,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 58;
+pub(crate) const FORMAT: u32 = 59;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -364,7 +364,8 @@ pub(crate) struct StateDto {
     /// нетронутой. Длина равна числу участков — тем же, что задаёт `Sim::new`;
     /// снимок с другим рулсетом сюда не доедет (`fingerprint`).
     #[serde(default)]
-    pub(crate) blights: Vec<Option<(usize, i32, u64)>>,
+    /// Четвёртое число — радиус области очага по гексам (§12.494, `FORMAT` 59).
+    pub(crate) blights: Vec<Option<(usize, i32, u64, i32)>>,
     /// Выжженная земля (§12.323): сколько тиков ещё участок не принимает
     /// расползание. Позиционно по `sites:`. `default` безопасен: у снимка до
     /// §12.323 выжженных участков не было, и ноль — ровно его мир.
@@ -1067,7 +1068,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 .resource::<Blights>()
                 .0
                 .iter()
-                .map(|slot| slot.map(|b| (b.def, b.stage, b.age)))
+                .map(|slot| slot.map(|b| (b.def, b.stage, b.age, b.reach)))
                 .collect(),
             wards: world.resource::<Blights>().1.clone(),
             selling: world
@@ -1268,11 +1269,16 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
     // карту, длинный не удлинит. Отпечаток рулсета (`fingerprint`) уже отверг бы
     // чужой контент, так что расхождение здесь означает только старый формат.
     for (site, slot) in s.blights.iter().enumerate() {
-        let Some(&(def, stage, age)) = slot.as_ref() else {
+        let Some(&(def, stage, age, reach)) = slot.as_ref() else {
             continue;
         };
         if let Some(cell) = world.resource_mut::<Blights>().0.get_mut(site) {
-            *cell = Some(Blight { def, stage, age });
+            *cell = Some(Blight {
+                def,
+                stage,
+                age,
+                reach,
+            });
         }
     }
     {

@@ -613,7 +613,7 @@ fn a_raid_names_the_recruits_it_would_drive_away() {
 fn a_raid_under_a_blight_opens_only_when_its_site_is_clear() {
     let mut sim = sim_bare();
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let lair = sim.set_site("Логово", (0, 0), &[]);
+    let lair = sim.set_site("Логово", (0, 0));
     let job = sim.set_mission(1, 10, &[]);
     sim.set_mission_site(job, lair);
     sim.set_mission_fame(job, 0, 60);

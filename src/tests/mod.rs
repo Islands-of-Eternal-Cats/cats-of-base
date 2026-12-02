@@ -2702,29 +2702,25 @@ impl Sim {
 
     // ── Карта внешнего мира (§12.198) ────────────────────────────────────
 
-    /// Завести участок: подпись, где рисовать и соседи по индексу.
-    ///
-    /// Связь **симметрична**, как и в рулсете: назвал соседа один раз — обратная
-    /// дописывается сама. Ссылаться можно только на уже заведённые участки:
-    /// индекс, которого ещё нет, — это опечатка теста, а не карта.
-    fn set_site(&mut self, label: &str, at: (i32, i32), links: &[usize]) -> usize {
+    /// Завести участок: подпись и гекс на карте штаба (§12.494). База — в
+    /// гексе `[0, 0]` (`SiteRules::1` по умолчанию); соседство — расстояние по
+    /// гексам, а не список.
+    /// Радиус области очага на участке (§12.494); ноль у чистого.
+    fn blight_reach(&self, site: usize) -> i32 {
+        self.world
+            .resource::<Blights>()
+            .at(site)
+            .map_or(0, |b| b.reach)
+    }
+
+    fn set_site(&mut self, label: &str, at: (i32, i32)) -> usize {
+        let _ = label; // подпись — подача, ядро её не читает
         let mut rules = self.world.resource_mut::<SiteRules>();
-        let me = rules.0.len();
-        let _ = (label, at); // подпись и координаты — подача, ядро их не читает
-        rules.0.push(SiteRule {
-            links: links.to_vec(),
-        });
-        for &n in links {
-            if let Some(other) = rules.0.get_mut(n)
-                && !other.links.contains(&me)
-            {
-                other.links.push(me);
-            }
-        }
+        rules.0.push(SiteRule { at: [at.0, at.1] });
         // Состояние идёт следом за палитрой: очагов ровно столько же слотов,
         // сколько участков, — то же правило, что и в `Sim::new`.
         self.world.resource_mut::<Blights>().0.push(None);
-        me
+        self.world.resource::<SiteRules>().0.len() - 1
     }
 
     /// Завести породу очага: тиков на ступень, предел, расползается ли и

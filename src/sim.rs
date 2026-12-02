@@ -811,7 +811,8 @@ impl Sim {
     /// заводим. Разведан участок с заказом, открытым известностью и
     /// технологией (`raid_is_open`; доверие не спрашивается — строку «нужна
     /// репутация» игрок обязан увидеть на карте), и участок с очагом вместе с
-    /// соседями: туда очаг поползёт, а прогноз называет место по имени.
+    /// теми, кого заразит следующий шаг его области (§12.494): прогноз называет
+    /// их по имени.
     fn note_sites(&mut self) {
         let count = self.world.resource::<SiteRules>().0.len();
         let missions = self.world.resource::<MissionRules>().0.len();
@@ -826,11 +827,16 @@ impl Sim {
         }
         {
             let rules = self.world.resource::<SiteRules>();
+            let brules = self.world.resource::<BlightRules>();
             let blights = self.world.resource::<Blights>();
-            for (i, rule) in rules.0.iter().enumerate().take(count) {
+            for i in 0..count {
                 if blights.at(i).is_some() {
                     found.push(i);
-                    found.extend(rule.links.iter().copied());
+                    // Куда поползёт (§12.494) — те же участки, что прогноз
+                    // назовёт по имени: тем же `next_step`.
+                    if let Some((Step::Spread(_, hits), _)) = next_step(brules, rules, blights, i) {
+                        found.extend(hits);
+                    }
                 }
             }
         }
@@ -2457,33 +2463,10 @@ impl Sim {
                 })
                 .collect(),
         ));
-        // Соседство **симметрично** (§12.198): рулсет пишет связь один раз, а
-        // ядро разворачивает её в обе стороны. Односторонняя запись читалась бы
-        // на игре как очаг, ползущий только в одну сторону, — то есть как баг,
-        // причём молчаливый. Сортировка после добавления обратных связей
-        // оставляет порядок детерминированным (§11): сперва то, что назвал
-        // рулсет, потом дописанное ядром — и то и другое по индексу.
-        let mut links: Vec<Vec<usize>> = rs
-            .sites
-            .iter()
-            .map(|s| s.links.iter().filter_map(|id| site_index(id)).collect())
-            .collect();
-        for from in 0..links.len() {
-            for i in 0..links[from].len() {
-                let to = links[from][i];
-                if to != from && !links[to].contains(&from) {
-                    links[to].push(from);
-                }
-            }
-        }
+        // Участок в правилах — его гекс (§12.494): по гексам ползёт очаг.
         world.insert_resource(SiteRules(
-            rs.sites
-                .iter()
-                .enumerate()
-                .map(|(i, _)| SiteRule {
-                    links: links[i].clone(),
-                })
-                .collect(),
+            rs.sites.iter().map(|s| SiteRule { at: s.at }).collect(),
+            rs.outskirts.home,
         ));
         // Стартовый посев (§12.198): мир не обязан начинаться чистым, ровно как
         // база не начинается голым полом (`build:`).
@@ -9688,25 +9671,26 @@ impl Sim {
                 .0
                 .iter()
                 .enumerate()
-                .map(|(i, site)| {
+                .map(|(i, _)| {
                     let blight = blights.at(i);
                     let step = next_step(brules, rules, blights, i);
                     SiteSnap {
                         met: met.met(i),
-                        links: site.links.clone(),
                         blight: blight.map(|b| b.def),
                         stage: blight.map_or(0, |b| b.stage),
                         top: blight.map_or(0, |b| brules.top_stage(b.def)),
-                        step: match step.map(|(s, _)| s) {
+                        reach: blight.map_or(0, |b| b.reach),
+                        step: match step.as_ref().map(|(s, _)| s) {
                             Some(Step::Grow(_)) => "grow".into(),
-                            Some(Step::Spread(_)) => "spread".into(),
+                            Some(Step::Spread(_, hits)) if hits.is_empty() => "creep".into(),
+                            Some(Step::Spread(..)) => "spread".into(),
                             Some(Step::Held) => "held".into(),
                             None => String::new(),
                         },
-                        step_in: step.map_or(0, |(_, t)| t),
-                        step_to: match step.map(|(s, _)| s) {
-                            Some(Step::Spread(to)) => Some(to),
-                            _ => None,
+                        step_in: step.as_ref().map_or(0, |(_, t)| *t),
+                        step_to: match step {
+                            Some((Step::Spread(_, hits), _)) => hits,
+                            _ => Vec::new(),
                         },
                         ward: blights.ward_at(i),
                     }
@@ -10367,6 +10351,10 @@ impl Sim {
             outskirts,
             combo,
             sites,
+            blight_area: crate::sites::blight_area(
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+            ),
             fame,
             standing,
             factions_met,

@@ -8,8 +8,9 @@
 //!
 //! Механики здесь три, и все они видны игроку вперёд:
 //!   * **рост** — каждые `grows` тиков ступень очага поднимается до предела;
-//!   * **расползание** — на пределе тот же счётчик сажает очаг той же породы на
-//!     первого чистого соседа по порядку `links`;
+//!   * **расползание** — на пределе тот же счётчик раздвигает **область** очага
+//!     на шаг по гексам карты штаба (§12.494), и участок, до которого она
+//!     дотянулась, заражается той же породой: ближний раньше дальнего;
 //!   * **цена бездействия** — заражённый участок закрывает свои заказы.
 //!
 //! Ни одна из трёх не бросает кубик и ничего не прячет: «станет ступенью 3
@@ -24,39 +25,52 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
+use crate::hex::{Hex, hex_disc, hex_distance};
 
-/// Что случится с очагом на следующем шаге счётчика (§12.198).
+/// Что случится с очагом на следующем шаге счётчика (§12.198, §12.494).
 ///
 /// Считается **ядром и одним выражением** на снимок и на саму систему роста:
 /// разойдись они, карта обещала бы «расползётся на Свалку», а очаг сел бы на
 /// Ржавую дорогу — ровно то, что запрещает инвариант 14.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Step {
     /// Поднимется до этой ступени.
     Grow(i32),
-    /// Расползётся на этот участок.
-    Spread(usize),
+    /// Область раздвинется до этого радиуса и заразит эти участки — пустой
+    /// список значит, что фронт просто подползёт ближе.
+    Spread(i32, Vec<usize>),
     /// Дальше некуда: предел ступени, а расползаться нечем или некуда.
     Held,
 }
 
-/// Первый чистый сосед по порядку `links` — то есть куда очаг пойдёт.
-///
-/// Порядок рулсета, а не расстояние и не случайность: расползание обязано быть
-/// **предсказуемым**, иначе игрок не может встать у него на пути, и вся карта
-/// вырождается в налог (§12.198).
-fn free_neighbour(sites: &SiteRules, blights: &Blights, site: usize) -> Option<usize> {
+/// Дотянулась ли область очага на `focus` до гекса `cell`.
+fn covers(sites: &SiteRules, focus: usize, blight: Blight, cell: Hex) -> bool {
     sites
         .0
-        .get(site)?
-        .links
-        .iter()
-        .copied()
-        .filter(|&n| blights.at(n).is_none())
-        // Выжженный сосед (§12.323) годится, но позже: очаг ждёт, пока земля
-        // остынет. Свободный сейчас — первым по порядку `links`, иначе тот, что
-        // остынет раньше; прогноз называет его и срок честно.
-        .min_by_key(|&n| blights.ward_at(n))
+        .get(focus)
+        .is_some_and(|f| hex_distance(f.at, cell) <= blight.reach)
+}
+
+/// Гексы области всех очагов (§12.494): объединение кругов радиуса `reach`
+/// вокруг каждого заражённого участка, **кроме гекса базы** — дальше
+/// начинается сама база — и **кроме выжженных участков** (§12.323): земля там
+/// чиста и защищена, и закрашенная она врала бы игроку, что зачистка не
+/// удалась. Остынет — область накроет её снова, и тем же тиком `grow_blights`
+/// посадит туда очаг. Отсортированы, без повторов: едут в снимок, и вид только
+/// рисует их, не пересчитывая круги.
+pub(crate) fn blight_area(sites: &SiteRules, blights: &Blights) -> Vec<Hex> {
+    let scorched: Vec<Hex> = (0..sites.0.len())
+        .filter(|&i| blights.at(i).is_none() && blights.ward_at(i) > 0)
+        .map(|i| sites.0[i].at)
+        .collect();
+    let mut cells: Vec<Hex> = (0..sites.0.len())
+        .filter_map(|i| Some((sites.0[i].at, blights.at(i)?)))
+        .flat_map(|(at, b)| hex_disc(at, b.reach))
+        .filter(|&c| c != sites.1 && !scorched.contains(&c))
+        .collect();
+    cells.sort_unstable();
+    cells.dedup();
+    cells
 }
 
 /// Что будет на следующем шаге и через сколько тиков.
@@ -64,6 +78,12 @@ fn free_neighbour(sites: &SiteRules, blights: &Blights, site: usize) -> Option<u
 /// `None` — очага нет или он не растёт вовсе (`grows: 0`): у стоячего очага
 /// следующего шага не существует, и показывать таймер, который никогда не
 /// дотикает, значило бы обещать событие.
+///
+/// Область растёт, **пока за её краем есть чистый участок** — иначе фронт
+/// полз бы в пустоту вечно, а прогноз обещал бы шаг, после которого ничего не
+/// меняется. Заражает расширение чистые и не выжженные участки ровно на новом
+/// краю; выжженный (§12.323) область накроет, а сядет очаг на него, когда земля
+/// остынет (`grow_blights`).
 pub(crate) fn next_step(
     rules: &BlightRules,
     sites: &SiteRules,
@@ -76,42 +96,49 @@ pub(crate) fn next_step(
         return None;
     }
     let left = rule.grows.saturating_sub(blight.age);
-    let (step, left) = if blight.stage < rules.top_stage(blight.def) {
-        (Step::Grow(blight.stage + 1), left)
-    } else if rule.spreads {
-        match free_neighbour(sites, blights, site) {
-            // На выжженную землю — не раньше, чем она остынет (§12.323).
-            Some(n) => (Step::Spread(n), left.max(blights.ward_at(n))),
-            None => (Step::Held, left),
-        }
-    } else {
-        (Step::Held, left)
-    };
-    Some((step, left))
+    if blight.stage < rules.top_stage(blight.def) {
+        return Some((Step::Grow(blight.stage + 1), left));
+    }
+    if !rule.spreads {
+        return Some((Step::Held, left));
+    }
+    let from = sites.0.get(site)?.at;
+    let clean = |j: usize| blights.at(j).is_none();
+    let beyond =
+        (0..sites.0.len()).any(|j| clean(j) && hex_distance(from, sites.0[j].at) > blight.reach);
+    if !beyond {
+        return Some((Step::Held, left));
+    }
+    let reach = blight.reach + 1;
+    let hits = (0..sites.0.len())
+        .filter(|&j| {
+            clean(j) && blights.ward_at(j) == 0 && hex_distance(from, sites.0[j].at) == reach
+        })
+        .collect();
+    Some((Step::Spread(reach, hits), left))
 }
 
-/// Растит и расползает очаги — единственная система модуля.
+/// Растит очаги и раздвигает их области — единственная система модуля.
 ///
 /// Стоит после `run_timeline` (§12.198): расписание сеет, карта растит, и
 /// посеянный в этом тике очаг начинает свой счёт со следующего — как заказ,
 /// заведённый `plan_craft`, получает мастера тем же тиком, но работу считает со
 /// следующего.
 ///
-/// Обход — **по индексу участка**, и это не вкус: расползание сажает очаг на
-/// соседа, а тот может стоять и раньше по списку, и позже. Порядок обхода —
-/// единственное, что делает результат воспроизводимым (§11).
+/// Обход — **по индексу участка**, и это не вкус: заражение идёт вторым
+/// проходом, по индексу участка, и порода берётся у первого по индексу очага,
+/// чья область его накрыла. Порядок — единственное, что делает результат
+/// воспроизводимым (§11).
 ///
-/// Цепочки за один тик не бывает: у посеянного очага `age == 0`, а шаг требует
-/// `age >= grows`. Расползание идёт по шагу за раз — очаг захватывает карту
-/// со скоростью `grows`, а не мгновенно.
+/// Цепочки за один тик не бывает: у посеянного очага `age == 0` и `reach == 0`,
+/// а второй проход один. Фронт идёт по шагу за круг `grows`, а не мгновенно.
 pub(crate) fn grow_blights(
     rules: Res<BlightRules>,
     sites: Res<SiteRules>,
     mut blights: ResMut<Blights>,
 ) {
-    // Выжженная земля остывает первой (§12.323): очаг, ждавший на пороге,
-    // садится в тот тик, когда счёт дошёл до нуля, — как с соседом, которого
-    // освободили (§12.198).
+    // Выжженная земля остывает первой (§12.323): участок под областью
+    // заражается в тот тик, когда счёт дошёл до нуля.
     for ward in &mut blights.1 {
         *ward = ward.saturating_sub(1);
     }
@@ -129,25 +156,37 @@ pub(crate) fn grow_blights(
         // стоит на пороге, а не копит тики в пустоту. Иначе `next_step`
         // показывал бы отрицательный срок у застрявшего очага.
         blight.age = (blight.age + 1).min(rule.grows);
-        if blight.age < rule.grows {
-            blights.0[site] = Some(blight);
-            continue;
-        }
-        match next_step(&rules, &sites, &blights, site).map(|(step, _)| step) {
-            Some(Step::Grow(stage)) => {
-                blight.stage = stage;
-                blight.age = 0;
+        if blight.age >= rule.grows {
+            match next_step(&rules, &sites, &blights, site).map(|(step, _)| step) {
+                Some(Step::Grow(stage)) => {
+                    blight.stage = stage;
+                    blight.age = 0;
+                }
+                Some(Step::Spread(reach, _)) => {
+                    blight.reach = reach;
+                    blight.age = 0;
+                }
+                // Дальше некуда — счётчик стоит на пороге. Появится чистый
+                // участок за краем, и фронт тронется тем же тиком.
+                _ => {}
             }
-            Some(Step::Spread(to)) if blights.ward_at(to) == 0 => {
-                blights.seed(to, blight.def);
-                blight.age = 0;
-            }
-            // Дальше некуда — счётчик стоит на пороге. Освободится сосед, и
-            // очаг тронется тем же тиком: ждать полный круг заново он не
-            // обязан, ведь всё это время он был готов.
-            _ => {}
         }
         blights.0[site] = Some(blight);
+    }
+    // Заражение — то, до чего область уже дотянулась: и новый край, и
+    // остывшая выжженная земля под старой областью.
+    for target in 0..blights.0.len().min(sites.0.len()) {
+        if blights.at(target).is_some() || blights.ward_at(target) > 0 {
+            continue;
+        }
+        let cell = sites.0[target].at;
+        let by = (0..blights.0.len()).find_map(|focus| {
+            let b = blights.at(focus)?;
+            covers(&sites, focus, b, cell).then_some(b.def)
+        });
+        if let Some(def) = by {
+            blights.seed(target, def);
+        }
     }
 }
 

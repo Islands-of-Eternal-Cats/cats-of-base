@@ -1455,6 +1455,8 @@ let raids = [];
 // шагает система роста: посчитай его здесь — и карта однажды пообещает одно, а
 // очаг сядет в другое место (инвариант 14).
 let sites = [];
+// Гексы области очагов (§12.494) — из снимка (`blight_area`), считает ядро.
+let blightArea = [];
 // Репутация по фракциям в порядке палитры (§12.43). Нужна не для ворот — их
 // считает ядро, — а чтобы назвать отказ словом: «нужно 30, у вас −10».
 let standing = [];
@@ -3873,6 +3875,7 @@ function renderSnapshot(snap) {
   captives = snap.entities.filter((e) => e.captive).map((e) => e.id);
   raids = snap.raids ?? [];
   sites = snap.sites ?? [];
+  blightArea = snap.blight_area ?? [];
   missionsOut = snap.missions ?? [];
 
   updateSelectionOverlay();
@@ -12339,16 +12342,43 @@ function siteWhy(id) {
 }
 
 // Прогноз участка словом. Тег считает ядро, здесь только называем: «grow» —
-// поднимется ступенью, «spread» — пойдёт к соседу (и к какому именно),
-// «held» — расти и ползти некуда.
+// поднимется ступенью, «spread» — область дотянется до участков (каких
+// именно — `step_to`), «creep» — область подползёт на гекс, никого не задев
+// (§12.494), «held» — расти и ползти некуда.
 function stepWords(i) {
   const st = sites[i];
   if (!st || !st.step) return "";
   if (st.step === "held") return "дальше некуда — расти и ползти некуда";
   if (st.step === "spread") {
-    return `через ${st.step_in} расползётся на «${siteLabel(st.step_to)}»`;
+    const names = (st.step_to ?? []).map((j) => `«${siteLabel(j)}»`).join(", ");
+    return `через ${st.step_in} расползётся на ${names}`;
   }
+  if (st.step === "creep") return `через ${st.step_in} область подползёт на гекс ближе`;
   return `через ${st.step_in} станет ступенью ${st.stage + 1}`;
+}
+
+// Область очагов на карте штаба (§12.494): гексы приходят из ядра
+// (`blight_area`), вид только кладёт их одним контуром. Пересобирается на
+// смене набора гексов — а он меняется раз в круг роста, не кадром.
+function syncArea() {
+  const layer = raidUi?.mapCol?.querySelector(".map-area");
+  if (!layer || !siteHexPx) return;
+  const key = blightArea.map((c) => c.join(",")).join(";");
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  const r = SITE_STEP / Math.sqrt(3);
+  layer.setAttribute(
+    "d",
+    blightArea
+      .map((c) => {
+        const [x, y] = siteHexPx(c);
+        return siteHex(r)
+          .replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, a, b) =>
+            `${(x + +a).toFixed(1)} ${(y + +b).toFixed(1)}`,
+          );
+      })
+      .join(""),
+  );
 }
 
 // Куда поползёт очаг — картинкой на карте штаба (§12.437). Цель и срок
@@ -12361,19 +12391,22 @@ function syncSpreads() {
   const layer = raidUi?.mapCol?.querySelector(".map-spreads");
   if (!layer) return;
   const R = SITE_R;
-  const list = sites
-    .map((st, i) => ({ st, i }))
-    .filter(
-      ({ st }) =>
-        st?.step === "spread" && st.step_to != null && siteSpots[st.step_to],
-    );
-  const key = list.map(({ st, i }) => `${i}>${st.step_to}`).join(";");
+  // Целей у шага бывает несколько (§12.494): область дотягивается разом до
+  // всех участков на новом краю, и стрелка идёт к каждому.
+  const list = sites.flatMap((st, i) =>
+    st?.step === "spread"
+      ? (st.step_to ?? [])
+          .filter((to) => siteSpots[to])
+          .map((to) => ({ st, i, to }))
+      : [],
+  );
+  const key = list.map(({ i, to }) => `${i}>${to}`).join(";");
   if (layer.dataset.key !== key) {
     layer.dataset.key = key;
     layer.innerHTML = list
-      .map(({ st, i }) => {
+      .map(({ i, to }) => {
         const [ax, ay] = siteSpots[i];
-        const [bx, by] = siteSpots[st.step_to];
+        const [bx, by] = siteSpots[to];
         const dx = bx - ax;
         const dy = by - ay;
         const len = Math.hypot(dx, dy) || 1;
@@ -12395,7 +12428,7 @@ function syncSpreads() {
         const ly = (y0 + 2 * cy + y1) / 4 + ux * 14;
         return (
           `<g class="map-spread">` +
-          `<path class="map-spread-ghost" transform="translate(${bx},${by})" d="${blightBlob(st.step_to, R * 1.3)}"/>` +
+          `<path class="map-spread-ghost" transform="translate(${bx},${by})" d="${blightBlob(to, R * 1.3)}"/>` +
           `<path class="map-spread-arrow" d="M${x0.toFixed(1)} ${y0.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" marker-end="url(#map-spread-head)"/>` +
           `<text class="map-spread-in" x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}"></text>` +
           `</g>`
@@ -12915,6 +12948,8 @@ let siteSpots = [];
 // Центр базы на полотне карты штаба: вокруг него кружат коты, работающие рядом
 // с базой (§12.396). Ставит `buildSiteGraph`.
 let siteHome = null;
+// Гекс карты штаба → точка полотна (§12.491). Ставит `buildSiteGraph`.
+let siteHexPx = null;
 
 // Какой участок выбран прямо сейчас: названный игроком или, пока он не называл,
 // самый запущенный очаг. Одно выражение на карту, на кнопку заказа и на
@@ -13530,6 +13565,7 @@ function syncRaidMap() {
     }
   });
 
+  syncArea();
   syncSpreads();
   syncRaidTrips();
   raidUi.home?.classList.toggle("on", atHome());
@@ -19766,6 +19802,7 @@ function buildSiteGraph(holder) {
   ]);
   const [hx, hy] = P(home);
   siteHome = [hx, hy];
+  siteHexPx = (c) => P(hexXY(c));
   const roads = all
     .map((_, i) =>
       roadLines[i].length
@@ -19774,16 +19811,6 @@ function buildSiteGraph(holder) {
     )
     .join("");
 
-  // Рёбра — по списку соседей **из снимка** (`sites[i].links`): он уже
-  // симметричный, потому что разворачивает связь ядро (§12.198). Считать
-  // обратные связи здесь значило бы завести второй экземпляр правила, по
-  // которому ползёт очаг. Пару рисуем один раз — `a < b`.
-  const edges = [];
-  (sites ?? []).forEach((st, a) =>
-    (st.links ?? []).forEach((b) => {
-      if (a < b) edges.push([a, b]);
-    }),
-  );
   // Поле карты — гексами масштаба (§12.301, §12.491): шаг между центрами
   // соседних гексов — единица полотна, то есть `pace` тиков пути в один конец
   // (§12.292), и база стоит в центре гекса. Это не подача: дорогу до участка
@@ -19849,6 +19876,9 @@ function buildSiteGraph(holder) {
     rings +
     `<defs><pattern id="map-hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
     `<line class="map-hatch-line" x1="0" y1="0" x2="0" y2="9"/></pattern></defs>` +
+    // Область очагов (§12.494) — гексами под пятнами: пятно говорит, где
+    // источник и какой он ступени, область — докуда он дотянулся.
+    `<path class="map-area" d=""/>` +
     // Пятна — под дорогами и кружками (§12.305): заражение лежит на местности.
     all
       .map(
@@ -19857,13 +19887,7 @@ function buildSiteGraph(holder) {
       )
       .join("") +
     roads +
-    edges
-      .map(
-        ([a, b]) =>
-          `<line class="map-link" x1="${px(a)}" y1="${py(a)}" x2="${px(b)}" y2="${py(b)}"/>`,
-      )
-      .join("") +
-    // Куда расползётся очаг (§12.437): над рёбрами, под кружками.
+    // Куда расползётся очаг (§12.437): над дорогами, под кружками.
     `<defs><marker id="map-spread-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
     `<path class="map-spread-head" d="M0 0 L10 5 L0 10 Z"/></marker></defs>` +
     `<g class="map-spreads"></g>` +

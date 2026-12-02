@@ -52,3 +52,15 @@ pub(crate) fn hex_line(a: Hex, b: Hex) -> Vec<Hex> {
         })
         .collect()
 }
+
+/// Все гексы не дальше `r` шагов от `center`, по строкам (`r` осевой оси), а
+/// в строке — по `q`: порядок фиксированный, как у прямой (§11).
+pub(crate) fn hex_disc(center: Hex, r: i32) -> Vec<Hex> {
+    let mut out = Vec::new();
+    for dr in -r..=r {
+        for dq in (-r).max(-dr - r)..=r.min(-dr + r) {
+            out.push([center[0] + dq, center[1] + dr]);
+        }
+    }
+    out
+}
