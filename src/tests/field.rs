@@ -1,0 +1,382 @@
+//! Полевой отряд (§12.498): отряд снаружи — фигура на гексе карты штаба.
+//!
+//! Проверяем прогоном цепочки: выход наружу собирается и уходит обычным
+//! `run_missions`, шаги, работа, плата по времени и автоповорот — там же, а
+//! приказы идут через фасад. Схема всюду одна: коридор со шлюзом (тайл 1, он
+//! же место сбора) и коты рядом; карта штаба — участки на гексах вдоль оси.
+
+use super::*;
+use crate::hex::spot_code;
+
+const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
+
+const PACE: i32 = 5;
+const GATE: (i32, i32) = (3, 1);
+
+/// Мир со шлюзом, шагом по гексу и двумя участками с заказами: ближний на
+/// гексе `(2, 0)` даёт пять штук лома, дальний на `(4, 0)` — три.
+fn field_world() -> (Sim, usize, usize) {
+    let mut sim = sim_from(&["#######", "#a...b#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(GATE.0, GATE.1, 1);
+    sim.set_pace(PACE);
+    let near = sim.set_mission(2, 10, &[(0, 5)]);
+    let far = sim.set_mission(2, 10, &[(0, 3)]);
+    let a = sim.set_site("Ближний", (2, 0));
+    let b = sim.set_site("Дальний", (4, 0));
+    sim.set_mission_site(near, a);
+    sim.set_mission_site(far, b);
+    (sim, near, far)
+}
+
+fn cats(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+impl Sim {
+    fn set_pace(&mut self, pace: i32) {
+        self.world.resource_mut::<FieldRules>().pace = pace;
+    }
+
+    /// Полевое состояние единственной вылазки; `None` — её нет или она обычная.
+    fn field_now(&mut self) -> Option<Field> {
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world).find_map(|m| m.field.clone())
+    }
+
+    /// Единственная вылазка мира.
+    fn only_mission(&mut self) -> Entity {
+        let mut q = self.world.query_filtered::<Entity, With<Mission>>();
+        q.single(&self.world).expect("одна вылазка")
+    }
+
+    fn missions_now(&mut self) -> usize {
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world).count()
+    }
+
+    /// Тикать, пока отряд не уйдёт за шлюз.
+    fn tick_until_away(&mut self, unit: &str) {
+        for _ in 0..200 {
+            if self.is_away(unit) {
+                return;
+            }
+            self.tick();
+        }
+        panic!("{unit} так и не ушёл");
+    }
+}
+
+/// Выход наружу без заказа: отряд собирается, уходит через шлюз и стоит у
+/// порога — гекс базы, пока не прикажут.
+#[test]
+fn a_sortie_stands_outside_until_ordered() {
+    let (mut sim, ..) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1), "вышли");
+    sim.tick_until_away("a");
+    sim.tick_n(100);
+
+    let field = sim.field_now().expect("отряд снаружи");
+    assert_eq!(field.at, [0, 0], "стоит на гексе базы");
+    assert_eq!(field.goal, Goal::Stand);
+    assert!(sim.is_away("a") && sim.is_away("b"), "оба снаружи");
+}
+
+/// Шаг по гексу стоит `pace` тиков: отряд идёт к гексу и встаёт там.
+#[test]
+fn a_field_squad_walks_hex_by_hex() {
+    let (mut sim, ..) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([3, 0])));
+    sim.tick_until_away("a");
+    assert_eq!(sim.field_now().expect("снаружи").at, [0, 0]);
+
+    for hex in 1..=3 {
+        sim.tick_n(PACE as usize);
+        assert_eq!(
+            sim.field_now().expect("снаружи").at,
+            [hex, 0],
+            "через {hex} шага — на {hex}-м гексе"
+        );
+    }
+    sim.tick_n(50);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.at, [3, 0], "дошёл и стоит");
+    assert!(field.route.is_empty());
+}
+
+/// Два заказа подряд без захода домой: добыча обоих едет с отрядом и ложится
+/// на шлюз одной кучей, только когда отряд вошёл.
+#[test]
+fn two_orders_in_a_row_bring_all_the_loot_home() {
+    let (mut sim, near, far) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    let (x, y) = GATE;
+
+    assert!(sim.field_order(x, y, near, -1), "приказ на ближний");
+    sim.tick_n(60);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.at, [2, 0], "стоит на ближнем участке");
+    assert_eq!(field.goal, Goal::Stand, "отработал и ждёт приказа");
+    assert_eq!(field.carried, vec![(0, 5)], "добыча с собой");
+    assert_eq!(sim.item_at(x, y, 0), 0, "на шлюзе пока пусто");
+
+    assert!(sim.field_order(x, y, far, -1), "оттуда — на дальний");
+    sim.tick_n(60);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.at, [4, 0]);
+    assert_eq!(field.carried, vec![(0, 8)], "ноша сложилась");
+
+    assert!(sim.field_home(x, y), "домой");
+    sim.tick_n(4 * PACE as usize + 5);
+    assert!(!sim.is_away("a"), "вернулись");
+    assert_eq!(sim.missions_now(), 0, "вылазка закрыта");
+    assert_eq!(sim.item_at(x, y, 0), 8, "вся добыча на шлюзе");
+}
+
+/// Дорога до следующего заказа считается от гекса, где отряд стоит, а не от
+/// базы: с ближнего участка до дальнего — два шага.
+#[test]
+fn the_road_to_the_next_order_starts_where_the_squad_stands() {
+    let (mut sim, near, far) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    let (x, y) = GATE;
+    assert!(sim.field_order(x, y, near, -1));
+    sim.tick_n(60);
+
+    let mission = sim.only_mission();
+    let (from_near, _) = sim.field_gate(mission, far, None);
+    assert_eq!(from_near, "", "дальний открыт");
+    assert!(sim.field_order(x, y, far, -1));
+    sim.tick_n(2 * PACE as usize);
+    assert_eq!(
+        sim.field_now().expect("снаружи").at,
+        [4, 0],
+        "два шага — и на месте"
+    );
+}
+
+/// Отработанный заказ полевой отряд не держит: его снова можно взять.
+#[test]
+fn a_finished_field_order_is_free_again() {
+    let (mut sim, near, _) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    let (x, y) = GATE;
+    assert!(sim.field_order(x, y, near, -1));
+    let mission = sim.only_mission();
+    assert_eq!(
+        sim.world.get::<Mission>(mission).map(|m| m.def),
+        Some(near),
+        "пока идёт — заказ его"
+    );
+    sim.tick_n(60);
+    assert_eq!(
+        sim.world.get::<Mission>(mission).map(|m| m.def),
+        Some(NO_ORDER),
+        "отработал — отпустил"
+    );
+}
+
+/// Обычная вылазка на дороге домой становится полевой по приказу: добыча
+/// отработанного заказа уже с собой, и отряд идёт на следующий.
+#[test]
+fn a_raid_on_its_way_home_takes_the_next_order() {
+    let (mut sim, near, far) = field_world();
+    assert!(sim.launch(near, cats(&["a", "b"])), "обычная вылазка");
+    let (x, y) = GATE;
+    // Ждём конца работы: исход посчитан, отряд повернул домой.
+    for _ in 0..100 {
+        sim.tick();
+        if sim.mission_phase() == Some("back") {
+            break;
+        }
+    }
+    assert_eq!(sim.mission_phase(), Some("back"), "идут домой");
+    assert!(sim.field_order(x, y, far, -1), "разворот на дальний");
+    let field = sim.field_now().expect("стала полевой");
+    assert_eq!(field.carried, vec![(0, 5)], "добыча первого с собой");
+
+    sim.tick_n(80);
+    assert_eq!(sim.field_now().expect("снаружи").carried, vec![(0, 8)]);
+    assert!(sim.field_home(x, y));
+    sim.tick_n(80);
+    assert!(!sim.is_away("a"), "вернулись");
+    assert_eq!(sim.item_at(x, y, 0), 8, "добыча обоих на шлюзе");
+}
+
+/// Обычная вылазка, которая работает на месте, приказа не принимает: её исход
+/// не бросают.
+#[test]
+fn a_working_raid_is_not_redirected() {
+    let (mut sim, near, far) = field_world();
+    sim.set_mission_work(near, 40);
+    assert!(sim.launch(near, cats(&["a", "b"])));
+    for _ in 0..100 {
+        sim.tick();
+        if sim.mission_phase() == Some("work") {
+            break;
+        }
+    }
+    assert_eq!(sim.mission_phase(), Some("work"));
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_gate(mission, far, None).0, "working");
+    assert!(!sim.field_order(GATE.0, GATE.1, far, -1));
+}
+
+/// Снаружи коты устают по времени, и у точки невозврата отряд сам
+/// поворачивает домой — раньше, чем кто-то упадёт.
+#[test]
+fn a_tired_squad_turns_home_by_itself() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([2, 0])));
+    sim.set_energy("a", 60);
+    sim.tick_until_away("a");
+
+    let mut turned = false;
+    for _ in 0..200 {
+        sim.tick();
+        if let Some(field) = sim.field_now()
+            && field.goal == Goal::Home
+        {
+            assert!(field.turned, "повернул сам");
+            turned = true;
+            break;
+        }
+    }
+    assert!(turned, "отряд повернул домой");
+    sim.tick_n(30);
+    assert!(!sim.is_away("a"), "дошли");
+    assert!(sim.energy_of("a") > 0, "и никто не упал по дороге");
+}
+
+/// Голод тоже держит отряд: пустой желудок домой приносят, а не доводят.
+#[test]
+fn a_hungry_squad_turns_home_too() {
+    let (mut sim, ..) = field_world();
+    sim.set_food(500, 100, 2);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([2, 0])));
+    sim.set_fed("b", 40);
+    sim.tick_until_away("b");
+    sim.tick_n(40);
+    let gone_home = sim.field_now().is_none_or(|f| f.goal == Goal::Home);
+    assert!(gone_home, "сытости на стояние не хватило — домой");
+}
+
+/// Ворота приказа называют, чего не хватит: дойти, сделать и вернуться —
+/// тем же выражением, каким отряд поворачивает домой.
+#[test]
+fn the_order_gate_says_what_the_squad_lacks() {
+    let (mut sim, _, far) = field_world();
+    sim.set_needs(100, 0, 0);
+    sim.set_food(500, 100, 2);
+    sim.set_health_rules(100, 30, 0);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+    let (ok, span) = sim.field_gate(mission, far, None);
+    assert_eq!(ok, "", "сил хватает");
+    assert_eq!(span, 4 * PACE + 1, "четыре шага и тик работы");
+
+    sim.set_energy("a", 30);
+    assert_eq!(sim.field_gate(mission, far, None).0, "tired");
+    sim.set_energy("a", 100);
+    sim.set_fed("b", 20);
+    assert_eq!(sim.field_gate(mission, far, None).0, "hungry");
+    sim.set_fed("b", 500);
+    sim.set_health("a", 20);
+    assert_eq!(sim.field_gate(mission, far, None).0, "hurt");
+    assert!(
+        !sim.field_order(GATE.0, GATE.1, far, -1),
+        "и приказ отклонён"
+    );
+}
+
+/// Приказ «иди туда» отклоняется, если обратно не хватит запаса.
+#[test]
+fn a_field_squad_does_not_walk_past_its_reach() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    let (x, y) = GATE;
+    assert!(
+        !sim.field_go(x, y, spot_code([20, 0])),
+        "туда и обратно — 200 тиков"
+    );
+    assert!(sim.field_go(x, y, spot_code([3, 0])), "а сюда — можно");
+}
+
+/// Работа в поле платит платой заказа, а провал забирает всю бодрость — и
+/// отряд тут же поворачивает домой.
+#[test]
+fn a_failed_field_order_sends_the_squad_home() {
+    let mut sim = sim_from(&["#######", "#a...b#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(GATE.0, GATE.1, 1);
+    sim.set_pace(PACE);
+    sim.set_needs(100, 0, 0);
+    let hard = sim.set_risky_mission(2, 10, 50, 10, &[(0, 5)]);
+    let site = sim.set_site("Логово", (2, 0));
+    sim.set_mission_site(hard, site);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    assert!(sim.field_order(GATE.0, GATE.1, hard, -1));
+    sim.tick_n(2 * PACE as usize + 3);
+
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.goal, Goal::Home, "провал — домой");
+    assert!(field.carried.is_empty(), "без добычи");
+    assert_eq!(sim.energy_of("a"), 0);
+}
+
+/// Полевой отряд переживает сохранение: гекс, путь, дело и ноша.
+#[test]
+fn a_field_squad_survives_a_save() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    let node = live.add_squad();
+    assert!(live.sortie(vec![node.0, node.1], vec![], spot_code([2, 0])));
+    live.tick_until_away("sp2");
+    live.tick_n(3);
+    let before = live.field_now().expect("снаружи");
+
+    let json = live.save().expect("снимок");
+    let mut loaded = Sim::load_from(CORE, &json).expect("загрузка");
+    loaded.open_rules();
+    assert_eq!(loaded.field_now(), Some(before), "то же поле");
+    for _ in 0..60 {
+        live.tick();
+        loaded.tick();
+        assert_eq!(loaded.field_now(), live.field_now(), "и дальше так же");
+    }
+}
+
+/// Стоять снаружи — не работа: «Вылазка» растёт только за работу на заказе.
+#[test]
+fn standing_outside_does_not_train() {
+    let (mut sim, near, _) = field_world();
+    let raid = sim.set_skill("raid", &[100, 400]);
+    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    sim.tick_until_away("a");
+    sim.tick_n(200);
+    assert_eq!(sim.xp_of("a", raid), 0, "стояли — опыта нет");
+    assert!(sim.field_order(GATE.0, GATE.1, near, -1));
+    sim.set_mission_work(near, 40);
+    sim.tick_n(60);
+    assert!(sim.xp_of("a", raid) > 0, "поработали — опыт есть");
+}
+
+#[test]
+#[ignore]
+fn dump_field_demo_save() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    let _ = live.add_squad();
+    let inspect = live.mission_index("inspect").expect("осмотр входа");
+    live.world.resource_mut::<Raids>().0.push(inspect);
+    live.set_fame(100);
+    live.tick_n(5);
+    let json = live.save().expect("снимок");
+    std::fs::write(std::env::var("DUMP").expect("DUMP"), json).expect("запись");
+}

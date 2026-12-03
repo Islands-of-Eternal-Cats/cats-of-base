@@ -3741,6 +3741,29 @@ body.rail-wide #screenbar .door-label {
   gap: 4px;
 }
 
+/* Рюкзак в «Личном деле» (§12.499): строка на ячейку — что в ней и кнопки
+   «−», «+», «×»; пустая ячейка — кнопки выбора предмета. Содержимое строки
+   меняется только на изменении (`setHtml`), кнопки ловит `onPanelClick`. */
+.dos-pack {
+  margin-bottom: 8px;
+}
+.dos-pack .cat-row {
+  align-items: center;
+}
+.dos-pack-btns,
+.dos-pack-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dos-pack-picks {
+  margin-top: 4px;
+}
+.kit-btn {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
 /* Слоты снаряжения в «Личном деле» (§12.297): карточка на слот, кнопка та же,
    что в штабе (`.crew-slot`), только крупнее, и рядом словом — что в слоте. */
 .dos-slots {
@@ -3948,6 +3971,23 @@ body.rail-wide #screenbar .door-label {
   fill: rgba(224, 92, 92, 0.3);
   stroke: #eef6f6;
   stroke-width: 2;
+}
+/* Куда дойдёт отряд снаружи (§12.498): бледные гексы, клик — «иди сюда».
+   Гекс, где отряд стоит, обведён и не кликается. */
+.map-reach-cell {
+  fill: rgba(174, 225, 225, 0.07);
+  stroke: rgba(174, 225, 225, 0.22);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.map-reach-cell:hover {
+  fill: rgba(174, 225, 225, 0.24);
+}
+.map-reach-cell.here {
+  fill: none;
+  stroke: #eef6f6;
+  stroke-width: 2;
+  cursor: default;
 }
 .map-site {
   cursor: pointer;

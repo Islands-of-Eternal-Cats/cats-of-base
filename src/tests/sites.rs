@@ -1186,15 +1186,17 @@ fn a_scorched_site_keeps_a_ripe_neighbour_out_for_one_growth() {
     let dump = sim.set_site("Свалка", (1, 0));
     let mines = sim.set_site("Шахты", (1, -1));
     sim.set_mission_cleanses(m, kind);
+    // Вход выжжен надолго: заросший, он закрыл бы и саму зачистку (§12.497).
+    sim.world.resource_mut::<Blights>().scorch([0, 0], 10_000);
     sim.seed_blight(mines, kind);
-    sim.tick_n(240);
-    assert_eq!(sim.blight_count(), 7, "кольцо и вход заняты целиком");
+    sim.tick_n(200);
+    assert_eq!(sim.blight_count(), 6, "кольцо занято целиком");
     assert_eq!(sim.blight_at(dump), Some((kind, 1)), "и «Свалка» — краем");
     assert_eq!(sim.site_step(mines), Some((Step::Held, 0)), "ползти некуда");
 
     cleanse_until_back(&mut sim, m, dump);
     assert_eq!(sim.blight_at(dump), None, "выжгли край");
-    assert_eq!(sim.blight_count(), 6, "только его");
+    assert_eq!(sim.blight_count(), 5, "только его");
     let ward = sim.site_ward(dump);
     assert!(ward > 0 && ward < 30, "земля выжжена на круг роста: {ward}");
     assert_eq!(
@@ -1677,4 +1679,66 @@ fn the_shipped_ruleset_lets_one_cat_clear_the_entrance() {
         m.requires == 0 && m.tech.is_empty() && m.raided.is_empty() && m.after.is_empty(),
         "ворот нет"
     );
+}
+
+/// Заросший вход закрывает **всё** (§12.497): и дальний заказ, и зачистку, и
+/// вылазку за своим, — наружу не выйти. Открыта только расчистка.
+#[test]
+fn an_overgrown_entrance_closes_every_way_out() {
+    let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+    let kind = sim.set_blight_kind(500, 1, false, 0);
+    let purge = sim.set_mission(2, 10, &[]);
+    sim.set_mission_cleanses(purge, kind);
+    let dump = sim.set_site("Свалка", (2, 0));
+    sim.seed_blight(dump, kind);
+    let rescue = sim.set_rescue_mission(1, 10, 0);
+    sim.seed_home(kind);
+
+    for def in [m, purge, rescue] {
+        assert!(!sim.raid_gates(def).reachable, "заказ {def} закрыт");
+    }
+    assert!(!sim.launch(m, squad(&["a", "b"])), "и заявка отклонена");
+}
+
+/// Вход зарос, пока отряд собирался (§12.497): отряд ждёт у шлюза и уходит,
+/// когда вход расчищен.
+#[test]
+fn a_gathering_squad_waits_for_the_entrance() {
+    let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 50);
+    let kind = sim.set_blight_kind(500, 1, false, 0);
+    assert!(
+        sim.launch(m, squad(&["a", "b"])),
+        "заявка принята до заражения"
+    );
+    sim.seed_home(kind);
+    sim.tick_n(30);
+    assert!(!sim.is_away("a"), "наружу не выйти — ждут");
+
+    let home = sim.world.resource::<SiteRules>().1;
+    sim.world.resource_mut::<Blights>().cells.remove(&home);
+    sim.tick_n(5);
+    assert!(sim.is_away("a"), "расчистили — ушли");
+}
+
+/// Вход зарос, пока отряд был в поле (§12.497): домой отряд пробивается и
+/// выжигает вход на круг роста, как после «Расчистить вход».
+#[test]
+fn a_squad_coming_home_cuts_through_the_entrance() {
+    let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 50);
+    let kind = sim.set_blight_kind(500, 1, false, 0);
+    assert!(sim.launch(m, squad(&["a", "b"])));
+    let left = (0..50).any(|_| {
+        sim.tick_n(1);
+        sim.is_away("a")
+    });
+    assert!(left, "ушли");
+    sim.seed_home(kind);
+    let back = (0..200).any(|_| {
+        sim.tick_n(1);
+        !sim.is_away("a")
+    });
+    assert!(back, "вернулись, хоть вход и зарос");
+    assert_eq!(sim.home_blight(), None, "и вход расчистили");
+    let home = sim.world.resource::<SiteRules>().1;
+    assert!(sim.world.resource::<Blights>().ward_at(home) > 0, "на круг");
 }

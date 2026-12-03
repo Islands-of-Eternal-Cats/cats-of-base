@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::*;
 
 use crate::components::{
-    Blueprint, Carrying, Charges, Craft, Deal, Gear, ItemRules, Place, Position, Research, Stack,
-    Thing, Wear,
+    Blueprint, Carrying, Charges, Craft, Deal, Gear, ItemRules, Pack, Place, Position, Research,
+    Stack, Thing, Wear,
 };
 
 /// Какую вещь брать из нескольких на одном месте (§12.317).
@@ -145,6 +145,7 @@ pub(crate) fn wanted<'a>(
     stacks: impl Iterator<Item = (&'a Position, &'a Stack)>,
     paws: impl Iterator<Item = (Entity, &'a Carrying)>,
     worn: impl Iterator<Item = (Entity, &'a Gear)>,
+    packed: impl Iterator<Item = (Entity, &'a Pack)>,
     held: impl Iterator<Item = (Entity, Vec<(usize, i32)>)>,
 ) -> BTreeMap<(Place, usize), i32> {
     let mut want: BTreeMap<(Place, usize), i32> = BTreeMap::new();
@@ -162,6 +163,11 @@ pub(crate) fn wanted<'a>(
     for (cat, g) in worn {
         for item in g.items() {
             add(Place::Worn(cat), item, 1);
+        }
+    }
+    for (cat, p) in packed {
+        for &(item, n) in &p.0 {
+            add(Place::Packed(cat), item, n);
         }
     }
     for (box_e, inside) in held {
@@ -205,6 +211,7 @@ pub(crate) fn reconcile_things(
     stacks: Query<(&Position, &Stack)>,
     paws: Query<(Entity, &Carrying)>,
     worn: Query<(Entity, &Gear)>,
+    packed: Query<(Entity, &Pack)>,
     boxes: Query<
         (
             Entity,
@@ -222,6 +229,7 @@ pub(crate) fn reconcile_things(
         stacks.iter(),
         paws.iter(),
         worn.iter(),
+        packed.iter(),
         boxes
             .iter()
             .map(|(e, bp, craft, topic, deal)| (e, held_of(bp, craft, topic, deal))),
@@ -327,6 +335,11 @@ pub(crate) fn mismatches(world: &mut World) -> Vec<(Place, usize, i32, i32)> {
         .iter(world)
         .map(|(e, g)| (e, g.clone()))
         .collect();
+    let packed: Vec<(Entity, Pack)> = world
+        .query::<(Entity, &Pack)>()
+        .iter(world)
+        .map(|(e, p)| (e, p.clone()))
+        .collect();
     let held: Vec<(Entity, Vec<(usize, i32)>)> = world
         .query::<(
             Entity,
@@ -344,6 +357,7 @@ pub(crate) fn mismatches(world: &mut World) -> Vec<(Place, usize, i32, i32)> {
         stacks.iter().map(|(p, s)| (p, s)),
         paws.iter().map(|(e, c)| (*e, c)),
         worn.iter().map(|(e, g)| (*e, g)),
+        packed.iter().map(|(e, p)| (*e, p)),
         held.into_iter(),
     );
     let mut have: BTreeMap<(Place, usize), i32> = BTreeMap::new();

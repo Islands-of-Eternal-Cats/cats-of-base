@@ -14,6 +14,7 @@ mod crowd;
 mod demolition;
 mod factions;
 mod fame;
+mod field;
 mod food;
 mod gear;
 mod goals;
@@ -30,6 +31,7 @@ mod needs;
 mod news;
 mod opening;
 mod orders;
+mod pack;
 mod panel;
 mod paths;
 mod record;
@@ -198,6 +200,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     // §12.198, на котором стоят все чужие тесты. Заводят карту `set_site` и
     // `set_blight`.
     world.insert_resource(SiteRules::default());
+    world.insert_resource(FieldRules::default());
     world.insert_resource(BlightRules::default());
     world.insert_resource(Blights::default());
     world.insert_resource(Fame::default());
@@ -894,6 +897,12 @@ impl Sim {
                 // Ворот на надевание в синтетическом мире тоже нет (§12.114):
                 // предмет надевается сразу — их ставит `set_wear_tech`.
                 requires: Vec::new(),
+                // Рюкзака тоже нет (§12.499): ячейки и свойства ставит
+                // `set_pack_rules`.
+                pack: 0,
+                patch: 0,
+                camp: 0,
+                wake: 0,
             });
         }
     }

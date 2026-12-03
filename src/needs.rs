@@ -97,7 +97,12 @@ impl Toil {
 /// Ниже единицы расход не опускается никогда: кот, который не устаёт вовсе,
 /// не уснёт, а бодрость — это плата за котовремя, а не необязательный налог.
 /// Лежащий — не исключение из этого правила, а другое дело: он не бодрствует.
-fn tire_rate(needs: &NeedRules, stats: &StatRules, cat: Option<&Stats>, toil: Toil) -> i32 {
+pub(crate) fn tire_rate(
+    needs: &NeedRules,
+    stats: &StatRules,
+    cat: Option<&Stats>,
+    toil: Toil,
+) -> i32 {
     if toil == Toil::Lying {
         return 0;
     }

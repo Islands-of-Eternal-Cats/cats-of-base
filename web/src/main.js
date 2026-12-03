@@ -886,6 +886,17 @@ onPanelClick(dossierEl, ".dos-slot", (card) => {
   if (b && toggleSlot(b, "dos")) syncDossier();
 });
 onPanelClick(dossierEl, ".slot-pick", pickSlotItem);
+// Ячейка рюкзака (§12.499): кнопка несёт готовые числа приписки.
+onPanelClick(dossierEl, ".kit-btn", (b) => {
+  if (b.classList.contains("off") || !dossierAt) return;
+  sendAction({
+    type: "setKit",
+    id: dossierAt,
+    slot: Number(b.dataset.slot),
+    item: Number(b.dataset.item),
+    count: Number(b.dataset.count),
+  });
+});
 onPanelClick(dossierEl, ".role-pick", pickRole);
 onPanelClick(dossierEl, ".slot-teach", teachFromSlot);
 dossierEl.addEventListener("mousedown", (e) => {
@@ -1061,6 +1072,35 @@ onPanelClick(raidWinEl, ".raid-stop", (b) =>
     def: b.dataset.solo ? Number(b.dataset.def) : null,
   }),
 );
+// Полевой отряд (§12.498): приказ «выполнить» из карточки заказа и «Домой»
+// из строки вылазки. Ворота — в ядре; погашенная кнопка молчит.
+onPanelClick(raidWinEl, ".field-order", (b) => {
+  if (b.classList.contains("off")) return;
+  sendAction({
+    type: "fieldOrder",
+    x: Number(b.dataset.x),
+    y: Number(b.dataset.y),
+    mission: Number(b.dataset.def),
+    site: b.dataset.site == null ? -1 : Number(b.dataset.site),
+  });
+});
+onPanelClick(raidWinEl, ".field-home", (b) =>
+  sendAction({
+    type: "fieldHome",
+    x: Number(b.dataset.x),
+    y: Number(b.dataset.y),
+  }),
+);
+// Выход наружу без заказа (§12.498): выбранный отряд или отмеченные свободные.
+onPanelClick(raidWinEl, ".sortie-go", (b) => {
+  if (b.classList.contains("off")) return;
+  const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+  const cells = b.dataset.x == null ? [] : [Number(b.dataset.x), Number(b.dataset.y)];
+  sendAction({ type: "sortie", cells, units, site: -1 });
+  nearbyPick.clear();
+  squadJoin.clear();
+  syncNearbyPick();
+});
 // Причина погашенного «↻» у сборной (§12.493).
 const AUTO_ONE_SQUAD =
   "Автовылазка ходит одним отрядом — зачислите котов в этот отряд, " +
@@ -6108,6 +6148,15 @@ function fieldLine(e, led, node, guide, op = false) {
         )}">${next}</b></span>`
       : `<b class="stat-ic" data-tip="${esc(forceTip)}">${statGlyph("force")}${now}</b>`;
   const parts = [force];
+  // Рюкзак (§12.499): что кот несёт в поле — значком с числом, как сила.
+  const packed = e.pack ?? [];
+  if (packed.length) {
+    parts.push(
+      `<span class="stat" data-tip="${esc(`Рюкзак: ${packText(packed)}`)}">` +
+        packed.map(([i, n]) => `${itemGlyph(i)}${n}`).join("") +
+        "</span>",
+    );
+  }
   // Проводник помечается в двух видах, и оба нужны: кто ведёт **сейчас** (это
   // говорит ядро — `node.guide`, там же разрешается ничья) и кто поведёт, если
   // его взять (§12.70). С §12.328 оба — компасом у имени (`guideMark`), а в
@@ -6208,6 +6257,14 @@ function fieldLine(e, led, node, guide, op = false) {
   // (`outfit_short`): запас делится по приписанным в порядке `id`, так что
   // это и «нет на базе вовсе», и «на всех не хватит». Чинится вылазкой,
   // покупкой или мастерской — или снятием приписки у соседа.
+  // Рюкзак не добрать (§12.499): предупреждение, а не запрет — уйдёт без.
+  const kitShort = e.kit_short ?? [];
+  if (kitShort.length && !node?.busy && !e.away) {
+    notes.push(
+      `<b class="bad" data-tip="Свободного запаса на базе нет: отряд уйдёт без этого">` +
+        `в рюкзак нет: ${esc(packText(kitShort))}</b>`,
+    );
+  }
   if (short.length && !node?.busy) {
     notes.push(
       `<b class="bad" data-tip="Свободных штук на базе меньше, чем приписано: достанутся тем, кто раньше по списку">` +
@@ -9004,6 +9061,8 @@ function pawsLine(e) {
 }
 
 function missionLabel(def) {
+  // Полевой отряд без заказа (§12.498): `def` −1.
+  if (def < 0) return "снаружи";
   const d = (meta.missions ?? [])[def];
   return d?.label || d?.id || "вылазка";
 }
@@ -9263,6 +9322,7 @@ const RULED_TIP =
 // слушающий брифинг за столом, числился ушедшим.
 function squadMark(m) {
   if (!m) return "дома";
+  if (m.field?.live) return FIELD_MARK[fieldGoal(m.field)] ?? "в поле";
   if (m.away) return RAID_PHASE[m.phase] ?? "в поле";
   if (m.march) return "к шлюзу";
   if (m.briefing) return "брифинг";
@@ -10320,6 +10380,11 @@ function clearSelection() {
 const KEEPS_CELL = new Set([
   // «Пошарить рядом» уходит из штаба, а он стоит поверх карты (§12.349).
   "scavenge",
+  // Полевой отряд (§12.498) — приказы из штаба, по тому же доводу.
+  "sortie",
+  "fieldGo",
+  "fieldOrder",
+  "fieldHome",
   "move",
   "postRelay",
   "unpostRelay",
@@ -10352,6 +10417,8 @@ const KEEPS_CELL = new Set([
   // Приписка снаряжения (§12.268) — из окна «Личное дело», модала поверх
   // карты: гасить под ним выделение значит стирать то, к чему вернутся.
   "setOutfit",
+  // Рюкзак (§12.499) — там же и по тому же доводу.
+  "setKit",
   // Галочка «учиться в простое» (§12.314) — там же и по тому же доводу.
   "setSelfStudy",
   // «Отменить» у темы (§12.233) — там же: снятое выделение спрятало бы ответ
@@ -12607,13 +12674,13 @@ function raidGate(i, node) {
   const reachable = gates?.reachable ?? true;
   const targets = gates?.targets ?? [];
   const cleans = !!def.cleanses;
-  // Заказ у самой базы закрывает заросший вход (§12.497): чинится он
-  // «Расчистить вход», и причина называет его.
+  // Заросший вход закрывает все уходы (§12.497): чинится он «Расчистить
+  // вход», и причина называет его — раньше, чем заражённый участок.
   const blightWhy = reachable
     ? null
-    : def.site
-      ? `участок заражён: ${esc(siteWhy(def.site))}`
-      : `вход зарос — сначала «${esc(entranceLabel())}»`;
+    : entranceOvergrown() || !def.site
+      ? `вход зарос — сначала «${esc(entranceLabel())}»`
+      : `участок заражён: ${esc(siteWhy(def.site))}`;
   // Дверь наружу — старше всех прочих причин: гаража нет, и слота нет ни у
   // одного отряда, то есть заявку фасад отклонит молча (§12.53).
   // «Пошарить рядом» стола не просит (§12.349): ему нужна только дверь.
@@ -13044,6 +13111,12 @@ function scrollToSiteCard(i) {
   if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
 }
 
+// Зарос ли вход (§12.497): гекс базы в области очагов, которую считает ядро.
+function entranceOvergrown() {
+  const home = meta?.outskirts?.home ?? [0, 0];
+  return blightArea.some((c) => c[0] === home[0] && c[1] === home[1]);
+}
+
 // Имя заказа на заросший вход (§12.497) — из палитры, а не строкой в коде.
 function entranceLabel() {
   return (meta?.missions ?? []).find((m) => m.home)?.label ?? "Расчистить вход";
@@ -13164,10 +13237,17 @@ function syncRaidTrips() {
       (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
     // Зачистка на гекс без участка (§12.495) идёт путём из ядра
     // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
+    // Полевой отряд (§12.498) идёт по гексам из ядра: от своего гекса через
+    // оставшийся путь; где он внутри шага — доля `step` от `pace`.
+    const fieldTrail =
+      m.field?.live && siteHexPx
+        ? [m.field.at, ...(m.field.route ?? [])].map(siteHexPx)
+        : null;
     const trail =
-      m.site >= 0
+      fieldTrail ??
+      (m.site >= 0
         ? (walks ? siteTrails : siteApproaches)[m.site]
-        : spotTrail(m);
+        : spotTrail(m));
     // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
     if (!trail) return;
     const key = `${m.x},${m.y}`;
@@ -13205,7 +13285,9 @@ function syncRaidTrips() {
     }
     // Место пишется CSS-свойством, а не атрибутом: снимок двигает стопку
     // скачком раз в тик, а переход в стиле сглаживает его в ровный ход.
-    const [x, y] = pointAlong(trail, (m.way ?? 0) / 1000);
+    const [x, y] = fieldTrail
+      ? fieldPoint(m.field, fieldTrail)
+      : pointAlong(trail, (m.way ?? 0) / 1000);
     const at = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     if (mark.style.transform !== at) mark.style.transform = at;
     // На работе отряд стоит кругом у участка (`syncOrbits`), а не стопкой на
@@ -13213,16 +13295,62 @@ function syncRaidTrips() {
     // Отряд ещё на базе (собирается) не рисуется: где он, и так ясно, а цель
     // названа плашкой у кружка и пунктиром пути.
     const there = m.phase === "work" && !walksRoad(m);
-    const show = there || !(m.way > 0) ? "none" : "";
+    const show = fieldTrail ? "" : there || !(m.way > 0) ? "none" : "";
     if (mark.style.display !== show) mark.style.display = show;
     const what = (meta?.missions ?? [])[m.def]?.label ?? "";
     const who = tags.map((t) => t.who).join(" · ");
-    liveTitle(mark, `${who} — ${RAID_PHASE[m.phase] ?? "сбор"}: ${what}`);
+    liveTitle(
+      mark,
+      fieldTrail
+        ? `${who} — ${FIELD_GOAL[fieldGoal(m.field)] ?? ""}${what ? `: ${what}` : ""}`
+        : `${who} — ${RAID_PHASE[m.phase] ?? "сбор"}: ${what}`,
+    );
   });
+  syncReach();
   for (const g of [...layer.children]) if (!seen.has(g.dataset.key)) g.remove();
   syncOrbits();
   syncHeld();
   syncFlashes();
+}
+
+// Где полевой отряд внутри шага (§12.498): от своего гекса к следующему на
+// долю шага, прошедшую из `pace` (числа из ядра).
+function fieldPoint(f, trail) {
+  if (trail.length < 2 || !(f.pace > 0)) return trail[0];
+  const t = Math.min(1, Math.max(0, 1 - f.step / f.pace));
+  const [a, b] = trail;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+// Досягаемые гексы выбранного отряда снаружи (§12.498) — набор из ядра
+// (`FieldSnap::reach`, тем же `field_go_gate`, что примет приказ). Слой
+// пересобирается по ключу: набор меняется с шагом отряда, а не кадром.
+function syncReach() {
+  const layer = raidUi?.mapCol?.querySelector(".map-reach");
+  if (!layer || !siteHexPx) return;
+  const node =
+    !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
+  const fm = fieldOfNode(node);
+  const list = fm?.field?.reach ?? [];
+  const key = fm
+    ? `${fm.x},${fm.y}|${fm.field.code}|${list.map(([, c]) => c).join(",")}`
+    : "";
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  layer.dataset.x = fm ? String(fm.x) : "";
+  layer.dataset.y = fm ? String(fm.y) : "";
+  const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  layer.innerHTML = list
+    .map(([at, code]) => {
+      const [x, y] = siteHexPx(at);
+      const here = code === fm.field.code;
+      return (
+        `<path class="map-reach-cell${here ? " here" : ""}" data-code="${code}"` +
+        ` data-tip="${here ? "Отряд здесь" : "Идти сюда и встать"}"` +
+        ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
+      );
+    })
+    .join("");
 }
 
 // Путь до гекса-цели зачистки без участка (§12.495): клетки из ядра,
@@ -15928,6 +16056,20 @@ function buildDossier(roster) {
     ui.gear.push({ row, live, btn, def, i });
   });
 
+  // Рюкзак (§12.499): ячейка на строку, узлы строятся раз, содержимое —
+  // `setHtml` только на изменении (§12.118). Кнопки — делегированием.
+  ui.packHead = document.createElement("div");
+  ui.packHead.className = "cat-row";
+  ui.packHead.innerHTML = "<span>Рюкзак</span>";
+  right.appendChild(ui.packHead);
+  ui.packRows = [];
+  for (let k = 0; k < (meta.outskirts?.pack ?? 0); k++) {
+    const row = document.createElement("div");
+    row.className = "dos-pack";
+    right.appendChild(row);
+    ui.packRows.push(row);
+  }
+
   ui.log = document.createElement("div");
   ui.log.className = "dos-log";
   right.appendChild(ui.log);
@@ -16746,6 +16888,111 @@ function syncDossierGear(ui, e) {
     );
   }
   ui.gearHead.hidden = !any;
+  syncDossierPack(ui, e);
+}
+
+// Что предмет делает в рюкзаке (§12.499) — словом, по свойствам палитры.
+function packUse(def) {
+  if ((def.camp ?? 0) > 0) return "привал: сон в поле";
+  if ((def.patch ?? 0) > 0) return "поднимает раненого в поле";
+  if ((def.nutrition ?? 0) > 0) return "еда в поле";
+  return "";
+}
+
+// Список `(предмет, сколько)` словами: «Паёк 3, Аптечка 1».
+function packText(list) {
+  return list.map(([i, n]) => `${itemLabel(i)} ${n}`).join(", ");
+}
+
+// Слово по тегу ворот рюкзака (`gear::kit_gate`).
+const KIT_WHY = {
+  away: "Кота нет на базе — рюкзак собирают дома",
+  unknown: "База ещё не поняла, что это",
+};
+
+// Кнопка ячейки рюкзака: шлёт `setKit` с готовыми числами.
+function kitButton(slot, item, count, html, tip, off = false) {
+  return (
+    `<button class="tool kit-btn${off ? " off" : ""}" data-slot="${slot}"` +
+    ` data-item="${item}" data-count="${count}" data-tip="${esc(tip)}">${html}</button>`
+  );
+}
+
+// Ячейки рюкзака в «Личном деле» (§12.499). Приписка — по ячейкам, что в
+// рюкзаке и чего не добрать — из ядра (`pack`, `kit_short`).
+function syncDossierPack(ui, e) {
+  const gates = e.kit_gates ?? [];
+  const items = meta.items ?? [];
+  // Что вообще можно положить: в рюкзак кладётся и база это видела.
+  const choices = items
+    .map((def, i) => ({ def, i, gate: gates[i] ?? "pack" }))
+    .filter(({ gate }) => gate !== "pack" && gate !== "unseen");
+  const kit = e.kit ?? [];
+  const show =
+    ui.packRows.length > 0 &&
+    (choices.length > 0 || kit.some(([i]) => i >= 0));
+  ui.packHead.hidden = !show;
+  const have = new Map((e.pack ?? []).map(([i, n]) => [i, n]));
+  const short = new Map((e.kit_short ?? []).map(([i, n]) => [i, n]));
+  ui.packRows.forEach((row, k) => {
+    row.hidden = !show;
+    if (!show) return;
+    const [item, n] = kit[k] ?? [-1, 0];
+    if (item < 0) {
+      const picks = choices
+        .map(({ def, i, gate }) => {
+          const why = KIT_WHY[gate] ?? "";
+          return kitButton(
+            k,
+            i,
+            def.pack ?? 1,
+            `${itemGlyph(i)} ${esc(def.label || def.id)}`,
+            why ||
+              `Положить: ${packUse(def)}. Кот сам сходит за вещью, потраченное доберёт`,
+            !!why,
+          );
+        })
+        .join("");
+      setHtml(
+        row,
+        `<div class="cat-sub">Ячейка ${k + 1} — пусто</div>` +
+          (picks ? `<div class="dos-pack-picks">${picks}</div>` : ""),
+      );
+      return;
+    }
+    const def = items[item] ?? {};
+    const want = kit
+      .filter(([i, c]) => i === item && c > 0)
+      .reduce((a, [, c]) => a + c, 0);
+    const inPack = have.get(item) ?? 0;
+    const lack = short.get(item) ?? 0;
+    const away = !!e.away;
+    const awayTip = KIT_WHY.away;
+    const sub =
+      `в рюкзаке ${Math.min(inPack, want)} из ${want}` +
+      (packUse(def) ? ` · ${packUse(def)}` : "") +
+      (lack > 0 && !away
+        ? ` · <b class="bad" data-tip="Свободного запаса на базе нет: уйдёт без">на базе нет: ${lack}</b>`
+        : "");
+    const max = def.pack ?? 1;
+    const btns =
+      kitButton(k, n > 1 ? item : -1, n - 1, "−", away ? awayTip : "На штуку меньше", away) +
+      kitButton(
+        k,
+        item,
+        n + 1,
+        "+",
+        away ? awayTip : n >= max ? `В ячейку влезает ${max}` : "На штуку больше",
+        away || n >= max,
+      ) +
+      kitButton(k, -1, 0, "×", away ? awayTip : "Очистить ячейку: лишнее кот положит под ноги", away);
+    setHtml(
+      row,
+      `<div class="cat-row"><span>${itemGlyph(item)} ${esc(def.label || def.id)} × ${n}</span>` +
+        `<span class="dos-pack-btns">${btns}</span></div>` +
+        `<div class="cat-sub">${sub}</div>`,
+    );
+  });
 }
 
 // Открыта ли хоть одна парта — тайл с `teaches` (§12.259). Считает ядро
@@ -20023,6 +20270,8 @@ function buildSiteGraph(holder) {
     // Область очагов (§12.494) — гексами под пятнами: пятно говорит, где
     // источник и какой он ступени, область — докуда он дотянулся.
     `<path class="map-area" d=""/>` +
+    // Куда дойдёт выбранный отряд снаружи (§12.498): клик — «иди сюда».
+    `<g class="map-reach"></g>` +
     // Красные гексы — цели зачистки (§12.495): над областью, под кружками.
     `<g class="map-cells"></g>` +
     // Пятна — под дорогами и кружками (§12.305): заражение лежит на местности.
@@ -20092,6 +20341,22 @@ function buildSiteGraph(holder) {
   // Клик по красному гексу — выбор цели зачистки (§12.495), как клик по
   // кружку: осмотр, а не отправка. Слушатель один на слой: узлы гексов
   // пересобираются по набору (`syncCells`).
+  // Клик по досягаемому гексу — приказ отряду снаружи «иди сюда и встань»
+  // (§12.498). Это команда, а не осмотр: ворота считает ядро, слой рисует
+  // только то, что оно пропустит.
+  const reachLayer = holder.querySelector(".map-reach");
+  if (reachLayer) {
+    reachLayer.onmousedown = (e) => {
+      const cell = e.target.closest?.(".map-reach-cell");
+      if (!cell || cell.classList.contains("here")) return;
+      sendAction({
+        type: "fieldGo",
+        x: Number(reachLayer.dataset.x),
+        y: Number(reachLayer.dataset.y),
+        site: Number(cell.dataset.code),
+      });
+    };
+  }
   const cellLayer = holder.querySelector(".map-cells");
   if (cellLayer) {
     cellLayer.onmousedown = (e) => {
@@ -20573,6 +20838,8 @@ function squadStats(away, raid, node, guide) {
 // Когда вернутся: у ушедших — остаток, тем же числом, что в
 // карточке идущей вылазки («вернутся через N»); у собирающихся срока ещё нет.
 function backIn(m) {
+  // У полевого отряда срока нет (§12.498): он ходит шагами, пока не прикажут.
+  if (m?.field?.live) return "";
   return m?.away ? `осталось ${m.left} · ` : "";
 }
 
@@ -21113,7 +21380,98 @@ function ruleButtons(node) {
   );
 }
 
+// Полевой отряд (§12.498): вылазка выбранного отряда, которой можно
+// приказать, — полевая или обычная в поле (`MissionSnap::field`). Решает
+// ядро: вид только ищет её по адресу отряда.
+function fieldOfNode(node) {
+  if (!node) return null;
+  return (
+    missionsOut.find((m) => m.field && missionHolds(m, node.x, node.y)) ?? null
+  );
+}
+
+// Отказы полевого приказа словом (`field_gate`, `field_go_gate`, §12.498).
+const FIELD_WHY = {
+  home: "отряд ещё на базе",
+  working: "работают на месте — приказ после конца работы",
+  auto: "отряд на автоправиле — снимите правило",
+  story: "этот заказ отряду снаружи не взять",
+  closed: "заказ сейчас закрыт",
+  big: "отряд больше, чем берёт заказ",
+  taken: "этот заказ уже ведёт другой отряд",
+  lacks: "отряду нечем делать этот заказ",
+  hurt: "в отряде раненый — сначала домой",
+  tired: "не хватит бодрости дойти, сделать и вернуться на базу",
+  hungry: "не хватит сытости дойти, сделать и вернуться на базу",
+};
+
+// Короткое слово стадии полевого отряда в заголовке группы (§12.498).
+const FIELD_MARK = {
+  stand: "стоят",
+  walk: "идут",
+  work: "на заказе",
+  home: "домой",
+};
+
+// Стадия полевого отряда словом: «стоять» у идущего к гексу — это «идут».
+function fieldGoal(f) {
+  return f.goal === "stand" && f.route?.length ? "walk" : f.goal;
+}
+
+const FIELD_GOAL = {
+  stand: "стоят снаружи, ждут приказа",
+  walk: "идут к гексу",
+  work: "идут на заказ",
+  home: "идут домой",
+};
+
+// Что несёт полевой отряд (§12.498): ноша индексами палитры → фишки.
+function carriedChips(carried) {
+  const m = new Map(
+    (carried ?? []).map(([i, n]) => [(meta?.items ?? [])[i]?.id, n]),
+  );
+  return m.size ? costChips(m) : "";
+}
+
+// Строка полевого отряда слева (§12.498): что делают, запас хода, ноша и
+// «Домой». Запас и дорогу домой считает ядро (`field_reserve`, `field_road`).
+function fieldTripHtml(m) {
+  const f = m.field;
+  const def = (meta.missions ?? [])[m.def];
+  const words = [];
+  if (f.camp) words.push("привал: спят в спальниках");
+  else if (f.turned && f.goal === "home")
+    words.push('<span class="warn">повернули домой: кончается запас</span>');
+  else if (f.goal === "work" && def)
+    words.push(
+      f.work > 0
+        ? `работают: ${esc(def.label ?? "")} · ${Math.round(f.work / 10)} %`
+        : `идут на «${esc(def.label ?? "")}»`,
+    );
+  else words.push(FIELD_GOAL[fieldGoal(f)] ?? "");
+  const reserve =
+    f.reserve >= 1e9 ? "" : ` · запас хода ${spanText(f.reserve)}`;
+  const info =
+    `<div class="raidwin-verdict"><span>${words.join("")}</span>` +
+    `<i>до базы ${spanText(f.home)}${reserve}</i></div>` +
+    (f.carried?.length
+      ? `<div class="raidwin-loot">несут ${carriedChips(f.carried)}</div>`
+      : "");
+  const act =
+    f.goal !== "home"
+      ? `<button class="tool field-home" data-key="home@${m.x},${m.y}"` +
+        ` data-x="${m.x}" data-y="${m.y}"` +
+        ` data-tip="Бросить начатое и вернуться на базу — добыча с собой">Домой</button>`
+      : "";
+  return (
+    `<div class="crew-trip-what">${info}</div>` +
+    (act ? `<div class="crew-trip-act">${act}</div>` : "")
+  );
+}
+
 function tripHtml(m, node) {
+  // Полевой отряд (§12.498) говорит о себе своей строкой.
+  if (m.field?.live) return fieldTripHtml(m);
   const def = (meta.missions ?? [])[m.def] ?? {};
   const what = m.failed
     ? '<div class="raidwin-verdict"><span class="bad">провал</span>' +
@@ -21133,6 +21491,13 @@ function tripHtml(m, node) {
             ? "Ещё не ушли — вернуть котов и отменить заявку"
             : "Отряд ещё не ушёл — вернуть его и отменить заявку"
         }">Отменить</button>`,
+    );
+  // Обычная вылазка по дороге к месту (§12.498): развернуть домой.
+  if (m.field && m.phase === "travel")
+    act.push(
+      `<button class="tool field-home" data-key="home@${m.x},${m.y}"` +
+        ` data-x="${m.x}" data-y="${m.y}"` +
+        ` data-tip="Бросить заказ и вернуться на базу">Домой</button>`,
     );
   if (node) act.push(ruleButtons(node));
   return (
@@ -21225,7 +21590,8 @@ function syncRaidCards(raid, node) {
   // вылазок бывает несколько, и отметить новых можно и при ушедших.
   // Своей карточки у вылазки справа больше нет (§12.389): она стоит слева,
   // и колонка называет это словом, а не молчит (§12.53).
-  if (raid && !node.nearby) {
+  // Отряд снаружи (§12.498) — исключение: заказы он берёт прямо с места.
+  if (raid && !node.nearby && !raid.field) {
     for (const w of want) w[1] = "";
     want.push([
       "none",
@@ -21302,6 +21668,24 @@ function syncRaidCards(raid, node) {
       want.splice(at, 1);
       want.unshift(ruled);
     }
+  }
+  // Выход наружу без заказа (§12.498): отряд дома или отмеченные свободные
+  // коты выходят за шлюз и стоят у порога; дальше — заказы с места и «иди
+  // сюда» по гексам карты. Ворота сбора те же, что у вылазки, — в ядре.
+  const freeGo = node.nearby && nearbyPick.size > 0;
+  const squadGo =
+    !raid && !node.nearby && !node.busy && node.crew?.length && !squadRuled(node);
+  if (freeGo || squadGo) {
+    const at = squadGo ? ` data-x="${node.x}" data-y="${node.y}"` : "";
+    want.unshift([
+      "sortie",
+      '<div class="raidwin-card sortie-card">' +
+        '<div class="raidwin-name">Выйти наружу</div>' +
+        '<div class="cat-sub">выйдут за шлюз и встанут у порога — дальше заказы прямо с места и «иди сюда» по гексам карты, пока хватает бодрости и сытости</div>' +
+        `<div class="raidwin-act"><button class="tool sortie-go on" data-key="sortie@${node.x},${node.y}"${at}` +
+        ' data-tip="Без заказа: отряд стоит снаружи, пока не прикажут или не кончится запас">Выйти</button></div>' +
+        "</div>",
+    ]);
   }
 
   const els = raidUi.cardEls;
@@ -21861,7 +22245,7 @@ function raidCard(i, node) {
   // кнопки нет: «Нельзя» под красной строкой с числами — отказ там, где строка
   // уже назвала цель. Прочие закрытые кнопку держат — их причина живёт в её
   // подсказке (§12.181).
-  const go = g.distrust
+  let go = g.distrust
     ? ""
     : // «Пошарить рядом» (§12.349) уходит своей командой — отмеченными
       // котами, а не отрядом стола; карточка при этом та же.
@@ -21886,7 +22270,7 @@ function raidCard(i, node) {
   // поставить круг (`↻`) и снять его (`×`); паузы с §12.440 нет. Стоят они у самой карточки заказа, к которому относятся, —
   // строкой над колонкой их больше нет: та повторяла имя заказа, уже написанное
   // в карточке, и занимала целый ярус ради двух кнопок.
-  const auto = autoGate
+  let auto = autoGate
     ? ""
     : on
       ? `<button class="tool raid-icon raid-auto" data-key="off${i}@${at}" data-def="-1"` +
@@ -21904,8 +22288,25 @@ function raidCard(i, node) {
           ` data-x="${node.x}" data-y="${node.y}"` +
           ' data-tip="Ходить сюда самому, как только отряд готов">↻</button>';
 
+  // Отряд снаружи (§12.498): заказ берут прямо с места, без захода домой.
+  // Ворота и срок звена считает ядро (`FieldSnap::orders`, `spans`).
+  const fm = fieldOfNode(node);
+  if (fm) {
+    const tag = fm.field.orders?.[i] ?? "closed";
+    const ok = tag === "" && !blocked;
+    const tip = blocked ? why : (FIELD_WHY[tag] ?? tag);
+    go =
+      `<button class="tool field-order${ok ? " on" : " off"}"` +
+      ` data-tip="${esc(ok ? "Идти отсюда, без захода на базу: дорога и работа" : tip)}"` +
+      ` data-key="field${i}@${at}" data-def="${i}"` +
+      (aim == null ? "" : ` data-site="${aim}"`) +
+      ` data-x="${fm.x}" data-y="${fm.y}">` +
+      (ok ? `Туда · ${spanText(fm.field.spans?.[i] ?? 0)}` : "Нельзя") +
+      "</button>";
+    auto = "";
+  }
   return (
-    `<div class="raidwin-card${g.ready ? "" : " off"}">` +
+    `<div class="raidwin-card${g.ready || fm ? "" : " off"}">` +
     // Значок «i» у имени заказа (§12.204): что это за место и чем оно
     // славится — вопрос к справочнику, а «стоит ли идти» отвечает сама
     // карточка числами ниже. Стоит он **перед** именем (§12.218).

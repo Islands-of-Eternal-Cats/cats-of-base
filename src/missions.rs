@@ -30,6 +30,7 @@ use bevy_ecs::system::SystemParam;
 
 use crate::components::*;
 use crate::hauling::spill;
+use crate::hex::Hex;
 use crate::map::BaseMap;
 use crate::path::find_path;
 use crate::relay::{duty_gain, road_boost};
@@ -209,6 +210,43 @@ pub(crate) struct Outcome {
 /// Свёрнуты не для красоты: у `run_missions` их четыре, и порознь система
 /// упирается в предел числа параметров bevy. Тот же приём, что сборка цепочки
 /// тремя группами в `schedule.rs`, и по той же причине.
+/// Отряд в запросе `run_missions` — и для полевого шага (§12.498).
+pub(crate) type CrewQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Squad,
+        &'static UnitId,
+        &'static Position,
+        Option<&'static Path>,
+        Option<&'static Away>,
+        Option<&'static Skills>,
+        Option<&'static mut Energy>,
+        Option<&'static Gear>,
+        Option<&'static mut Health>,
+        // Врождённое: им отряд режет опасность заказа (§12.70). Читается только
+        // здесь и в прогнозе для панели — двумя вызывающими одного выражения,
+        // как и сила (инвариант 14).
+        Option<&'static Stats>,
+        // Личное дело: вылазка — единственное место, где в него пишутся три
+        // поля из пяти. ⚠️ **Только `Option`**: коты из ASCII-схем собираются
+        // мимо `spawn_cat` и дела не имеют, а неоптиональный `&mut Record`
+        // молча выкинул бы их из запроса — то есть сломал бы вылазки целиком.
+        Option<&'static mut Record>,
+        // Перки: «Знание троп» укорачивает дорогу всему отряду (§12.256).
+        // Рядом — сытость: по ней полевой отряд считает запас хода (§12.498);
+        // парой, потому что запрос упёрся в предел арности.
+        // И рюкзак (§12.499): паёк и аптечка тратятся в поле по порогам, а
+        // сытость поэтому пишется.
+        (
+            Option<&'static Perks>,
+            Option<&'static mut Fed>,
+            Option<&'static mut Pack>,
+        ),
+    ),
+>;
+
 #[derive(SystemParam)]
 pub(crate) struct RaidRules<'w> {
     pub(crate) missions: Res<'w, MissionRules>,
@@ -229,6 +267,127 @@ pub(crate) struct RaidRules<'w> {
     /// Карта штаба: гекс базы, на котором заросший вход надбавки не даёт
     /// (§12.497).
     pub(crate) sites: Res<'w, SiteRules>,
+    /// Полевой отряд (§12.498): шаг по гексу, ставки бодрости и голод — по
+    /// ним идёт плата снаружи и считается запас хода.
+    pub(crate) field: Res<'w, FieldRules>,
+    pub(crate) needs: Res<'w, NeedRules>,
+    pub(crate) food: Res<'w, FoodRules>,
+}
+
+/// Гекс, где делается заказ (§12.498): цель зачистки, иначе гекс участка,
+/// иначе гекс базы — заказ без места (вылазка за своим) делают у порога.
+pub(crate) fn order_hex(sites: &SiteRules, site: Option<usize>, spot: Option<Hex>) -> Hex {
+    spot.or_else(|| site.and_then(|s| sites.0.get(s).map(|r| r.at)))
+        .unwrap_or(sites.1)
+}
+
+/// Путь полевого отряда по гексам (§12.498): прямая без начального гекса.
+pub(crate) fn field_route(from: Hex, to: Hex) -> Vec<Hex> {
+    crate::hex::hex_line(from, to).into_iter().skip(1).collect()
+}
+
+/// Тиков ходьбы между гексами (§12.498).
+pub(crate) fn field_road(rules: &FieldRules, from: Hex, to: Hex) -> i32 {
+    crate::hex::hex_distance(from, to) * rules.step()
+}
+
+/// Состояние кота, от которого зависит запас хода полевого отряда (§12.498).
+/// `None` — шкалы в мире нет (синтетические схемы), и она ничего не держит.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stamina {
+    pub(crate) energy: Option<i32>,
+    pub(crate) fed: Option<i32>,
+    pub(crate) health: Option<i32>,
+    /// Ставка бодрости на ходу — `tire_rate` при `Toil::Walking`.
+    pub(crate) walk: i32,
+    /// Сытость в рюкзаке (§12.499): сколько добавят пайки, съеденные на
+    /// пороге `hungry`, — каждый не больше, чем влезет от порога до полной.
+    pub(crate) meals: i32,
+    /// Здоровье в рюкзаке (§12.499): аптечки разом.
+    pub(crate) patch: i32,
+    /// Спальник в рюкзаке (§12.499): скорость сна и потолок. `None` — нет.
+    pub(crate) camp: Option<(i32, i32)>,
+}
+
+impl Stamina {
+    /// Выбывает ли кот по ранам, даже с аптечками из рюкзака (§12.499).
+    fn hurt(&self, hurts: &HealthRules) -> bool {
+        hurts.max > 0 && self.health.is_some_and(|h| h + self.patch <= hurts.hurt)
+    }
+}
+
+/// Чего коту не хватит на план полевого отряда (§12.498): пройти `walk`
+/// тиков, пробыть снаружи `total` тиков и отработать плату заказа `toll`.
+/// Пусто — хватит; иначе тег `hurt` · `tired` · `hungry`.
+///
+/// **Одно выражение на приказ, прогноз и автоповорот** (инвариант 14): штаб
+/// спрашивает его про «дойти, сделать и вернуться», система — про «вернуться
+/// отсюда», и разойдись они, отряд повернул бы домой с заказа, который штаб
+/// разрешил. Бодрость меряется до `critical` (ниже — кот падает дома, §12.33),
+/// сытость — до нуля: голод в поле не калечит, а жжёт бодрость (§12.36), и
+/// пустой желудок отряд обязан принести домой, а не довести до него.
+pub(crate) fn field_lack(
+    needs: &NeedRules,
+    hurts: &HealthRules,
+    cat: Stamina,
+    walk: i32,
+    total: i32,
+    toll: i32,
+) -> &'static str {
+    if cat.hurt(hurts) {
+        return "hurt";
+    }
+    // Спальник (§12.499) превращает нехватку бодрости во время: недостача
+    // досыпается на привалах, и тики сна идут в счёт сытости.
+    let mut sleep = 0;
+    if needs.max > 0
+        && let Some(e) = cat.energy
+    {
+        let short = cat.walk * walk + toll - (e - needs.critical);
+        if short > 0 {
+            match cat.camp {
+                Some((rate, _)) => sleep = (short + rate - 1) / rate.max(1),
+                None => return "tired",
+            }
+        }
+    }
+    if cat.fed.is_some_and(|f| f + cat.meals < total + sleep) {
+        return "hungry";
+    }
+    ""
+}
+
+/// Запас хода кота в тиках ходьбы (§12.498): сколько он пройдёт, пока не
+/// упрётся бодростью в `critical` или сытостью в ноль. Подача для штаба —
+/// решает `field_lack`.
+pub(crate) fn field_reserve(needs: &NeedRules, hurts: &HealthRules, cat: Stamina) -> i32 {
+    if cat.hurt(hurts) {
+        return 0;
+    }
+    let walk = cat.walk.max(1);
+    let by_energy = match cat.energy {
+        Some(e) if needs.max > 0 => ((e - needs.critical) / walk).max(0),
+        _ => i32::MAX,
+    };
+    let food = cat.fed.map_or(i32::MAX, |f| f.saturating_add(cat.meals));
+    match cat.camp {
+        // Со спальником бодрость досыпается, и предел — еда (§12.499): тик
+        // ходьбы сверх нынешней бодрости стоит ещё `walk / rate` тиков сна.
+        Some((rate, _)) if food < i32::MAX => {
+            let base = by_energy.min(food);
+            let rest = (food - base) as i64 * rate as i64 / (rate + walk) as i64;
+            base.saturating_add(rest as i32)
+        }
+        Some(_) => i32::MAX,
+        None => by_energy.min(food),
+    }
+}
+
+/// Тиков работы полевого отряда на месте (§12.498) — та же работа, что
+/// `duration` делит на лапы (§12.70), без дороги. Ноль работы — тик: исход
+/// считается на конце работы, а она обязана случиться.
+pub(crate) fn field_work(rule: &MissionRule, paws: usize, crew: Crew) -> i32 {
+    (duration(rule, paws, crew) - travel(rule, crew)).max(1)
 }
 
 /// Параметр, которым отряд режет опасность вылазки (§12.70). Имя, а не номер:
@@ -1044,29 +1203,7 @@ pub(crate) fn run_missions(
     mut blights: ResMut<Blights>,
     mut commands: Commands,
     mut missions: Query<(Entity, &mut Mission)>,
-    mut crew: Query<(
-        Entity,
-        &Squad,
-        &UnitId,
-        &Position,
-        Option<&Path>,
-        Option<&Away>,
-        Option<&Skills>,
-        Option<&mut Energy>,
-        Option<&Gear>,
-        Option<&mut Health>,
-        // Врождённое: им отряд режет опасность заказа (§12.70). Читается только
-        // здесь и в прогнозе для панели — двумя вызывающими одного выражения,
-        // как и сила (инвариант 14).
-        Option<&Stats>,
-        // Личное дело: вылазка — единственное место, где в него пишутся три
-        // поля из пяти. ⚠️ **Только `Option`**: коты из ASCII-схем собираются
-        // мимо `spawn_cat` и дела не имеют, а неоптиональный `&mut Record`
-        // молча выкинул бы их из запроса — то есть сломал бы вылазки целиком.
-        Option<&mut Record>,
-        // Перки: «Знание троп» укорачивает дорогу всему отряду (§12.256).
-        Option<&Perks>,
-    )>,
+    mut crew: CrewQuery,
     // Весь личный состав базы: по нему считается, есть ли кому прийти за
     // пленным. **Ушедшие сюда входят** (§12.59): кот в поле — твой кот, он
     // вернётся и сходит за товарищем, — тот же довод, что у `WorldFacts::cats`
@@ -1102,6 +1239,9 @@ pub(crate) fn run_missions(
         blights: blight_rules,
         abilities: ability_rules,
         sites: site_rules,
+        field: field_rules,
+        needs,
+        food,
     } = raid_rules;
     let raid = skill_rules.index_of(SKILL_RAID);
     let comms = skill_rules.index_of(SKILL_RELAY);
@@ -1134,9 +1274,12 @@ pub(crate) fn run_missions(
     // пока в поле кто-то есть — пустой эфир это не работа (§12.17, §12.60).
     let mut anyone_away = false;
     for (mission_e, mut mission) in &mut missions {
-        let Some(rule) = rules.0.get(mission.def) else {
+        // У полевого отряда заказа может не быть вовсе (§12.498): он стоит,
+        // идёт к гексу или домой. Обычной вылазке без заказа делать нечего.
+        let rule_of = rules.0.get(mission.def);
+        if rule_of.is_none() && mission.field.is_none() {
             continue;
-        };
+        }
         // Дверь, через которую ушли и куда вернутся (§12.279). Пока отряд
         // рассаживается, её нет, и уходить ему некуда.
         let exit = mission.exit;
@@ -1172,7 +1315,16 @@ pub(crate) fn run_missions(
         if squad.iter().any(|&(.., away, _, _)| away) {
             // Опыт капает за тик в поле, как и на любой другой работе (§12.17):
             // начисляет его `train_skills` в конце цепочки, здесь только маркер.
-            if let Some(skill) = raid {
+            // Полевой отряд растит «Вылазку» только за работу на заказе
+            // (§12.498): стоять снаружи — не работа, иначе стояние у порога
+            // стало бы партой без потолка.
+            let toiling = mission
+                .field
+                .as_ref()
+                .is_none_or(|f| f.goal == Goal::Work && !f.moving() && f.work > 0 && !f.camp);
+            if let Some(skill) = raid
+                && toiling
+            {
                 for &(cat_e, ..) in &squad {
                     commands.entity(cat_e).insert(Worked(skill));
                 }
@@ -1186,138 +1338,206 @@ pub(crate) fn run_missions(
             // ему больше ничего не даёт, и связь за эти тики не копится —
             // иначе дежурство после дела поднимало бы уже посчитанный исход.
             anyone_away = true;
-            mission.left -= 1;
-
-            // Связь режет **дорогу** (§12.277): туда и обратно, но не работу на
-            // месте. Срез идёт лишними шагами срока и никогда не переступает
-            // границу стадии — иначе он съел бы тики работы, а переход в
-            // `Back` (где считается исход) случился бы мимо проверки ниже.
-            let (trip, span) = (mission.travel, mission.span);
-            let road = |left: i32| phase(trip, span, left);
-            let here = road(mission.left);
-            if here != Phase::Work && mission.left > 0 {
-                let node = mission.key();
-                let duty_here: i32 = duty_at
-                    .iter()
-                    .filter(|(spot, _)| *spot == node)
-                    .map(|(_, g)| g)
-                    .sum();
-                mission.covered += road_boost(duty_here);
-                while mission.covered >= 100 && mission.left > 0 && road(mission.left - 1) == here {
-                    mission.left -= 1;
-                    mission.saved += 1;
-                    mission.covered -= 100;
-                }
-                // Упёршийся в границу остаток не копится впрок: работа его
-                // не тратит, а на дорогу домой он дал бы рывок без дежурного.
-                mission.covered = mission.covered.min(100);
-            }
 
             // Исход по составу **сейчас** — тем же выражением, что и прогноз в
             // штабе (инвариант 14). До конца работы это прогноз, по которому
-            // копятся раны; на конце работы — сам исход.
-            let force: i32 = crew_force(rule, squad.iter().map(|&(.., f, _)| f));
-            // Опасность — та, какую встретил этот отряд: проводник режет её
-            // делением (§12.70), а разведка умножает на число лап (§12.113).
+            // копятся раны; на конце работы — сам исход. Опасность — та, какую
+            // встретил этот отряд: проводник режет её делением (§12.70), а
+            // разведка умножает на число лап (§12.113). Надбавка за очаг там,
+            // куда ходили (§12.198): цель заморожена в момент заявки, а ступень
+            // берётся **сейчас** — в этом и цена промедления.
             let guide = squad.iter().map(|&(.., g)| g).max().unwrap_or(0);
-            // Надбавка за очаг там, куда ходили (§12.198). Цель заморожена в
-            // момент заявки, а ступень берётся **сейчас**: отряд встретит то,
-            // что успело вырасти за дорогу, — в этом и цена промедления.
             let extra = spot_danger(&blight_rules, &site_rules, &blights, mission.spot);
-            let out = outcome(crew_danger(rule, extra, guide, squad.len()), force);
+            let out = rule_of.map(|rule| {
+                let force: i32 = crew_force(rule, squad.iter().map(|&(.., f, _)| f));
+                outcome(crew_danger(rule, extra, guide, squad.len()), force)
+            });
 
-            // Плата копится **по тикам** (§12.369), а не падает разом на конце
-            // работы: бодрость — от ухода до конца работы, раны — за работу на
-            // месте, по прогнозу исхода. Сколько уже взято, помнит сама вылазка
-            // (`drained`, `harmed`), и каждый тик снимается только разница до
-            // положенного к этому тику. Конец работы досчитывает остаток по
-            // самому исходу, поэтому итог прежний: копление меняет **когда**,
-            // а не **сколько** (§12.244 цел).
-            if mission.verdict.is_none() {
-                let (drain, harm) = wear_due(rule, &mission, out.share);
-                let (more_drain, more_harm) = (drain - mission.drained, harm - mission.harmed);
-                for &(cat_e, ..) in &squad {
-                    if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
-                        if let Some(mut energy) = energy {
-                            energy.0 = (energy.0 - more_drain).max(0);
-                        }
-                        // Прогноз умеет улучшиться (навык вырос, очаг сбили
-                        // соседи) — тогда лишнее снятое возвращается.
-                        if let Some(mut health) = health {
-                            health.0 = (health.0 - more_harm).clamp(0, hurts.max.max(health.0));
-                        }
-                    }
-                }
-                mission.drained = drain;
-                mission.harmed = harm;
-            }
-
-            // Возвращение (§12.244): исход посчитан на конце работы, домой отряд
-            // несёт только добычу и (если шли за своим) пленных. Ниже — только
-            // то, что случается на шлюзе.
-            //
-            // Исход обязан быть посчитан **до** возвращения. У заказа без дороги
-            // (`travel: 0`, §12.379) конец работы и конец срока — один тик, и
-            // возвращение вперёд исхода вернуло бы отряд ни с чем, а заказ не
-            // засчитало бы вовсе. Такой отряд считает исход ниже этим тиком и
-            // приходит домой следующим.
-            if mission.left <= 0
-                && let Some(verdict) = mission.verdict
-            {
-                // Успешное спасение возвращает **всех**, кого нашли: делить
-                // своих на «этого забрали, а за тем сходите ещё раз» — это не
-                // сложность, а вторая ходка за тем же самым. Частичный успех
-                // тоже возвращает: доля считается в добыче, а кот либо дома,
-                // либо нет (§12.40).
-                if rule.rescue && !verdict.failed {
-                    for cat_e in &captives {
-                        commands
-                            .entity(cat_e)
-                            .remove::<(Away, Captive)>()
-                            .insert(Position {
-                                x: gate.0,
-                                y: gate.1,
-                            });
-                    }
-                }
-                for &(cat_e, ..) in &squad {
-                    commands.entity(cat_e).remove::<(Away, Squad)>();
-                }
-                // Добыча ложится кучей на шлюз — ровно как возврат от сноса
-                // ложится под ноги сносильщику. Развозит её обычная уборка
-                // (§12.16). Доля — та, что посчитана на месте.
-                // Образцы — только отряду, который нёс прибор (§12.256): его
-                // возможность «сбор образцов» (§12.260) заморожена на уходе, потому что провал ломает снаряжение раньше,
-                // чем отряд доберётся домой.
-                let crew = Crew {
-                    road_cut: 0,
-                    work_toll: mission.toll,
-                    abilities: mission.abilities,
-                    toll_grants: 0,
-                    collectors: mission.gather,
-                    paws: 100,
-                    sweep: false,
+            // Полевой отряд (§12.498) живёт шагами, а не замороженным сроком:
+            // ветка ниже двигает его по гексам, берёт плату по времени и сама
+            // поворачивает домой. Конец работы у него общий с обычной вылазкой.
+            let settle = if mission.field.is_some() {
+                let Some(field) = mission.field.take() else {
+                    continue;
                 };
-                // Номер этого выполнения (§12.349): счёт уже вырос на конце
-                // работы, значит своё — на единицу меньше. У обычного заказа
-                // `loot_for` номера не читает.
-                let n = tally.of(mission.def).saturating_sub(1);
-                for &(item, count) in rule.loot_for(n) {
-                    let got = loot_count(&items, crew, item, count, 0) * verdict.share / 100;
-                    if got > 0 {
-                        spill(&mut commands, &mut stacks, gate, item, got);
+                let cats: Vec<Entity> = squad.iter().map(|&(e, ..)| e).collect();
+                let step = field_step(
+                    FieldCtx {
+                        rules: &field_rules,
+                        needs: &needs,
+                        food: &food,
+                        hurts: &hurts,
+                        stats: &stat_rules,
+                        items: &items,
+                        perks: &perk_rules,
+                        abilities: ability_rules.active(&raids),
+                        blights: &blights,
+                        home: site_rules.1,
+                    },
+                    field,
+                    &mut mission,
+                    rule_of,
+                    out,
+                    &cats,
+                    &mut crew,
+                );
+                match step {
+                    FieldStep::Go(field) => {
+                        mission.field = Some(field);
+                        continue;
+                    }
+                    FieldStep::Settle(field) => {
+                        mission.field = Some(field);
+                        true
+                    }
+                    FieldStep::Home(field) => {
+                        homecoming(
+                            &mut commands,
+                            &mut stacks,
+                            &mut blights,
+                            &blight_rules,
+                            &site_rules,
+                            &captives,
+                            &cats,
+                            gate,
+                            &field.carried,
+                            field.rescued,
+                        );
+                        commands.entity(mission_e).despawn();
+                        continue;
                     }
                 }
-                commands.entity(mission_e).despawn();
-                continue;
-            }
+            } else {
+                false
+            };
 
-            // Ещё идут туда или работают — либо уже отработали и идут домой.
-            if mission.verdict.is_some()
-                || phase(mission.travel, mission.span, mission.left) != Phase::Back
-            {
-                continue;
+            if !settle {
+                let (Some(rule), Some(out)) = (rule_of, out) else {
+                    continue;
+                };
+                mission.left -= 1;
+
+                // Связь режет **дорогу** (§12.277): туда и обратно, но не работу на
+                // месте. Срез идёт лишними шагами срока и никогда не переступает
+                // границу стадии — иначе он съел бы тики работы, а переход в
+                // `Back` (где считается исход) случился бы мимо проверки ниже.
+                let (trip, span) = (mission.travel, mission.span);
+                let road = |left: i32| phase(trip, span, left);
+                let here = road(mission.left);
+                if here != Phase::Work && mission.left > 0 {
+                    let node = mission.key();
+                    let duty_here: i32 = duty_at
+                        .iter()
+                        .filter(|(spot, _)| *spot == node)
+                        .map(|(_, g)| g)
+                        .sum();
+                    mission.covered += road_boost(duty_here);
+                    while mission.covered >= 100
+                        && mission.left > 0
+                        && road(mission.left - 1) == here
+                    {
+                        mission.left -= 1;
+                        mission.saved += 1;
+                        mission.covered -= 100;
+                    }
+                    // Упёршийся в границу остаток не копится впрок: работа его
+                    // не тратит, а на дорогу домой он дал бы рывок без дежурного.
+                    mission.covered = mission.covered.min(100);
+                }
+
+                // Плата копится **по тикам** (§12.369), а не падает разом на конце
+                // работы: бодрость — от ухода до конца работы, раны — за работу на
+                // месте, по прогнозу исхода. Сколько уже взято, помнит сама вылазка
+                // (`drained`, `harmed`), и каждый тик снимается только разница до
+                // положенного к этому тику. Конец работы досчитывает остаток по
+                // самому исходу, поэтому итог прежний: копление меняет **когда**,
+                // а не **сколько** (§12.244 цел).
+                if mission.verdict.is_none() {
+                    let (drain, harm) = wear_due(rule, &mission, out.share);
+                    let (more_drain, more_harm) = (drain - mission.drained, harm - mission.harmed);
+                    for &(cat_e, ..) in &squad {
+                        if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
+                            if let Some(mut energy) = energy {
+                                energy.0 = (energy.0 - more_drain).max(0);
+                            }
+                            // Прогноз умеет улучшиться (навык вырос, очаг сбили
+                            // соседи) — тогда лишнее снятое возвращается.
+                            if let Some(mut health) = health {
+                                health.0 = (health.0 - more_harm).clamp(0, hurts.max.max(health.0));
+                            }
+                        }
+                    }
+                    mission.drained = drain;
+                    mission.harmed = harm;
+                }
+
+                // Возвращение (§12.244): исход посчитан на конце работы, домой отряд
+                // несёт только добычу и (если шли за своим) пленных. Ниже — только
+                // то, что случается на шлюзе.
+                //
+                // Исход обязан быть посчитан **до** возвращения. У заказа без дороги
+                // (`travel: 0`, §12.379) конец работы и конец срока — один тик, и
+                // возвращение вперёд исхода вернуло бы отряд ни с чем, а заказ не
+                // засчитало бы вовсе. Такой отряд считает исход ниже этим тиком и
+                // приходит домой следующим.
+                if mission.left <= 0
+                    && let Some(verdict) = mission.verdict
+                {
+                    // Успешное спасение возвращает **всех**, кого нашли: делить
+                    // своих на «этого забрали, а за тем сходите ещё раз» — это не
+                    // сложность, а вторая ходка за тем же самым. Частичный успех
+                    // тоже возвращает: доля считается в добыче, а кот либо дома,
+                    // либо нет (§12.40).
+                    let crew = Crew {
+                        road_cut: 0,
+                        work_toll: mission.toll,
+                        abilities: mission.abilities,
+                        toll_grants: 0,
+                        collectors: mission.gather,
+                        paws: 100,
+                        sweep: false,
+                    };
+                    // Номер этого выполнения (§12.349): счёт уже вырос на конце
+                    // работы, значит своё — на единицу меньше. У обычного заказа
+                    // `loot_for` номера не читает.
+                    let n = tally.of(mission.def).saturating_sub(1);
+                    let loot: Vec<(usize, i32)> = rule
+                        .loot_for(n)
+                        .iter()
+                        .map(|&(item, count)| {
+                            (
+                                item,
+                                loot_count(&items, crew, item, count, 0) * verdict.share / 100,
+                            )
+                        })
+                        .collect();
+                    let cats: Vec<Entity> = squad.iter().map(|&(e, ..)| e).collect();
+                    homecoming(
+                        &mut commands,
+                        &mut stacks,
+                        &mut blights,
+                        &blight_rules,
+                        &site_rules,
+                        &captives,
+                        &cats,
+                        gate,
+                        &loot,
+                        rule.rescue && !verdict.failed,
+                    );
+                    commands.entity(mission_e).despawn();
+                    continue;
+                }
+
+                // Ещё идут туда или работают — либо уже отработали и идут домой.
+                if mission.verdict.is_some()
+                    || phase(mission.travel, mission.span, mission.left) != Phase::Back
+                {
+                    continue;
+                }
             }
+            let (Some(rule), Some(out)) = (rule_of, out) else {
+                continue;
+            };
 
             // Конец работы (§12.244): исход считается **здесь**, а не на
             // возвращении. Очаг гаснет, известность и репутация двигаются, раны
@@ -1507,6 +1727,37 @@ pub(crate) fn run_missions(
             // вылазки, взятые по очереди, оставляют базу там же, где нашли.
             sway(&mut standing, &factions, rule, out.share);
             // Домой отряд несёт долю — по ней возвращение положит добычу.
+            // Полевой отряд добычу несёт с собой и остаётся на месте ждать
+            // приказа (§12.498); обычный несёт домой исход.
+            if let Some(mut field) = mission.field.take() {
+                let crew = Crew {
+                    road_cut: 0,
+                    work_toll: mission.toll,
+                    abilities: mission.abilities,
+                    toll_grants: 0,
+                    collectors: mission.gather,
+                    paws: 100,
+                    sweep: false,
+                };
+                let n = tally.of(mission.def).saturating_sub(1);
+                for &(item, count) in rule.loot_for(n) {
+                    let got = loot_count(&items, crew, item, count, 0) * out.share / 100;
+                    if got > 0 {
+                        field.carry(item, got);
+                    }
+                }
+                field.rescued |= rule.rescue && !out.failed;
+                field.goal = Goal::Stand;
+                field.work = 0;
+                field.work_span = 0;
+                mission.def = NO_ORDER;
+                mission.site = None;
+                mission.spot = None;
+                mission.drained = 0;
+                mission.harmed = 0;
+                mission.field = Some(field);
+                continue;
+            }
             mission.verdict = Some(Verdict {
                 share: out.share,
                 failed: out.failed,
@@ -1527,6 +1778,30 @@ pub(crate) fn run_missions(
         // Приписанный к отряду радист (§12.278, §12.285) держит сбор, пока не
         // сел: отряд без связи, которую игрок назначил, не уходит. Пленного не
         // ждём — его не дождаться, — и не ждём, когда рации нет свободной.
+        // Выход наружу без заказа (§12.498): отряд ждёт только сбора у шлюза —
+        // ни брифинга по заказу, ни прогноза срока, ни радиста. Ушёл — стоит на
+        // гексе базы или идёт к названному гексу.
+        let Some(rule) = rule_of else {
+            mission.due = 0;
+            let ready = exit.is_some()
+                && !crate::sites::home_overgrown(&site_rules, &blights)
+                && !squad.is_empty()
+                && squad
+                    .iter()
+                    .all(|&(_, at, walking, ..)| at == gate && !walking);
+            if ready && let Some(field) = mission.field.as_mut() {
+                field.at = site_rules.1;
+                field.step = if field.route.is_empty() {
+                    0
+                } else {
+                    field_rules.step()
+                };
+                for &(cat_e, ..) in &squad {
+                    commands.entity(cat_e).insert(Away);
+                }
+            }
+            continue;
+        };
         let node = mission.key();
         let seated_elsewhere = duty
             .iter()
@@ -1549,7 +1824,7 @@ pub(crate) fn run_missions(
             &perk_rules,
             crew.iter()
                 .filter(|(_, s, ..)| s.0 == mission_e)
-                .map(|(.., gear, _, _, _, perks)| (perks, gear)),
+                .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
         );
         let traits = traits.fielded(rule.abilities, ability_rules.active(&raids));
         mission.due = if squad.is_empty() {
@@ -1557,7 +1832,11 @@ pub(crate) fn run_missions(
         } else {
             duration(rule, squad.len(), traits)
         };
+        // Заросший вход (§12.497) держит сбор: наружу не выйти, пока его не
+        // расчистили, — кроме самой расчистки. Отряд ждёт у шлюза, как ждёт
+        // спящего.
         let ready = exit.is_some()
+            && (rule.home || !crate::sites::home_overgrown(&site_rules, &blights))
             && !operator_waits
             && !squad.is_empty()
             && squad
@@ -1594,6 +1873,360 @@ pub(crate) fn run_missions(
                 continue;
             }
             commands.entity(cat_e).insert(Worked(skill));
+        }
+    }
+}
+
+/// Полевой шаг отряда за тик (§12.498) и что из него вышло.
+pub(crate) enum FieldStep {
+    /// Идёт, стоит или работает дальше.
+    Go(Field),
+    /// Конец работы на месте: исход считает общий с обычной вылазкой код.
+    Settle(Field),
+    /// Дошёл до гекса базы и входит в шлюз.
+    Home(Field),
+}
+
+/// Правила и мир, нужные полевому шагу (§12.498), — одним свёртком.
+pub(crate) struct FieldCtx<'a> {
+    pub(crate) rules: &'a FieldRules,
+    pub(crate) needs: &'a NeedRules,
+    pub(crate) food: &'a FoodRules,
+    pub(crate) hurts: &'a HealthRules,
+    pub(crate) stats: &'a StatRules,
+    pub(crate) items: &'a ItemRules,
+    pub(crate) perks: &'a PerkRules,
+    pub(crate) abilities: u64,
+    pub(crate) blights: &'a Blights,
+    pub(crate) home: Hex,
+}
+
+/// Повернуть полевой отряд домой (§12.498): заказ, к которому шли или на
+/// котором работали, бросается — исхода у него не будет, плата за отработанное
+/// уже взята. Одно место на приказ игрока и на автоповорот.
+pub(crate) fn turn_home(field: &mut Field, mission: &mut Mission, home: Hex, pace: i32) {
+    field.goal = Goal::Home;
+    field.route = field_route(field.at, home);
+    field.step = if field.route.is_empty() { 0 } else { pace };
+    drop_order(field, mission);
+}
+
+/// Снять с полевого отряда заказ (§12.498): `def` отпускается, чтобы заказ
+/// снова был свободен для других (§12.59).
+pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
+    field.work = 0;
+    field.work_span = 0;
+    mission.def = NO_ORDER;
+    mission.site = None;
+    mission.spot = None;
+    mission.drained = 0;
+    mission.harmed = 0;
+}
+
+/// Один тик отряда снаружи (§12.498).
+///
+/// Плата — **по времени**: ходьба и стояние стоят обычных ставок бодрости
+/// (`walk`, `idle`, вдвое дороже на пустой желудок, как дома — `tire`), работа
+/// на месте — платы заказа `toll`, разложенной по тикам работы, раны — по
+/// прогнозу исхода, как у обычной вылазки (§12.369). Голод тикает сам
+/// (`hunger`, §12.370).
+///
+/// **Запас кончился — отряд поворачивает домой сам**: каждый тик ядро
+/// спрашивает `field_lack` у каждого кота, хватит ли ему дойти до базы (плюс
+/// шаг запаса — повернуть надо, пока ещё можно), а у работающего — ещё и
+/// доработать. Не хватает одному — домой идут все: отряд не делится.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn field_step(
+    ctx: FieldCtx,
+    mut field: Field,
+    mission: &mut Mission,
+    rule: Option<&MissionRule>,
+    out: Option<Outcome>,
+    cats: &[Entity],
+    crew: &mut CrewQuery,
+) -> FieldStep {
+    let pace = ctx.rules.step();
+    // Рюкзак — первым (§12.499): поел и перевязался до платы этого тика.
+    for &cat_e in cats {
+        if let Ok((.., health, _, _, (_, fed, Some(mut pack)))) = crew.get_mut(cat_e) {
+            use_pack(
+                ctx.items,
+                ctx.food,
+                ctx.hurts,
+                &mut pack,
+                fed.map(|f| f.into_inner()),
+                health.map(|h| h.into_inner()),
+            );
+        }
+    }
+    // Привал (§12.499): уставший со спальником останавливает отряд, и все со
+    // спальником спят до его потолка; остальные стоят. Ни шагов, ни работы.
+    if ctx.needs.max > 0 && !field.camp {
+        field.camp = cats.iter().any(|&e| {
+            crew.get(e)
+                .is_ok_and(|(.., energy, _, _, _, _, (_, _, pack))| {
+                    pack.is_some_and(|p| p.0.iter().any(|&(i, _)| ctx.items.camp_of(i).is_some()))
+                        && energy.is_some_and(|en| en.0 <= ctx.needs.tired)
+                })
+        });
+    }
+    if field.camp {
+        let mut rested = true;
+        for &cat_e in cats {
+            let Ok((.., energy, _, _, stats, _, (_, fed, pack))) = crew.get_mut(cat_e) else {
+                continue;
+            };
+            let Some(mut energy) = energy else { continue };
+            let bag = pack.and_then(|p| p.0.iter().find_map(|&(i, _)| ctx.items.camp_of(i)));
+            match bag {
+                Some((rate, wake)) => {
+                    let ceiling = match wake > 0 {
+                        true => wake.min(ctx.needs.max),
+                        false => ctx.needs.max,
+                    };
+                    if energy.0 < ceiling {
+                        energy.0 = (energy.0 + rate.max(1)).min(ceiling);
+                    }
+                    rested &= energy.0 >= ceiling;
+                }
+                None => {
+                    let starving = fed.is_some_and(|f| f.0 <= 0);
+                    let rate = crate::needs::tire_rate(
+                        ctx.needs,
+                        ctx.stats,
+                        stats,
+                        crate::needs::Toil::Idle,
+                    ) * if starving { ctx.food.starve.max(1) } else { 1 };
+                    energy.0 = (energy.0 - rate).max(0);
+                }
+            }
+        }
+        if rested {
+            field.camp = false;
+        }
+    } else if field.goal == Goal::Work && !field.moving() && field.work > 0 {
+        field.work -= 1;
+        if let (Some(rule), Some(out)) = (rule, out) {
+            // Плата заказа за отработанные тики — дословно `wear_due`, только
+            // без дороги: дорогу полевой отряд оплатил ходьбой.
+            let span = field.work_span.max(1);
+            let done = span - field.work;
+            let drain = rule.toll * done / span;
+            let harm = rule.harm * (100 - out.share) / 100 * done / span;
+            let (more_drain, more_harm) = (drain - mission.drained, harm - mission.harmed);
+            for &cat_e in cats {
+                if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
+                    if let Some(mut energy) = energy {
+                        energy.0 = (energy.0 - more_drain).max(0);
+                    }
+                    if let Some(mut health) = health {
+                        health.0 = (health.0 - more_harm).clamp(0, ctx.hurts.max.max(health.0));
+                    }
+                }
+            }
+            mission.drained = drain;
+            mission.harmed = harm;
+        }
+        if field.work == 0 {
+            return FieldStep::Settle(field);
+        }
+    } else {
+        let toil = if field.moving() {
+            crate::needs::Toil::Walking
+        } else {
+            crate::needs::Toil::Idle
+        };
+        for &cat_e in cats {
+            if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+                && let Some(mut energy) = energy
+            {
+                let starving = fed.is_some_and(|f| f.0 <= 0);
+                let rate = crate::needs::tire_rate(ctx.needs, ctx.stats, stats, toil)
+                    * if starving { ctx.food.starve.max(1) } else { 1 };
+                energy.0 = (energy.0 - rate).max(0);
+            }
+        }
+        if field.moving() {
+            field.step -= 1;
+            if field.step <= 0 {
+                field.at = field.route.remove(0);
+                field.step = if field.route.is_empty() { 0 } else { pace };
+            }
+        }
+    }
+
+    // Пришли к заказу — начинаем работу. Цель зачистки могла погаснуть, пока
+    // шли (её выжег сосед): тогда отряд просто стоит на гексе.
+    if field.goal == Goal::Work && !field.moving() && field.work == 0 {
+        let live = rule.is_some_and(|r| match (r.cleanses, mission.spot) {
+            (Some(kind), Some(spot)) => ctx.blights.at(spot).is_some_and(|b| b.def == kind),
+            _ => true,
+        });
+        match rule {
+            Some(rule) if live => {
+                let traits = crew_traits(
+                    ctx.items,
+                    ctx.perks,
+                    cats.iter()
+                        .filter_map(|&e| crew.get(e).ok())
+                        .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+                );
+                let traits = traits.fielded(rule.abilities, ctx.abilities);
+                field.work_span = field_work(rule, cats.len(), traits);
+                field.work = field.work_span;
+                mission.toll = traits.work_toll;
+                mission.abilities = traits.abilities;
+                mission.gather = gather(traits, rule.squad_max);
+                mission.drained = 0;
+                mission.harmed = 0;
+            }
+            _ => {
+                field.goal = Goal::Stand;
+                drop_order(&mut field, mission);
+            }
+        }
+    }
+
+    // Точка невозврата: дойти до базы (и доработать начатое) хватит не всем.
+    if field.goal != Goal::Home {
+        let back = field_road(ctx.rules, field.at, ctx.home) + pace;
+        let (stay, toll) = match (field.goal, rule) {
+            (Goal::Work, Some(rule)) if field.work > 0 => {
+                (field.work, (rule.toll - mission.drained).max(0))
+            }
+            _ => (0, 0),
+        };
+        let short = cats.iter().any(|&e| {
+            crew.get(e)
+                .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack))| {
+                    let cat = stamina_of(
+                        ctx.needs, ctx.food, ctx.items, ctx.stats, energy, health, stats, fed, pack,
+                    );
+                    !field_lack(ctx.needs, ctx.hurts, cat, back, back + stay, toll).is_empty()
+                })
+        });
+        if short {
+            turn_home(&mut field, mission, ctx.home, pace);
+            field.turned = true;
+        }
+    }
+    if field.goal == Goal::Home && !field.moving() && field.at == ctx.home {
+        return FieldStep::Home(field);
+    }
+    FieldStep::Go(field)
+}
+
+/// Шкалы кота для запаса хода (§12.498): одно место на полевой шаг и снимок.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stamina_of(
+    needs: &NeedRules,
+    food: &FoodRules,
+    items: &ItemRules,
+    rules: &StatRules,
+    energy: Option<&Energy>,
+    health: Option<&Health>,
+    cat: Option<&Stats>,
+    fed: Option<&Fed>,
+    pack: Option<&Pack>,
+) -> Stamina {
+    let mut st = Stamina {
+        energy: energy.map(|e| e.0),
+        fed: fed.map(|f| f.0),
+        health: health.map(|h| h.0),
+        walk: crate::needs::tire_rate(needs, rules, cat, crate::needs::Toil::Walking),
+        meals: 0,
+        patch: 0,
+        camp: None,
+    };
+    // Рюкзак (§12.499) — тем же разбором, каким его тратит `use_pack`.
+    for &(item, n) in pack.map_or(&[][..], |p| &p.0[..]) {
+        let meal = items.meal_of(item);
+        if meal > 0 {
+            // Паёк съедают на пороге: сверх полной он не насыщает.
+            let room = match food.max > 0 {
+                true => (food.max - food.hungry).max(0),
+                false => meal,
+            };
+            st.meals += meal.min(room) * n;
+        }
+        st.patch += items.patch_of(item) * n;
+        if let Some(camp) = items.camp_of(item) {
+            st.camp = Some(camp);
+        }
+    }
+    st
+}
+
+/// Потратить рюкзак по порогам (§12.499): голодный съедает паёк, выбывающий
+/// по ранам — аптечку. По штуке за тик, первой по палитре. Одно место на всё
+/// поле; запас хода считает его `stamina_of`.
+pub(crate) fn use_pack(
+    items: &ItemRules,
+    food: &FoodRules,
+    hurts: &HealthRules,
+    pack: &mut Pack,
+    fed: Option<&mut Fed>,
+    health: Option<&mut Health>,
+) {
+    if let Some(fed) = fed
+        && food.max > 0
+        && fed.0 < food.hungry
+        && let Some(&(item, _)) = pack.0.iter().find(|&&(i, _)| items.meal_of(i) > 0)
+    {
+        fed.0 = (fed.0 + items.meal_of(item)).min(food.max);
+        pack.take(item, 1);
+    }
+    if let Some(health) = health
+        && hurts.max > 0
+        && health.0 <= hurts.hurt
+        && let Some(&(item, _)) = pack.0.iter().find(|&&(i, _)| items.patch_of(i) > 0)
+    {
+        health.0 = (health.0 + items.patch_of(item)).min(hurts.max);
+        pack.take(item, 1);
+    }
+}
+
+/// Отряд вошёл в шлюз (§12.244, §12.498): пленные, которых вели, — домой,
+/// отряд распущен, заросший вход прорублен (§12.497), добыча — кучей на шлюз.
+#[allow(clippy::too_many_arguments)]
+fn homecoming(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    blights: &mut Blights,
+    blight_rules: &BlightRules,
+    site_rules: &SiteRules,
+    captives: &Query<Entity, With<Captive>>,
+    cats: &[Entity],
+    gate: (i32, i32),
+    loot: &[(usize, i32)],
+    rescued: bool,
+) {
+    // Успешное спасение возвращает **всех**, кого нашли (§12.40).
+    if rescued {
+        for cat_e in captives {
+            commands
+                .entity(cat_e)
+                .remove::<(Away, Captive)>()
+                .insert(Position {
+                    x: gate.0,
+                    y: gate.1,
+                });
+        }
+    }
+    for &cat_e in cats {
+        commands.entity(cat_e).remove::<(Away, Squad)>();
+    }
+    // Вход зарос, пока отряд был в поле (§12.497): домой они прорубаются —
+    // вход выжжен на круг роста, как после «Расчистить вход». Исход вылазки
+    // тут ни при чём: не пробиться домой значило бы бросить отряд снаружи.
+    if let Some(b) = blights.at(site_rules.1) {
+        let ward = blight_rules.0.get(b.def).map_or(0, |r| r.grows);
+        blights.scorch(site_rules.1, ward);
+    }
+    // Добыча ложится кучей на шлюз; развозит её обычная уборка (§12.16).
+    for &(item, got) in loot {
+        if got > 0 {
+            spill(commands, stacks, gate, item, got);
         }
     }
 }

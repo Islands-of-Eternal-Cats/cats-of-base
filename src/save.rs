@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 60;
+pub(crate) const FORMAT: u32 = 62;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -120,6 +120,9 @@ pub(crate) const SAVED: &[&str] = &[
     // состояние мира. Без неё загруженная партия распустила бы все отряды.
     "Enlisted",
     "Outfit",
+    // Рюкзак (§12.499): приписка и содержимое — та же пара, что `Outfit` и `Gear`.
+    "Kit",
+    "Pack",
     // Приписка к парте (§12.84) — третья конфигурация того же рода: без неё
     // загруженная партия забыла бы, кого игрок отправил учиться, и ученик,
     // спавший в момент сохранения, за парту больше не вернулся бы.
@@ -265,6 +268,7 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
         "правила: пересобирает `Sim::new` из рулсета",
     ),
     ("SiteRules", "правила: пересобирает `Sim::new` из рулсета"),
+    ("FieldRules", "правила: пересобирает `Sim::new` из рулсета"),
     (
         "BlightRules",
         "правила: пересобирает `Sim::new` из рулсета — как растёт очаг, знает          контент, а где он сидит сейчас, помнит `Blights` (§12.198)",
@@ -518,6 +522,11 @@ pub(crate) struct EntityDto {
     /// Приписка снаряжения (§12.268).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outfit: Option<Vec<usize>>,
+    /// Приписка рюкзака и его содержимое (§12.499); `FORMAT` 62.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kit: Option<Vec<(usize, i32)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pack: Option<Vec<(usize, i32)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) carrying: Option<(usize, i32)>,
 
@@ -540,6 +549,9 @@ pub(crate) struct EntityDto {
     pub(crate) crafting: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) equipping: Option<(usize, u32)>,
+    /// Сколько кладёт в рюкзак идущий за вещью (§12.499); ноль — надевает.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) equipping_pack: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) eating: Option<(usize, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -633,6 +645,8 @@ pub(crate) enum PlaceDto {
     Paws(u32),
     Worn(u32),
     Held(u32),
+    /// В рюкзаке (§12.499).
+    Packed(u32),
 }
 
 /// Куда кот несёт груз. Ссылки — номера сущностей в списке снимка.
@@ -844,6 +858,35 @@ pub(crate) struct MissionDto {
     pub(crate) drained: i32,
     #[serde(default)]
     pub(crate) harmed: i32,
+    /// Полевое состояние отряда (§12.498). `FORMAT` 61.
+    #[serde(default)]
+    pub(crate) field: Option<FieldDto>,
+}
+
+/// Отряд снаружи как фигура на карте (§12.498) — `Field` один в один.
+#[derive(Serialize, Deserialize, Default)]
+pub(crate) struct FieldDto {
+    pub(crate) at: Hex,
+    #[serde(default)]
+    pub(crate) route: Vec<Hex>,
+    #[serde(default)]
+    pub(crate) step: i32,
+    /// `stand` · `work` · `home` — тег, как в снимке.
+    #[serde(default)]
+    pub(crate) goal: String,
+    #[serde(default)]
+    pub(crate) work: i32,
+    #[serde(default)]
+    pub(crate) work_span: i32,
+    #[serde(default)]
+    pub(crate) carried: Vec<(usize, i32)>,
+    #[serde(default)]
+    pub(crate) rescued: bool,
+    #[serde(default)]
+    pub(crate) turned: bool,
+    /// Привал (§12.499).
+    #[serde(default)]
+    pub(crate) camp: bool,
 }
 
 // ── Снять снимок ──────────────────────────────────────────────────────────
@@ -891,6 +934,8 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 perks: e.get::<Perks>().map(|p| p.0.clone()),
                 gear: e.get::<Gear>().map(|g| g.0.clone()),
                 outfit: e.get::<Outfit>().map(|o| o.0.clone()),
+                kit: e.get::<Kit>().map(|k| k.0.clone()),
+                pack: e.get::<Pack>().map(|p| p.0.clone()),
                 carrying: e.get::<Carrying>().map(|c| (c.item, c.count)),
 
                 order: e.get::<Order>().map(|o| (o.x, o.y, o.tried_version)),
@@ -920,6 +965,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 equipping: e
                     .get::<Equipping>()
                     .map(|q| (q.item, at(q.pile).unwrap_or(u32::MAX))),
+                equipping_pack: e.get::<Equipping>().map_or(0, |q| q.pack),
                 eating: e
                     .get::<Eating>()
                     .map(|q| (q.item, at(q.pile).unwrap_or(u32::MAX))),
@@ -1015,6 +1061,18 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     crew: m.crew,
                     drained: m.drained,
                     harmed: m.harmed,
+                    field: m.field.as_ref().map(|f| FieldDto {
+                        at: f.at,
+                        route: f.route.clone(),
+                        step: f.step,
+                        goal: f.goal.tag().to_string(),
+                        work: f.work,
+                        work_span: f.work_span,
+                        carried: f.carried.clone(),
+                        rescued: f.rescued,
+                        turned: f.turned,
+                        camp: f.camp,
+                    }),
                 }),
                 thing: match (e.get::<Thing>(), e.get::<Place>()) {
                     (Some(t), Some(p)) => {
@@ -1023,6 +1081,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                             Place::Paws(c) => at(c).map(PlaceDto::Paws),
                             Place::Worn(c) => at(c).map(PlaceDto::Worn),
                             Place::Held(c) => at(c).map(PlaceDto::Held),
+                            Place::Packed(c) => at(c).map(PlaceDto::Packed),
                         };
                         place.map(|place| ThingDto {
                             item: t.item,
@@ -1443,6 +1502,12 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
         if let Some(v) = &dto.outfit {
             e.insert(Outfit(v.clone()));
         }
+        if let Some(v) = &dto.kit {
+            e.insert(Kit(v.clone()));
+        }
+        if let Some(v) = &dto.pack {
+            e.insert(Pack(v.clone()));
+        }
         if let Some((item, count)) = dto.carrying {
             e.insert(Carrying { item, count });
         }
@@ -1497,7 +1562,11 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
         if let Some((item, pile)) = dto.equipping
             && let Some(pile) = at(pile)
         {
-            e.insert(Equipping { item, pile });
+            e.insert(Equipping {
+                item,
+                pile,
+                pack: dto.equipping_pack,
+            });
         }
         if let Some((item, pile)) = dto.eating
             && let Some(pile) = at(pile)
@@ -1588,6 +1657,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 PlaceDto::Paws(n) => at(n).map(Place::Paws),
                 PlaceDto::Worn(n) => at(n).map(Place::Worn),
                 PlaceDto::Held(n) => at(n).map(Place::Held),
+                PlaceDto::Packed(n) => at(n).map(Place::Packed),
             };
             // Место, которого в снимке нет, — вещь уходит: сверка после загрузки
             // родит на нужном месте свежую.
@@ -1660,6 +1730,22 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 harmed: m.harmed,
                 // Прогноз сбора (§12.370) пересчитает следующий тик.
                 due: 0,
+                field: m.field.as_ref().map(|f| Field {
+                    at: f.at,
+                    route: f.route.clone(),
+                    step: f.step,
+                    goal: match f.goal.as_str() {
+                        "work" => Goal::Work,
+                        "home" => Goal::Home,
+                        _ => Goal::Stand,
+                    },
+                    work: f.work,
+                    work_span: f.work_span,
+                    carried: f.carried.clone(),
+                    rescued: f.rescued,
+                    turned: f.turned,
+                    camp: f.camp,
+                }),
             });
         }
     }
@@ -1701,4 +1787,9 @@ pub(crate) fn fingerprint(ruleset_yaml: &str) -> u64 {
         h = h.wrapping_mul(0x1000_0000_01b3);
     }
     h
+}
+
+/// Ноль в снимок не пишется — поле необязательное.
+fn is_zero(n: &i32) -> bool {
+    *n == 0
 }
