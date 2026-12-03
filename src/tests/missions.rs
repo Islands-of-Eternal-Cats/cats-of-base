@@ -675,10 +675,11 @@ fn a_raid_wakes_the_sleeper_when_self_care_is_off() {
 }
 
 /// Вне базы кот не устаёт **сам по себе**: обычного расхода бодрости там нет,
-/// вылазка — авторасчёт, а не симуляция (§12.22). Плата заказа копится своим
-/// счётом (§12.369), а у этого заказа она нулевая.
+/// вылазка — авторасчёт, а не симуляция (§12.22). В дороге он платит только
+/// ходьбой (§12.507) — по очку за тик на этой шкале, — а плата заказа за работу
+/// у этого заказа нулевая.
 #[test]
-fn a_cat_on_a_mission_does_not_tire() {
+fn a_cat_on_a_mission_pays_only_for_the_road() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 40);
     sim.set_needs(3000, 100, 1);
     sim.launch(m, squad(&["a", "b"]));
@@ -686,9 +687,13 @@ fn a_cat_on_a_mission_does_not_tire() {
     assert!(sim.is_away("a"));
 
     let before = sim.energy_of("a");
-    sim.tick_n(20);
+    sim.tick_n(10);
     assert!(sim.is_away("a"), "ещё в поле");
-    assert_eq!(sim.energy_of("a"), before, "бодрость не тронулась");
+    assert_eq!(
+        sim.energy_of("a"),
+        before - 10,
+        "десять тиков дороги — и всё"
+    );
 }
 
 /// Шлюза на базе нет — заявку не принимаем вовсе: отряд, которому некуда идти,
@@ -1681,9 +1686,9 @@ fn a_sleeping_squad_still_shows_its_full_strength() {
     assert_eq!(sim.raid_count(), 0, "правило ждёт");
 }
 
-/// Усталость копится **в поле** (§12.369): от ухода до конца работы бодрость
-/// убывает по тикам, а не падает разом, и к концу работы снята ровно плата
-/// заказа. Дорога домой ничего не стоит — там она уже взята.
+/// Усталость копится **в поле** (§12.369, §12.507): дорога туда и обратно
+/// стоит ходьбы — очко за тик на этой шкале, — а плата заказа снимается по
+/// тикам работы и к её концу снята целиком.
 #[test]
 fn fatigue_builds_up_while_the_squad_is_out() {
     let (mut sim, _) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 40);
@@ -1696,35 +1701,76 @@ fn fatigue_builds_up_while_the_squad_is_out() {
     }
     let start = sim.energy_of("a");
 
-    let mut seen = vec![start];
+    // Дорога туда: по очку за тик, плата заказа не тронута.
+    let mut walked = 0;
+    while sim.mission_phase() == Some("travel") {
+        sim.tick();
+        walked += 1;
+    }
+    let at_work = sim.energy_of("a");
+    assert!(walked > 0, "дорога была");
+    assert!(
+        start - at_work <= walked,
+        "в дороге — только ходьба: {start} → {at_work} за {walked} тиков"
+    );
+
+    let mut seen = vec![at_work];
     while sim.mission_phase() != Some("back") {
         sim.tick();
         seen.push(sim.energy_of("a"));
     }
     assert!(
         seen.windows(2).all(|w| w[1] <= w[0]),
-        "бодрость в поле только убывает: {seen:?}"
+        "бодрость на работе только убывает: {seen:?}"
     );
     let mid = seen[seen.len() / 2];
     assert!(
-        mid < start && mid > start - 300,
-        "на полпути снята часть платы: {mid} из {start}"
+        mid < at_work && mid > at_work - 300,
+        "на полпути работы снята часть платы: {mid} из {at_work}"
     );
-    assert_eq!(
-        *seen.last().unwrap(),
-        start - 300,
-        "к концу работы — вся плата"
+    let done = *seen.last().unwrap();
+    assert!(
+        at_work - done >= 300 && at_work - done <= 302,
+        "к концу работы — вся плата заказа: {at_work} → {done}"
     );
 
-    // Сверяем, пока кот ещё в поле: в тик возвращения его уже тратит база.
-    let back = sim.energy_of("a");
+    // Дорога домой — снова ходьба, по очку за тик.
+    let mut prev = sim.energy_of("a");
     loop {
         sim.tick();
         if !sim.is_away("a") {
             break;
         }
-        assert_eq!(sim.energy_of("a"), back, "дорога домой бодрости не стоит");
+        let now = sim.energy_of("a");
+        assert_eq!(now, prev - 1, "дорога домой — очко за тик");
+        prev = now;
     }
+}
+
+/// Плата заказа одна на любую дорогу (§12.507): отряд с длинной дорогой
+/// устаёт сильнее только на ходьбе, а за работу платит те же `toll`.
+#[test]
+fn a_longer_road_costs_only_its_walking() {
+    let tired = |travel: i32| {
+        let (mut sim, _) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 40);
+        sim.set_needs(5000, 100, 1);
+        let m = sim.set_risky_mission(2, travel, 2, 300, &[(0, 5)]);
+        sim.set_mission_work(m, 40);
+        assert!(sim.launch(m, squad(&["a", "b"])));
+        while !sim.is_away("a") {
+            sim.tick();
+        }
+        let start = sim.energy_of("a");
+        while sim.is_away("a") {
+            sim.tick();
+        }
+        start - sim.energy_of("a")
+    };
+    let (near, far) = (tired(20), tired(120));
+    assert!(
+        (far - near - 100).abs() <= 2,
+        "лишние сто тиков дороги — лишние сто очков: {near} против {far}"
+    );
 }
 
 /// Заказ без дороги (`travel: 0`, §12.379): конец работы и конец срока —

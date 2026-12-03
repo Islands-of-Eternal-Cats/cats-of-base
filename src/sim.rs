@@ -67,8 +67,8 @@ use crate::skills::{
 use crate::slots::{Owners, seats_at, slot_cells};
 use crate::snapshot::{
     AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, CellSnap, ClassSnap, CraftSnap,
-    DealSnap, EntitySnap, FieldShort, FieldSnap, GoalSnap, MapMeta, MissionSnap, NearbySnap,
-    NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap,
+    DealSnap, EntitySnap, FieldCast, FieldShort, FieldSnap, GoalSnap, MapMeta, MissionSnap,
+    NearbySnap, NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap,
     RecruitSnap, ResearchSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot, StackSnap, StockSnap,
     StructureSnap, TallySnap, TickerSnap, TopicSnap,
 };
@@ -417,7 +417,21 @@ impl Sim {
                 Vec::new()
             },
             room: self.nearby_room(def),
+            road_toll: self.walk_rate() * travel(&rule, Crew::default()),
         }
+    }
+
+    /// Базовая ставка ходьбы за тик дороги (§12.507): без «Выносливости» и
+    /// сытый — потолок, который прогноз пишет «до −N». Тот же `road_toll`,
+    /// которым дорогу оплачивает уход.
+    pub(crate) fn walk_rate(&self) -> i32 {
+        crate::missions::road_toll(
+            self.world.resource::<NeedRules>(),
+            self.world.resource::<FoodRules>(),
+            self.world.resource::<StatRules>(),
+            None,
+            None,
+        )
     }
 
     /// Сколько котов ещё возьмёт заказ без своего места (§12.363): предел
@@ -4741,6 +4755,17 @@ impl Sim {
         let guide = self.node_guide_step(x, y);
         let paws = self.ready_roster_of(x, y).len();
         let rules = self.world.resource::<MissionRules>().0.clone();
+        let traits = {
+            let roster = self.roster_of(x, y);
+            let ready: Vec<Entity> = self
+                .node_crew(&roster)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
+            self.traits_of(&ready)
+        };
+        let active = self.abilities_active();
+        let rate = self.walk_rate();
         let mut out = Vec::new();
         for (def, rule) in rules.iter().enumerate() {
             if rule.cleanses.is_none() {
@@ -4761,12 +4786,25 @@ impl Sim {
                 );
                 let danger = crew_danger(rule, extra, guide, paws);
                 let o = outcome(danger, crew_force(rule, forces.iter().copied()));
+                let aimed = crate::missions::aimed(
+                    rule,
+                    self.world.resource::<SiteRules>(),
+                    self.world.resource::<FieldRules>(),
+                    Some(spot),
+                );
+                let crew = traits.fielded(rule.abilities, active);
+                let road = travel(&aimed, crew);
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
                     danger,
                     share: o.share,
                     failed: o.failed,
+                    span: duration(&aimed, paws, crew),
+                    road,
+                    work: crate::missions::work(&aimed, crew),
+                    slow: duration(&aimed, rule.squad, Crew::default()),
+                    road_toll: rate * road,
                 });
             }
         }
@@ -4863,6 +4901,10 @@ impl Sim {
             },
             ready: self.ready_roster_of(x, y),
             spans: self.node_spans(x, y),
+            road_tolls: {
+                let rate = self.walk_rate();
+                roads.iter().map(|&r| rate * r).collect()
+            },
             roads,
             works,
             dangers: self.node_dangers(x, y),
@@ -5979,6 +6021,76 @@ impl Sim {
         true
     }
 
+    /// Прогноз полевого приказа «выполни заказ» (§12.508): исход и срок **от
+    /// гекса, где отряд стоит**, по составу, который снаружи. Сила, проводник
+    /// и опасность — теми же выражениями, какими `run_missions` посчитает
+    /// конец работы (инвариант 14); дорога — `field_road`, как у самого
+    /// приказа. От ворот не зависит: погашенная кнопка тоже обязана показать,
+    /// что было бы. `None` — заказа нет или цели у него нет.
+    pub(crate) fn field_forecast(
+        &mut self,
+        mission_e: Entity,
+        field: &Field,
+        def: usize,
+    ) -> Option<FieldCast> {
+        let rule = self.world.resource::<MissionRules>().0.get(def)?.clone();
+        let (site, spot) = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            def,
+            None,
+        )?;
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
+        let skill_rules = self.world.resource::<SkillRules>();
+        let items = self.world.resource::<ItemRules>();
+        let stats = self.world.resource::<StatRules>();
+        let forces: Vec<i32> = cats
+            .iter()
+            .map(|&e| {
+                1 + raid.map_or(0, |s| level_of(skill_rules, self.world.get::<Skills>(e), s))
+                    + items.force_of_gear(self.world.get::<Gear>(e))
+            })
+            .collect();
+        let guide = cats
+            .iter()
+            .map(|&e| guide_of(stats, self.world.get::<Stats>(e)))
+            .max()
+            .unwrap_or(0);
+        let extra = spot_danger(
+            self.world.resource::<BlightRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            spot,
+        );
+        let danger = crew_danger(&rule, extra, guide, cats.len());
+        let force = crew_force(&rule, forces.iter().copied());
+        let out = outcome(danger, force);
+        let traits = self
+            .traits_of(&cats)
+            .fielded(rule.abilities, self.abilities_active());
+        let rules = *self.world.resource::<FieldRules>();
+        let sites = self.world.resource::<SiteRules>();
+        let (home, target) = (sites.1, order_hex(sites, site, spot));
+        let road = field_road(&rules, field.at, target);
+        let back = field_road(&rules, target, home);
+        Some(FieldCast {
+            road,
+            back,
+            work: field_work(&rule, cats.len(), traits),
+            danger,
+            force,
+            share: out.share,
+            failed: out.failed,
+            road_toll: self.walk_rate() * (road + back),
+        })
+    }
+
     /// Полевой отряд в снимке (§12.498): состояние, запас хода, ворота по
     /// каждому заказу и досягаемые гексы — теми же `field_gate` и
     /// `field_go_gate`, что примут приказ (инвариант 14).
@@ -6009,11 +6121,16 @@ impl Sim {
         let mut orders = Vec::with_capacity(count);
         let mut spans = Vec::with_capacity(count);
         let mut shorts = Vec::with_capacity(count);
+        let mut casts = Vec::with_capacity(count);
         for def in 0..count {
             let (why, span, short) = self.field_gate_full(mission_e, def, None);
             orders.push(why.to_string());
             spans.push(span);
             shorts.push(short);
+            casts.push(
+                self.field_forecast(mission_e, &field, def)
+                    .unwrap_or_default(),
+            );
         }
         // Досягаемое — круг, который запас хода покрывает туда и обратно,
         // вдобавок к дороге домой; дальше `field_go_gate` режет точно.
@@ -6052,6 +6169,7 @@ impl Sim {
             orders,
             spans,
             shorts,
+            casts,
             reach,
         };
         (mission_e, Some(snap), String::new())
@@ -10415,8 +10533,15 @@ impl Sim {
             let active = self.abilities_active();
             let mut q = self.world.query::<(Entity, &Mission)>();
             let rules = self.world.resource::<MissionRules>();
+            let sites = self.world.resource::<SiteRules>();
+            let field_rules = self.world.resource::<FieldRules>();
             for (e, m) in q.iter(&self.world) {
-                let rule = rules.0.get(m.def);
+                // Дорога зачистки — до её гекса (§12.508), как на уходе.
+                let aimed_rule = rules
+                    .0
+                    .get(m.def)
+                    .map(|r| crate::missions::aimed(r, sites, field_rules, m.spot));
+                let rule = aimed_rule.as_deref();
                 let mine = || members.iter().filter(move |&&(owner, ..)| owner == e);
                 // Опасность, какой её встретит **этот** отряд: проводник режет
                 // её тем же выражением, что и на возвращении (§12.70,

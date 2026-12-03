@@ -499,3 +499,69 @@ fn the_order_gate_names_who_falls_short() {
     assert_eq!(named, [("a", "tired"), ("b", "hungry")]);
     assert!(shorts.iter().all(|s| s.pct > 0 && s.pct <= 100));
 }
+
+/// Прогноз полевого приказа считается **от гекса, где отряд стоит**
+/// (§12.508): с ближнего участка до дальнего два шага, а не четыре от базы, и
+/// дорога домой — своим слагаемым. Исход — по составу снаружи.
+#[test]
+fn the_field_forecast_counts_the_road_from_where_the_squad_stands() {
+    let (mut sim, near, far) = field_world();
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+
+    let field = sim.field_now().expect("снаружи");
+    let from_home = sim.field_forecast(mission, &field, far).expect("прогноз");
+    assert_eq!(from_home.road, 4 * PACE, "с порога — четыре шага");
+    assert_eq!(from_home.back, 4 * PACE);
+
+    let (x, y) = GATE;
+    assert!(sim.field_order(x, y, near, -1));
+    sim.tick_n(60);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.at, [2, 0], "стоит на ближнем");
+
+    let here = sim.field_forecast(mission, &field, near).expect("прогноз");
+    assert_eq!(here.road, 0, "ближний — прямо здесь");
+    let next = sim.field_forecast(mission, &field, far).expect("прогноз");
+    assert_eq!(next.road, 2 * PACE, "до дальнего — два шага отсюда");
+    assert_eq!(next.back, 4 * PACE, "а домой от дальнего — четыре");
+    assert_eq!(next.force, 2, "сила — двое снаружи");
+    assert_eq!(next.share, 100, "заказ без опасности — вся добыча");
+    assert!(
+        next.road_toll < from_home.road_toll,
+        "и дорога дешевле: {} против {}",
+        next.road_toll,
+        from_home.road_toll
+    );
+}
+
+/// Провал прогноз называет тем же `outcome`, каким его посчитает конец работы
+/// (§12.508, инвариант 14): обещанный провал и случается.
+#[test]
+fn the_field_forecast_names_the_failure_it_will_be() {
+    let mut sim = sim_from(&["#######", "#a...b#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(GATE.0, GATE.1, 1);
+    sim.set_pace(PACE);
+    sim.set_needs(100, 0, 0);
+    let hard = sim.set_risky_mission(2, 10, 50, 10, &[(0, 5)]);
+    let site = sim.set_site("Логово", (2, 0));
+    sim.set_mission_site(hard, site);
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+
+    let mission = sim.only_mission();
+    let field = sim.field_now().expect("снаружи");
+    let cast = sim.field_forecast(mission, &field, hard).expect("прогноз");
+    assert!(cast.failed, "сила 2 против 50 — провал");
+    assert_eq!(cast.danger, 50);
+
+    assert!(sim.field_order(GATE.0, GATE.1, hard, -1));
+    sim.tick_n(2 * PACE as usize + 3);
+    assert_eq!(
+        sim.field_now().expect("снаружи").goal,
+        Goal::Home,
+        "и он случился"
+    );
+}

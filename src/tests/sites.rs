@@ -1742,3 +1742,28 @@ fn a_squad_coming_home_cuts_through_the_entrance() {
     let home = sim.world.resource::<SiteRules>().1;
     assert!(sim.world.resource::<Blights>().ward_at(home) > 0, "на круг");
 }
+
+/// Дорога зачистки — до выбранного гекса и обратно (§12.508), той же мерой,
+/// что у участка: шаг × `pace` × 2. Одно число на заказ делало край у базы
+/// таким же далёким, как корень на краю карты.
+#[test]
+fn a_cleanup_road_runs_to_the_chosen_hex() {
+    let span_to = |at: (i32, i32)| {
+        let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+        sim.world.resource_mut::<FieldRules>().pace = 5;
+        let kind = sim.set_blight_kind(0, 1, false, 0);
+        let site = sim.set_site("Свалка", at);
+        sim.set_mission_cleanses(m, kind);
+        sim.seed_blight(site, kind);
+        assert!(sim.launch_to(m, squad(&["a", "b"]), site));
+        for _ in 0..100 {
+            if sim.is_away("a") {
+                break;
+            }
+            sim.tick();
+        }
+        sim.mission_span().expect("ушли")
+    };
+    assert_eq!(span_to((1, 0)), 2 * 5, "шаг туда, шаг обратно");
+    assert_eq!(span_to((3, 0)), 2 * 3 * 5, "три шага — втрое дольше");
+}

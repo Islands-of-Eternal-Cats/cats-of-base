@@ -291,6 +291,31 @@ pub(crate) fn field_road(rules: &FieldRules, from: Hex, to: Hex) -> i32 {
     crate::hex::hex_distance(from, to) * rules.step()
 }
 
+/// Заказ, нацеленный на гекс (§12.508). У зачистки своего места нет, и дорога
+/// туда и обратно — **до выбранного гекса**, той же мерой, что у участка
+/// (`Ruleset::lay_roads`: шаги по гексам × `pace` × 2) и у полевого отряда
+/// (`field_road`). До §12.508 у неё стояло одно число на заказ (`travel` в
+/// рулсете), и край очага у самой базы стоил дороги до дальнего корня.
+///
+/// Одно выражение на уход (`run_missions`), прогноз по цели (`node_aims`) и
+/// снимок идущей вылазки (инвариант 14). Без масштаба карты (`pace: 0`,
+/// синтетические схемы) и у «Расчистить вход» (`home`) остаётся число заказа.
+pub(crate) fn aimed<'a>(
+    rule: &'a MissionRule,
+    sites: &SiteRules,
+    field: &FieldRules,
+    spot: Option<Hex>,
+) -> std::borrow::Cow<'a, MissionRule> {
+    match spot {
+        Some(spot) if rule.cleanses.is_some() && !rule.home && field.pace > 0 => {
+            let mut aimed = rule.clone();
+            aimed.travel = 2 * field_road(field, sites.1, spot);
+            std::borrow::Cow::Owned(aimed)
+        }
+        _ => std::borrow::Cow::Borrowed(rule),
+    }
+}
+
 /// Состояние кота, от которого зависит запас хода полевого отряда (§12.498).
 /// `None` — шкалы в мире нет (синтетические схемы), и она ничего не держит.
 #[derive(Debug, Clone, Copy)]
@@ -811,35 +836,48 @@ pub(crate) fn work_done(travel: i32, span: i32, left: i32) -> i32 {
     }
 }
 
-/// Сколько вылазка должна была снять с каждого кота **к этому тику** (§12.369):
-/// пара (бодрость, здоровье).
+/// Сколько вылазка должна была снять с каждого кота **к этому тику** платой
+/// заказа (§12.369, §12.507): пара (бодрость, здоровье).
 ///
-/// Бодрость копится ровно по тикам срока от ухода до конца работы и к концу
-/// работы доходит до `toll`; раны — только за работу на месте, по доле
-/// прогноза `share`, и к концу работы доходят до `harm * (100 − share) / 100` —
-/// того же выражения, каким исход считал раны разом (§12.37). Нет работы на
-/// месте (`work: 0`) — раны приходят целиком на конце работы.
+/// С §12.507 `toll` — **плата за работу на месте**, а не за всю вылазку:
+/// бодрость копится только по тикам работы и к её концу доходит до `toll`, а
+/// дорогу туда и обратно кот оплачивает ходьбой по своей ставке
+/// (`road_toll`), как полевой отряд (§12.498). Раны — тоже только за работу,
+/// по доле прогноза `share`, и к концу работы доходят до
+/// `harm * (100 − share) / 100` — того же выражения, каким исход считал раны
+/// разом (§12.37). Нет работы на месте (`work: 0`) — обе платы приходят
+/// целиком на конце работы.
 ///
-/// Меряется по `left`, а не по счётчику тиков: связь срезает дорогу лишними
-/// шагами срока (§12.277), и плата за срезанную дорогу идёт тем же рывком.
-/// Провал здесь не особый случай — он вытекает из `share` (ноль — полный
-/// `harm`), а всю бодрость провал забирает уже на конце работы.
+/// Меряется по `left`, а не по счётчику тиков. Провал здесь не особый случай
+/// — он вытекает из `share` (ноль — полный `harm`).
 pub(crate) fn wear_due(rule: &MissionRule, mission: &Mission, share: i32) -> (i32, i32) {
     let gone = (mission.span - mission.left).max(0);
     let end = mission.span - back_ticks(mission.travel, mission.span);
-    let drain = if end <= 0 {
-        rule.toll
-    } else {
-        rule.toll * gone.min(end) / end
-    };
-    let wound = rule.harm * (100 - share) / 100;
     let start = mission.travel / 2;
-    let harm = if end - start <= 0 {
-        if gone >= end { wound } else { 0 }
-    } else {
-        wound * (gone - start).clamp(0, end - start) / (end - start)
+    let part = |whole: i32| {
+        if end - start <= 0 {
+            if gone >= end { whole } else { 0 }
+        } else {
+            whole * (gone - start).clamp(0, end - start) / (end - start)
+        }
     };
-    (drain, harm)
+    (part(rule.toll), part(rule.harm * (100 - share) / 100))
+}
+
+/// Плата коту за тик дороги (§12.507): ставка ходьбы (`walk`, с вычетом
+/// «Выносливости»), вдвое дороже на пустой желудок — дословно `tire` дома и
+/// ходьба полевого отряда (§12.498). Одно выражение на обычную вылазку и на
+/// поле: дорога стоит одинаково, кто бы по ней ни шёл.
+pub(crate) fn road_toll(
+    needs: &NeedRules,
+    food: &FoodRules,
+    stats: &StatRules,
+    cat: Option<&Stats>,
+    fed: Option<&Fed>,
+) -> i32 {
+    let starving = fed.is_some_and(|f| f.0 <= 0);
+    crate::needs::tire_rate(needs, stats, cat, crate::needs::Toil::Walking)
+        * if starving { food.starve.max(1) } else { 1 }
 }
 
 /// Сколько тиков срока занимает дорога назад (§12.244): то, что остаётся от
@@ -1464,9 +1502,24 @@ pub(crate) fn run_missions(
                     mission.covered = mission.covered.min(100);
                 }
 
-                // Плата копится **по тикам** (§12.369), а не падает разом на конце
-                // работы: бодрость — от ухода до конца работы, раны — за работу на
-                // месте, по прогнозу исхода. Сколько уже взято, помнит сама вылазка
+                // Дорога оплачивается ходьбой (§12.507): каждый тик пути туда и
+                // обратно кот платит свою ставку ходьбы, как полевой отряд
+                // (§12.498). Срезанные связью тики (§12.277) не идутся вовсе —
+                // и не стоят ничего: радист бережёт отряду и время, и силы.
+                if phase(mission.travel, mission.span, mission.left) != Phase::Work {
+                    for &(cat_e, ..) in &squad {
+                        if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+                            && let Some(mut energy) = energy
+                        {
+                            let rate = road_toll(&needs, &food, &stat_rules, stats, fed.as_deref());
+                            energy.0 = (energy.0 - rate).max(0);
+                        }
+                    }
+                }
+
+                // Плата заказа копится **по тикам** (§12.369), а не падает разом
+                // на конце работы: и бодрость (§12.507), и раны — за работу на
+                // месте, раны по прогнозу исхода. Сколько уже взято, помнит сама вылазка
                 // (`drained`, `harmed`), и каждый тик снимается только разница до
                 // положенного к этому тику. Конец работы досчитывает остаток по
                 // самому исходу, поэтому итог прежний: копление меняет **когда**,
@@ -1821,6 +1874,9 @@ pub(crate) fn run_missions(
             }
             continue;
         };
+        // Дорога зачистки — до выбранного гекса (§12.508): срок замёрзнет по ней.
+        let rule = aimed(rule, &site_rules, &field_rules, mission.spot);
+        let rule = rule.as_ref();
         let node = mission.key();
         let seated_elsewhere = duty
             .iter()
@@ -2026,8 +2082,8 @@ pub(crate) fn field_step(
     } else if field.goal == Goal::Work && !field.moving() && field.work > 0 {
         field.work -= 1;
         if let (Some(rule), Some(out)) = (rule, out) {
-            // Плата заказа за отработанные тики — дословно `wear_due`, только
-            // без дороги: дорогу полевой отряд оплатил ходьбой.
+            // Плата заказа за отработанные тики — дословно `wear_due`: `toll`
+            // — плата за работу, дорогу отряд оплатил ходьбой (§12.507).
             let span = field.work_span.max(1);
             let done = span - field.work;
             let drain = rule.toll * done / span;
@@ -2059,9 +2115,16 @@ pub(crate) fn field_step(
             if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
                 && let Some(mut energy) = energy
             {
-                let starving = fed.is_some_and(|f| f.0 <= 0);
-                let rate = crate::needs::tire_rate(ctx.needs, ctx.stats, stats, toil)
-                    * if starving { ctx.food.starve.max(1) } else { 1 };
+                let rate = match toil {
+                    crate::needs::Toil::Walking => {
+                        road_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref())
+                    }
+                    _ => {
+                        let starving = fed.is_some_and(|f| f.0 <= 0);
+                        crate::needs::tire_rate(ctx.needs, ctx.stats, stats, toil)
+                            * if starving { ctx.food.starve.max(1) } else { 1 }
+                    }
+                };
                 energy.0 = (energy.0 - rate).max(0);
             }
         }

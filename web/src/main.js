@@ -13134,7 +13134,8 @@ function raidGate(i, node) {
 function crewPips(def, node, g) {
   const { need, most } = g;
   const names = g.busy ? [] : (node.crew ?? []);
-  const waits = new Set(node.unfit ?? []);
+  // Отряд снаружи (§12.508) сбора не ждёт: он уже вышел.
+  const waits = new Set(g.out ? [] : (node.unfit ?? []));
   const ents = lastSnap?.entities ?? [];
   const pips = [];
   names.forEach((id, k) => {
@@ -22030,7 +22031,16 @@ function syncRaidCards(raid, node) {
         const n = nodeAt(jx, jy);
         return n && !n.busy && !squadRuled(n) && !(jx === node.x && jy === node.y);
       });
-    const why = freeGo ? SORTIE_FREE : many ? SORTIE_MANY : "";
+    // Выход занимает стол брифинга, как вылазка (`Sim::sortie` отказывает при
+    // `raids_running >= node_count`): без свободного стола кнопка не молчит, а
+    // называет причину (§12.53) — те же числа ядра, что у строки «столы N/M».
+    const tables = lastSnap?.tables ?? 0;
+    const noTable = !tables
+      ? "выйти наружу можно только со стола брифинга — на базе нет ни одного"
+      : (lastSnap?.tables_busy ?? 0) >= tables
+        ? tablesBusyWhy()
+        : "";
+    const why = freeGo ? SORTIE_FREE : many ? SORTIE_MANY : noTable;
     const at = squadGo ? ` data-x="${node.x}" data-y="${node.y}"` : "";
     const tip = why || SORTIE_TIP;
     const sub =
@@ -22077,7 +22087,7 @@ function syncRaidCards(raid, node) {
 // вылазке рисуем **наверху один раз**, а её карточку в списке ниже прячем, —
 // значит эти строки обязаны быть в обеих, и вторым экземпляром текста они быть
 // не должны.
-function missionCostFacts(def, share) {
+function missionCostFacts(def, share, road = 0) {
   const facts = [];
   // Бодрость и здоровье укрупнены вдесятеро ради ступени «Выносливости»
   // (§12.70), и сырые «−12000» не значат для игрока ничего. Долей от полной
@@ -22096,7 +22106,18 @@ function missionCostFacts(def, share) {
       ? (def.harm ?? 0)
       : Math.floor(((def.harm ?? 0) * (100 - share)) / 100);
   const cost = [
-    def.toll ? `бодрости −${scaleText(def.toll, "energy_max")}` : "",
+    // С §12.507 `toll` — плата за работу на месте, а дорогу кот оплачивает
+    // ходьбой; её потолок (без троп и «Выносливости») считает ядро —
+    // `RaidSnap::road_toll`. Обе — одной строкой: это одна шкала.
+    def.toll || road
+      ? "бодрости " +
+        [
+          def.toll ? `−${scaleText(def.toll, "energy_max")} работа` : "",
+          road ? `до −${scaleText(road, "energy_max")} дорога` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "",
     harm
       ? `раны${share == null ? " при провале" : ""} ` +
         scaleText(harm, "health_max")
@@ -22329,7 +22350,15 @@ function raidCard(i, node) {
   // и работает. Сказать это словом здесь тоже нельзя: «отряд в поле» повторяет
   // карточку идущей вылазки, которая стоит над колонкой. Остаётся заказ: чего
   // он стоит по сложности, — а «почему нельзя» отвечает подсказка кнопки.
-  const empty = g.paws === 0;
+  // Отряд снаружи (§12.498, §12.508): прогноз у него **от гекса, где он
+  // стоит**, и по составу, который снаружи, — считает ядро
+  // (`FieldSnap::casts`) теми же выражениями, что конец работы. Узел при
+  // этом занят, а `ready` пуст (коты за шлюзом), и без этой ветки карточка
+  // молчала бы, как у отряда, который ведёт чужой заказ (§12.182), и звала
+  // бы срок «до» по пустому составу от базы.
+  const fm = fieldOfNode(node);
+  const cast = fm ? (fm.field.casts?.[i] ?? null) : null;
+  const empty = !cast && g.paws === 0;
   // ⚠️ **У заказа на зачистку общего вердикта нет** (§12.198): целей несколько,
   // сложность у них разная, и одно число обещало бы исход самого запущенного
   // очага на кнопке свежего. Вердикт стоит у каждой цели — там же, где кнопка,
@@ -22348,9 +22377,12 @@ function raidCard(i, node) {
     aim == null
       ? null
       : (node.aims ?? []).find((a) => a.def === i && a.spot === aim);
-  const share = hit ? hit.share : g.share;
-  const failed = hit ? hit.failed : g.failed;
-  const danger = hit ? hit.danger : g.danger;
+  const share = cast ? cast.share : hit ? hit.share : g.share;
+  const failed = cast ? cast.failed : hit ? hit.failed : g.failed;
+  const danger = cast ? cast.danger : hit ? hit.danger : g.danger;
+  // Занятость узла молчит про прогноз (§12.182), но свой отряд снаружи —
+  // не занятость, а исходная точка приказа: его прогноз и есть ответ.
+  const quiet = g.busy && !cast;
   // У свободных котов (§12.349) отряда нет вовсе: «отряд не набран» звал бы
   // набирать то, чего у «Пошарить рядом» не бывает. Пусто — «группа не
   // задана», отмечены — кто идёт поимённо, перед вердиктом.
@@ -22360,7 +22392,7 @@ function raidCard(i, node) {
   const who = goers.length
     ? `<span class="cat-sub">идут: ${goers.map(esc).join(", ")}</span> `
     : "";
-  const verdict = g.busy
+  const verdict = quiet
     ? ""
     : empty
       ? `<span class="cat-sub">${node.nearby ? "группа не задана" : "отряд не набран"}</span>`
@@ -22381,7 +22413,7 @@ function raidCard(i, node) {
   // Вместо этого называем ступень — она и есть причина, и она же цена
   // промедления (§12.198).
   const cut =
-    !g.busy && !hit && g.danger !== g.base
+    !g.busy && !hit && !cast && g.danger !== g.base
       ? ` (было ${g.base} — ведёт ${esc(g.guide)})`
       : hit
         ? ` · ${cellOf(aim)?.root ? "корень" : "край"} ступени ${cellOf(aim)?.stage ?? 1}`
@@ -22393,14 +22425,19 @@ function raidCard(i, node) {
   const nextFailed = !!(node.fails_next?.[i] ?? failed);
   const nextForce = node.force_next ?? node.force ?? 0;
   const changes =
-    !g.busy && !empty && !hit && (nextShare !== share || nextFailed !== failed);
+    !g.busy &&
+    !empty &&
+    !hit &&
+    !cast &&
+    (nextShare !== share || nextFailed !== failed);
   const nextWord = nextFailed
     ? '<span class="bad">провал</span>'
     : nextShare >= 100
       ? '<span class="good">вся добыча</span>'
       : `<span class="warn">добыча ${nextShare} %</span>`;
-  const forceText =
-    nextForce !== (node.force ?? 0) && !g.busy && !empty && !hit
+  const forceText = cast
+    ? `сила ${cast.force}`
+    : nextForce !== (node.force ?? 0) && !g.busy && !empty && !hit
       ? `сила ${node.force ?? 0} (станет ${nextForce})`
       : `сила ${node.force ?? 0}`;
   rows.push(
@@ -22409,7 +22446,7 @@ function raidCard(i, node) {
         ? ` <span class="raid-next" data-tip="Когда отряд наденет приписанное. Уйдёт он в том, что на нём сейчас">→ станет ${nextWord}</span>`
         : "") +
       `<i>${
-        empty || g.busy
+        empty || quiet
           ? `сложность ${danger}`
           : `${forceText} против сложности ${danger}${cut}`
       }</i></div>`,
@@ -22443,13 +22480,15 @@ function raidCard(i, node) {
   //
   // Заказ без работы на месте — это формула без второго слагаемого, и «от
   // состава не зависит» в нём видно из самой записи.
-  const slow = raids[i]?.span_slow;
+  // У цели зачистки дорога — до её гекса (§12.508): срок и слагаемые берём
+  // у цели (`AimSnap`), а не у заказа.
+  const slow = hit ? hit.slow : raids[i]?.span_slow;
   // Слагаемые — из ядра (§12.256): с тропами дорога короче, со сбором образцов
   // работа длиннее, и сырые числа рулсета в формуле не сходились бы с итогом.
   // У пустого отряда считать не на кого — там остаются числа заказа.
   const terms = !empty && node?.roads?.[i] != null;
-  const work = terms ? node.works[i] : (def.work ?? 0);
-  const roadN = terms ? node.roads[i] : (def.travel ?? 0);
+  const work = hit ? hit.work : terms ? node.works[i] : (def.work ?? 0);
+  const roadN = hit ? hit.road : terms ? node.roads[i] : (def.travel ?? 0);
   // Что сократило дорогу — процентами, одними скобками (§12.256, §12.278):
   // «дорога 45 (−25 % тропы, −50 % радист)». Процент троп — тот же, что в
   // шапке отряда (`node.trails`, считает ядро); у радиста — `roadCut`.
@@ -22470,13 +22509,28 @@ function raidCard(i, node) {
   // разницей сроков (`spans` против `linked_spans`), здесь только вычитание.
   // Одно выражение на обе формы срока — с работой на месте и без неё.
   const linked =
-    !empty && node?.operator_boost > 0 && node.linked_spans?.[i] != null;
+    !empty &&
+    !hit &&
+    node?.operator_boost > 0 &&
+    node.linked_spans?.[i] != null;
   const linkedSpan = linked ? node.linked_spans[i] : null;
   const linkedRoad = linked
     ? `дорога ${roadN - (node.spans[i] - linkedSpan)}` +
       roadWhy(trailCut, `−${roadCut(node.operator_boost)} % радист`)
     : "";
-  if (slow != null) {
+  if (cast) {
+    // Отряд снаружи: дорога **отсюда**, работа этим составом (уже на лапы),
+    // и дорога домой — отдельно: «Туда» её не включает, а запас хода и
+    // плата бодростью — включают.
+    facts.push([
+      "срок",
+      `${spanText(cast.road + cast.work)} = дорога отсюда ${cast.road}` +
+        (cast.work > 0
+          ? ` + работа ${cast.work} (${pawsWord(fm.squad?.length ?? 0)})`
+          : "") +
+        ` · домой ещё ${cast.back}`,
+    ]);
+  } else if (slow != null) {
     if (work === 0) {
       facts.push([
         "срок",
@@ -22502,14 +22556,27 @@ function raidCard(i, node) {
         // которого в сроке нет.
         (linked
           ? `≈${spanText(linkedSpan)} = ${linkedRoad} + `
-          : `${spanText(g.span)} = ${road} + `) +
+          : `${spanText(hit ? hit.span : g.span)} = ${road} + `) +
           `${workTxt} / ` +
           pawsWord(Math.min(g.paws, g.most)),
       ]);
     }
   }
-  facts.push(["состав", crewPips(def, node, g)]);
-  facts.push(...missionCostFacts(def, empty ? null : g.share));
+  facts.push([
+    "состав",
+    crewPips(def, node, cast ? { ...g, busy: false, out: true } : g),
+  ]);
+  // Плата за дорогу — за **эту** дорогу (§12.508): у отряда снаружи — отсюда
+  // и домой, у цели зачистки — до её гекса, у отряда дома — с его тропами.
+  // Пустому отряду — потолок заказа.
+  const roadToll = cast
+    ? cast.road_toll
+    : hit
+      ? hit.road_toll
+      : !empty && node?.road_tolls?.[i] != null
+        ? node.road_tolls[i]
+        : (raids[i]?.road_toll ?? 0);
+  facts.push(...missionCostFacts(def, empty ? null : share, roadToll));
   rows.push(
     '<div class="raid-facts">' +
       facts.map(([k, v]) => `<i>${k}</i><span>${v}</span>`).join("") +
@@ -22519,7 +22586,7 @@ function raidCard(i, node) {
   for (const row of [
     missionLootRow(
       def,
-      g.share,
+      cast ? cast.share : g.share,
       !!(node?.samples_for?.[i] ?? node?.samples),
       node?.loots?.[i],
       node?.gathers?.[i],
@@ -22651,7 +22718,6 @@ function raidCard(i, node) {
 
   // Отряд снаружи (§12.498): заказ берут прямо с места, без захода домой.
   // Ворота и срок звена считает ядро (`FieldSnap::orders`, `spans`).
-  const fm = fieldOfNode(node);
   if (fm) {
     const tag = fm.field.orders?.[i] ?? "closed";
     const ok = tag === "" && !blocked;
