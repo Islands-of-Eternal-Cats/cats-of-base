@@ -29,7 +29,7 @@ fn squad(ids: &[&str]) -> Vec<String> {
 fn a_blight_climbs_a_stage_when_its_time_comes() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 3, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.seed_blight(site, kind);
     assert_eq!(sim.blight_at(site), Some((kind, 1)), "сел первой ступенью");
 
@@ -48,7 +48,7 @@ fn a_blight_climbs_a_stage_when_its_time_comes() {
 fn a_blight_stops_at_the_top_stage() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(5, 2, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.seed_blight(site, kind);
 
     sim.tick_n(100);
@@ -65,7 +65,7 @@ fn a_blight_stops_at_the_top_stage() {
 fn a_blight_that_never_grows_just_sits() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(0, 3, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
+    let a = sim.set_site("Свалка", (-1, 0));
     let b = sim.set_site("Шахты", (1, 0));
     sim.seed_blight(a, kind);
 
@@ -80,7 +80,7 @@ fn a_blight_that_never_grows_just_sits() {
 fn no_stages_means_one_stage() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(5, 0, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.seed_blight(site, kind);
 
     sim.tick_n(50);
@@ -93,7 +93,8 @@ fn no_stages_means_one_stage() {
 fn a_ripe_blight_spreads_to_a_neighbour() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 2, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
+    let a = sim.set_site("Свалка", (2, 0));
+    // Первый по порядку сосед корня — на него корень и шагнёт (§12.496).
     let b = sim.set_site("Шахты", (1, 0));
     sim.seed_blight(a, kind);
 
@@ -108,35 +109,48 @@ fn a_ripe_blight_spreads_to_a_neighbour() {
         "сосед заражён первой ступенью"
     );
     assert_eq!(sim.blight_at(a), Some((kind, 2)), "а сам остался на месте");
+    assert_eq!(sim.blight_count(), 2, "и только он один");
 }
 
-/// Соседства по рёбрам нет (§12.494): область растёт кругом, и ближний
-/// участок заражается раньше дальнего, в какую бы сторону он ни лежал.
+/// Всё идёт от корня (§12.496): очаг растёт кольцами вокруг него, и дальний
+/// участок заражается только после того, как заняты все гексы ближе к корню.
 #[test]
 fn a_blight_reaches_the_nearer_site_first() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
-    let far = sim.set_site("Дорога", (3, 0));
-    let near = sim.set_site("Шахты", (-1, 0)); // по другую сторону
+    let a = sim.set_site("Свалка", (3, 0));
+    let near = sim.set_site("Шахты", (4, 0)); // последний по порядку сосед
+    let far = sim.set_site("Дорога", (6, 0)); // три шага от корня
     sim.seed_blight(a, kind);
 
-    sim.tick_n(10);
+    sim.tick_n(60);
     assert_eq!(
         sim.blight_at(near),
         Some((kind, 1)),
-        "шаг — и ближний заражён"
+        "кольцо — и ближний заражён"
     );
-    assert_eq!(sim.blight_at(far), None, "до дальнего три шага");
-    sim.tick_n(10);
-    assert_eq!(sim.blight_at(far), None, "два шага — всё ещё мимо");
-    sim.tick_n(10);
-    assert_eq!(sim.blight_at(far), Some((kind, 1)), "третий шаг дотянулся");
+    assert_eq!(sim.blight_at(far), None, "до дальнего ещё кольцо");
+    let mut guard = 0;
+    while sim.blight_at(far).is_none() {
+        sim.tick_n(1);
+        guard += 1;
+        assert!(guard < 1000, "дальний так и не заражён");
+    }
+    let root = sim.site_hex(a);
+    let blights = sim.world.resource::<Blights>();
+    for q in -2..=2 {
+        for r in -2..=2 {
+            let c = [root[0] + q, root[1] + r];
+            if crate::hex::hex_distance(root, c) <= 2 {
+                assert!(blights.at(c).is_some(), "{c:?} у корня осталось чистым");
+            }
+        }
+    }
 }
 
-/// Область растёт, только пока за её краем есть чистый участок: иначе фронт
+/// Область растёт, только пока за её краем есть чистый гекс поля: иначе фронт
 /// полз бы в пустоту, а прогноз обещал бы шаг, после которого ничего не
-/// меняется.
+/// меняется. Шаг — гекс, поэтому поле радиуса 2 занимается за 18 шагов.
 #[test]
 fn an_area_stops_where_nothing_is_left_to_take() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
@@ -148,11 +162,11 @@ fn an_area_stops_where_nothing_is_left_to_take() {
     assert!(
         matches!(
             sim.site_step(a),
-            Some((Step::Spread(cells, hits), 10)) if cells.len() == 6 && hits.is_empty()
+            Some((Step::Spread { hits, .. }, 10)) if hits.is_empty()
         ),
-        "сперва подползёт кольцом"
+        "сперва подползёт на гекс"
     );
-    sim.tick_n(20);
+    sim.tick_n(180);
     assert_eq!(sim.blight_at(b), Some((kind, 1)));
     assert_eq!(sim.blight_count(), 19, "поле радиуса 2 занято целиком");
     sim.tick_n(50);
@@ -164,44 +178,37 @@ fn an_area_stops_where_nothing_is_left_to_take() {
     assert_eq!(sim.site_step(a), Some((Step::Held, 0)));
 }
 
-/// Гекс базы область обходит (§12.494): дальше начинается сама база.
+/// Гекс базы область **не** обходит (§12.497): дошедший до базы очаг
+/// заращивает вход.
 #[test]
-fn the_area_never_covers_the_base() {
+fn the_area_reaches_the_base_hex() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
     let a = sim.set_site("Свалка", (2, 0));
     sim.set_site("Теплицы", (-2, 0));
     sim.seed_blight(a, kind);
-    sim.tick_n(40);
-    let area = crate::sites::blight_area(
-        sim.world.resource::<SiteRules>(),
-        sim.world.resource::<Blights>(),
-    );
+    sim.tick_n(200);
+    let area = crate::sites::blight_area(sim.world.resource::<Blights>());
     assert!(area.contains(&[1, 0]), "до порога дошла");
-    assert!(!area.contains(&[0, 0]), "а сам гекс базы чист");
+    assert!(area.contains(&[0, 0]), "и вход зарос");
 }
 
-/// Расползание идёт по шагу за раз: цепочки за один тик не бывает, у посеянного
-/// очага возраст ноль.
+/// Расползание идёт по гексу за шаг (§12.496): рост площади линеен — сколько
+/// бы ни было краёв, ползёт один корень, и цепочки за тик не бывает.
 #[test]
 fn spreading_takes_one_step_at_a_time() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
-    let b = sim.set_site("Шахты", (1, 0));
-    let c = sim.set_site("Дорога", (2, 0));
+    let a = sim.set_site("Свалка", (2, 0));
+    sim.set_site("Дорога", (6, 0));
     sim.seed_blight(a, kind);
 
-    sim.tick_n(10);
-    assert_eq!(sim.blight_at(b), Some((kind, 1)));
-    assert_eq!(
-        sim.blight_at(c),
-        None,
-        "через одного за тик не перепрыгнуло"
-    );
-
-    sim.tick_n(10);
-    assert_eq!(sim.blight_at(c), Some((kind, 1)), "дошло на следующем шаге");
+    for step in 1..=10 {
+        sim.tick_n(9);
+        assert_eq!(sim.blight_count(), step, "до шага {step} — ни гекса больше");
+        sim.tick_n(1);
+        assert_eq!(sim.blight_count(), step + 1, "шаг {step} — ровно один гекс");
+    }
 }
 
 /// Некуда — счётчик стоит на пороге и тронется, как только сосед освободится:
@@ -210,12 +217,15 @@ fn spreading_takes_one_step_at_a_time() {
 fn a_blocked_blight_waits_at_the_threshold() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
-    let b = sim.set_site("Шахты", (1, 0));
+    let rust = sim.set_blight_kind(0, 1, false, 0);
+    // Поле радиуса 1: кольцо из шести гексов вокруг базы и сама база (§12.497).
+    let a = sim.set_site("Свалка", (1, 0));
+    let b = sim.set_site("Шахты", (1, -1));
     sim.seed_blight(a, kind);
-    sim.seed_blight(b, kind);
+    sim.seed_blight(b, rust);
 
-    sim.tick_n(50);
+    sim.tick_n(70);
+    assert_eq!(sim.blight_count(), 7, "кольцо и вход заняты");
     assert_eq!(sim.site_step(a), Some((Step::Held, 0)), "идти некуда");
 
     // Соседа зачистили — очаг трогается ближайшим тиком, а не через 10.
@@ -252,7 +262,7 @@ fn a_blight_never_lands_on_an_occupied_site() {
 fn the_forecast_tells_what_will_actually_happen() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 2, true, 0);
-    let a = sim.set_site("Свалка", (0, 0));
+    let a = sim.set_site("Свалка", (2, 0));
     let b = sim.set_site("Шахты", (1, 0));
     sim.seed_blight(a, kind);
 
@@ -268,16 +278,16 @@ fn the_forecast_tells_what_will_actually_happen() {
     assert!(
         matches!(
             sim.site_step(a),
-            Some((Step::Spread(_, hits), 10)) if hits == vec![b]
+            Some((Step::Spread { from: [2, 0], to: [1, 0], hits }, 10)) if hits == vec![b]
         ),
-        "на пределе — и названо, куда именно"
+        "на пределе — и названо, куда именно и откуда"
     );
 }
 
 #[test]
 fn a_clean_site_has_no_forecast() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     assert_eq!(sim.site_step(site), None, "очага нет — и шага нет");
 }
 
@@ -289,7 +299,7 @@ fn a_clean_site_has_no_forecast() {
 fn a_blighted_site_closes_its_orders() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_site(m, site);
     assert!(sim.raid_gates(m).reachable, "пока чисто — заказ открыт");
 
@@ -307,7 +317,7 @@ fn a_blighted_site_closes_its_orders() {
 fn a_placeless_order_is_never_closed_by_the_map() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.seed_blight(site, kind);
 
     assert!(
@@ -323,7 +333,7 @@ fn a_placeless_order_is_never_closed_by_the_map() {
 #[test]
 fn a_site_is_found_by_its_first_open_order() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
-    let dump = sim.set_site("Свалка", (0, 0));
+    let dump = sim.set_site("Свалка", (-1, 0));
     let empty = sim.set_site("Шахты", (1, 0));
     sim.set_mission_site(m, dump);
 
@@ -337,7 +347,7 @@ fn a_site_is_found_by_its_first_open_order() {
 #[test]
 fn a_locked_order_does_not_reveal_its_site() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
-    let dump = sim.set_site("Свалка", (0, 0));
+    let dump = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_site(m, dump);
     sim.set_mission_fame(m, 0, 20);
 
@@ -348,21 +358,22 @@ fn a_locked_order_does_not_reveal_its_site() {
     assert!(sim.site_met(dump), "доросли — разведан");
 }
 
-/// Очаг открывает и свой участок, и тех, кого заразит следующий шаг его
-/// области (§12.494): прогноз называет их по имени. Дальше туман стоит.
+/// Очаг открывает и свой участок, и тот, который заразит следующий шаг
+/// (§12.494, §12.496): прогноз называет его по имени. Дальше туман стоит —
+/// даже у соседа, до которого очередь ещё не дошла.
 #[test]
 fn a_blight_reveals_its_site_and_its_next_victims() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
-    let a = sim.set_site("А", (0, 0));
+    let a = sim.set_site("А", (2, 0));
     let b = sim.set_site("Б", (1, 0));
-    let c = sim.set_site("В", (2, 0));
+    let c = sim.set_site("В", (3, 0));
     sim.seed_blight(a, kind);
 
     sim.tick_n(1);
     assert!(sim.site_met(a), "горящий участок разведан");
     assert!(sim.site_met(b), "и тот, кого заденет следующий шаг");
-    assert!(!sim.site_met(c), "а дальше — нет");
+    assert!(!sim.site_met(c), "а следующий за ним — нет");
 }
 
 /// Разведанное не забывается: очаг снят, заказов на участке нет, а участок
@@ -371,7 +382,7 @@ fn a_blight_reveals_its_site_and_its_next_victims() {
 fn a_found_site_stays_found() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 2, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
     sim.tick_n(1);
@@ -390,7 +401,7 @@ fn a_found_site_stays_found() {
 fn a_cleanup_order_lives_where_the_blight_is() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
 
     assert!(!sim.raid_gates(m).possible, "очага нет — цели нет");
@@ -411,7 +422,7 @@ fn a_cleanup_order_lives_where_the_blight_is() {
 fn a_successful_cleanup_clears_the_blight() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 2, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
 
@@ -429,7 +440,7 @@ fn a_cleanup_clears_the_blight_when_the_work_ends_not_at_the_gate() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     sim.set_mission_work(m, 20);
     let kind = sim.set_blight_kind(0, 2, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
 
@@ -467,7 +478,7 @@ fn a_cleanup_clears_the_blight_when_the_work_ends_not_at_the_gate() {
 fn a_failed_cleanup_leaves_the_blight_alone() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     // Заведомо провальная: сложность вдвое выше силы двух безоружных котов.
     sim.set_risky_mission(2, 10, 0, 0, &[]);
@@ -489,7 +500,7 @@ fn a_partial_cleanup_knocks_one_stage_off() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     // Ступень тяжелее отряда, но не вдвое: доля неполная, провала нет.
     let kind = sim.set_blight_kind(0, 5, false, 1);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
     sim.set_blight_stage(site, 4);
@@ -511,7 +522,7 @@ fn a_partial_cleanup_never_clears_the_first_stage() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     // Сложность первой ступени выше силы двойки, но не вдвое: доля неполная.
     let kind = sim.set_blight_kind(0, 5, false, 3);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
 
@@ -526,7 +537,7 @@ fn a_partial_cleanup_never_clears_the_first_stage() {
 fn a_knocked_blight_starts_its_clock_over() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(40, 5, false, 1);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
     sim.set_blight_stage(site, 4);
@@ -550,7 +561,7 @@ fn a_knocked_blight_starts_its_clock_over() {
 fn a_failed_cleanup_takes_no_captives() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     // Вылазка за своим есть и открыта — то есть плен был бы возможен.
     sim.set_rescue_mission(1, 5, 0);
@@ -578,7 +589,7 @@ fn a_cleanup_does_not_wipe_a_different_blight() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let weed = sim.set_blight_kind(0, 1, false, 0);
     let rust = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, weed);
     sim.seed_blight(site, weed);
 
@@ -602,7 +613,7 @@ fn a_riper_blight_is_harder_to_clear() {
         let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
         // Растить некогда: ступень выставляем прямо, чтобы мерить только её.
         let kind = sim.set_blight_kind(0, 5, false, 1);
-        let site = sim.set_site("Свалка", (0, 0));
+        let site = sim.set_site("Свалка", (-1, 0));
         sim.set_mission_cleanses(m, kind);
         sim.seed_blight(site, kind);
         sim.set_blight_stage(site, stage);
@@ -623,7 +634,7 @@ fn a_riper_blight_is_harder_to_clear() {
 fn an_unnamed_cleanup_goes_to_the_ripest_blight() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 3, false, 0);
-    let a = sim.set_site("Свалка", (0, 0));
+    let a = sim.set_site("Свалка", (-1, 0));
     let b = sim.set_site("Шахты", (1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(a, kind);
@@ -642,7 +653,7 @@ fn an_unnamed_cleanup_goes_to_the_ripest_blight() {
 #[test]
 fn a_placed_order_aims_at_its_own_site() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_site(m, site);
     assert_eq!(sim.raid_aim(m), Some(site));
     assert!(sim.raid_gates(m).targets.is_empty(), "целей у него нет");
@@ -654,7 +665,7 @@ fn a_placed_order_aims_at_its_own_site() {
 fn a_cleanup_without_a_target_is_refused() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
 
     assert!(!sim.launch(m, squad(&["a", "b"])), "идти некуда");
@@ -672,7 +683,7 @@ fn a_cleanup_without_a_target_is_refused() {
 fn a_timeline_event_seeds_the_map() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     let event = sim.set_event(5, &[], &[], 0, 0);
     if let Some(rule) = sim.world.resource_mut::<TimelineRules>().0.get_mut(event) {
         rule.seeds = vec![(site, kind)];
@@ -690,7 +701,7 @@ fn a_timeline_event_seeds_the_map() {
 fn seeding_ignores_whether_the_base_was_ready() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(0, 1, false, 0);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     let event = sim.set_event(5, &["нечто"], &[], 0, 0);
     if let Some(rule) = sim.world.resource_mut::<TimelineRules>().0.get_mut(event) {
         rule.seeds = vec![(site, kind)];
@@ -859,7 +870,7 @@ fn every_target_gets_its_own_forecast() {
     // снимают, а запущенный им уже не по зубам — ровно та развилка, ради
     // которой прогноз и считается по каждой цели.
     let kind = sim.set_blight_kind(0, 3, false, 1);
-    let fresh = sim.set_site("Свалка", (0, 0));
+    let fresh = sim.set_site("Свалка", (-1, 0));
     let ripe = sim.set_site("Шахты", (1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(fresh, kind);
@@ -1060,7 +1071,7 @@ fn two_squads_two_blights() -> (Sim, usize, usize, usize) {
     sim.force_tile(2, 2, 1);
     let m = sim.set_mission(1, 30, &[(0, 5)]);
     let kind = sim.set_blight_kind(0, 2, false, 0);
-    let a = sim.set_site("Свалка", (0, 0));
+    let a = sim.set_site("Свалка", (-1, 0));
     let b = sim.set_site("Шахты", (1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(a, kind);
@@ -1164,32 +1175,32 @@ fn cleanse_until_back(sim: &mut Sim, m: usize, site: usize) {
     }
 }
 
-/// Сосед на пределе ждал на пороге и садился на очищенный участок тем же
-/// тиком — полная зачистка на заражённой карте не значила ничего. Выжженные
-/// гексы держатся круг роста той породы, что с них сняли (§12.323, §12.495).
+/// Корень на пределе ждал на пороге и садился на очищенный гекс тем же
+/// тиком — полная зачистка на заражённой карте не значила ничего. Выжженный
+/// гекс держится круг роста той породы, что с него сняли (§12.323, §12.495).
 #[test]
 fn a_scorched_site_keeps_a_ripe_neighbour_out_for_one_growth() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(30, 1, true, 0);
-    // Поле радиуса 1 вокруг базы: два корня делят кольцо из шести гексов.
+    // Поле радиуса 1 вокруг базы: корень на «Шахтах» занимает кольцо.
     let dump = sim.set_site("Свалка", (1, 0));
     let mines = sim.set_site("Шахты", (1, -1));
     sim.set_mission_cleanses(m, kind);
-    sim.seed_blight(dump, kind);
     sim.seed_blight(mines, kind);
-    sim.tick_n(100);
-    assert_eq!(sim.blight_count(), 6, "кольцо занято целиком");
+    sim.tick_n(240);
+    assert_eq!(sim.blight_count(), 7, "кольцо и вход заняты целиком");
+    assert_eq!(sim.blight_at(dump), Some((kind, 1)), "и «Свалка» — краем");
     assert_eq!(sim.site_step(mines), Some((Step::Held, 0)), "ползти некуда");
 
     cleanse_until_back(&mut sim, m, dump);
-    assert_eq!(sim.blight_at(dump), None, "выжгли корень");
-    assert_eq!(sim.blight_count(), 3, "и весь его очаг с ним");
+    assert_eq!(sim.blight_at(dump), None, "выжгли край");
+    assert_eq!(sim.blight_count(), 6, "только его");
     let ward = sim.site_ward(dump);
     assert!(ward > 0 && ward < 30, "земля выжжена на круг роста: {ward}");
     assert_eq!(
         sim.site_step(mines),
         Some((Step::Held, 0)),
-        "на выжженное сосед не шагает"
+        "на выжженное корень не шагает"
     );
 
     sim.tick_n(ward as usize - 1);
@@ -1198,12 +1209,12 @@ fn a_scorched_site_keeps_a_ripe_neighbour_out_for_one_growth() {
     assert_eq!(
         sim.blight_at(dump),
         Some((kind, 1)),
-        "остыла — сосед, ждавший на пороге, сел тем же тиком"
+        "остыла — корень, ждавший на пороге, сел тем же тиком"
     );
 }
 
-/// Выжженную землю область накрывает, но очаг на ней не садится (§12.494):
-/// фронт идёт дальше, к свободному.
+/// На выжженную землю очаг не садится (§12.494): корень шагает дальше, к
+/// свободному, и обходит её.
 #[test]
 fn scorched_ground_is_covered_but_not_taken() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
@@ -1213,12 +1224,12 @@ fn scorched_ground_is_covered_but_not_taken() {
     let c = sim.set_site("Отстойник", (2, 0));
     sim.seed_blight(a, kind);
     let cell = sim.site_hex(b);
-    sim.world.resource_mut::<Blights>().scorch(cell, 100);
+    sim.world.resource_mut::<Blights>().scorch(cell, 1000);
 
     assert!(
         matches!(
             sim.site_step(a),
-            Some((Step::Spread(cells, hits), 10)) if cells.len() == 5 && hits.is_empty()
+            Some((Step::Spread { to, hits, .. }, 10)) if to != cell && hits.is_empty()
         ),
         "шаг обходит выжженное и никого не заражает"
     );
@@ -1228,7 +1239,7 @@ fn scorched_ground_is_covered_but_not_taken() {
         None,
         "за выжженным — тень: прямо за ним очаг ещё не прошёл"
     );
-    sim.tick_n(10);
+    sim.tick_n(170);
     assert_eq!(
         sim.blight_at(c),
         Some((kind, 1)),
@@ -1237,33 +1248,28 @@ fn scorched_ground_is_covered_but_not_taken() {
     assert_eq!(sim.blight_at(b), None, "выжженный не тронут");
 }
 
-/// Выжженный участок в области — дырка (§12.494): земля чиста и защищена, и
-/// закрашенная она врала бы, что зачистка не удалась. Остыла — область
-/// накрывает её снова, и очаг садится тем же тиком.
+/// Выжженный гекс в области — дырка (§12.494): земля чиста и защищена, и
+/// закрашенная она врала бы, что зачистка не удалась. Остыла — корень берёт
+/// её в свой черёд.
 #[test]
 fn scorched_ground_is_a_hole_in_the_area() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
     let kind = sim.set_blight_kind(10, 1, true, 0);
     let a = sim.set_site("Свалка", (2, 0));
-    let b = sim.set_site("Шахты", (3, 0));
+    let b = sim.set_site("Шахты", (3, 0)); // последний по порядку сосед корня
     sim.set_site("Дорога", (6, 0));
     sim.seed_blight(a, kind);
     let cell = sim.site_hex(b);
     sim.world.resource_mut::<Blights>().scorch(cell, 15);
-    let area = |sim: &Sim| {
-        crate::sites::blight_area(
-            sim.world.resource::<SiteRules>(),
-            sim.world.resource::<Blights>(),
-        )
-    };
+    let area = |sim: &Sim| crate::sites::blight_area(sim.world.resource::<Blights>());
 
     sim.tick_n(10);
-    assert!(area(&sim).contains(&[2, 1]), "соседние гексы закрашены");
+    assert!(area(&sim).contains(&[1, 0]), "первый сосед закрашен");
     assert!(!area(&sim).contains(&[3, 0]), "а выжженный — дырка");
     sim.tick_n(5);
-    assert_eq!(sim.blight_at(b), None, "остыл, но шаг очага ещё не настал");
-    sim.tick_n(5);
-    assert_eq!(sim.blight_at(b), Some((kind, 1)), "шаг — и заражён");
+    assert_eq!(sim.blight_at(b), None, "остыл, но до него очередь не дошла");
+    sim.tick_n(45);
+    assert_eq!(sim.blight_at(b), Some((kind, 1)), "шестой шаг — и заражён");
     assert!(area(&sim).contains(&[3, 0]), "и дырка закрылась");
 }
 
@@ -1275,14 +1281,9 @@ fn a_cleared_blight_takes_its_area_along() {
     let a = sim.set_site("Свалка", (0, 0));
     sim.set_site("Дорога", (4, 0));
     sim.seed_blight(a, kind);
-    sim.tick_n(20);
-    let area = |sim: &Sim| {
-        crate::sites::blight_area(
-            sim.world.resource::<SiteRules>(),
-            sim.world.resource::<Blights>(),
-        )
-    };
-    assert_eq!(area(&sim).len(), 19 - 1, "круг радиуса 2 без гекса базы");
+    sim.tick_n(180);
+    let area = |sim: &Sim| crate::sites::blight_area(sim.world.resource::<Blights>());
+    assert_eq!(area(&sim).len(), 19, "круг радиуса 2 вместе с гексом базы");
     sim.clear_blight(a);
     assert!(area(&sim).is_empty(), "очага нет — и области нет");
 }
@@ -1293,7 +1294,7 @@ fn a_partial_cleanup_scorches_nothing() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     // Ступень тяжелее отряда, но не вдвое — как в `a_partial_cleanup_knocks_one_stage_off`.
     let kind = sim.set_blight_kind(0, 5, false, 1);
-    let site = sim.set_site("Свалка", (0, 0));
+    let site = sim.set_site("Свалка", (-1, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
     sim.set_blight_stage(site, 4);
@@ -1322,9 +1323,10 @@ fn scorched_ground_survives_a_save() {
 
 // --- гексы и корень (§12.495) ----------------------------------------------
 
-/// Очаг с корнем на «Свалке» `(2, 0)`, разросшийся на кольцо вокруг, и
-/// заказ на зачистку. Рост после кольца отложен надолго, чтобы вылазка встречала
-/// ровно эту картину. Поле — до «Дороги» `(5, 0)`.
+/// Очаг с корнем на «Свалке» `(2, 0)`, разросшийся на кольцо вокруг (шесть
+/// шагов по гексу, §12.496), и заказ на зачистку. Дальнейший рост отложен
+/// надолго, чтобы вылазка встречала ровно эту картину. Поле — до «Дороги»
+/// `(5, 0)`.
 fn grown_blight() -> (Sim, usize, usize, usize) {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(10, 1, true, 0);
@@ -1332,7 +1334,7 @@ fn grown_blight() -> (Sim, usize, usize, usize) {
     sim.set_site("Дорога", (5, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(root, kind);
-    sim.tick_n(10);
+    sim.tick_n(60);
     sim.world.resource_mut::<BlightRules>().0[kind].grows = 100_000;
     (sim, m, kind, root)
 }
@@ -1364,19 +1366,30 @@ fn an_edge_hex_burns_alone() {
     assert_eq!(sim.blight_count(), 6, "остальное горит");
 }
 
-/// Выжженный корень уносит весь очаг (§12.495): края без корня не живут.
+/// Выжженный корень оставляет сирот (§12.496): края без корня не растут, а
+/// угасают по ступени за круг роста и сходят на нет. Выжжен только корень —
+/// угасшую землю никто не жёг.
 #[test]
-fn a_burnt_root_takes_its_whole_blight() {
-    let (mut sim, m, _, root) = grown_blight();
+fn a_burnt_root_orphans_its_edges() {
+    let (mut sim, m, kind, root) = grown_blight();
     assert!(sim.launch_to(m, squad(&["a", "b"]), root));
     sim.tick_n(30);
-    assert_eq!(sim.blight_count(), 0, "ни корня, ни краёв");
+    assert_eq!(sim.blight_at(root), None, "корня нет");
+    assert_eq!(sim.blight_count(), 6, "а края ещё горят");
+    assert!(
+        sim.world.resource::<Blights>().ward_at([2, 0]) > 0,
+        "корень выжжен"
+    );
+
+    sim.world.resource_mut::<BlightRules>().0[kind].grows = 10;
+    sim.tick_n(10);
+    assert_eq!(sim.blight_count(), 0, "сироты угасли за круг");
     let blights = sim.world.resource::<Blights>();
     assert!(
-        [[2, 0], [1, 0], [3, 0], [2, 1]]
+        [[1, 0], [3, 0], [2, 1]]
             .iter()
-            .all(|&c| blights.ward_at(c) > 0),
-        "выжжено всё, что горело"
+            .all(|&c| blights.ward_at(c) == 0),
+        "земля под угасшими не выжжена"
     );
 }
 
@@ -1391,6 +1404,7 @@ fn a_root_is_harder_than_its_edges_and_goes_first() {
     let danger = |sim: &Sim, cell| {
         crate::sites::spot_danger(
             sim.world.resource::<BlightRules>(),
+            sim.world.resource::<SiteRules>(),
             sim.world.resource::<Blights>(),
             Some(cell),
         )
@@ -1413,12 +1427,12 @@ fn a_partial_cleanup_leaves_an_edge_as_it_was() {
     assert_eq!(sim.world.resource::<Blights>().ward_at([1, 0]), 0);
 }
 
-/// Просека (§12.495): отрезанная от корня часть очага не растёт — растёт
-/// только то, что связано с корнем.
+/// Просека (§12.495, §12.496): отрезанная от корня часть очага не растёт, а
+/// угасает, как сирота, — растёт только то, что связано с корнем.
 #[test]
-fn a_firebreak_stops_what_it_cuts_off() {
+fn a_firebreak_starves_what_it_cuts_off() {
     let mut sim = sim_from(&["#####", "#a..#", "#####"]);
-    let kind = sim.set_blight_kind(10, 1, true, 0);
+    let kind = sim.set_blight_kind(10, 2, true, 0);
     sim.set_site("Дорога", (6, 0));
     {
         let mut b = sim.world.resource_mut::<Blights>();
@@ -1432,14 +1446,75 @@ fn a_firebreak_stops_what_it_cuts_off() {
         vec![[2, 0]],
         "за просекой — отрезанное"
     );
-    sim.tick_n(10);
-    assert!(sim.blight_cell([2, 1]).is_some(), "у корня очаг пополз");
-    assert_eq!(sim.blight_cell([5, 0]), None, "а отрезанный край стоит");
+    sim.tick_n(9);
+    assert_eq!(sim.blight_cell([4, 0]), Some((kind, 1, false)), "ещё тлеет");
+    sim.tick_n(1);
+    assert_eq!(sim.blight_cell([4, 0]), None, "и угасло за круг");
+    assert_eq!(sim.blight_cell([5, 0]), None, "дальше не пошло");
+}
+
+/// Края растут до ступени на одну ниже корня (§12.496), а корень шагает
+/// наружу, только когда дозрели все: дозревший в этот тик край пускает его
+/// тем же тиком.
+#[test]
+fn edges_ripen_one_stage_below_the_root() {
+    let mut sim = sim_from(&["#####", "#a..#", "#####"]);
+    let kind = sim.set_blight_kind(10, 3, true, 0);
+    let a = sim.set_site("Свалка", (2, 0));
+    sim.set_site("Дорога", (6, 0));
+    sim.seed_blight(a, kind);
+
+    sim.tick_n(30); // ступени 2, 3 и первый шаг
     assert_eq!(
-        sim.blight_cell([4, 0]),
+        sim.blight_cell([1, 0]),
         Some((kind, 1, false)),
-        "но и не исчез"
+        "край первой"
     );
+    assert!(
+        matches!(sim.site_step(a), Some((Step::Spread { .. }, 10))),
+        "следующий шаг — когда дозреет край"
+    );
+    sim.tick_n(10);
+    assert_eq!(
+        sim.blight_cell([1, 0]),
+        Some((kind, 2, false)),
+        "край второй"
+    );
+    assert_eq!(sim.blight_count(), 3, "и тем же тиком — новый гекс");
+    sim.tick_n(100);
+    let blights = sim.world.resource::<Blights>();
+    assert!(
+        blights
+            .cells
+            .iter()
+            .filter(|(at, _)| **at != [2, 0])
+            .all(|(_, b)| b.stage <= 2),
+        "ни один край не догнал корень"
+    );
+}
+
+/// Сбитый край держит весь фронт (§12.496): корень ждёт, пока он снова
+/// дозреет, и прогноз называет этот срок, а не свой.
+#[test]
+fn a_knocked_edge_holds_the_front() {
+    let mut sim = sim_from(&["#####", "#a..#", "#####"]);
+    let kind = sim.set_blight_kind(10, 3, true, 0);
+    let a = sim.set_site("Свалка", (2, 0));
+    sim.set_site("Дорога", (6, 0));
+    sim.seed_blight(a, kind);
+    sim.tick_n(45); // корень 3, края: [1,0] второй, [1,1] первой
+    assert_eq!(sim.blight_count(), 3);
+    assert!(
+        sim.world.resource_mut::<Blights>().knock([1, 0]),
+        "край сбит"
+    );
+    let (step, left) = sim.site_step(a).expect("очаг растёт");
+    assert!(matches!(step, Step::Spread { .. }));
+    assert_eq!(left, 10, "корень готов через 5, а край — через 10");
+    sim.tick_n(9);
+    assert_eq!(sim.blight_count(), 3, "ждёт края");
+    sim.tick_n(1);
+    assert_eq!(sim.blight_count(), 4, "дозрел — и шаг ровно в срок");
 }
 
 /// Очаг, гексы и корни, и гекс-цель идущей вылазки переживают снимок.
@@ -1485,4 +1560,121 @@ fn the_facade_reads_a_spot_from_its_code() {
     let edge = crate::hex::spot_code([2, 1]);
     assert!(sim.launch_node(m, 3, 1, edge), "на красный — идут");
     assert_eq!(sim.mission_spot(), Some([2, 1]));
+}
+
+// --- заросший вход (§12.497) -------------------------------------------------
+
+const EXIT: i16 = 3;
+
+/// Двор со шлюзом и одним котом: «Пошарить рядом» и «Расчистить вход»,
+/// порода с тяжёлой ступенью — чтобы надбавка за неё была видна, будь она в
+/// счёте.
+fn overgrown_yard() -> (Sim, usize, usize, usize) {
+    let mut sim = sim_from(&["#######", "#.....#", "#..a..#", "#.....#", "#######"]);
+    sim.set_exit(EXIT, true);
+    sim.force_tile(1, 3, EXIT);
+    let kind = sim.set_blight_kind(500, 3, false, 10);
+    sim.set_site("Свалка", (2, 0));
+    let scavenge = sim.set_mission(1, 20, &[]);
+    sim.set_nearby(scavenge);
+    let clear = sim.set_mission(1, 20, &[]);
+    sim.set_nearby(clear);
+    sim.set_mission_cleanses(clear, kind);
+    sim.set_mission_home(clear);
+    (sim, scavenge, clear, kind)
+}
+
+/// Чистый вход — заказа нет; зарос — он появляется, а заказы у базы
+/// закрываются. Дальние заказы и вылазка за своим тут ни при чём.
+#[test]
+fn an_overgrown_entrance_closes_the_outskirts_and_opens_its_clearing() {
+    let (mut sim, scavenge, clear, kind) = overgrown_yard();
+    assert!(
+        !sim.raid_gates(clear).possible,
+        "вход чист — расчищать нечего"
+    );
+    assert!(sim.raid_gates(scavenge).reachable, "рядом пошарить можно");
+
+    sim.seed_home(kind);
+    let gates = sim.raid_gates(clear);
+    assert!(gates.possible, "вход зарос — заказ появился");
+    assert_eq!(
+        gates.targets,
+        vec![crate::hex::spot_code([0, 0])],
+        "цель — гекс базы"
+    );
+    assert!(!sim.raid_gates(scavenge).reachable, "а у базы не пошарить");
+    assert!(
+        !sim.scavenge(scavenge, squad(&["a"]), -1),
+        "и заявку фасад не примет"
+    );
+}
+
+/// Один кот расчищает вход любой ступени (§12.497): разгребают, а не воюют, —
+/// база, где кот всё проспал, обязана выбраться сама. Вход выжжен на круг, и
+/// у базы снова можно пошарить.
+#[test]
+fn one_cat_clears_the_entrance_at_any_stage() {
+    let (mut sim, scavenge, clear, kind) = overgrown_yard();
+    sim.seed_home(kind);
+    let home = sim.world.resource::<SiteRules>().1;
+    sim.world
+        .resource_mut::<Blights>()
+        .cells
+        .get_mut(&home)
+        .unwrap()
+        .stage = 3;
+
+    assert!(sim.scavenge(clear, squad(&["a"]), -1), "одиночку пустили");
+    let cleared = (0..300).any(|_| {
+        sim.tick_n(1);
+        sim.home_blight().is_none()
+    });
+    assert!(cleared, "вход расчищен");
+    assert!(
+        sim.world.resource::<Blights>().ward_at(home) > 0,
+        "и земля выжжена"
+    );
+    assert!(
+        sim.raid_gates(scavenge).reachable,
+        "у базы снова можно пошарить"
+    );
+    assert!(!sim.is_captive("a"), "и кот дома, а не в плену");
+}
+
+/// Обычная зачистка вход не берёт, а зачистка входа — ничего, кроме него.
+#[test]
+fn only_the_entrance_order_aims_at_the_base() {
+    let (mut sim, _, clear, kind) = overgrown_yard();
+    let purge = sim.set_mission(2, 20, &[]);
+    sim.set_mission_cleanses(purge, kind);
+    let dump = sim.set_site("Шахты", (1, 0));
+    sim.seed_home(kind);
+    sim.seed_blight(dump, kind);
+
+    assert_eq!(sim.raid_gates(purge).targets, vec![sim.site_code(dump)]);
+    assert_eq!(
+        sim.raid_gates(clear).targets,
+        vec![crate::hex::spot_code([0, 0])]
+    );
+}
+
+/// В боевом рулсете вход расчищает один свободный кот без риска (§12.497):
+/// иначе база-одиночка, проспавшая очаг, теряла бы «Пошарить рядом» навсегда.
+#[test]
+fn the_shipped_ruleset_lets_one_cat_clear_the_entrance() {
+    let rs = shipped();
+    let m = rs
+        .missions
+        .iter()
+        .find(|m| m.home)
+        .expect("заказ на заросший вход есть");
+    assert!(!m.cleanses.is_empty(), "это зачистка");
+    assert!(m.nearby, "идут свободные коты, без стола");
+    assert_eq!(m.danger, 0, "сложности нет");
+    assert_eq!(m.harm, 0, "ран нет");
+    assert!(
+        m.requires == 0 && m.tech.is_empty() && m.raided.is_empty() && m.after.is_empty(),
+        "ворот нет"
+    );
 }

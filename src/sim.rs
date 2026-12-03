@@ -57,9 +57,7 @@ use crate::ruleset::{
 use crate::save::{FORMAT, SaveFile, capture, fingerprint, note, restore};
 use crate::schedule::build_schedule;
 use crate::seen::note_seen;
-use crate::sites::{
-    Step, aim_of, on_site, site_is_clear, site_step, spot_danger, stage_danger, targets_of,
-};
+use crate::sites::{Step, aim_of, on_site, order_is_clear, site_step, spot_danger, targets_of};
 use crate::skills::{
     Desk, Gone, SKILL_RAID, SKILL_SCIENCE, Tutor, class_sizes, desk_cap, desk_gate, lectern_of,
     lesson_bars, level_cap_of, level_of, tutor_cap, tutor_for, xp_ceiling,
@@ -359,6 +357,7 @@ impl Sim {
         // ответ на «есть ли он вообще»: нет очага — нет и заказа.
         let targets = targets_of(
             self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             def,
         );
@@ -389,10 +388,10 @@ impl Sim {
             // местом**: у зачистки места нет, у неё цель, — и разводить эти два
             // вопроса пришлось ровно потому, что прячется один, а второй обязан
             // остаться видимым с причиной словом (§12.79).
-            reachable: site_is_clear(
+            reachable: order_is_clear(
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
-                rule.site,
+                &rule,
             ),
             targets: targets.into_iter().map(spot_code).collect(),
             // Медленный край срока — свойство заказа, а не отряда (§12.71): тем
@@ -842,7 +841,9 @@ impl Sim {
                     found.push(i);
                     // Куда поползёт (§12.494) — те же участки, что прогноз
                     // назовёт по имени: тем же `next_step`.
-                    if let Some((Step::Spread(_, hits), _)) = site_step(brules, rules, blights, i) {
+                    if let Some((Step::Spread { hits, .. }, _)) =
+                        site_step(brules, rules, blights, i)
+                    {
                         found.extend(hits);
                     }
                 }
@@ -2516,6 +2517,7 @@ impl Sim {
                         .collect(),
                     site: site_index(&m.site),
                     cleanses: blight_index(&m.cleanses),
+                    home: m.home,
                     tech: (!m.tech.is_empty()).then(|| m.tech.clone()),
                     once: m.once,
                     auto: m.auto,
@@ -4552,7 +4554,7 @@ impl Sim {
             .enumerate()
             .map(|(def, r)| {
                 let spot = aim_of(rules, sites, blights, def, None).and_then(|(_, spot)| spot);
-                crew_danger(r, spot_danger(brules, blights, spot), guide, paws)
+                crew_danger(r, spot_danger(brules, sites, blights, spot), guide, paws)
             })
             .collect()
     }
@@ -4635,13 +4637,16 @@ impl Sim {
             }
             let targets = targets_of(
                 self.world.resource::<MissionRules>(),
+                self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
                 def,
             );
             for spot in targets {
-                let extra = stage_danger(
+                let extra = spot_danger(
                     self.world.resource::<BlightRules>(),
-                    self.world.resource::<Blights>().at(spot),
+                    self.world.resource::<SiteRules>(),
+                    self.world.resource::<Blights>(),
+                    Some(spot),
                 );
                 let danger = crew_danger(rule, extra, guide, paws);
                 let o = outcome(danger, crew_force(rule, forces.iter().copied()));
@@ -5087,6 +5092,7 @@ impl Sim {
             let taken = self.spots_taken(def);
             let free = targets_of(
                 self.world.resource::<MissionRules>(),
+                self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
                 def,
             )
@@ -5105,13 +5111,11 @@ impl Sim {
         let Some((aim, spot)) = aim else {
             return false;
         };
-        if rule.cleanses.is_none()
-            && !site_is_clear(
-                self.world.resource::<SiteRules>(),
-                self.world.resource::<Blights>(),
-                rule.site,
-            )
-        {
+        if !order_is_clear(
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            &rule,
+        ) {
             return false;
         }
         // Больше предела бригада не уводит: вилку задаёт заказ, а не приписка
@@ -9471,11 +9475,12 @@ impl Sim {
             // взять мир мутабельно. Тем же выражением, что и на возвращении.
             let spot_extra: Vec<(Hex, i32)> = {
                 let brules = self.world.resource::<BlightRules>();
+                let sites = self.world.resource::<SiteRules>();
                 let blights = self.world.resource::<Blights>();
                 blights
                     .cells
-                    .iter()
-                    .map(|(&at, b)| (at, stage_danger(brules, Some(*b))))
+                    .keys()
+                    .map(|&at| (at, spot_danger(brules, sites, blights, Some(at))))
                     .collect()
             };
             let home = self.world.resource::<SiteRules>().1;
@@ -9719,14 +9724,18 @@ impl Sim {
                         root: blight.is_some_and(|b| b.is_root(r.at)),
                         step: match step.as_ref().map(|(s, _)| s) {
                             Some(Step::Grow(_)) => "grow".into(),
-                            Some(Step::Spread(_, hits)) if hits.is_empty() => "creep".into(),
-                            Some(Step::Spread(..)) => "spread".into(),
+                            Some(Step::Spread { hits, .. }) if hits.is_empty() => "creep".into(),
+                            Some(Step::Spread { .. }) => "spread".into(),
                             Some(Step::Held) => "held".into(),
                             None => String::new(),
                         },
                         step_in: step.as_ref().map_or(0, |(_, t)| *t),
+                        step_path: match &step {
+                            Some((Step::Spread { from, to, .. }, _)) => vec![*from, *to],
+                            _ => Vec::new(),
+                        },
                         step_to: match step {
-                            Some((Step::Spread(_, hits), _)) => hits,
+                            Some((Step::Spread { hits, .. }, _)) => hits,
                             _ => Vec::new(),
                         },
                         ward: blights.ward_at(r.at),
@@ -10414,10 +10423,7 @@ impl Sim {
             outskirts,
             combo,
             sites,
-            blight_area: crate::sites::blight_area(
-                self.world.resource::<SiteRules>(),
-                self.world.resource::<Blights>(),
-            ),
+            blight_area: crate::sites::blight_area(self.world.resource::<Blights>()),
             blight_cells,
             fame,
             standing,

@@ -226,6 +226,9 @@ pub(crate) struct RaidRules<'w> {
     pub(crate) blights: Res<'w, BlightRules>,
     /// Какой вылазкой база осваивает возможность отряда (§12.261).
     pub(crate) abilities: Res<'w, AbilityRules>,
+    /// Карта штаба: гекс базы, на котором заросший вход надбавки не даёт
+    /// (§12.497).
+    pub(crate) sites: Res<'w, SiteRules>,
 }
 
 /// Параметр, которым отряд режет опасность вылазки (§12.70). Имя, а не номер:
@@ -1098,6 +1101,7 @@ pub(crate) fn run_missions(
         health: hurts,
         blights: blight_rules,
         abilities: ability_rules,
+        sites: site_rules,
     } = raid_rules;
     let raid = skill_rules.index_of(SKILL_RAID);
     let comms = skill_rules.index_of(SKILL_RELAY);
@@ -1219,7 +1223,7 @@ pub(crate) fn run_missions(
             // Надбавка за очаг там, куда ходили (§12.198). Цель заморожена в
             // момент заявки, а ступень берётся **сейчас**: отряд встретит то,
             // что успело вырасти за дорогу, — в этом и цена промедления.
-            let extra = spot_danger(&blight_rules, &blights, mission.spot);
+            let extra = spot_danger(&blight_rules, &site_rules, &blights, mission.spot);
             let out = outcome(crew_danger(rule, extra, guide, squad.len()), force);
 
             // Плата копится **по тикам** (§12.369), а не падает разом на конце

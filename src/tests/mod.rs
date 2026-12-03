@@ -2738,7 +2738,8 @@ impl Sim {
     }
 
     /// Снять очаг с участка мимо зачистки, без выжженной земли — «очаг
-    /// зачистили с соседнего гаража». Корень уносит весь очаг, край — себя.
+    /// зачистили с соседнего гаража». Корень уносит весь очаг, край — себя:
+    /// это короткий путь теста, в мире сироты угасают сами (§12.496).
     fn clear_blight(&mut self, site: usize) {
         let cell = self.site_hex(site);
         let mut blights = self.world.resource_mut::<Blights>();
@@ -2823,6 +2824,28 @@ impl Sim {
         if let Some(rule) = self.world.resource_mut::<MissionRules>().0.get_mut(def) {
             rule.cleanses = Some(kind);
         }
+    }
+
+    /// Сделать зачистку зачисткой **входа** (§12.497): цель — только гекс базы.
+    fn set_mission_home(&mut self, def: usize) {
+        if let Some(rule) = self.world.resource_mut::<MissionRules>().0.get_mut(def) {
+            rule.home = true;
+        }
+    }
+
+    /// Посадить очаг на гекс базы (§12.497) — то, что делает дошедший фронт.
+    fn seed_home(&mut self, kind: usize) -> bool {
+        let home = self.world.resource::<SiteRules>().1;
+        self.world.resource_mut::<Blights>().seed(home, kind)
+    }
+
+    /// Что на гексе базы: `(порода, ступень)`; `None` — вход чист.
+    fn home_blight(&self) -> Option<(usize, i32)> {
+        let home = self.world.resource::<SiteRules>().1;
+        self.world
+            .resource::<Blights>()
+            .at(home)
+            .map(|b| (b.def, b.stage))
     }
 
     /// Прогноз участка ровно так, как его видит снимок (§12.198): что будет

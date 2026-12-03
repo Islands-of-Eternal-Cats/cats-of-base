@@ -12352,9 +12352,9 @@ function siteWhy(id) {
 }
 
 // Прогноз участка словом. Тег считает ядро, здесь только называем: «grow» —
-// поднимется ступенью, «spread» — область дотянется до участков (каких
-// именно — `step_to`), «creep» — область подползёт на гекс, никого не задев
-// (§12.494), «held» — расти и ползти некуда.
+// поднимется ступенью, «spread» — корень заразит участок (какой — `step_to`),
+// «creep» — подползёт на соседний гекс, никого не задев (§12.494, §12.496),
+// «held» — расти и ползти некуда.
 function stepWords(i) {
   const st = sites[i];
   if (!st || !st.step) return "";
@@ -12363,7 +12363,14 @@ function stepWords(i) {
     const names = (st.step_to ?? []).map((j) => `«${siteLabel(j)}»`).join(", ");
     return `через ${st.step_in} расползётся на ${names}`;
   }
-  if (st.step === "creep") return `через ${st.step_in} очаг расползётся на соседние гексы`;
+  if (st.step === "creep") {
+    // Следующий гекс — сама база (§12.497): это не «соседний гекс», а вход.
+    const to = st.step_path?.[1];
+    const home = meta?.outskirts?.home ?? [0, 0];
+    if (to && to[0] === home[0] && to[1] === home[1])
+      return `через ${st.step_in} очаг зарастит вход базы`;
+    return `через ${st.step_in} очаг расползётся на соседний гекс`;
+  }
   return `через ${st.step_in} станет ступенью ${st.stage + 1}`;
 }
 
@@ -12400,7 +12407,12 @@ function syncCells() {
   const layer = raidUi?.mapCol?.querySelector(".map-cells");
   if (!layer || !siteHexPx) return;
   const onSite = new Set(sites.map((st) => st.code));
-  const list = blightCells.filter((c) => !onSite.has(c.code));
+  // Гекс базы кнопкой не становится (§12.497): клик по нему — это база, и
+  // «Расчистить вход» стоит в её колонке. Красным его кроет контур области.
+  const home = meta?.outskirts?.home ?? [0, 0];
+  const list = blightCells.filter(
+    (c) => !onSite.has(c.code) && !(c.at[0] === home[0] && c.at[1] === home[1]),
+  );
   const key =
     list.map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`).join(";") +
     `|${mapSpot}`;
@@ -12424,54 +12436,44 @@ function syncCells() {
     .join("");
 }
 
-// Куда поползёт очаг — картинкой на карте штаба (§12.437). Цель и срок
-// считает ядро (`SiteSnap::step == "spread"`, `step_to`, `step_in`) — то же,
-// что `stepWords` говорит словом; вид только рисует: изогнутую пунктирную
-// стрелку от края пятна к соседу и призрачный контур пятна, которое там
-// встанет. Призрак — того же размера, что первая ступень, и пунктиром: очага
-// там ещё нет. Узлы пересобираются только на смене цели, срок пишется в текст.
+// Куда шагнёт очаг — картинкой на карте штаба (§12.437, §12.496). Шаг
+// считает ядро (`SiteSnap::step_path` — `[откуда, куда]` гексами, `step_in`) —
+// то же, что `stepWords` говорит словом; вид только рисует: пунктирную стрелку
+// с края на гекс, который корень заразит, и призрачный гекс там. Угроза у
+// корня одна, поэтому стрелка у очага одна. Узлы пересобираются только на
+// смене шага, срок пишется в текст.
 function syncSpreads() {
   const layer = raidUi?.mapCol?.querySelector(".map-spreads");
-  if (!layer) return;
-  const R = SITE_R;
-  // Целей у шага бывает несколько (§12.494): область дотягивается разом до
-  // всех участков на новом краю, и стрелка идёт к каждому.
-  const list = sites.flatMap((st, i) =>
-    st?.step === "spread"
-      ? (st.step_to ?? [])
-          .filter((to) => siteSpots[to])
-          .map((to) => ({ st, i, to }))
-      : [],
-  );
-  const key = list.map(({ i, to }) => `${i}>${to}`).join(";");
+  if (!layer || !siteHexPx) return;
+  const list = sites
+    .map((st, i) => ({ st, i }))
+    .filter(({ st }) => (st?.step === "spread" || st?.step === "creep") && st.step_path?.length === 2);
+  const key = list.map(({ st }) => st.step_path.map((c) => c.join(",")).join(">")).join(";");
   if (layer.dataset.key !== key) {
     layer.dataset.key = key;
+    const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
     layer.innerHTML = list
-      .map(({ i, to }) => {
-        const [ax, ay] = siteSpots[i];
-        const [bx, by] = siteSpots[to];
+      .map(({ st }) => {
+        const [ax, ay] = siteHexPx(st.step_path[0]);
+        const [bx, by] = siteHexPx(st.step_path[1]);
         const dx = bx - ax;
         const dy = by - ay;
         const len = Math.hypot(dx, dy) || 1;
         const ux = dx / len;
         const uy = dy / len;
-        // Начало — с края пятна, конец — у края призрака: стрелка не лезет
-        // под значки и не прячется под штриховкой.
-        const s0 = Math.min(R * 1.6, len * 0.35);
-        const s1 = Math.min(R * 1.45, len * 0.35);
-        const x0 = ax + ux * s0;
-        const y0 = ay + uy * s0;
-        const x1 = bx - ux * s1;
-        const y1 = by - uy * s1;
-        // Лёгкий изгиб — чтобы не сливаться с пунктиром ребра соседства.
-        const bend = Math.min(26, len * 0.12);
+        const x0 = ax + ux * len * 0.25;
+        const y0 = ay + uy * len * 0.25;
+        const x1 = bx - ux * len * 0.25;
+        const y1 = by - uy * len * 0.25;
+        // Лёгкий изгиб — чтобы стрелка не сливалась с ребром гекса.
+        const bend = len * 0.12;
         const cx = (x0 + x1) / 2 - uy * bend;
         const cy = (y0 + y1) / 2 + ux * bend;
-        const lx = (x0 + 2 * cx + x1) / 4 - uy * 14;
-        const ly = (y0 + 2 * cy + y1) / 4 + ux * 14;
+        const lx = bx - uy * 14;
+        const ly = by + ux * 14;
         return (
           `<g class="map-spread">` +
-          `<path class="map-spread-ghost" transform="translate(${bx},${by})" d="${blightBlob(to, R * 1.3)}"/>` +
+          `<path class="map-spread-ghost" transform="translate(${bx.toFixed(1)},${by.toFixed(1)})" d="${siteHex(r)}"/>` +
           `<path class="map-spread-arrow" d="M${x0.toFixed(1)} ${y0.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" marker-end="url(#map-spread-head)"/>` +
           `<text class="map-spread-in" x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}"></text>` +
           `</g>`
@@ -12605,9 +12607,13 @@ function raidGate(i, node) {
   const reachable = gates?.reachable ?? true;
   const targets = gates?.targets ?? [];
   const cleans = !!def.cleanses;
+  // Заказ у самой базы закрывает заросший вход (§12.497): чинится он
+  // «Расчистить вход», и причина называет его.
   const blightWhy = reachable
     ? null
-    : `участок заражён: ${esc(siteWhy(def.site))}`;
+    : def.site
+      ? `участок заражён: ${esc(siteWhy(def.site))}`
+      : `вход зарос — сначала «${esc(entranceLabel())}»`;
   // Дверь наружу — старше всех прочих причин: гаража нет, и слота нет ни у
   // одного отряда, то есть заявку фасад отклонит молча (§12.53).
   // «Пошарить рядом» стола не просит (§12.349): ему нужна только дверь.
@@ -13038,6 +13044,11 @@ function scrollToSiteCard(i) {
   if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
 }
 
+// Имя заказа на заросший вход (§12.497) — из палитры, а не строкой в коде.
+function entranceLabel() {
+  return (meta?.missions ?? []).find((m) => m.home)?.label ?? "Расчистить вход";
+}
+
 // Цель зачистки, выбранная игроком на карте (§12.199): выбранный участок, если
 // на нём и правда горит нужная порода. Иначе `null` — и кнопка гаснет с
 // причиной словом, а не отправляет отряд туда, куда игрок не показывал.
@@ -13049,6 +13060,9 @@ function scrollToSiteCard(i) {
 // участка (`mapSpot`) или гекс выбранного участка (`SiteSnap::code`).
 function pickedTarget(def) {
   const targets = raids[def]?.targets ?? [];
+  // Зачистка входа (§12.497): цель у неё одна — гекс базы, и выбирать её на
+  // карте незачем: заказ стоит у самой базы.
+  if (meta?.missions?.[def]?.home) return targets[0] ?? null;
   const at = mapSpot >= 0 ? mapSpot : (sites[pickedSite()]?.code ?? -1);
   return targets.includes(at) ? at : null;
 }
@@ -13067,7 +13081,7 @@ function cellOf(code) {
 // Гекс очага словом (§12.495): корень или край, ступень, отрезан ли.
 function cellWords(c) {
   if (!c) return "";
-  const kind = c.root ? "корень очага" : c.cut ? "край, отрезанный просекой" : "край очага";
+  const kind = c.root ? "корень очага" : c.cut ? "край без корня — угасает" : "край очага";
   return `${blightLabel(c.blight)} · ${kind} · ступень ${c.stage}`;
 }
 
