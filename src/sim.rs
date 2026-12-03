@@ -5442,8 +5442,10 @@ impl Sim {
     /// прямой от базы к месту заказа, а добыча отработанного заказа — с собой.
     ///
     /// Отказ — тег: `home` (отряд ещё на базе), `working` (обычная вылазка
-    /// работает на месте: её исход не бросают, приказ — после конца работы).
-    /// `working_ok` пускает и работающих — «Домой» бросает работу.
+    /// работает на месте: её исход не бросают, приказ — после конца работы),
+    /// `free` (вылазка без отряда) и `mixed` (сборная из нескольких отрядов) —
+    /// поле только у отряда, §12.500. `working_ok` пускает и работающих —
+    /// «Домой» бросает работу.
     fn field_of(&mut self, mission_e: Entity, working_ok: bool) -> Result<Field, &'static str> {
         if !self.crew_of(mission_e).iter().any(|&(_, away)| away) {
             return Err("home");
@@ -5453,6 +5455,15 @@ impl Sim {
         };
         if let Some(field) = &m.field {
             return Ok(field.clone());
+        }
+        // Поле — у отряда (§12.500): вылазка без отряда и сборная из
+        // нескольких отрядов полевой не становятся — ходят туда и обратно.
+        // Уже полевую (старый снимок) не трогаем: домой её вести надо.
+        if m.crew.is_none() {
+            return Err("free");
+        }
+        if !m.joined.is_empty() {
+            return Err("mixed");
         }
         let (def, site, spot, verdict) = (m.def, m.site, m.spot, m.verdict);
         let (trip, span, left) = (m.travel, m.span, m.left);
@@ -5786,11 +5797,16 @@ impl Sim {
         true
     }
 
-    /// Вывести отряды и свободных котов наружу без заказа (§12.498): отряд
-    /// собирается и уходит через шлюз, как на вылазку, а снаружи стоит на гексе
-    /// базы или идёт к гексу `code` (`spot_code`, `-1` — стоять у порога).
-    /// Стол держится так же, как у вылазки (§12.59): отряд снаружи — отряд в
-    /// деле. Свободные коты без отряда идут без стола, как «Пошарить рядом».
+    /// Вывести отряд наружу без заказа (§12.498): отряд собирается и уходит
+    /// через шлюз, как на вылазку, а снаружи стоит на гексе базы или идёт к
+    /// гексу `code` (`spot_code`, `-1` — стоять у порога). Стол держится так
+    /// же, как у вылазки (§12.59): отряд снаружи — отряд в деле.
+    ///
+    /// Наружу выходит **ровно один отряд** (§12.500); свободные коты `units`
+    /// ему **приданы**: идут его составом (`Squad` без `Enlisted`), а на
+    /// возвращении снова свободны — `Squad` снимается со всех, в состав их
+    /// никто не писал. Свободные без отряда и сборная из отрядов наружу не
+    /// выходят: у похода должно быть лицо и один стол.
     pub fn sortie(&mut self, cells: Vec<i32>, units: Vec<String>, code: i32) -> bool {
         note(
             &mut self.world,
@@ -5802,6 +5818,9 @@ impl Sim {
             .iter()
             .filter_map(|&[x, y]| self.squad_at(x, y, true))
             .collect();
+        if teams.len() != 1 {
+            return false;
+        }
         for &(x, y) in &teams {
             if !self.node_is_free(x, y) || self.world.resource::<AutoRaids>().of(x, y).is_some() {
                 return false;
@@ -5824,8 +5843,7 @@ impl Sim {
         all.extend(units);
         all.sort_unstable();
         all.dedup();
-        let solo = teams.is_empty();
-        if !solo && self.raids_running() >= self.node_count() {
+        if self.raids_running() >= self.node_count() {
             return false;
         }
         let crew = self.node_crew(&all);
@@ -5833,14 +5851,7 @@ impl Sim {
             return false;
         };
         let ready: Vec<Entity> = self.ready_crew(&all).iter().map(|&(e, _)| e).collect();
-        let node = if solo {
-            let map = self.world.resource::<BaseMap>();
-            let tiles = self.world.resource::<TileRules>();
-            nearest_exit(map, tiles, first)
-        } else {
-            self.free_node_cell(Some(first))
-        };
-        let Some(node) = node else {
+        let Some(node) = self.free_node_cell(Some(first)) else {
             return false;
         };
         let home = self.world.resource::<SiteRules>().1;
@@ -5850,7 +5861,7 @@ impl Sim {
             .spawn(Mission {
                 def: NO_ORDER,
                 node,
-                exit: solo.then_some(node),
+                exit: None,
                 brief: 0,
                 site: None,
                 spot: None,
@@ -5863,9 +5874,9 @@ impl Sim {
                 toll: 0,
                 abilities: 0,
                 gather: 0,
-                solo,
-                crew: teams.first().copied(),
-                joined: teams.get(1..).map(<[_]>::to_vec).unwrap_or_default(),
+                solo: false,
+                crew: Some(teams[0]),
+                joined: Vec::new(),
                 drained: 0,
                 harmed: 0,
                 due: 0,

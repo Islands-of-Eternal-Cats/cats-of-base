@@ -2041,6 +2041,15 @@ impl Sim {
     /// отрядом, а не про дорогу к столу, отряд ставится сразу; что стол
     /// открывается «Пошарить», стережёт `the_shipped_ruleset_opens_the_table_by_scavenging`.
     /// Возвращает якорь стола.
+    /// Вывести наружу отряд на столе `at` (§12.500): первый кот — его
+    /// состав, остальные приданы ему свободными.
+    pub(super) fn go_out(&mut self, at: (i32, i32), ids: &[&str], code: i32) -> bool {
+        let (lead, rest) = ids.split_first().expect("хоть один кот");
+        assert!(self.enlist(lead, at.0, at.1), "{lead} в отряд");
+        let units = rest.iter().map(|s| (*s).to_string()).collect();
+        self.sortie(vec![at.0, at.1], units, code)
+    }
+
     fn add_squad(&mut self) -> (i32, i32) {
         let def = self.structure_index("muster").expect("место брифинга");
         // Палитровый стол открывается только починенным (§12.418), и Свалку

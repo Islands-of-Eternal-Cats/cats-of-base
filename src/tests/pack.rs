@@ -37,10 +37,6 @@ fn pack_world() -> (Sim, usize) {
     (sim, far)
 }
 
-fn cats(ids: &[&str]) -> Vec<String> {
-    ids.iter().map(|s| s.to_string()).collect()
-}
-
 impl Sim {
     /// Свойства рюкзака у предмета (§12.499).
     fn set_packable(&mut self, item: usize, pack: i32, patch: i32, camp: i32, wake: i32) {
@@ -156,7 +152,7 @@ fn a_squad_packs_before_it_leaves() {
     sim.put_item(1, 1, RATION, 3);
     sim.tick();
     assert!(sim.set_kit("b", 0, RATION as i32, 3));
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.away_soon("b");
     assert_eq!(sim.pack_of("b"), vec![(RATION, 3)], "ушёл с пайками");
 }
@@ -168,7 +164,7 @@ fn a_ration_in_the_pack_keeps_the_squad_out() {
     let (mut sim, _) = pack_world();
     sim.set_food(500, 100, 2);
     sim.stuff_pack("b", RATION, 1);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([2, 0])));
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([2, 0])));
     sim.set_fed("b", 40);
     sim.away_soon("b");
     sim.tick_n(40);
@@ -184,7 +180,7 @@ fn a_ration_in_the_pack_keeps_the_squad_out() {
 fn a_medkit_in_the_pack_patches_the_wounded() {
     let (mut sim, far) = pack_world();
     sim.set_health_rules(100, 30, 0);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.away_soon("a");
     let mission = sim.the_mission();
     sim.set_health("a", 20);
@@ -211,7 +207,7 @@ fn a_bedroll_makes_camp_instead_of_turning_home() {
     let (mut sim, far) = pack_world();
     sim.set_needs(1000, 400, 0);
     sim.stuff_pack("a", BEDROLL, 1);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.away_soon("a");
     let mission = sim.the_mission();
     sim.set_energy("a", 20);

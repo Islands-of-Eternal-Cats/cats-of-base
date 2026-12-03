@@ -1091,7 +1091,8 @@ onPanelClick(raidWinEl, ".field-home", (b) =>
     y: Number(b.dataset.y),
   }),
 );
-// Выход наружу без заказа (§12.498): выбранный отряд или отмеченные свободные.
+// Выход наружу без заказа (§12.498): выбранный отряд, отмеченные свободные —
+// приданы ему (§12.500).
 onPanelClick(raidWinEl, ".sortie-go", (b) => {
   if (b.classList.contains("off")) return;
   const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
@@ -21031,9 +21032,16 @@ function crewGroups(sel) {
     // же выражением, что ворота). «Пошарить рядом» уходит без него, дальняя
     // вылазка ждёт — слова верны для обоих: «сейчас не пойдёт».
     const unready = on && (outskirtsUnfit?.has(e.id) ?? false);
+    // Свободный, ушедший с отрядом, ему **придан** (§12.500): идёт его
+    // составом, а вернувшись — снова свободен. Без слова строка под шапкой
+    // отряда читалась бы зачислением насовсем.
+    const trip = e.away && !e.captive ? outOf(e) : null;
+    const attached = !!trip && nodes.some((n) => missionHolds(trip, n.x, n.y));
     const noteText = stranded
       ? "рации нет — связи не будет"
-      : unready
+      : attached
+        ? "придан отряду — вернётся свободным"
+        : unready
         ? `${note || "не готов"} — сейчас не пойдёт`
         : duty && !note
           ? "дежурит у рации"
@@ -21403,7 +21411,17 @@ const FIELD_WHY = {
   hurt: "в отряде раненый — сначала домой",
   tired: "не хватит бодрости дойти, сделать и вернуться на базу",
   hungry: "не хватит сытости дойти, сделать и вернуться на базу",
+  free: "без отряда приказов снаружи нет — только туда и обратно",
+  mixed: "сборная из отрядов ходит только туда и обратно",
 };
+
+// Выход наружу — только отряду (§12.500): причины погашенного «Выйти».
+const SORTIE_FREE =
+  "наружу выходит отряд — выберите отряд, свободных можно придать ему";
+const SORTIE_MANY =
+  "наружу выходит один отряд — сборная из отрядов ходит только на заказ";
+const SORTIE_TIP =
+  "Без заказа: отряд стоит снаружи, пока не прикажут или не кончится запас";
 
 // Короткое слово стадии полевого отряда в заголовке группы (§12.498).
 const FIELD_MARK = {
@@ -21669,21 +21687,42 @@ function syncRaidCards(raid, node) {
       want.unshift(ruled);
     }
   }
-  // Выход наружу без заказа (§12.498): отряд дома или отмеченные свободные
-  // коты выходят за шлюз и стоят у порога; дальше — заказы с места и «иди
-  // сюда» по гексам карты. Ворота сбора те же, что у вылазки, — в ядре.
+  // Выход наружу без заказа (§12.498): отряд дома выходит за шлюз и стоит у
+  // порога; дальше — заказы с места и «иди сюда» по гексам карты. Ворота
+  // сбора те же, что у вылазки, — в ядре. С §12.500 наружу выходит **ровно
+  // один отряд**: отмеченные свободные ему приданы и вернутся свободными, а
+  // одни свободные или сборная из отрядов наружу не выходят — карточка стоит
+  // погашенной с причиной словом (§12.53), чтобы «Выйти» не пропадало молча.
   const freeGo = node.nearby && nearbyPick.size > 0;
   const squadGo =
-    !raid && !node.nearby && !node.busy && node.crew?.length && !squadRuled(node);
+    !raid &&
+    !node.nearby &&
+    !node.busy &&
+    (node.crew?.length || nearbyPick.size) &&
+    !squadRuled(node);
   if (freeGo || squadGo) {
+    const many =
+      squadGo &&
+      [...squadJoin].some((k) => {
+        const [jx, jy] = k.split(",").map(Number);
+        const n = nodeAt(jx, jy);
+        return n && !n.busy && !squadRuled(n) && !(jx === node.x && jy === node.y);
+      });
+    const why = freeGo ? SORTIE_FREE : many ? SORTIE_MANY : "";
     const at = squadGo ? ` data-x="${node.x}" data-y="${node.y}"` : "";
+    const tip = why || SORTIE_TIP;
+    const sub =
+      squadGo && !many && nearbyPick.size
+        ? `выйдут за шлюз и встанут у порога; ${nearbyPick.size === 1 ? "свободный кот придан отряду и вернётся свободным" : `${plural(nearbyPick.size, "свободный кот", "свободных кота", "свободных котов")} приданы отряду и вернутся свободными`}`
+        : "выйдут за шлюз и встанут у порога — дальше заказы прямо с места и «иди сюда» по гексам карты, пока хватает бодрости и сытости";
     want.unshift([
       "sortie",
       '<div class="raidwin-card sortie-card">' +
         '<div class="raidwin-name">Выйти наружу</div>' +
-        '<div class="cat-sub">выйдут за шлюз и встанут у порога — дальше заказы прямо с места и «иди сюда» по гексам карты, пока хватает бодрости и сытости</div>' +
-        `<div class="raidwin-act"><button class="tool sortie-go on" data-key="sortie@${node.x},${node.y}"${at}` +
-        ' data-tip="Без заказа: отряд стоит снаружи, пока не прикажут или не кончится запас">Выйти</button></div>' +
+        `<div class="cat-sub">${sub}</div>` +
+        (why ? `<div class="raidwin-why">${why}</div>` : "") +
+        `<div class="raidwin-act"><button class="tool sortie-go ${why ? "off" : "on"}" data-key="sortie@${node.x},${node.y}"${at}` +
+        ` data-tip="${tip}">Выйти</button></div>` +
         "</div>",
     ]);
   }

@@ -72,7 +72,7 @@ impl Sim {
 #[test]
 fn a_sortie_stands_outside_until_ordered() {
     let (mut sim, ..) = field_world();
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1), "вышли");
+    assert!(sim.go_out(GATE, &["a", "b"], -1), "вышли");
     sim.tick_until_away("a");
     sim.tick_n(100);
 
@@ -86,7 +86,7 @@ fn a_sortie_stands_outside_until_ordered() {
 #[test]
 fn a_field_squad_walks_hex_by_hex() {
     let (mut sim, ..) = field_world();
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([3, 0])));
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([3, 0])));
     sim.tick_until_away("a");
     assert_eq!(sim.field_now().expect("снаружи").at, [0, 0]);
 
@@ -109,7 +109,7 @@ fn a_field_squad_walks_hex_by_hex() {
 #[test]
 fn two_orders_in_a_row_bring_all_the_loot_home() {
     let (mut sim, near, far) = field_world();
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let (x, y) = GATE;
 
@@ -139,7 +139,7 @@ fn two_orders_in_a_row_bring_all_the_loot_home() {
 #[test]
 fn the_road_to_the_next_order_starts_where_the_squad_stands() {
     let (mut sim, near, far) = field_world();
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let (x, y) = GATE;
     assert!(sim.field_order(x, y, near, -1));
@@ -161,7 +161,7 @@ fn the_road_to_the_next_order_starts_where_the_squad_stands() {
 #[test]
 fn a_finished_field_order_is_free_again() {
     let (mut sim, near, _) = field_world();
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let (x, y) = GATE;
     assert!(sim.field_order(x, y, near, -1));
@@ -231,7 +231,7 @@ fn a_working_raid_is_not_redirected() {
 fn a_tired_squad_turns_home_by_itself() {
     let (mut sim, ..) = field_world();
     sim.set_needs(100, 0, 0);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([2, 0])));
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([2, 0])));
     sim.set_energy("a", 60);
     sim.tick_until_away("a");
 
@@ -257,7 +257,7 @@ fn a_tired_squad_turns_home_by_itself() {
 fn a_hungry_squad_turns_home_too() {
     let (mut sim, ..) = field_world();
     sim.set_food(500, 100, 2);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), spot_code([2, 0])));
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([2, 0])));
     sim.set_fed("b", 40);
     sim.tick_until_away("b");
     sim.tick_n(40);
@@ -273,7 +273,7 @@ fn the_order_gate_says_what_the_squad_lacks() {
     sim.set_needs(100, 0, 0);
     sim.set_food(500, 100, 2);
     sim.set_health_rules(100, 30, 0);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let mission = sim.only_mission();
     let (ok, span) = sim.field_gate(mission, far, None);
@@ -299,7 +299,7 @@ fn the_order_gate_says_what_the_squad_lacks() {
 fn a_field_squad_does_not_walk_past_its_reach() {
     let (mut sim, ..) = field_world();
     sim.set_needs(100, 0, 0);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let (x, y) = GATE;
     assert!(
@@ -321,7 +321,7 @@ fn a_failed_field_order_sends_the_squad_home() {
     let hard = sim.set_risky_mission(2, 10, 50, 10, &[(0, 5)]);
     let site = sim.set_site("Логово", (2, 0));
     sim.set_mission_site(hard, site);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     assert!(sim.field_order(GATE.0, GATE.1, hard, -1));
     sim.tick_n(2 * PACE as usize + 3);
@@ -358,7 +358,7 @@ fn a_field_squad_survives_a_save() {
 fn standing_outside_does_not_train() {
     let (mut sim, near, _) = field_world();
     let raid = sim.set_skill("raid", &[100, 400]);
-    assert!(sim.sortie(vec![], cats(&["a", "b"]), -1));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     sim.tick_n(200);
     assert_eq!(sim.xp_of("a", raid), 0, "стояли — опыта нет");
@@ -366,6 +366,99 @@ fn standing_outside_does_not_train() {
     sim.set_mission_work(near, 40);
     sim.tick_n(60);
     assert!(sim.xp_of("a", raid) > 0, "поработали — опыт есть");
+}
+
+/// Приданный кот (§12.500) идёт составом отряда, а вернувшись — снова
+/// свободен: в отряд его никто не записывал.
+#[test]
+fn an_attached_cat_comes_home_free() {
+    let (mut sim, ..) = field_world();
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("b");
+    assert!(sim.in_squad("b"), "придан отряду");
+    assert_eq!(sim.enlisted_at("b"), None, "но не зачислен");
+    assert!(sim.field_home(GATE.0, GATE.1), "домой");
+    sim.tick_n(20);
+    assert!(!sim.is_away("b"), "вернулся");
+    assert!(!sim.in_squad("b"), "свободен");
+    assert_eq!(sim.enlisted_at("b"), None);
+    assert_eq!(
+        sim.roster_at(GATE.0, GATE.1),
+        cats(&["a"]),
+        "состав прежний"
+    );
+}
+
+/// Наружу без отряда не выходят (§12.500): у похода нет ни лица, ни стола.
+#[test]
+fn free_cats_alone_do_not_go_outside() {
+    let (mut sim, ..) = field_world();
+    assert!(
+        !sim.sortie(vec![], cats(&["a", "b"]), -1),
+        "без отряда — нельзя"
+    );
+    assert_eq!(sim.missions_now(), 0);
+}
+
+/// Мир с двумя столами-шлюзами: `GATE` и `SECOND`.
+const SECOND: (i32, i32) = (4, 1);
+
+fn two_squad_world() -> (Sim, usize) {
+    let (mut sim, near, _) = field_world();
+    sim.force_tile(SECOND.0, SECOND.1, 1);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert!(sim.enlist("b", SECOND.0, SECOND.1));
+    (sim, near)
+}
+
+/// Сборная из двух отрядов наружу не выходит (§12.500).
+#[test]
+fn two_squads_do_not_go_outside_together() {
+    let (mut sim, _) = two_squad_world();
+    let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
+    assert!(!sim.sortie(cells, vec![], -1), "сборная — нельзя");
+    assert_eq!(sim.missions_now(), 0);
+}
+
+/// Сборная на обычной вылазке полевых приказов не получает (§12.500): ходит
+/// туда и обратно, а ворота называют причину.
+#[test]
+fn a_mixed_raid_takes_no_field_orders() {
+    let (mut sim, near) = two_squad_world();
+    let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
+    assert!(sim.launch_nodes(near, cells, vec![], -1), "сборная ушла");
+    sim.tick_until_away("a");
+    sim.tick_until_away("b");
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "mixed");
+    assert_eq!(sim.field_gate(mission, near, None).0, "mixed");
+    assert!(!sim.field_home(GATE.0, GATE.1), "и «Домой» ей не нужен");
+}
+
+/// Свободные коты на обычной вылазке без отряда полевых приказов не
+/// получают (§12.500).
+#[test]
+fn a_raid_without_a_squad_takes_no_field_orders() {
+    let (mut sim, near, _) = field_world();
+    assert!(
+        sim.launch_nodes(near, vec![], cats(&["a", "b"]), -1),
+        "ушли"
+    );
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "free");
+}
+
+/// Отряд с приданным котом на обычной вылазке приказ получает: поле — у
+/// отряда, приданные идут с ним.
+#[test]
+fn a_squad_with_an_attached_cat_takes_field_orders() {
+    let (mut sim, near, _) = field_world();
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert!(sim.launch_nodes(near, vec![GATE.0, GATE.1], cats(&["b"]), -1));
+    sim.tick_until_away("b");
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "");
 }
 
 #[test]
