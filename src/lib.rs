@@ -67,6 +67,7 @@ mod missions;
 mod movement;
 mod needs;
 mod path;
+mod prologue;
 mod relay;
 mod research;
 mod roles;

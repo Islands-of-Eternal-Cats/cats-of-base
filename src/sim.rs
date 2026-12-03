@@ -203,7 +203,7 @@ impl Sim {
     }
 
     /// Сущность-чертёж на клетке (x, y), если есть.
-    fn blueprint_at(&mut self, x: i32, y: i32) -> Option<Entity> {
+    pub(crate) fn blueprint_at(&mut self, x: i32, y: i32) -> Option<Entity> {
         let mut q = self.world.query::<(Entity, &Blueprint)>();
         for (e, bp) in q.iter(&self.world) {
             if bp.x == x && bp.y == y {
@@ -1030,6 +1030,7 @@ impl Sim {
         };
         let tick = self.world.resource::<SimTime>().tick;
         let mode = *self.world.resource::<GameMode>();
+        let clock = self.clock_start();
         let taken = self.world.resource::<Goals>();
         rules
             .iter()
@@ -1066,10 +1067,14 @@ impl Sim {
                         GoalKind::Optional => "optional",
                         GoalKind::Hidden => "hidden",
                     },
-                    before: rule.before.unwrap_or(0),
+                    // Абсолютный тик (§12.501): в рулсете срок — длительность
+                    // от конца пролога, а панели нужен день, когда он выйдет.
+                    before: crate::goals::last_tick(rule, clock).unwrap_or(0),
+                    // Часы ещё стоят: срок есть, но не начался (§12.501).
+                    waiting: rule.before.is_some() && clock.is_none(),
                     // Просрочку считает ядро, а не панель: то же выражение, каким
                     // `check_goals` перестаёт цель брать (инвариант 14).
-                    expired: done.is_none() && rule.before.is_some_and(|last| tick > last),
+                    expired: done.is_none() && crate::goals::expired(rule, clock, tick),
                     parts: done.map(|t| t.parts.clone()).unwrap_or_default(),
                     // Счёт по каждому условию связки (§12.465): итог испытания
                     // называет, чего и сколько не хватило, тем же `one_progress`,
@@ -2413,6 +2418,13 @@ impl Sim {
         world.insert_resource(Goals::default());
         world.insert_resource(GoalHolds::default());
         world.insert_resource(GameMode::default());
+        // Пролог (§12.501): заказ по `id`, тем же поиском, что `raided`.
+        world.insert_resource(PrologueRules(
+            (!rs.prologue.until.is_empty())
+                .then(|| rs.missions.iter().position(|m| m.id == rs.prologue.until))
+                .flatten(),
+        ));
+        world.insert_resource(PrologueEnd::default());
         world.insert_resource(Raids::default());
         world.insert_resource(RaidTally::default());
         world.insert_resource(Crafted::default());
@@ -2946,6 +2958,20 @@ impl Sim {
         Ok(sim)
     }
 
+    /// Новая партия «с обжитой базы» (§12.501): тот же `new_game`, а пролог
+    /// проходит автопилот — порциями по `ticks` через `settle_step`.
+    /// Возвращает `true`, когда база отдана игроку.
+    pub fn settle_step(&mut self, ticks: u32) -> bool {
+        self.settle_ticks(ticks)
+    }
+
+    /// Доля пройденного прогона автопилота (§12.501), для полоски
+    /// «Обживаемся…»: тик против потолка `SETTLE_LIMIT`. Подача, а не механика.
+    pub fn settle_share(&self) -> f64 {
+        let tick = self.world.resource::<SimTime>().tick;
+        (tick as f64 / crate::prologue::SETTLE_LIMIT as f64).min(1.0)
+    }
+
     /// Метка сборки ядра (§12.467): из какого кода собран этот WASM. Та же
     /// строка уходит в снимок партии полем `build`.
     pub fn build_id() -> String {
@@ -3243,7 +3269,7 @@ impl Sim {
 
     /// Во что обернётся работа над руиной в клетке (§12.379): обследование,
     /// если руину ещё не обследовали, иначе ремонт. `None` — клетка не руина.
-    fn fix_target(&self, x: i32, y: i32) -> Option<(i16, bool)> {
+    pub(crate) fn fix_target(&self, x: i32, y: i32) -> Option<(i16, bool)> {
         if !self.in_bounds(x, y) {
             return None;
         }
@@ -3369,7 +3395,7 @@ impl Sim {
     /// Чертёж работы над руиной: уже размеченный или новый (§12.379).
     /// Новый ремонт без материала на базе не размечается (§12.419): работа,
     /// которую нечем сделать, висела бы молча — та же молчащая кнопка.
-    fn fix_blueprint(&mut self, x: i32, y: i32) -> Option<Entity> {
+    pub(crate) fn fix_blueprint(&mut self, x: i32, y: i32) -> Option<Entity> {
         if self.blueprint_at(x, y).is_none() && !self.fix_lacks(x, y).is_empty() {
             return None;
         }
@@ -9153,6 +9179,9 @@ impl Sim {
         // Коты-находки (§12.367) — после цепочки и до ленты: кот собирается
         // одним `spawn_cat` (инвариант 21), а тому нужен весь мир, не система.
         self.spawn_found();
+        // Конец пролога (§12.501) — наблюдатель после цепочки, как лента: он
+        // читает сложившийся тик и только ставит отметку.
+        self.note_prologue();
         // Лента новостей — **после** цепочки (§12.120): новость читает
         // сложившийся тик и мир не меняет, дословно `check_goals`.
         self.note_news();
@@ -11180,6 +11209,7 @@ impl Sim {
             exits,
             exit_open,
             home_met,
+            prologue_end: self.prologue_end(),
             rubble_met: self.rubble_met(),
             ruins_mute,
             cells_far,

@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 62;
+pub(crate) const FORMAT: u32 = 63;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -208,6 +208,9 @@ pub(crate) const SAVED: &[&str] = &[
     // Режим партии (§12.465): без него загруженное испытание стало бы
     // свободной игрой или наоборот.
     "GameMode",
+    // Конец пролога (§12.501): без него у загруженного испытания часы
+    // встали бы заново — или пошли бы с нулевого тика.
+    "PrologueEnd",
     "Chronicle",
     "Goals",
     "Raids",
@@ -274,6 +277,10 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
         "правила: пересобирает `Sim::new` из рулсета — как растёт очаг, знает          контент, а где он сидит сейчас, помнит `Blights` (§12.198)",
     ),
     ("GoalRules", "правила: пересобирает `Sim::new` из рулсета"),
+    (
+        "PrologueRules",
+        "правила: пересобирает `Sim::new` из рулсета",
+    ),
     (
         "AutoRules",
         "правила: пересобирает `Sim::new` из рулсета — это имена технологий, \
@@ -430,6 +437,9 @@ pub(crate) struct StateDto {
     pub(crate) rubble_met: bool,
     /// Режим партии (§12.465). `FORMAT` 58.
     pub(crate) mode: GameMode,
+    /// Тик конца пролога (§12.501): с него идут часы испытания. `FORMAT` 63.
+    #[serde(default)]
+    pub(crate) prologue_end: Option<u64>,
     /// Журнал сработавших событий: `(индекс события, была ли база готова)`.
     pub(crate) chronicle: Vec<(usize, bool)>,
     /// Взятые цели: `(индекс цели, тик взятия)` (§12.58).
@@ -1165,6 +1175,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
             reached: world.resource::<Reached>().0.clone(),
             rubble_met: world.resource::<RubbleMet>().0,
             mode: *world.resource::<GameMode>(),
+            prologue_end: world.resource::<PrologueEnd>().0,
             chronicle: chronicle.0.iter().map(|h| (h.def, h.ready)).collect(),
             goals: world
                 .resource::<Goals>()
@@ -1375,6 +1386,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
     }
     world.resource_mut::<RubbleMet>().0 = s.rubble_met;
     *world.resource_mut::<GameMode>() = s.mode;
+    world.resource_mut::<PrologueEnd>().0 = s.prologue_end;
     {
         let mut reached = world.resource_mut::<Reached>();
         for (tile, &r) in s.reached.iter().enumerate() {

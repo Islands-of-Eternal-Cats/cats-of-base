@@ -2183,6 +2183,26 @@ body.crew-dragging * {
   opacity: 0.75;
 }
 
+/* Переключатель пролога (§12.501): настройка новой партии, а не путь в неё —
+   пунктирная рамка отличает его от пунктов, которые начинают игру. */
+.menu-item.menu-switch {
+  border-style: dashed;
+  margin-bottom: 16px;
+}
+/* Полоска «Обживаемся…» (§12.501): автопилот проходит пролог. */
+.settle-bar {
+  height: 6px;
+  margin: 4px 0 12px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.settle-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
 /* Отсчёт испытания (§12.465): за неделю жёлтый, в последние сутки красный. */
 .clock.countdown.warn {
   color: #e0c060;

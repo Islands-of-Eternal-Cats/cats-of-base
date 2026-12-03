@@ -174,6 +174,18 @@ pub(crate) fn built_counts(map: &BaseMap) -> Vec<i32> {
     built
 }
 
+/// Последний тик, на котором цель ещё можно взять (§12.158, §12.501): срок
+/// `before` в рулсете — **длительность от начала часов**, а часы идут с конца
+/// пролога (`clock_start`). `None` — срока нет или часы ещё стоят.
+pub(crate) fn last_tick(rule: &GoalRule, clock: Option<u64>) -> Option<u64> {
+    Some(clock? + rule.before?)
+}
+
+/// Срок вышел — одно выражение на `check_goals` и снимок (инвариант 14).
+pub(crate) fn expired(rule: &GoalRule, clock: Option<u64>, tick: u64) -> bool {
+    last_tick(rule, clock).is_some_and(|last| tick > last)
+}
+
 /// Отмечает цели, условия которых выполнились к концу этого тика.
 ///
 /// Порядок обхода — **порядок правил в рулсете**, а не сущностей ECS: суммы по
@@ -192,6 +204,7 @@ pub(crate) fn check_goals(
     standing: Res<Standing>,
     money: Res<Money>,
     mode: Res<GameMode>,
+    prologue: (Res<PrologueRules>, Res<PrologueEnd>),
     mut goals: ResMut<Goals>,
     mut holds: ResMut<GoalHolds>,
     stacks: Query<(&Position, &Stack)>,
@@ -222,6 +235,7 @@ pub(crate) fn check_goals(
     // цепочка целей с уже выполненными условиями схлопнулась бы в один тик — то
     // есть игрок увидел бы разом весь список уже взятым, ровно то, ради отмены
     // чего очередь и заведена.
+    let clock = clock_start(&prologue.0, &prologue.1);
     let opened: Vec<bool> = (0..rules.0.len())
         .map(|def| goals.taken(def).is_some())
         .collect();
@@ -260,7 +274,7 @@ pub(crate) fn check_goals(
         // не отнимает ничего и никого не наказывает, она просто перестаёт
         // браться. Второго исхода у неё нет и заводить его нельзя — это был бы
         // проигрыш по времени, которого в игре не бывает.
-        if rule.before.is_some_and(|last| time.tick > last) {
+        if expired(rule, clock, time.tick) {
             continue;
         }
         if met(&rule.tests, &facts) {

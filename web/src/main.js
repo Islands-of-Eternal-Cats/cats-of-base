@@ -1701,8 +1701,9 @@ worker.onmessage = (e) => {
     exitSeen = null;
     homeMetSeen = null;
     homeRevealDue = false;
-    // Портал (§12.372): играет первый снимок свежего мира, не загрузки.
-    portalArmed = true;
+    // Портал (§12.372): играет первый снимок свежего мира, не загрузки — и не
+    // обжитой базы (§12.501): кот там давно не у портала.
+    portalArmed = !settleStart;
     portal = null;
     portalGfx.clear();
     portalRubbleGfx.clear();
@@ -1745,6 +1746,9 @@ worker.onmessage = (e) => {
       worldAsked = false;
       gameLive = true;
     }
+    hideSettling();
+    if (settleStart) settleQuiet = true;
+    settleStart = false;
     if (!menuShown) {
       menuShown = true;
       showMainMenu();
@@ -1771,8 +1775,20 @@ worker.onmessage = (e) => {
       if (hoverAt) updateHover(hoverAt);
     }
     if (portalArmed) startPortal(m.snap);
+    if (settleQuiet) {
+      // Обжитая база (§12.501): всё, что открылось за пролог, игрок не видел,
+      // но и новостью оно ему не будет — новость предлагает действовать, а
+      // пролог за него прошёл автопилот. Отмечаем прочитанным разом и
+      // показываем одну сводку вместо стопки тикеров.
+      settleQuiet = false;
+      markNewsSeen((m.snap.news ?? []).map(newsKey));
+      showSettledRecap(m.snap);
+    }
+    notePrologue(m.snap);
     renderSnapshot(m.snap);
     soundQuiet = false;
+  } else if (m.type === "settling") {
+    showSettling(m.share);
   } else if (m.type === "saved") {
     if (m.auto) localStorage.setItem(SAVE_KEY, m.json);
     else download(`sp-save-${stamp()}.json`, m.json);
@@ -8568,8 +8584,10 @@ function showAchievement(g, snap) {
   // Запас до срока, а не «день N из M»: `before` это тик, и его день —
   // граница, а не длина, так что «из 31» при сроке «за 30 дней» читается
   // опечаткой. Запас же отвечает на то, чем игрок и мерил себя.
-  const left = def.before ? dayOf(def.before) - day : 0;
-  const spare = !def.before
+  // Срок — абсолютный тик из снимка (`g.before`): в рулсете он длительность
+  // от конца пролога (§12.501), и день по `def.before` был бы не тем.
+  const left = g.before ? dayOf(g.before) - day : 0;
+  const spare = !g.before
     ? ""
     : left > 1
       ? ` · до срока оставалось ${days(left)}`
@@ -8796,8 +8814,12 @@ function startGame(mode) {
   localStorage.removeItem(SAVE_KEY);
   localStorage.removeItem(NEWS_SEEN_KEY);
   newsSeen = new Set();
-  worker.postMessage({ type: "newGame", mode });
+  // Обжитая база (§12.501) — только если пролог уже пройден и игрок выбрал
+  // его пропустить: новичку раскоп и есть обучение.
+  settleStart = prologueSkipped();
+  worker.postMessage({ type: "newGame", mode, settled: settleStart });
   hideMainMenu();
+  if (settleStart) showSettling(0);
   worldAsked = true;
   // Темп сбрасывается вместе с базой: на ×10 первые сутки пролетают, пока
   // игрок читает записку, а на паузе новая партия выглядит сломанной.
@@ -8842,8 +8864,20 @@ function showMainMenu() {
     ]);
   }
   items.push(["load", "Загрузить файл", "снимок партии с диска", false]);
+  // Переключатель пролога (§12.501) — только тому, кто его прошёл: новичку
+  // раскоп у портала и есть обучение, и пропускать его нечего.
+  const prologue = prologuePassed()
+    ? `<button class="menu-item menu-switch" data-menu="prologue">` +
+      `<b>Пролог: ${prologueSkipped() ? "пропустить" : "пройти"}${DEBUG ? " · отладка" : ""}</b>` +
+      `<span>${
+        prologueSkipped()
+          ? "новая партия начнётся с обжитой базы: завалы разобраны, находки починены, вход осмотрен"
+          : "новая партия начнётся у портала, с раскопа"
+      }</span></button>`
+    : "";
   menuEl.innerHTML =
     `<div class="menu-box"><div class="menu-title">SP / Эсперы</div>` +
+    prologue +
     items
       .map(
         ([act, label, sub, primary]) =>
@@ -8875,8 +8909,116 @@ menuEl.addEventListener("click", (e) => {
     startGame(act);
   } else if (act === "load") {
     pickSaveFile();
+  } else if (act === "prologue") {
+    setPrologueSkipped(!prologueSkipped());
+    showMainMenu();
   }
 });
+
+// --- пролог и обжитая база (§12.501) ----------------------------------------
+//
+// Пролог — от портала до возвращения кота с осмотра входа; конец ставит ядро
+// (`Snapshot::prologue_end`). Пройденный однажды, он отмечается **в профиле**,
+// а не в партии: это знание игрока, и новая партия его не стирает. После этого
+// меню предлагает новую партию «с обжитой базы» — её проходит автопилот ядра
+// (`Sim::settle_step`), второй карты нет.
+
+const PROLOGUE_KEY = "sp-prologue";
+
+/// Режим отладки (§12.502): `?debug=1` в адресе. Пока он один — пропуск
+/// пролога без пройденного пролога, чтобы после подъёма `FORMAT` (старые
+/// снимки не грузятся) не раскапывать базу заново на каждом запуске. Профиль
+/// он не трогает: отметки «пролог пройден» не ставит.
+const DEBUG = (() => {
+  try {
+    return new URLSearchParams(location.search).get("debug") === "1";
+  } catch {
+    return false;
+  }
+})();
+const PROLOGUE_SKIP_KEY = "sp-prologue-skip";
+
+/// Партия, которую сейчас поднимает автопилот: портал не играем, а первым
+/// снимком гасим новости и показываем сводку.
+let settleStart = false;
+let settleQuiet = false;
+
+function prologuePassed() {
+  if (DEBUG) return true;
+  try {
+    return localStorage.getItem(PROLOGUE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/// Пропускать ли пролог в новой партии. Пока игрок не выбрал — пропускать:
+/// тот, кто прошёл пролог, второй раз идёт за вылазками.
+function prologueSkipped() {
+  if (!prologuePassed()) return false;
+  try {
+    return localStorage.getItem(PROLOGUE_SKIP_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function setPrologueSkipped(on) {
+  try {
+    localStorage.setItem(PROLOGUE_SKIP_KEY, on ? "1" : "0");
+  } catch {
+    // Хранилище закрыто — выбор живёт до перезагрузки меню.
+  }
+}
+
+/// Отметка «пролог пройден» — по концу пролога в живой партии.
+function notePrologue(snap) {
+  if (snap.prologue_end == null || prologuePassed()) return;
+  try {
+    localStorage.setItem(PROLOGUE_KEY, "1");
+  } catch {
+    // Без хранилища меню просто не предложит пропуск.
+  }
+}
+
+/// «Обживаемся…» — пока автопилот проходит пролог. Узел — главное меню: оно
+/// и так стоит поверх мира, а мира за ним до `ready` нет.
+function showSettling(share) {
+  const pct = Math.round(Math.max(0, Math.min(1, share)) * 100);
+  menuEl.innerHTML =
+    `<div class="menu-box"><div class="menu-title">Обживаемся…</div>` +
+    `<div class="settle-bar"><i style="width:${pct}%"></i></div>` +
+    `<div class="cat-sub">разбираем завалы и чиним находки</div></div>`;
+  menuEl.dataset.settling = "1";
+  menuEl.hidden = false;
+}
+
+function hideSettling() {
+  if (!menuEl.dataset.settling) return;
+  delete menuEl.dataset.settling;
+  menuEl.hidden = true;
+}
+
+/// Сводка обжитой базы: что сделано за игрока. Слова общие, а не про
+/// конкретные находки — автопилот работает намерениями, и сводка тоже.
+function showSettledRecap(snap) {
+  const g = challengeGoal(snap);
+  const clock =
+    g && meta?.day > 0
+      ? `<div class="cat-sub">часы испытания пошли: ${days(Math.max(1, Math.ceil((g.before - snap.tick) / meta.day)))}</div>`
+      : "";
+  finaleEl.innerHTML =
+    `<div class="finale-box"><div class="finale-title">База обжита</div>` +
+    `<div class="cat-sub">пролог пропущен — всё как после него</div>` +
+    `<div class="finale-list">` +
+    `<div class="cat-row"><span>завалы разобраны</span><b>✓</b></div>` +
+    `<div class="cat-row"><span>находки обследованы, починено всё, на что хватило материала</span><b>✓</b></div>` +
+    `<div class="cat-row"><span>вход снаружи осмотрен — штаб открыт</span><b>✓</b></div>` +
+    `</div>` +
+    clock +
+    `<div class="finale-actions"><button class="finale-close">Играть</button></div></div>`;
+  finaleEl.hidden = false;
+}
 
 // Пока стоит меню или итог испытания, клавиши игры молчат: пробел снял бы
 // паузу за модалом, а цифры увели бы темп. Escape у меню идущей партии —

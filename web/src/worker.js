@@ -429,6 +429,14 @@ onmessage = (e) => {
     // Режим партии (§12.465): `challenge` — испытание со сроком, иначе
     // свободная игра. Ставится до первого тика и дальше не меняется.
     sim = Sim.new_game(yamlText, m.mode === "challenge");
+    // Обжитая база (§12.501): пролог проходит автопилот ядра, порциями — между
+    // ними главный поток рисует полоску. Тиков воркера в это время нет: цикл
+    // синхронный, и таймер тика встанет в очередь за ним.
+    if (m.settled) {
+      while (!sim.settle_step(200)) {
+        postMessage({ type: "settling", share: sim.settle_share() });
+      }
+    }
     announce();
   } else if (m.type === "trace" && sim) {
     postMessage({ type: "traced", text: sim.trace() });

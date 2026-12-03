@@ -1616,6 +1616,31 @@ impl Reached {
 #[derive(Resource, Default)]
 pub(crate) struct RubbleMet(pub(crate) bool);
 
+/// Каким заказом кончается пролог (§12.501): `id` из `prologue.until` рулсета,
+/// разрешённый в индекс палитры заказов. `None` — пролога нет, часы испытания
+/// идут с нулевого тика; так живут все синтетические схемы. Правило, в снимок
+/// не идёт.
+#[derive(Resource, Default)]
+pub(crate) struct PrologueRules(pub(crate) Option<usize>);
+
+/// Тик, с которого идут часы партии (§12.501): конец пролога — выполнен заказ
+/// `PrologueRules` — или, у партии «с обжитой базы», тик, когда автопилот
+/// отдал базу игроку. Ставится один раз и не меняется, монотонно, как `Seen`.
+/// Пишут его ровно два места: наблюдатель `Sim::note_prologue` и
+/// `Sim::settle`.
+#[derive(Resource, Default)]
+pub(crate) struct PrologueEnd(pub(crate) Option<u64>);
+
+/// С какого тика идут часы партии (§12.501) — одно выражение на `check_goals`,
+/// снимок и автопилот. Пролога нет — с нулевого; есть, но не кончился — часы
+/// стоят (`None`).
+pub(crate) fn clock_start(rules: &PrologueRules, end: &PrologueEnd) -> Option<u64> {
+    match rules.0 {
+        None => Some(0),
+        Some(_) => end.0,
+    }
+}
+
 /// Режим партии (§12.465): свободная игра или испытание «месяц изобилия».
 ///
 /// Выбирается **один раз, в главном меню**, и дальше не меняется: срок цели
