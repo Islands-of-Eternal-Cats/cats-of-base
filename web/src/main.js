@@ -19834,6 +19834,7 @@ function openRaidWindow(x, y, pick = null) {
   // окно не открыто на чём-то другом (клик по шлюзу, строка отряда).
   const squad = soloFreeSquad();
   soloSquadSeen = squad;
+  awayTeams = null;
   if (pick == null && x == null && squad) {
     [x, y] = squad.split(",").map(Number);
   }
@@ -19892,6 +19893,34 @@ function soloFreeSquad() {
 }
 // Каким `soloFreeSquad` был в прошлый раз — по той же причине, что `soloSeen`.
 let soloSquadSeen = null;
+// Отряды смешанной вылазки, на ведущем которой стоит выбор (§12.505): ключи
+// «x,y», ведущий первым. Пока вылазка в деле, её блок рисует ведущего первым,
+// а дома отряды стоят порядком `nodes` — и выбор, переживший возвращение,
+// оказывался на отряде, который вдруг съехал вниз. На возвращении выбор
+// переходит к верхнему из вернувшихся.
+let awayTeams = null;
+function settleReturnedPick() {
+  const at = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
+  if (!at) {
+    awayTeams = null;
+    return;
+  }
+  if (at.busy) {
+    const m = missionsOut.find((m) => missionHolds(m, at.x, at.y));
+    awayTeams =
+      m && (m.joined ?? []).length
+        ? [[m.x, m.y], ...m.joined].map(([x, y]) => `${x},${y}`)
+        : null;
+    return;
+  }
+  const teams = awayTeams;
+  awayTeams = null;
+  if (!teams?.includes(`${at.x},${at.y}`)) return;
+  const top = nodes.find(
+    (n) => !n.busy && !squadRuled(n) && teams.includes(`${n.x},${n.y}`),
+  );
+  if (top) raidWinAt = { x: top.x, y: top.y };
+}
 // Кот ушёл в отряд (§12.412): `{id, x, y, tick}` — чего ждём от ядра. Когда
 // кот встал в состав или радистом и свободных на базе не осталось, этот
 // отряд выбирается: отмечать больше некого, а идти теперь ему. Команда могла
@@ -20716,6 +20745,7 @@ function renderRaidWindow() {
     }
   }
   applyJoinFocus();
+  settleReturnedPick();
   const squad = soloFreeSquad();
   if (squad !== soloSquadSeen) {
     soloSquadSeen = squad;
