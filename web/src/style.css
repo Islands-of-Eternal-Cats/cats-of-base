@@ -4991,6 +4991,11 @@ body.rail-wide #screenbar .door-label {
   font-size: 12px;
   padding: 3px 10px;
 }
+/* «+ Отряд» горит, когда есть кого собрать или влить (§12.504). */
+.raidwin-tables .squad-new.lit {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .squad-head .squad-del {
   height: 18px;
   min-width: 18px;

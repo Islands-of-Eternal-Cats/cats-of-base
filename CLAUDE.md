@@ -1408,6 +1408,7 @@ Escape смысл «отменить правку», а не «сбросить 
 | main → worker | `sortie {cells, units, site}` · `fieldGo {x, y, site}` · `fieldOrder {x, y, mission, site}` · `fieldHome {x, y}` | полевой отряд (§12.498): `sortie` — выйти наружу без заказа (карточка «Выйти наружу» над колонкой штаба; `cells` — ровно один отряд, `units` — приданные ему свободные, §12.500; `site` — гекс ключом, `-1` — встать у порога); прочие адресуются отрядом, как «Отменить» (`mission_at`): «иди сюда» — клик по досягаемому гексу карты (`FieldSnap::reach`), «выполни» — «Туда» в карточке заказа (`FieldSnap::orders`, `spans`), «домой» — в строке вылазки. Ворота — `field_gate` · `field_go_gate`, теги словом — `FIELD_WHY` в виде. Все четыре в `KEEPS_CELL` по доводу штаба |
 | main → worker | `launch {mission, x, y}` | кнопка вылазки: `launch_node(def, x, y)`, отряд берётся **с гаража** (§12.61, §12.152). Кнопка стоит **в штабе вылазок** (§12.71, §12.75): гараж — это отряд, выбранный шапкой в списке штаба (§12.350) |
 | main → worker | `setAutoRaid {mission, x, y}` | тумблер «↻» в карточке заказа: `set_auto_raid(def, x, y)` — **правило, а не заявка** (§12.67); `mission = -1` и есть снятие, как ноль у порога |
+| main → worker | `newSquad {units}` | «+ Отряд» в штабе (§12.504): `new_squad_of(units)` — отряд из отмеченных свободных котов, пустой не заводится; «+ в <имя>» при выбранном отряде шлёт `enlist` на каждого. Что сделает кнопка, считает `squadNewPlan` |
 | main → worker | `renameSquad {x, y, name}` → `renamed {x, y, name, why}` | щелчок по имени в шапке **штаба** (§12.300): `rename_squad(x, y, name)`. Пустое имя возвращает номер. Отказ (`why` — тег `squad_name_gate`) открывает поле снова с набранным и причиной словом. В `KEEPS_CELL` по доводу штаба |
 | main → worker | `cancelMission {mission}` | «Отозвать» в панели миссии (только пока отряд на базе); **по заказу**, а не по номеру строки (§12.59) |
 | main → worker | `hire {recruit}` | кнопка найма **в окне «Найм»** (§12.119): `hire(def)`, известность открывает, склад платит |
@@ -2427,7 +2428,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1265 тестов живёт в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1267 тестов живёт в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki`); общие хелперы и сборка мира —

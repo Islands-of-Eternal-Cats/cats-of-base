@@ -8437,6 +8437,34 @@ impl Sim {
         vec![key.0, key.1]
     }
 
+    /// Отряд из отмеченных котов (§12.504): кнопка «+ Отряд» собирает его
+    /// из свободных — пустой заготовки не заводит. В отряд идут коты на базе,
+    /// не ушедшие и ни в каком отряде не числящиеся; прочие пропускаются молча.
+    /// Ни одного годного — отряда нет и вернётся пустой ключ. Зачисление то же,
+    /// что у `enlist`, но одной командой: в журнале команд это одно решение.
+    pub fn new_squad_of(&mut self, units: Vec<String>) -> Vec<i32> {
+        note(&mut self.world, format!("new_squad_of {}", units.join(" ")));
+        let mut cats = Vec::new();
+        for id in &units {
+            let Some(e) = self.unit_on_base(id) else {
+                continue;
+            };
+            let w = &self.world;
+            if w.get::<Squad>(e).is_some() || w.get::<Enlisted>(e).is_some() || cats.contains(&e) {
+                continue;
+            }
+            cats.push(e);
+        }
+        if cats.is_empty() {
+            return Vec::new();
+        }
+        let key = self.world.resource_mut::<Teams>().add(None);
+        for e in cats {
+            self.enlist_cat(e, key);
+        }
+        vec![key.0, key.1]
+    }
+
     /// Удалить отряд (§12.469): только дома. Его коты становятся свободными,
     /// свой радист — дежурным, правило снимается. Вернёт false, если отряда
     /// нет или он на вылазке.
@@ -8568,6 +8596,13 @@ impl Sim {
         if self.world.get::<Squad>(cat_e).is_some() {
             return false;
         }
+        self.enlist_cat(cat_e, (x, y));
+        true
+    }
+
+    /// Зачислить кота в отряд по ключу — одно выражение на `enlist` и
+    /// `new_squad_of`.
+    fn enlist_cat(&mut self, cat_e: Entity, key: (i32, i32)) {
         // Специалиста зачисляют тоже (§12.484): отряд — явный выбор игрока, и
         // он сильнее роли. Роль сохраняется: вычеркнутый снова специалист.
         // Боец не сидит у рации (§12.278): зачисление снимает приписку радиста
@@ -8578,8 +8613,7 @@ impl Sim {
         if on_duty {
             cat.remove::<(OnDuty, Path, Stride)>();
         }
-        cat.insert(Enlisted { spot: (x, y) });
-        true
+        cat.insert(Enlisted { spot: key });
     }
 
     /// Вычеркнуть кота из отряда узла (§12.61).

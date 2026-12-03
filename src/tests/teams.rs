@@ -205,3 +205,35 @@ fn an_empty_squad_does_not_lead_free_cats() {
         "пустой отряд в ту вылазку не ушёл"
     );
 }
+
+/// «+ Отряд» собирает отряд из отмеченных котов (§12.504): пустой заготовки
+/// нет, отряд из одного кота законен.
+#[test]
+fn a_new_squad_is_made_of_the_picked_cats() {
+    let mut sim = base(1);
+    let one = key(sim.new_squad_of(squad(&["a", "c"])));
+    assert_eq!(sim.roster_at(one.0, one.1), squad(&["a", "c"]));
+    let two = key(sim.new_squad_of(squad(&["b"])));
+    assert_eq!(sim.roster_at(two.0, two.1), squad(&["b"]));
+    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+}
+
+/// Котов, уже числящихся в отряде, и ушедших новый отряд не берёт; не годен
+/// никто — отряда нет.
+#[test]
+fn a_new_squad_takes_only_free_cats() {
+    let mut sim = base(1);
+    let one = key(sim.new_squad_of(squad(&["a"])));
+    assert!(
+        sim.new_squad_of(squad(&["a", "nobody"])).is_empty(),
+        "годных нет — отряда нет"
+    );
+    assert_eq!(sim.squad_labels(), ["Отряд 1"]);
+    let two = key(sim.new_squad_of(squad(&["a", "b"])));
+    assert_eq!(
+        sim.roster_at(two.0, two.1),
+        squad(&["b"]),
+        "a остался в первом"
+    );
+    assert_eq!(sim.roster_at(one.0, one.1), squad(&["a"]));
+}

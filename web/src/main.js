@@ -578,10 +578,28 @@ onPanelClick(raidWinEl, ".crew-pick", (b) => {
   if (squadPicked(x, y)) return;
   pickSquad(x, y);
 });
-// Новый отряд (§12.469): пустая группа, постройки не нужно. Новый отряд сразу
-// выбран и открыт в правке — набирать состав.
-onPanelClick(raidWinEl, ".squad-new", () => {
-  sendAction({ type: "newSquad" });
+// «Новый отряд» (§12.504): отряд собирается из отмеченных свободных котов, а при
+// выбранном отряде дома они в него вливаются («+ в <имя>»). Пустой заготовки
+// нет; отмечено ноль котов или взято несколько отрядов — кнопка погашена с
+// причиной. Что сделает клик, считает `squadNewPlan` — одно выражение на
+// подпись, подсказку и сам клик.
+onPanelClick(raidWinEl, ".squad-new", (b) => {
+  if (b.classList.contains("off")) return;
+  const plan = squadNewPlan();
+  if (plan.mode === "off") return;
+  if (plan.mode === "join") {
+    for (const id of plan.cats)
+      sendAction({ type: "enlist", id, x: plan.sel.x, y: plan.sel.y });
+  } else {
+    sendAction({ type: "newSquad", units: plan.cats });
+    // Новый отряд выбирается, когда встанет в снимок, и открывается в правке
+    // с полем имени (§12.504): назвать его можно сразу, а не трогать — он
+    // останется «Отрядом N». Модала нет: имя необязательно.
+    focusOnJoin(plan.cats[0], null, null, true);
+  }
+  nearbyPick.clear();
+  syncNearbyPick();
+  renderRaidWindow();
 });
 // Удалить отряд (§12.469): только дома; коты становятся свободными. Первый
 // клик взводит крестик, второй удаляет (§12.471); клик мимо снимает взвод.
@@ -19878,10 +19896,15 @@ let soloSquadSeen = null;
 // кот встал в состав или радистом и свободных на базе не осталось, этот
 // отряд выбирается: отмечать больше некого, а идти теперь ему. Команда могла
 // не пройти — тогда ожидание гаснет само через пару секунд мира.
+// `x`/`y` пусты — ждём любой отряд (новый, §12.504: ключ его виду заранее не
+// известен); `fresh` — это новый отряд: выбрать его в любом случае и открыть
+// правку с полем имени (`renameDue`).
 let joinFocus = null;
-function focusOnJoin(id, x, y) {
-  joinFocus = { id, x, y, tick: lastSnap?.tick ?? 0 };
+function focusOnJoin(id, x, y, fresh = false) {
+  joinFocus = { id, x, y, fresh, tick: lastSnap?.tick ?? 0 };
 }
+// Отряд, у которого после отрисовки открыть поле имени (§12.504).
+let renameDue = null;
 // Есть ли на базе кот без отряда — то же выражение, что в `soloFreeSquad`.
 function anyLooseCat() {
   return (lastSnap?.entities ?? []).some(
@@ -19897,15 +19920,25 @@ function applyJoinFocus() {
   const e = (lastSnap.entities ?? []).find((u) => u.id === f.id);
   const joined =
     e &&
-    ((e.crew_x === f.x && e.crew_y === f.y) ||
-      (e.post_x === f.x && e.post_y === f.y));
+    (f.x == null
+      ? e.crew_x !== -1
+      : (e.crew_x === f.x && e.crew_y === f.y) ||
+        (e.post_x === f.x && e.post_y === f.y));
   if (!joined) {
     if ((lastSnap.tick ?? 0) > f.tick + 30) joinFocus = null;
     return;
   }
   joinFocus = null;
-  if (anyLooseCat() || !nodeAt(f.x, f.y) || squadRuled(nodeAt(f.x, f.y)))
-    return;
+  if (f.x == null) {
+    f.x = e.crew_x;
+    f.y = e.crew_y;
+  }
+  const n = nodeAt(f.x, f.y);
+  if (!n || squadRuled(n)) return;
+  if (f.fresh) {
+    crewEdit = `${f.x},${f.y}`;
+    renameDue = { x: f.x, y: f.y };
+  } else if (anyLooseCat()) return;
   raidWinAt = { x: f.x, y: f.y };
   raidHome = false;
   nearbyPick.clear();
@@ -20125,7 +20158,7 @@ function buildRaidWindow(key) {
     '<div class="raidwin-tables">' +
     '<span class="tables-count"></span>' +
     '<button class="tool squad-new" data-key="squad-new"' +
-    ' data-tip="Новый отряд: группа котов без постройки. Стол вылазка возьмёт свободный сама">+ Отряд</button>' +
+    '>Новый отряд</button>' +
     "</div>" +
     // Заголовка «Кто идёт» у колонки нет (§12.333): сводка отряда под именем
     // отряда сама и есть ответ, а подпись над ней повторяла шапку окна.
@@ -20154,6 +20187,7 @@ function buildRaidWindow(key) {
   raidUi = {
     tables: q(".tables-count"),
     tablesRow: q(".raidwin-tables"),
+    squadNew: q(".squad-new"),
     pop: q(".slot-pop"),
     at: key,
     tabs: q(".raidwin-tabs"),
@@ -20779,6 +20813,12 @@ function renderRaidWindow() {
           return n && !n.busy && !squadRuled(n) && n !== sel;
         })
     : [];
+  // «+ Отряд» по выбору (§12.504).
+  const plan = squadNewPlan();
+  setHtml(raidUi.squadNew, plan.label);
+  raidUi.squadNew.classList.toggle("off", plan.mode === "off");
+  raidUi.squadNew.classList.toggle("lit", plan.mode !== "off");
+  liveTitle(raidUi.squadNew, plan.tip);
   syncSquadPick(
     sel && (nearbyPick.size || joins.length)
       ? [sel.x, sel.y, ...joins.flat()]
@@ -20809,6 +20849,56 @@ function renderRaidWindow() {
   // Карта — **после карточек**: прокрутка к выбранному участку ищет их узлы.
   syncRaidMap();
   raidWinEl.hidden = false;
+  // Поле имени нового отряда — после отрисовки: оно встаёт поверх шапки,
+  // которой до этого кадра не было (§12.504).
+  if (renameDue && crewEditing(renameDue.x, renameDue.y)) {
+    const r = renameDue;
+    renameDue = null;
+    startSquadRename(r.x, r.y);
+  }
+}
+
+// Что сделает «+ Отряд» сейчас (§12.504): `new` — отряд из отмеченных
+// свободных, `join` — влить их в выбранный отряд дома, `off` — причина словом.
+// Одно выражение на подпись, подсказку и клик.
+function squadNewPlan() {
+  const free = new Set(lastSnap?.free ?? []);
+  const cats = [...nearbyPick].filter((id) => free.has(id));
+  const named = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
+  const sel = named && !named.busy && !squadRuled(named) ? named : null;
+  const joins = [...squadJoin].filter((k) => {
+    const n = nodeAt(...k.split(",").map(Number));
+    return n && !n.busy && !squadRuled(n) && n !== sel;
+  });
+  const squads = sel ? 1 + joins.length : 0;
+  if (squads > 1)
+    return {
+      mode: "off",
+      label: "Новый отряд",
+      tip: "Выбрано несколько отрядов — отряды не сливаются. Чтобы перевести котов, перетащите их",
+    };
+  if (!cats.length)
+    return {
+      mode: "off",
+      label: sel ? `+ в ${sel.name}` : "Новый отряд",
+      tip: sel
+        ? `Отметьте свободных котов — они вольются в ${sel.name}`
+        : "Отметьте свободных котов — из них соберётся отряд",
+    };
+  if (sel)
+    return {
+      mode: "join",
+      cats,
+      sel,
+      label: `+ в ${sel.name}`,
+      tip: `Зачислить в ${sel.name}: ${plural(cats.length, "кот", "кота", "котов")}`,
+    };
+  return {
+    mode: "new",
+    cats,
+    label: "Новый отряд",
+    tip: `Новый отряд из отмеченных: ${plural(cats.length, "кот", "кота", "котов")}. Стол вылазка возьмёт свободный сама`,
+  };
 }
 
 // Шапка отряда: сила, состав и проводник — те самые числа, которые крутит

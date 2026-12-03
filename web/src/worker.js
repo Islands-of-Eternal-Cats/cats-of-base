@@ -357,8 +357,10 @@ onmessage = (e) => {
     // рацию его сажает раздатчик и возвращает после голода и сна.
     sim.post_relay(m.id, m.x, m.y);
   } else if (m.type === "newSquad" && sim) {
-    // Отряд — группа котов, не постройка (§12.469).
-    sim.new_squad();
+    // Отряд — группа котов, не постройка (§12.469); с §12.504 он собирается
+    // из отмеченных свободных котов, пустой заготовки вид не заводит.
+    if (m.units?.length) sim.new_squad_of(m.units);
+    else sim.new_squad();
   } else if (m.type === "deleteSquad" && sim) {
     sim.delete_squad(m.x, m.y);
   } else if (m.type === "setRole" && sim) {
