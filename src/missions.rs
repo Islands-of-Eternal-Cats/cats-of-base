@@ -334,8 +334,24 @@ pub(crate) fn field_lack(
     total: i32,
     toll: i32,
 ) -> &'static str {
+    field_gap(needs, hurts, cat, walk, total, toll).0
+}
+
+/// `field_lack` с недостачей: тег и сколько не хватает — бодрости у `tired`,
+/// сытости у `hungry`, ноль у `hurt` и у пустого тега. Это **то же
+/// выражение**, а не второе (инвариант 14): `field_lack` берёт из него тег, а
+/// недостачу штаб пишет строкой в карточке заказа — кто из отряда не тянет и
+/// насколько (§12.506).
+pub(crate) fn field_gap(
+    needs: &NeedRules,
+    hurts: &HealthRules,
+    cat: Stamina,
+    walk: i32,
+    total: i32,
+    toll: i32,
+) -> (&'static str, i32) {
     if cat.hurt(hurts) {
-        return "hurt";
+        return ("hurt", 0);
     }
     // Спальник (§12.499) превращает нехватку бодрости во время: недостача
     // досыпается на привалах, и тики сна идут в счёт сытости.
@@ -347,14 +363,17 @@ pub(crate) fn field_lack(
         if short > 0 {
             match cat.camp {
                 Some((rate, _)) => sleep = (short + rate - 1) / rate.max(1),
-                None => return "tired",
+                None => return ("tired", short),
             }
         }
     }
-    if cat.fed.is_some_and(|f| f + cat.meals < total + sleep) {
-        return "hungry";
+    if let Some(f) = cat.fed {
+        let short = total + sleep - (f + cat.meals);
+        if short > 0 {
+            return ("hungry", short);
+        }
     }
-    ""
+    ("", 0)
 }
 
 /// Запас хода кота в тиках ходьбы (§12.498): сколько он пройдёт, пока не

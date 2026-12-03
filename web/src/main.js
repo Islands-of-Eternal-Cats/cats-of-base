@@ -948,9 +948,17 @@ function pickSquad(x, y) {
   // Выбранная База переживает смену отряда (§12.355).
   mapHome = atHome();
   crewEdit = null;
-  if (n.busy) {
+  // Полевой отряд (§12.498) повторным кликом снимается, как отряд дома: его
+  // выбирают командовать, и снятый выбор — это «приказов больше не даю».
+  const field =
+    n.busy &&
+    !!missionsOut.find((m) => missionHolds(m, x, y))?.field?.live;
+  if (field && leadHere) {
+    raidHome = true;
+    raidWinAt = null;
+  } else if (n.busy) {
     // Отряд в деле повторным кликом не снимается (§12.362): снятый выбор
-    // подменял его карточку вылазки чужими заказами.
+    // подменял его карточку вылазки чужими заказами. Полевого это не касается.
     raidHome = false;
     raidWinAt = { x, y };
     nearbyPick.clear();
@@ -21209,6 +21217,9 @@ function crewGroups(sel) {
         y: n.y,
         on,
         busy: n.busy,
+        // Полевой отряд (§12.498) ждёт приказов — его выбор подсвечивается
+        // акцентом, как у отряда дома: клик по гексу и «Туда» адресованы ему.
+        field: !!(n.busy && raid?.field?.live),
         ruled: squadRuled(n),
         folded,
         // В правке у имени карандаш переименования (§12.359).
@@ -21513,6 +21524,7 @@ function syncCrewRows(sel) {
       b.dataset.y = g.sel.y;
       b.classList.toggle("on", g.sel.on);
       b.classList.toggle("away", !!g.sel.busy);
+      b.classList.toggle("field", !!g.sel.field);
       // Отряд на автомиссии не выбирается (§12.438) — гасим классом, а не
       // `disabled` (§12.121), чтобы подсказка с дорогой назад показывалась.
       b.classList.toggle("ruled", !!g.sel.ruled);
@@ -21707,6 +21719,23 @@ const FIELD_WHY = {
   free: "без отряда приказов снаружи нет — только туда и обратно",
   mixed: "сборная из отрядов ходит только туда и обратно",
 };
+
+// Строка «не потянет» в карточке заказа полевого отряда (§12.498): кот и его
+// недостача из ядра (`FieldSnap::shorts`, тот же `field_gap`, что у ворот).
+const FIELD_SHORT = {
+  tired: (p) => `не хватит бодрости на ${p} %`,
+  hungry: (p) => `не хватит сытости на ${p} %`,
+  hurt: () => "ранен",
+};
+function fieldShortText(list) {
+  if (!list?.length) return "";
+  return (
+    "Не потянет: " +
+    list
+      .map((c) => `${c.unit} — ${(FIELD_SHORT[c.why] ?? (() => c.why))(c.pct)}`)
+      .join(" · ")
+  );
+}
 
 // Выход наружу — только отряду (§12.500): причины погашенного «Выйти».
 const SORTIE_FREE =
@@ -22636,6 +22665,11 @@ function raidCard(i, node) {
       (ok ? `Туда · ${spanText(fm.field.spans?.[i] ?? 0)}` : "Нельзя") +
       "</button>";
     auto = "";
+    // Кто из отряда не тянет и насколько — строкой (§12.498): отказ по запасу
+    // свой у каждого заказа и чинится решением игрока (домой отоспаться,
+    // спальник, паёк), а в одной подсказке «Нельзя» его не находили.
+    const short = blocked ? "" : fieldShortText(fm.field.shorts?.[i]);
+    if (short) rows.push(`<div class="raidwin-why">${esc(short)}</div>`);
   }
   return (
     `<div class="raidwin-card${g.ready || fm ? "" : " off"}">` +

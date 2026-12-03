@@ -1538,9 +1538,24 @@ pub(crate) struct FieldSnap {
     pub(crate) orders: Vec<String>,
     /// Срок звена по каждому заказу: дорога отсюда до места плюс работа.
     pub(crate) spans: Vec<i32>,
+    /// Кто из отряда не тянет заказ и насколько, по каждому заказу палитры
+    /// (`field_gap`): штаб пишет это строкой в карточке, а не только в
+    /// подсказке погашенной кнопки.
+    pub(crate) shorts: Vec<Vec<FieldShort>>,
     /// Гексы, куда приказ «иди сюда» пройдёт (`field_go_gate`): гекс и его
     /// ключ (`spot_code`) — вид формулу ключа не повторяет.
     pub(crate) reach: Vec<([i32; 2], i32)>,
+}
+
+/// Кот полевого отряда, которому не хватит запаса на заказ (§12.498, §12.506).
+#[derive(Serialize, Clone, Default)]
+pub(crate) struct FieldShort {
+    /// `UnitId` кота — имя подставляет вид.
+    pub(crate) unit: String,
+    /// `hurt` · `tired` · `hungry` — тег `field_lack`.
+    pub(crate) why: String,
+    /// Недостача в процентах шкалы (бодрости или сытости), вверх; у `hurt` ноль.
+    pub(crate) pct: i32,
 }
 
 /// «Столько-то раз вот этого» — пара для счётчиков личного дела (§12.N).

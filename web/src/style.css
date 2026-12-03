@@ -1054,6 +1054,21 @@ main#stage.mode-cursor #mode-banner {
   color: inherit;
   border-color: var(--line);
 }
+/* Полевой отряд (§12.498) — исключение: он стоит снаружи и ждёт приказа
+   (гекс на карте, «Туда» у заказа), то есть выбирают его, чтобы командовать.
+   Приглушён слабее, а выбранный — акцентом и в полную яркость. */
+.squad-sel.away.field {
+  opacity: 0.7;
+}
+.squad-sel.on.away.field {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.squad-sel.on.away.field .squad-force b {
+  color: var(--accent);
+}
 /* Кто в отряде — с отступом под шапкой (§12.353): иначе состав читался
    отдельным списком, а шапка следующего отряда — ещё одной строкой. */
 .squad-crew {

@@ -473,3 +473,29 @@ fn dump_field_demo_save() {
     let json = live.save().expect("снимок");
     std::fs::write(std::env::var("DUMP").expect("DUMP"), json).expect("запись");
 }
+
+/// Карточка заказа называет, кто из отряда не тянет и насколько (§12.498):
+/// тот же `field_gap`, каким ворота отказали, — поимённо и долей шкалы.
+#[test]
+fn the_order_gate_names_who_falls_short() {
+    let (mut sim, _, far) = field_world();
+    sim.set_needs(100, 0, 0);
+    sim.set_food(500, 100, 2);
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+    let (why, _, shorts) = sim.field_gate_full(mission, far, None);
+    assert_eq!(why, "");
+    assert!(shorts.is_empty(), "хватает всем — строки нет");
+
+    sim.set_energy("a", 1);
+    sim.set_fed("b", 1);
+    let (why, _, shorts) = sim.field_gate_full(mission, far, None);
+    assert_eq!(why, "tired", "тег — первого по id, как и раньше");
+    let named: Vec<(&str, &str)> = shorts
+        .iter()
+        .map(|s| (s.unit.as_str(), s.why.as_str()))
+        .collect();
+    assert_eq!(named, [("a", "tired"), ("b", "hungry")]);
+    assert!(shorts.iter().all(|s| s.pct > 0 && s.pct <= 100));
+}

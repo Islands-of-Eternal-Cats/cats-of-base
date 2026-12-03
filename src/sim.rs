@@ -67,10 +67,10 @@ use crate::skills::{
 use crate::slots::{Owners, seats_at, slot_cells};
 use crate::snapshot::{
     AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, CellSnap, ClassSnap, CraftSnap,
-    DealSnap, EntitySnap, FieldSnap, GoalSnap, MapMeta, MissionSnap, NearbySnap, NeedSnap,
-    NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap, RecruitSnap,
-    ResearchSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot, StackSnap, StockSnap, StructureSnap,
-    TallySnap, TickerSnap, TopicSnap,
+    DealSnap, EntitySnap, FieldShort, FieldSnap, GoalSnap, MapMeta, MissionSnap, NearbySnap,
+    NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap,
+    RecruitSnap, ResearchSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot, StackSnap, StockSnap,
+    StructureSnap, TallySnap, TickerSnap, TopicSnap,
 };
 use crate::timeline::{ready_for, revealed};
 
@@ -5533,6 +5533,15 @@ impl Sim {
 
     /// Шкалы котов вылазки для запаса хода (§12.498), по `id`.
     fn field_stamina(&mut self, mission_e: Entity) -> Vec<Stamina> {
+        self.field_crew(mission_e)
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect()
+    }
+
+    /// Запас отряда по котам с их `id`, по `id` (§12.498): кого назвать в
+    /// строке «не потянет».
+    fn field_crew(&mut self, mission_e: Entity) -> Vec<(String, Stamina)> {
         let mut q = self.world.query::<(
             &UnitId,
             &Squad,
@@ -5546,30 +5555,58 @@ impl Sim {
         let food = self.world.resource::<FoodRules>();
         let items = self.world.resource::<ItemRules>();
         let stats = self.world.resource::<StatRules>();
-        let mut cats: Vec<(&str, Stamina)> = q
+        let mut cats: Vec<(String, Stamina)> = q
             .iter(&self.world)
             .filter(|(_, squad, ..)| squad.0 == mission_e)
             .map(|(id, _, energy, health, cat, fed, pack)| {
                 (
-                    id.0.as_str(),
+                    id.0.clone(),
                     stamina_of(needs, food, items, stats, energy, health, cat, fed, pack),
                 )
             })
             .collect();
-        cats.sort_unstable_by_key(|&(id, _)| id);
-        cats.into_iter().map(|(_, c)| c).collect()
+        cats.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        cats
     }
 
     /// Хватит ли отряду пройти `walk`, пробыть снаружи `total` и отработать
-    /// `toll` (§12.498) — первый отказ по котам, тегом `field_lack`.
-    fn field_fits(&mut self, mission_e: Entity, walk: i32, total: i32, toll: i32) -> &'static str {
-        let cats = self.field_stamina(mission_e);
+    /// `toll` (§12.498) — первый отказ по котам, тегом `field_lack`, и все,
+    /// кто не тянет, с недостачей в процентах шкалы (`field_gap`).
+    fn field_fits(
+        &mut self,
+        mission_e: Entity,
+        walk: i32,
+        total: i32,
+        toll: i32,
+    ) -> (&'static str, Vec<FieldShort>) {
+        let cats = self.field_crew(mission_e);
         let needs = self.world.resource::<NeedRules>();
         let hurts = self.world.resource::<HealthRules>();
-        cats.into_iter()
-            .map(|c| field_lack(needs, hurts, c, walk, total, toll))
-            .find(|t| !t.is_empty())
-            .unwrap_or("")
+        let food = self.world.resource::<FoodRules>();
+        let pct = |short: i32, max: i32| match max {
+            m if m > 0 => ((short as i64 * 100 + m as i64 - 1) / m as i64).max(1) as i32,
+            _ => 0,
+        };
+        let mut tag = "";
+        let mut shorts = Vec::new();
+        for (unit, c) in cats {
+            let (why, short) = crate::missions::field_gap(needs, hurts, c, walk, total, toll);
+            let share = match why {
+                "" => continue,
+                "tired" => pct(short, needs.max),
+                "hungry" => pct(short, food.max),
+                _ => 0,
+            };
+            if tag.is_empty() {
+                tag = why;
+            }
+            shorts.push(FieldShort {
+                unit,
+                why: why.to_string(),
+                pct: share,
+            });
+        }
+        (tag, shorts)
     }
 
     /// Ворота приказа «иди на этот гекс и стой» (§12.498): пусто — можно.
@@ -5631,21 +5668,46 @@ impl Sim {
         def: usize,
         asked: Option<Hex>,
     ) -> (&'static str, i32) {
-        let field = match self.field_of(mission_e, false) {
-            Ok(f) => f,
-            Err(t) => return (t, 0),
+        let (why, span, _) = self.field_gate_full(mission_e, def, asked);
+        (why, span)
+    }
+
+    /// `field_gate` вместе с тем, кто из отряда не тянет и насколько (§12.498):
+    /// одно выражение на приказ и на строку причины в карточке.
+    pub(crate) fn field_gate_full(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> (&'static str, i32, Vec<FieldShort>) {
+        let (walk, total, toll, span) = match self.field_gate_open(mission_e, def, asked) {
+            Ok(plan) => plan,
+            Err(why) => return (why, 0, Vec::new()),
         };
+        let (lack, shorts) = self.field_fits(mission_e, walk, total, toll);
+        (lack, span, shorts)
+    }
+
+    /// Ворота `field_gate` до запаса хода: отказ тегом или план — сколько
+    /// идти, сколько пробыть снаружи, какая плата, и срок звена.
+    fn field_gate_open(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> Result<(i32, i32, i32, i32), &'static str> {
+        let field = self.field_of(mission_e, false)?;
         if field.goal == Goal::Work && field.work > 0 {
-            return ("working", 0);
+            return Err("working");
         }
         if self.field_ruled(mission_e) {
-            return ("auto", 0);
+            return Err("auto");
         }
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
-            return ("closed", 0);
+            return Err("closed");
         };
         if rule.home || rule.auto || rule.alone.is_some() {
-            return ("story", 0);
+            return Err("story");
         }
         let Some((site, spot)) = aim_of(
             self.world.resource::<MissionRules>(),
@@ -5654,7 +5716,7 @@ impl Sim {
             def,
             asked,
         ) else {
-            return ("closed", 0);
+            return Err("closed");
         };
         let open = (rule.cleanses.is_some()
             || crate::sites::site_is_clear(
@@ -5672,7 +5734,7 @@ impl Sim {
             && self.world.resource::<Standing>().covers(&rule.needs)
             && !(rule.rescue && !self.has_captive());
         if !open {
-            return ("closed", 0);
+            return Err("closed");
         }
         let cats: Vec<Entity> = self
             .crew_of(mission_e)
@@ -5682,18 +5744,18 @@ impl Sim {
         if cats.len() > rule.squad_max
             || self.nearby_room(def).is_some_and(|room| cats.len() > room)
         {
-            return ("big", 0);
+            return Err("big");
         }
         // Двух вылазок по одному заказу не бывает (§12.59), кроме «Пошарить
         // рядом» (§12.363): там предел по котам, он проверен выше.
         if self.nearby_room(def).is_none()
             && self.mission_on(def, spot).is_some_and(|e| e != mission_e)
         {
-            return ("taken", 0);
+            return Err("taken");
         }
         let traits = self.traits_of(&cats);
         if !traits.covers(rule.abilities) {
-            return ("lacks", 0);
+            return Err("lacks");
         }
         let traits = traits.fielded(rule.abilities, self.abilities_active());
         let rules = *self.world.resource::<FieldRules>();
@@ -5702,8 +5764,7 @@ impl Sim {
         let there = field_road(&rules, field.at, target);
         let back = field_road(&rules, target, home);
         let work = field_work(&rule, cats.len(), traits);
-        let lack = self.field_fits(mission_e, there + back, there + work + back, rule.toll);
-        (lack, there + work)
+        Ok((there + back, there + work + back, rule.toll, there + work))
     }
 
     /// Сделать вылазку полевой (§12.498): по первому приказу обычная вылазка
@@ -5945,12 +6006,15 @@ impl Sim {
                 .unwrap_or(0)
         };
         let count = self.world.resource::<MissionRules>().0.len();
-        let (orders, spans): (Vec<String>, Vec<i32>) = (0..count)
-            .map(|def| {
-                let (why, span) = self.field_gate(mission_e, def, None);
-                (why.to_string(), span)
-            })
-            .unzip();
+        let mut orders = Vec::with_capacity(count);
+        let mut spans = Vec::with_capacity(count);
+        let mut shorts = Vec::with_capacity(count);
+        for def in 0..count {
+            let (why, span, short) = self.field_gate_full(mission_e, def, None);
+            orders.push(why.to_string());
+            spans.push(span);
+            shorts.push(short);
+        }
         // Досягаемое — круг, который запас хода покрывает туда и обратно,
         // вдобавок к дороге домой; дальше `field_go_gate` режет точно.
         // Работающему «иди сюда» не отдать — досягаемого у него нет.
@@ -5987,6 +6051,7 @@ impl Sim {
             home: field_road(&rules, field.at, home),
             orders,
             spans,
+            shorts,
             reach,
         };
         (mission_e, Some(snap), String::new())
