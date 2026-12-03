@@ -33,7 +33,7 @@ use crate::hauling::spill;
 use crate::map::BaseMap;
 use crate::path::find_path;
 use crate::relay::{duty_gain, road_boost};
-use crate::sites::stage_danger;
+use crate::sites::spot_danger;
 use crate::skills::{SKILL_RAID, SKILL_RELAY, level_of};
 use crate::slots::{Owners, owners_of, seats_at, slot_cells};
 
@@ -1219,7 +1219,7 @@ pub(crate) fn run_missions(
             // Надбавка за очаг там, куда ходили (§12.198). Цель заморожена в
             // момент заявки, а ступень берётся **сейчас**: отряд встретит то,
             // что успело вырасти за дорогу, — в этом и цена промедления.
-            let extra = stage_danger(&blight_rules, mission.site.and_then(|s| blights.at(s)));
+            let extra = spot_danger(&blight_rules, &blights, mission.spot);
             let out = outcome(crew_danger(rule, extra, guide, squad.len()), force);
 
             // Плата копится **по тикам** (§12.369), а не падает разом на конце
@@ -1478,16 +1478,17 @@ pub(crate) fn run_missions(
             // с соседнего гаража, а на освободившийся участок могло сесть
             // что-то другое. Снять чужой очаг «за компанию» значило бы отдать
             // игроку работу, которой он не делал.
-            if let (Some(kind), Some(site)) = (rule.cleanses, mission.site)
+            if let (Some(kind), Some(spot)) = (rule.cleanses, mission.spot)
                 && !out.failed
-                && blights.at(site).is_some_and(|b| b.def == kind)
+                && blights.at(spot).is_some_and(|b| b.def == kind)
             {
                 if out.share >= 100 {
-                    // Земля выжжена на круг роста этой породы (§12.323).
+                    // Земля выжжена на круг роста этой породы (§12.323); корень
+                    // уносит весь очаг, край — только свой гекс (§12.495).
                     let ward = blight_rules.0.get(kind).map_or(0, |b| b.grows);
-                    blights.scorch(site, ward);
+                    blights.scorch(spot, ward);
                 } else {
-                    blights.knock(site);
+                    blights.knock(spot);
                 }
             }
             // Репутация расходится **по сделанному** — тем же выражением, что и

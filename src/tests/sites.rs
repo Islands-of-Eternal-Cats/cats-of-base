@@ -145,19 +145,21 @@ fn an_area_stops_where_nothing_is_left_to_take() {
     let b = sim.set_site("Шахты", (2, 0));
     sim.seed_blight(a, kind);
 
-    assert_eq!(
-        sim.site_step(a),
-        Some((Step::Spread(1, vec![]), 10)),
-        "сперва подползёт"
+    assert!(
+        matches!(
+            sim.site_step(a),
+            Some((Step::Spread(cells, hits), 10)) if cells.len() == 6 && hits.is_empty()
+        ),
+        "сперва подползёт кольцом"
     );
     sim.tick_n(20);
     assert_eq!(sim.blight_at(b), Some((kind, 1)));
-    assert_eq!(sim.blight_reach(a), 2);
+    assert_eq!(sim.blight_count(), 19, "поле радиуса 2 занято целиком");
     sim.tick_n(50);
     assert_eq!(
-        sim.blight_reach(a),
-        2,
-        "брать больше некого — область стоит"
+        sim.blight_count(),
+        19,
+        "за край поля очаг не ползёт — стоит"
     );
     assert_eq!(sim.site_step(a), Some((Step::Held, 0)));
 }
@@ -217,7 +219,7 @@ fn a_blocked_blight_waits_at_the_threshold() {
     assert_eq!(sim.site_step(a), Some((Step::Held, 0)), "идти некуда");
 
     // Соседа зачистили — очаг трогается ближайшим тиком, а не через 10.
-    sim.world.resource_mut::<Blights>().clear(b);
+    sim.clear_blight(b);
     sim.tick_n(1);
     assert_eq!(
         sim.blight_at(b),
@@ -263,9 +265,11 @@ fn the_forecast_tells_what_will_actually_happen() {
     assert_eq!(sim.site_step(a), Some((Step::Grow(2), 6)), "срок тикает");
 
     sim.tick_n(6);
-    assert_eq!(
-        sim.site_step(a),
-        Some((Step::Spread(1, vec![b]), 10)),
+    assert!(
+        matches!(
+            sim.site_step(a),
+            Some((Step::Spread(_, hits), 10)) if hits == vec![b]
+        ),
         "на пределе — и названо, куда именно"
     );
 }
@@ -398,7 +402,7 @@ fn a_cleanup_order_lives_where_the_blight_is() {
     assert!(sim.raid_is_open(m), "и заказ появился в списке");
     assert_eq!(
         sim.raid_gates(m).targets,
-        vec![site],
+        vec![sim.site_code(site)],
         "и названо, куда идти"
     );
 }
@@ -488,11 +492,7 @@ fn a_partial_cleanup_knocks_one_stage_off() {
     let site = sim.set_site("Свалка", (0, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
-    if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(site)
-        && let Some(b) = slot.as_mut()
-    {
-        b.stage = 4;
-    }
+    sim.set_blight_stage(site, 4);
 
     assert!(sim.launch_to(m, squad(&["a", "b"]), site));
     sim.tick_n(30);
@@ -529,11 +529,7 @@ fn a_knocked_blight_starts_its_clock_over() {
     let site = sim.set_site("Свалка", (0, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
-    if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(site)
-        && let Some(b) = slot.as_mut()
-    {
-        b.stage = 4;
-    }
+    sim.set_blight_stage(site, 4);
 
     assert!(sim.launch_to(m, squad(&["a", "b"]), site));
     sim.tick_n(30);
@@ -589,7 +585,7 @@ fn a_cleanup_does_not_wipe_a_different_blight() {
     assert!(sim.launch_to(m, squad(&["a", "b"]), site));
     // Пока отряд в поле, очаг подменили другой породой.
     sim.tick_n(12);
-    sim.world.resource_mut::<Blights>().clear(site);
+    sim.clear_blight(site);
     sim.seed_blight(site, rust);
 
     sim.tick_n(20);
@@ -609,11 +605,7 @@ fn a_riper_blight_is_harder_to_clear() {
         let site = sim.set_site("Свалка", (0, 0));
         sim.set_mission_cleanses(m, kind);
         sim.seed_blight(site, kind);
-        if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(site)
-            && let Some(b) = slot.as_mut()
-        {
-            b.stage = stage;
-        }
+        sim.set_blight_stage(site, stage);
         sim.launch_to(m, squad(&["a", "b"]), site);
         sim.tick_n(30);
         sim.blight_at(site).is_none()
@@ -636,16 +628,12 @@ fn an_unnamed_cleanup_goes_to_the_ripest_blight() {
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(a, kind);
     sim.seed_blight(b, kind);
-    if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(b)
-        && let Some(blight) = slot.as_mut()
-    {
-        blight.stage = 3;
-    }
+    sim.set_blight_stage(b, 3);
 
     assert_eq!(sim.raid_aim(m), Some(b), "цель — самый запущенный");
     assert_eq!(
         sim.raid_gates(m).targets,
-        vec![b, a],
+        vec![sim.site_code(b), sim.site_code(a)],
         "и список в том же порядке"
     );
 }
@@ -876,11 +864,7 @@ fn every_target_gets_its_own_forecast() {
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(fresh, kind);
     sim.seed_blight(ripe, kind);
-    if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(ripe)
-        && let Some(b) = slot.as_mut()
-    {
-        b.stage = 3;
-    }
+    sim.set_blight_stage(ripe, 3);
     sim.enlist("a", 3, 1);
     sim.enlist("b", 3, 1);
 
@@ -1181,29 +1165,32 @@ fn cleanse_until_back(sim: &mut Sim, m: usize, site: usize) {
 }
 
 /// Сосед на пределе ждал на пороге и садился на очищенный участок тем же
-/// тиком — полная зачистка на заражённой карте не значила ничего. Выжженный
-/// участок держится круг роста той породы, что с него сняли.
+/// тиком — полная зачистка на заражённой карте не значила ничего. Выжженные
+/// гексы держатся круг роста той породы, что с них сняли (§12.323, §12.495).
 #[test]
 fn a_scorched_site_keeps_a_ripe_neighbour_out_for_one_growth() {
     let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
     let kind = sim.set_blight_kind(30, 1, true, 0);
-    let dump = sim.set_site("Свалка", (0, 0));
-    let mines = sim.set_site("Шахты", (1, 0));
+    // Поле радиуса 1 вокруг базы: два корня делят кольцо из шести гексов.
+    let dump = sim.set_site("Свалка", (1, 0));
+    let mines = sim.set_site("Шахты", (1, -1));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(dump, kind);
     sim.seed_blight(mines, kind);
-    // Шахтам ползти некуда — счётчик стоит на пороге.
-    sim.tick_n(40);
-    assert_eq!(sim.site_step(mines), Some((Step::Held, 0)));
+    sim.tick_n(100);
+    assert_eq!(sim.blight_count(), 6, "кольцо занято целиком");
+    assert_eq!(sim.site_step(mines), Some((Step::Held, 0)), "ползти некуда");
 
     cleanse_until_back(&mut sim, m, dump);
-    assert_eq!(sim.blight_at(dump), None, "выжгли целиком");
-    let ward = sim.world.resource::<Blights>().ward_at(dump);
+    assert_eq!(sim.blight_at(dump), None, "выжгли корень");
+    assert_eq!(sim.blight_count(), 3, "и весь его очаг с ним");
+    let ward = sim.site_ward(dump);
     assert!(ward > 0 && ward < 30, "земля выжжена на круг роста: {ward}");
-    // Шахты ждали на пороге и шагнули тем же тиком (§12.494): область
-    // накрыла выжженную землю, но сесть на неё очаг не может, пока не остынет.
-    assert_eq!(sim.blight_reach(mines), 1, "фронт подполз сразу");
-    assert_eq!(sim.blight_at(dump), None, "а выжженное не взял");
+    assert_eq!(
+        sim.site_step(mines),
+        Some((Step::Held, 0)),
+        "на выжженное сосед не шагает"
+    );
 
     sim.tick_n(ward as usize - 1);
     assert_eq!(sim.blight_at(dump), None, "пока выжжено — чисто");
@@ -1211,7 +1198,7 @@ fn a_scorched_site_keeps_a_ripe_neighbour_out_for_one_growth() {
     assert_eq!(
         sim.blight_at(dump),
         Some((kind, 1)),
-        "остыла — очаг вернулся тем же тиком"
+        "остыла — сосед, ждавший на пороге, сел тем же тиком"
     );
 }
 
@@ -1225,18 +1212,27 @@ fn scorched_ground_is_covered_but_not_taken() {
     let b = sim.set_site("Шахты", (1, 0));
     let c = sim.set_site("Отстойник", (2, 0));
     sim.seed_blight(a, kind);
-    sim.world.resource_mut::<Blights>().scorch(b, 100);
+    let cell = sim.site_hex(b);
+    sim.world.resource_mut::<Blights>().scorch(cell, 100);
 
-    assert_eq!(
-        sim.site_step(a),
-        Some((Step::Spread(1, vec![]), 10)),
-        "шаг на выжженное никого не заражает"
+    assert!(
+        matches!(
+            sim.site_step(a),
+            Some((Step::Spread(cells, hits), 10)) if cells.len() == 5 && hits.is_empty()
+        ),
+        "шаг обходит выжженное и никого не заражает"
     );
     sim.tick_n(20);
     assert_eq!(
         sim.blight_at(c),
+        None,
+        "за выжженным — тень: прямо за ним очаг ещё не прошёл"
+    );
+    sim.tick_n(10);
+    assert_eq!(
+        sim.blight_at(c),
         Some((kind, 1)),
-        "а следующий берёт свободного"
+        "а обошёл — и взял (§12.495)"
     );
     assert_eq!(sim.blight_at(b), None, "выжженный не тронут");
 }
@@ -1252,7 +1248,8 @@ fn scorched_ground_is_a_hole_in_the_area() {
     let b = sim.set_site("Шахты", (3, 0));
     sim.set_site("Дорога", (6, 0));
     sim.seed_blight(a, kind);
-    sim.world.resource_mut::<Blights>().scorch(b, 15);
+    let cell = sim.site_hex(b);
+    sim.world.resource_mut::<Blights>().scorch(cell, 15);
     let area = |sim: &Sim| {
         crate::sites::blight_area(
             sim.world.resource::<SiteRules>(),
@@ -1261,11 +1258,12 @@ fn scorched_ground_is_a_hole_in_the_area() {
     };
 
     sim.tick_n(10);
-    assert_eq!(sim.blight_reach(a), 1, "область дотянулась до выжженного");
     assert!(area(&sim).contains(&[2, 1]), "соседние гексы закрашены");
     assert!(!area(&sim).contains(&[3, 0]), "а выжженный — дырка");
     sim.tick_n(5);
-    assert_eq!(sim.blight_at(b), Some((kind, 1)), "остыл — заражён");
+    assert_eq!(sim.blight_at(b), None, "остыл, но шаг очага ещё не настал");
+    sim.tick_n(5);
+    assert_eq!(sim.blight_at(b), Some((kind, 1)), "шаг — и заражён");
     assert!(area(&sim).contains(&[3, 0]), "и дырка закрылась");
 }
 
@@ -1285,7 +1283,7 @@ fn a_cleared_blight_takes_its_area_along() {
         )
     };
     assert_eq!(area(&sim).len(), 19 - 1, "круг радиуса 2 без гекса базы");
-    sim.world.resource_mut::<Blights>().clear(a);
+    sim.clear_blight(a);
     assert!(area(&sim).is_empty(), "очага нет — и области нет");
 }
 
@@ -1298,14 +1296,10 @@ fn a_partial_cleanup_scorches_nothing() {
     let site = sim.set_site("Свалка", (0, 0));
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(site, kind);
-    if let Some(slot) = sim.world.resource_mut::<Blights>().0.get_mut(site)
-        && let Some(b) = slot.as_mut()
-    {
-        b.stage = 4;
-    }
+    sim.set_blight_stage(site, 4);
     cleanse_until_back(&mut sim, m, site);
     assert_eq!(sim.blight_at(site), Some((kind, 3)), "ступень сбита");
-    assert_eq!(sim.world.resource::<Blights>().ward_at(site), 0, "и только");
+    assert_eq!(sim.site_ward(site), 0, "и только");
 }
 
 /// Выжженная земля переживает снимок, а снимок старше неё грузится без неё.
@@ -1313,14 +1307,182 @@ fn a_partial_cleanup_scorches_nothing() {
 fn scorched_ground_survives_a_save() {
     let core = include_str!("../../assets/rulesets/core.yaml");
     let mut live = opened(Sim::new(core).expect("рулсет"));
-    live.world.resource_mut::<Blights>().scorch(2, 321);
+    let cell = live.site_hex(2);
+    live.world.resource_mut::<Blights>().scorch(cell, 321);
 
     let json = live.save().expect("снимок");
     let loaded = Sim::load_from(core, &json).expect("загрузка");
-    assert_eq!(loaded.world.resource::<Blights>().ward_at(2), 321);
+    assert_eq!(loaded.world.resource::<Blights>().ward_at(cell), 321);
 
     let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
     old["state"].as_object_mut().unwrap().remove("wards");
     let old = Sim::load_from(core, &old.to_string()).expect("старый снимок грузится");
-    assert_eq!(old.world.resource::<Blights>().ward_at(2), 0);
+    assert_eq!(old.world.resource::<Blights>().ward_at(cell), 0);
+}
+
+// --- гексы и корень (§12.495) ----------------------------------------------
+
+/// Очаг с корнем на «Свалке» `(2, 0)`, разросшийся на кольцо вокруг, и
+/// заказ на зачистку. Рост после кольца отложен надолго, чтобы вылазка встречала
+/// ровно эту картину. Поле — до «Дороги» `(5, 0)`.
+fn grown_blight() -> (Sim, usize, usize, usize) {
+    let (mut sim, m) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+    let kind = sim.set_blight_kind(10, 1, true, 0);
+    let root = sim.set_site("Свалка", (2, 0));
+    sim.set_site("Дорога", (5, 0));
+    sim.set_mission_cleanses(m, kind);
+    sim.seed_blight(root, kind);
+    sim.tick_n(10);
+    sim.world.resource_mut::<BlightRules>().0[kind].grows = 100_000;
+    (sim, m, kind, root)
+}
+
+/// Красный гекс без участка — такая же цель, как участок (§12.495): выжженный
+/// край уходит один, корень остаётся.
+#[test]
+fn an_edge_hex_burns_alone() {
+    let (mut sim, m, kind, root) = grown_blight();
+    assert_eq!(sim.blight_count(), 7, "корень и кольцо");
+    assert_eq!(sim.blight_cell([1, 0]), Some((kind, 1, false)), "край");
+    assert!(
+        sim.raid_gates(m)
+            .targets
+            .contains(&crate::hex::spot_code([1, 0])),
+        "край — в списке целей"
+    );
+
+    assert!(sim.launch_spot(m, squad(&["a", "b"]), [1, 0]));
+    assert_eq!(sim.mission_spot(), Some([1, 0]), "цель — гекс");
+    assert_eq!(sim.mission_site(), None, "участка на нём нет");
+    sim.tick_n(30);
+    assert_eq!(sim.blight_cell([1, 0]), None, "край выжжен");
+    assert!(
+        sim.world.resource::<Blights>().ward_at([1, 0]) > 0,
+        "и земля под ним выжжена"
+    );
+    assert_eq!(sim.blight_at(root), Some((kind, 1)), "корень на месте");
+    assert_eq!(sim.blight_count(), 6, "остальное горит");
+}
+
+/// Выжженный корень уносит весь очаг (§12.495): края без корня не живут.
+#[test]
+fn a_burnt_root_takes_its_whole_blight() {
+    let (mut sim, m, _, root) = grown_blight();
+    assert!(sim.launch_to(m, squad(&["a", "b"]), root));
+    sim.tick_n(30);
+    assert_eq!(sim.blight_count(), 0, "ни корня, ни краёв");
+    let blights = sim.world.resource::<Blights>();
+    assert!(
+        [[2, 0], [1, 0], [3, 0], [2, 1]]
+            .iter()
+            .all(|&c| blights.ward_at(c) > 0),
+        "выжжено всё, что горело"
+    );
+}
+
+/// Корень тяжелее края — в этом выбор «сдержать дёшево или убить дорого»
+/// (§12.495). Без названной цели зачистка берёт самое тяжёлое — корень.
+#[test]
+fn a_root_is_harder_than_its_edges_and_goes_first() {
+    let (mut sim, m, kind, root) = grown_blight();
+    sim.world.resource_mut::<BlightRules>().0[kind].danger = 2;
+    sim.world.resource_mut::<BlightRules>().0[kind].stages = 3;
+    sim.set_blight_stage(root, 3);
+    let danger = |sim: &Sim, cell| {
+        crate::sites::spot_danger(
+            sim.world.resource::<BlightRules>(),
+            sim.world.resource::<Blights>(),
+            Some(cell),
+        )
+    };
+    assert_eq!(danger(&sim, [2, 0]), 6, "корень третьей ступени");
+    assert_eq!(danger(&sim, [1, 0]), 2, "край первой");
+    assert_eq!(sim.raid_spot(m), Some([2, 0]), "без цели — корень");
+    assert_eq!(sim.raid_gates(m).targets[0], sim.site_code(root));
+    assert_eq!(sim.raid_gates(m).targets.len(), 7, "и все края следом");
+}
+
+/// Неполный успех на краю ничего не сбивает: край и так первой ступени.
+#[test]
+fn a_partial_cleanup_leaves_an_edge_as_it_was() {
+    let (mut sim, m, kind, _) = grown_blight();
+    sim.world.resource_mut::<BlightRules>().0[kind].danger = 3;
+    assert!(sim.launch_spot(m, squad(&["a", "b"]), [1, 0]));
+    sim.tick_n(30);
+    assert_eq!(sim.blight_cell([1, 0]), Some((kind, 1, false)), "край цел");
+    assert_eq!(sim.world.resource::<Blights>().ward_at([1, 0]), 0);
+}
+
+/// Просека (§12.495): отрезанная от корня часть очага не растёт — растёт
+/// только то, что связано с корнем.
+#[test]
+fn a_firebreak_stops_what_it_cuts_off() {
+    let mut sim = sim_from(&["#####", "#a..#", "#####"]);
+    let kind = sim.set_blight_kind(10, 1, true, 0);
+    sim.set_site("Дорога", (6, 0));
+    {
+        let mut b = sim.world.resource_mut::<Blights>();
+        b.seed([2, 0], kind);
+        b.spread_to([3, 0], kind, [2, 0]);
+        b.spread_to([4, 0], kind, [2, 0]);
+        b.scorch([3, 0], 1000);
+    }
+    assert_eq!(
+        crate::sites::rooted(sim.world.resource::<Blights>(), [2, 0]),
+        vec![[2, 0]],
+        "за просекой — отрезанное"
+    );
+    sim.tick_n(10);
+    assert!(sim.blight_cell([2, 1]).is_some(), "у корня очаг пополз");
+    assert_eq!(sim.blight_cell([5, 0]), None, "а отрезанный край стоит");
+    assert_eq!(
+        sim.blight_cell([4, 0]),
+        Some((kind, 1, false)),
+        "но и не исчез"
+    );
+}
+
+/// Очаг, гексы и корни, и гекс-цель идущей вылазки переживают снимок.
+#[test]
+fn blight_cells_and_a_spot_survive_a_save() {
+    let core = include_str!("../../assets/rulesets/core.yaml");
+    let mut live = opened(Sim::new(core).expect("рулсет"));
+    let kind = 0;
+    {
+        let mut b = live.world.resource_mut::<Blights>();
+        b.seed([1, -2], kind);
+        b.spread_to([1, -1], kind, [1, -2]);
+        b.wards.insert([0, -2], 77);
+    }
+    let json = live.save().expect("снимок");
+    let loaded = Sim::load_from(core, &json).expect("загрузка");
+    let (a, b) = (
+        live.world.resource::<Blights>(),
+        loaded.world.resource::<Blights>(),
+    );
+    assert_eq!(a.cells, b.cells, "гексы и корни те же");
+    assert_eq!(b.ward_at([0, -2]), 77, "и выжженная земля");
+}
+
+/// Ключ гекса-цели обратим (§12.495): его вид шлёт, его фасад читает.
+#[test]
+fn a_spot_code_round_trips() {
+    for h in [[0, 0], [-3, 2], [5, -7], [-40, -40]] {
+        assert_eq!(crate::hex::spot_of(crate::hex::spot_code(h)), Some(h));
+    }
+    assert_eq!(crate::hex::spot_of(-1), None, "-1 — цель не названа");
+}
+
+/// Протокол несёт цель ключом (§12.495): кнопка в штабе шлёт `site` — ключ
+/// гекса, и фасад отправляет отряд ровно туда; гекс, который не горит, — отказ.
+#[test]
+fn the_facade_reads_a_spot_from_its_code() {
+    let (mut sim, m, _, _) = grown_blight();
+    assert!(sim.enlist("a", 3, 1));
+    assert!(sim.enlist("b", 3, 1));
+    let cold = crate::hex::spot_code([9, 9]);
+    assert!(!sim.launch_node(m, 3, 1, cold), "на чистый гекс не идут");
+    let edge = crate::hex::spot_code([2, 1]);
+    assert!(sim.launch_node(m, 3, 1, edge), "на красный — идут");
+    assert_eq!(sim.mission_spot(), Some([2, 1]));
 }

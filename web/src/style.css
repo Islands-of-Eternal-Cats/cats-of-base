@@ -3929,6 +3929,26 @@ body.rail-wide #screenbar .door-label {
   stroke: none;
   pointer-events: none;
 }
+/* Красный гекс — цель зачистки (§12.495): заливки почти нет (её даёт область),
+   а кликается он целиком. Отрезанный просекой — пунктиром: не растёт. */
+.map-cell {
+  fill: rgba(224, 92, 92, 0.08);
+  stroke: rgba(224, 92, 92, 0.35);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.map-cell:hover {
+  fill: rgba(224, 92, 92, 0.22);
+}
+.map-cell.cut {
+  stroke-dasharray: 3 3;
+  fill: rgba(224, 92, 92, 0.04);
+}
+.map-cell.on {
+  fill: rgba(224, 92, 92, 0.3);
+  stroke: #eef6f6;
+  stroke-width: 2;
+}
 .map-site {
   cursor: pointer;
 }

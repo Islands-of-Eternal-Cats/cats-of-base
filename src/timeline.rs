@@ -52,6 +52,7 @@ pub(crate) fn run_timeline(
     tiles: Res<TileRules>,
     techs: Res<Techs>,
     mut chronicle: ResMut<Chronicle>,
+    sites: Res<SiteRules>,
     mut blights: ResMut<Blights>,
     mut fame: ResMut<Fame>,
     mut commands: Commands,
@@ -71,8 +72,11 @@ pub(crate) fn run_timeline(
         // она вылазкой, а не тем, что успела изучить. Здесь женятся два
         // источника «мир действует сам»: расписание называет дату, карта —
         // адрес, и записка (§4.6) перестаёт быть списком абстрактных бедствий.
+        // Корень садится на гекс участка (§12.495).
         for &(site, blight) in &rule.seeds {
-            blights.seed(site, blight);
+            if let Some(cell) = crate::sites::site_hex(&sites, site) {
+                blights.seed(cell, blight);
+            }
         }
 
         if !ready {

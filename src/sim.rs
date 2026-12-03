@@ -36,6 +36,7 @@ use crate::goals::{WorldFacts, built_counts, one_progress, progress_of};
 use crate::hauling::{
     HAND_HOLD, best_tiers, bin_pulls, free_space, plan_spend, stock_grid, stored_counts,
 };
+use crate::hex::{Hex, spot_code, spot_of};
 use crate::jobs::{BUILD_WORK, Plan, build_spot, may_build, site_clutter, work_spot};
 use crate::map::{BaseMap, DIRS, rect_cells};
 use crate::missions::{
@@ -56,17 +57,20 @@ use crate::ruleset::{
 use crate::save::{FORMAT, SaveFile, capture, fingerprint, note, restore};
 use crate::schedule::build_schedule;
 use crate::seen::note_seen;
-use crate::sites::{Step, aim_danger, aim_of, next_step, site_is_clear, stage_danger, targets_of};
+use crate::sites::{
+    Step, aim_of, on_site, site_is_clear, site_step, spot_danger, stage_danger, targets_of,
+};
 use crate::skills::{
     Desk, Gone, SKILL_RAID, SKILL_SCIENCE, Tutor, class_sizes, desk_cap, desk_gate, lectern_of,
     lesson_bars, level_cap_of, level_of, tutor_cap, tutor_for, xp_ceiling,
 };
 use crate::slots::{Owners, seats_at, slot_cells};
 use crate::snapshot::{
-    AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, ClassSnap, CraftSnap, DealSnap,
-    EntitySnap, GoalSnap, MapMeta, MissionSnap, NearbySnap, NeedSnap, NewsSnap, NodeSnap, NoteSnap,
-    PriceSnap, RaidGates, RaidSnap, RecipeSnap, RecruitSnap, ResearchSnap, SaleSnap, SiteSnap,
-    SkillSnap, Snapshot, StackSnap, StockSnap, StructureSnap, TallySnap, TickerSnap, TopicSnap,
+    AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, CellSnap, ClassSnap, CraftSnap,
+    DealSnap, EntitySnap, GoalSnap, MapMeta, MissionSnap, NearbySnap, NeedSnap, NewsSnap, NodeSnap,
+    NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap, RecruitSnap, ResearchSnap, SaleSnap,
+    SiteSnap, SkillSnap, Snapshot, StackSnap, StockSnap, StructureSnap, TallySnap, TickerSnap,
+    TopicSnap,
 };
 use crate::timeline::{ready_for, revealed};
 
@@ -305,11 +309,11 @@ impl Sim {
 
     /// Вылазка, которая **занимает** этот заказ в этом месте (§12.315). У
     /// обычного заказа место одно, и ответ тот же, что у `mission_of`. У
-    /// зачистки целей столько, сколько очагов (§12.198), и ключ у неё — пара
-    /// (заказ, очаг): два отряда в один очаг не идут, в разные — идут. Ключ
-    /// «только заказ» держал бы второй отряд дома, пока первый жжёт другой
-    /// очаг, хотя тушить есть что и есть кому.
-    fn mission_on(&mut self, def: usize, site: Option<usize>) -> Option<Entity> {
+    /// зачистки целей столько, сколько горящих гексов (§12.198, §12.495), и
+    /// ключ у неё — пара (заказ, гекс): два отряда в один гекс не идут, в
+    /// разные — идут. Ключ «только заказ» держал бы второй отряд дома, пока
+    /// первый жжёт другой гекс, хотя тушить есть что и есть кому.
+    fn mission_on(&mut self, def: usize, spot: Option<Hex>) -> Option<Entity> {
         let per_site = self
             .world
             .resource::<MissionRules>()
@@ -318,16 +322,16 @@ impl Sim {
             .is_some_and(|r| r.cleanses.is_some());
         let mut q = self.world.query::<(Entity, &Mission)>();
         q.iter(&self.world)
-            .find(|(_, m)| m.def == def && (!per_site || m.site == site))
+            .find(|(_, m)| m.def == def && (!per_site || m.spot == spot))
             .map(|(e, _)| e)
     }
 
-    /// Очаги, куда по этому заказу уже идёт отряд (§12.315).
-    fn sites_taken(&mut self, def: usize) -> Vec<usize> {
+    /// Гексы, куда по этому заказу уже идёт отряд (§12.315, §12.495).
+    fn spots_taken(&mut self, def: usize) -> Vec<Hex> {
         let mut q = self.world.query::<&Mission>();
         q.iter(&self.world)
             .filter(|m| m.def == def)
-            .filter_map(|m| m.site)
+            .filter_map(|m| m.spot)
             .collect()
     }
 
@@ -385,8 +389,12 @@ impl Sim {
             // местом**: у зачистки места нет, у неё цель, — и разводить эти два
             // вопроса пришлось ровно потому, что прячется один, а второй обязан
             // остаться видимым с причиной словом (§12.79).
-            reachable: site_is_clear(self.world.resource::<Blights>(), rule.site),
-            targets,
+            reachable: site_is_clear(
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                rule.site,
+            ),
+            targets: targets.into_iter().map(spot_code).collect(),
             // Медленный край срока — свойство заказа, а не отряда (§12.71): тем
             // же `duration`, каким срок замёрзнет на уходе. Нужен там, где
             // отряда ещё нет и считать не на кого.
@@ -830,11 +838,11 @@ impl Sim {
             let brules = self.world.resource::<BlightRules>();
             let blights = self.world.resource::<Blights>();
             for i in 0..count {
-                if blights.at(i).is_some() {
+                if on_site(rules, blights, i).is_some() {
                     found.push(i);
                     // Куда поползёт (§12.494) — те же участки, что прогноз
                     // назовёт по имени: тем же `next_step`.
-                    if let Some((Step::Spread(_, hits), _)) = next_step(brules, rules, blights, i) {
+                    if let Some((Step::Spread(_, hits), _)) = site_step(brules, rules, blights, i) {
                         found.extend(hits);
                     }
                 }
@@ -2470,10 +2478,11 @@ impl Sim {
         ));
         // Стартовый посев (§12.198): мир не обязан начинаться чистым, ровно как
         // база не начинается голым полом (`build:`).
-        let mut blights = Blights(vec![None; rs.sites.len()], vec![0; rs.sites.len()]);
-        for (i, s) in rs.sites.iter().enumerate() {
+        // Корень садится на гекс участка (§12.495).
+        let mut blights = Blights::default();
+        for s in &rs.sites {
             if let Some(def) = blight_index(&s.blight) {
-                blights.seed(i, def);
+                blights.seed(s.at, def);
             }
         }
         world.insert_resource(blights);
@@ -4096,11 +4105,19 @@ impl Sim {
         self.launch_legacy(def, units, None)
     }
 
-    /// То же, но с названным участком (§12.198) — для тестов зачистки.
+    /// То же, но на гекс названного участка (§12.198, §12.495) — для тестов
+    /// зачистки.
     #[cfg(test)]
     pub(crate) fn launch_to(&mut self, def: usize, units: Vec<String>, site: usize) -> bool {
         note(&mut self.world, format!("launch_to {def} {site}"));
-        self.launch_legacy(def, units, Some(site))
+        let spot = crate::sites::site_hex(self.world.resource::<SiteRules>(), site);
+        self.launch_legacy(def, units, spot.or(Some([i32::MIN / 2, 0])))
+    }
+
+    /// То же, но на любой гекс карты (§12.495).
+    #[cfg(test)]
+    pub(crate) fn launch_spot(&mut self, def: usize, units: Vec<String>, spot: Hex) -> bool {
+        self.launch_legacy(def, units, Some(spot))
     }
 
     /// Тестовая форма заявки (§12.469): стол — первый свободный, а отряд —
@@ -4108,7 +4125,7 @@ impl Sim {
     /// нет: тесты до §12.469 сажали радиста «к столу» и отправляли котов
     /// списком, то есть отрядом стола. Сам стол с §12.470 отряда не приводит.
     #[cfg(test)]
-    fn launch_legacy(&mut self, def: usize, units: Vec<String>, site: Option<usize>) -> bool {
+    fn launch_legacy(&mut self, def: usize, units: Vec<String>, site: Option<Hex>) -> bool {
         self.crew_key = self
             .free_node_cell(None)
             .and_then(|t| self.squad_at(t.0, t.1, true));
@@ -4133,8 +4150,7 @@ impl Sim {
             &mut self.world,
             format!("scavenge {def} {} {site}", units.join(",")),
         );
-        let aim = usize::try_from(site).ok();
-        self.launch_at(def, units, None, aim, true)
+        self.launch_at(def, units, None, spot_of(site), true)
     }
 
     /// Отправить в вылазку отряд, приписанный к гаражу `(x, y)` (§12.61,
@@ -4189,7 +4205,7 @@ impl Sim {
         // `run_auto_raids`): оно принимает решение без присмотра и занимало бы
         // слот на всё время сна.
         let units = self.roster_of(x, y);
-        let aim = usize::try_from(site).ok();
+        let aim = spot_of(site);
         self.launch_crew(def, units, vec![(x, y)], aim)
     }
 
@@ -4201,7 +4217,7 @@ impl Sim {
         def: usize,
         units: Vec<String>,
         teams: Vec<(i32, i32)>,
-        aim: Option<usize>,
+        aim: Option<Hex>,
     ) -> bool {
         let from = self.node_crew(&units).first().map(|&(_, at)| at);
         let Some(table) = self.free_node_cell(from) else {
@@ -4283,7 +4299,7 @@ impl Sim {
         units.extend(extra);
         units.sort_unstable();
         units.dedup();
-        let aim = usize::try_from(site).ok();
+        let aim = spot_of(site);
         self.launch_crew(def, units, cells, aim)
     }
 
@@ -4523,23 +4539,20 @@ impl Sim {
         // и прогноз обязан показать этот рост до нажатия.
         let paws = self.ready_roster_of(x, y).len();
         let rules = self.world.resource::<MissionRules>();
+        let sites = self.world.resource::<SiteRules>();
         let blights = self.world.resource::<Blights>();
         let brules = self.world.resource::<BlightRules>();
         // Надбавка за очаг — там, куда **пошёл бы** этот заказ (§12.198): у
-        // зачистки это самый запущенный очаг, у обычного заказа — его
+        // зачистки это самый тяжёлый гекс, у обычного заказа — его
         // собственное место. То же выражение, каким цель выберет заявка, иначе
-        // прогноз считался бы по одному участку, а отряд ушёл бы на другой.
+        // прогноз считался бы по одному гексу, а отряд ушёл бы на другой.
         rules
             .0
             .iter()
             .enumerate()
             .map(|(def, r)| {
-                crew_danger(
-                    r,
-                    aim_danger(rules, brules, blights, def, None),
-                    guide,
-                    paws,
-                )
+                let spot = aim_of(rules, sites, blights, def, None).and_then(|(_, spot)| spot);
+                crew_danger(r, spot_danger(brules, blights, spot), guide, paws)
             })
             .collect()
     }
@@ -4625,16 +4638,16 @@ impl Sim {
                 self.world.resource::<Blights>(),
                 def,
             );
-            for site in targets {
+            for spot in targets {
                 let extra = stage_danger(
                     self.world.resource::<BlightRules>(),
-                    self.world.resource::<Blights>().at(site),
+                    self.world.resource::<Blights>().at(spot),
                 );
                 let danger = crew_danger(rule, extra, guide, paws);
                 let o = outcome(danger, crew_force(rule, forces.iter().copied()));
                 out.push(AimSnap {
                     def,
-                    site,
+                    spot: spot_code(spot),
                     danger,
                     share: o.share,
                     failed: o.failed,
@@ -5040,7 +5053,7 @@ impl Sim {
         def: usize,
         units: Vec<String>,
         node: Option<(i32, i32)>,
-        asked: Option<usize>,
+        asked: Option<Hex>,
         solo: bool,
     ) -> bool {
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
@@ -5061,16 +5074,17 @@ impl Sim {
         // отвечаться одинаково всем троим (инвариант 14).
         let mut aim = aim_of(
             self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             def,
             asked,
         );
         // Цель не названа (правило автовылазки, §12.67) — зачистка берёт
-        // самый запущенный очаг **из тех, куда ещё никто не идёт** (§12.315):
-        // иначе два отряда с одним правилом упирались бы в один очаг, и второй
+        // самый тяжёлый гекс **из тех, куда ещё никто не идёт** (§12.315):
+        // иначе два отряда с одним правилом упирались бы в один гекс, и второй
         // не уходил бы никогда.
         if asked.is_none() && rule.cleanses.is_some() {
-            let taken = self.sites_taken(def);
+            let taken = self.spots_taken(def);
             let free = targets_of(
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<Blights>(),
@@ -5078,18 +5092,26 @@ impl Sim {
             )
             .into_iter()
             .find(|s| !taken.contains(s));
-            aim = free.or(aim);
+            if let Some(spot) = free {
+                let site = crate::sites::site_at(self.world.resource::<SiteRules>(), spot);
+                aim = Some((site, Some(spot)));
+            }
         }
         // Ворота места, и их двое — по одному на каждый вид заказа (§12.198).
         // Заказ на зачистку без цели — это заказ, которого нет: очаг зачистили,
         // пока отряд собирался, и идти больше некуда. Обычный заказ на
         // заражённом участке закрыт, и это вся цена бездействия: игрок теряет
         // возможности, а не котов.
-        if rule.cleanses.is_some() {
-            if aim.is_none() {
-                return false;
-            }
-        } else if !site_is_clear(self.world.resource::<Blights>(), rule.site) {
+        let Some((aim, spot)) = aim else {
+            return false;
+        };
+        if rule.cleanses.is_none()
+            && !site_is_clear(
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                rule.site,
+            )
+        {
             return false;
         }
         // Больше предела бригада не уводит: вилку задаёт заказ, а не приписка
@@ -5111,7 +5133,7 @@ impl Sim {
         match self.nearby_room(def) {
             Some(room) if units.len() > room => return false,
             Some(_) => {}
-            None if self.mission_on(def, aim).is_some() => return false,
+            None if self.mission_on(def, spot).is_some() => return false,
             None => {}
         }
         // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
@@ -5237,6 +5259,7 @@ impl Sim {
             exit: solo.then_some(node),
             brief: 0,
             site: aim,
+            spot,
             // Срок пока неизвестен: он зависит от того, сколько лап дойдёт до
             // шлюза, и замерзает в момент ухода (§12.70).
             left: 0,
@@ -9446,11 +9469,16 @@ impl Sim {
             // Надбавка за очаг по каждому участку — снятая **числами**, а не
             // ссылкой: дальше идут `world.query`, а живой заём ресурса не даёт
             // взять мир мутабельно. Тем же выражением, что и на возвращении.
-            let site_extra: Vec<i32> = {
+            let spot_extra: Vec<(Hex, i32)> = {
                 let brules = self.world.resource::<BlightRules>();
                 let blights = self.world.resource::<Blights>();
-                blights.0.iter().map(|b| stage_danger(brules, *b)).collect()
+                blights
+                    .cells
+                    .iter()
+                    .map(|(&at, b)| (at, stage_danger(brules, Some(*b))))
+                    .collect()
             };
+            let home = self.world.resource::<SiteRules>().1;
             // Вклад кота в силу отряда считается ровно как в `run_missions`:
             // сам он стоит единицу, уровень «Вылазки» — сверху, надетое — ещё
             // сверху. Прогноз и результат обязаны быть одним выражением (§12.23).
@@ -9503,7 +9531,10 @@ impl Sim {
                 // Надбавка за очаг: цель у идущей вылазки заморожена
                 // (§12.198), а ступень берётся свежая — отряд встретит то, что
                 // выросло, пока он шёл.
-                let extra = m.site.and_then(|s| site_extra.get(s).copied()).unwrap_or(0);
+                let extra = m
+                    .spot
+                    .and_then(|c| spot_extra.iter().find(|(at, _)| *at == c))
+                    .map_or(0, |&(_, e)| e);
                 let base = rule.map_or(0, |r| r.danger + extra);
                 let guide = mine().map(|&(.., g, _, _)| g).max().unwrap_or(0);
                 // Тропы и прибор отряда (§12.256). Перки не меняются, а вот
@@ -9579,6 +9610,11 @@ impl Sim {
                     // Куда ушли (§12.199): цель заморожена в заявке, и по ней
                     // карта в штабе метит участок. `-1` — заказ без места.
                     site: m.site.map_or(-1, |s| s as i32),
+                    spot: m.spot.map_or(-1, spot_code),
+                    spot_route: m
+                        .spot
+                        .map(|c| crate::hex::hex_line(home, c))
+                        .unwrap_or_default(),
                     // Стадия — только у ушедшего отряда: пока он собирается у
                     // шлюза, никакой дороги ещё нет, а «идут к месту» под
                     // стоящей на базе бригадой читается как поломка — ровно та
@@ -9671,15 +9707,16 @@ impl Sim {
                 .0
                 .iter()
                 .enumerate()
-                .map(|(i, _)| {
-                    let blight = blights.at(i);
-                    let step = next_step(brules, rules, blights, i);
+                .map(|(i, r)| {
+                    let blight = blights.at(r.at);
+                    let step = site_step(brules, rules, blights, i);
                     SiteSnap {
                         met: met.met(i),
+                        code: spot_code(r.at),
                         blight: blight.map(|b| b.def),
                         stage: blight.map_or(0, |b| b.stage),
                         top: blight.map_or(0, |b| brules.top_stage(b.def)),
-                        reach: blight.map_or(0, |b| b.reach),
+                        root: blight.is_some_and(|b| b.is_root(r.at)),
                         step: match step.as_ref().map(|(s, _)| s) {
                             Some(Step::Grow(_)) => "grow".into(),
                             Some(Step::Spread(_, hits)) if hits.is_empty() => "creep".into(),
@@ -9692,8 +9729,34 @@ impl Sim {
                             Some((Step::Spread(_, hits), _)) => hits,
                             _ => Vec::new(),
                         },
-                        ward: blights.ward_at(i),
+                        ward: blights.ward_at(r.at),
                     }
+                })
+                .collect()
+        };
+        // Заражённые гексы подробно (§12.495): что ни красное, то цель.
+        let blight_cells: Vec<CellSnap> = {
+            let blights = self.world.resource::<Blights>();
+            let home = self.world.resource::<SiteRules>().1;
+            let roots: Vec<(Hex, Vec<Hex>)> = blights
+                .roots()
+                .into_iter()
+                .map(|r| (r, crate::sites::rooted(blights, r)))
+                .collect();
+            blights
+                .cells
+                .iter()
+                .filter(|(at, _)| **at != home)
+                .map(|(&at, b)| CellSnap {
+                    at,
+                    code: spot_code(at),
+                    blight: b.def,
+                    stage: b.stage,
+                    root: b.is_root(at),
+                    from: b.root,
+                    cut: !roots
+                        .iter()
+                        .any(|(r, part)| *r == b.root && part.contains(&at)),
                 })
                 .collect()
         };
@@ -10355,6 +10418,7 @@ impl Sim {
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
             ),
+            blight_cells,
             fame,
             standing,
             factions_met,

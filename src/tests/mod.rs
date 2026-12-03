@@ -65,10 +65,11 @@ use crate::map::{BaseMap, DIRS};
 use crate::movement::{Busy, is_stuck};
 use std::collections::BTreeMap;
 
+use crate::hex::Hex;
 use crate::ruleset::{ItemDef, TileDef};
 use crate::schedule::build_schedule;
 use crate::sim::Sim;
-use crate::sites::{Step, aim_of, next_step};
+use crate::sites::{Step, aim_of};
 use crate::timeline::{ready_for, revealed};
 
 /// Тиков на один тайл при нулевом навыке. Работа считается в очках (§12.17),
@@ -2706,21 +2707,64 @@ impl Sim {
     /// гексе `[0, 0]` (`SiteRules::1` по умолчанию); соседство — расстояние по
     /// гексам, а не список.
     /// Радиус области очага на участке (§12.494); ноль у чистого.
-    fn blight_reach(&self, site: usize) -> i32 {
-        self.world
-            .resource::<Blights>()
-            .at(site)
-            .map_or(0, |b| b.reach)
-    }
-
     fn set_site(&mut self, label: &str, at: (i32, i32)) -> usize {
         let _ = label; // подпись — подача, ядро её не читает
         let mut rules = self.world.resource_mut::<SiteRules>();
         rules.0.push(SiteRule { at: [at.0, at.1] });
-        // Состояние идёт следом за палитрой: очагов ровно столько же слотов,
-        // сколько участков, — то же правило, что и в `Sim::new`.
-        self.world.resource_mut::<Blights>().0.push(None);
         self.world.resource::<SiteRules>().0.len() - 1
+    }
+
+    /// Гекс участка (§12.495).
+    fn site_hex(&self, site: usize) -> Hex {
+        self.world.resource::<SiteRules>().0[site].at
+    }
+
+    /// Ключ гекса участка — тот, каким вид называет цель зачистки.
+    fn site_code(&self, site: usize) -> i32 {
+        crate::hex::spot_code(self.site_hex(site))
+    }
+
+    /// Что горит на гексе: `(порода, ступень, корень ли)`; `None` — чисто.
+    fn blight_cell(&self, cell: Hex) -> Option<(usize, i32, bool)> {
+        self.world
+            .resource::<Blights>()
+            .at(cell)
+            .map(|b| (b.def, b.stage, b.is_root(cell)))
+    }
+
+    /// Сколько гексов горит всего.
+    fn blight_count(&self) -> usize {
+        self.world.resource::<Blights>().cells.len()
+    }
+
+    /// Снять очаг с участка мимо зачистки, без выжженной земли — «очаг
+    /// зачистили с соседнего гаража». Корень уносит весь очаг, край — себя.
+    fn clear_blight(&mut self, site: usize) {
+        let cell = self.site_hex(site);
+        let mut blights = self.world.resource_mut::<Blights>();
+        let Some(b) = blights.at(cell) else {
+            return;
+        };
+        if b.is_root(cell) {
+            blights.cells.retain(|_, c| c.root != cell);
+        } else {
+            blights.cells.remove(&cell);
+        }
+    }
+
+    /// Выставить ступень очагу на гексе участка.
+    fn set_blight_stage(&mut self, site: usize, stage: i32) {
+        let cell = self.site_hex(site);
+        if let Some(b) = self.world.resource_mut::<Blights>().cells.get_mut(&cell) {
+            b.stage = stage;
+        }
+    }
+
+    /// Выжженная земля на гексе участка (§12.323).
+    fn site_ward(&self, site: usize) -> u64 {
+        self.world
+            .resource::<Blights>()
+            .ward_at(self.site_hex(site))
     }
 
     /// Завести породу очага: тиков на ступень, предел, расползается ли и
@@ -2739,7 +2783,8 @@ impl Sim {
     /// Посадить очаг на участок — то же, что делает стартовый посев рулсета и
     /// событие таймлайна.
     fn seed_blight(&mut self, site: usize, kind: usize) -> bool {
-        self.world.resource_mut::<Blights>().seed(site, kind)
+        let cell = self.site_hex(site);
+        self.world.resource_mut::<Blights>().seed(cell, kind)
     }
 
     /// Что на участке: `(порода, ступень)`; `None` — чисто.
@@ -2751,7 +2796,7 @@ impl Sim {
     fn blight_at(&self, site: usize) -> Option<(usize, i32)> {
         self.world
             .resource::<Blights>()
-            .at(site)
+            .at(self.site_hex(site))
             .map(|b| (b.def, b.stage))
     }
 
@@ -2760,7 +2805,7 @@ impl Sim {
     fn blight_age(&self, site: usize) -> u64 {
         self.world
             .resource::<Blights>()
-            .at(site)
+            .at(self.site_hex(site))
             .map_or(0, |b| b.age)
     }
 
@@ -2783,7 +2828,7 @@ impl Sim {
     /// Прогноз участка ровно так, как его видит снимок (§12.198): что будет
     /// следующим шагом, через сколько тиков и куда расползётся.
     fn site_step(&self, site: usize) -> Option<(Step, u64)> {
-        next_step(
+        crate::sites::site_step(
             self.world.resource::<BlightRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
@@ -2809,7 +2854,7 @@ impl Sim {
     ) -> Option<(i32, i32, bool)> {
         self.node_aims(at.0, at.1)
             .into_iter()
-            .find(|a| a.def == def && a.site == site)
+            .find(|a| a.def == def && a.spot == self.site_code(site))
             .map(|a| (a.danger, a.share, a.failed))
     }
 
@@ -2818,10 +2863,30 @@ impl Sim {
     fn raid_aim(&self, def: usize) -> Option<usize> {
         aim_of(
             self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             def,
             None,
         )
+        .and_then(|(site, _)| site)
+    }
+
+    /// Куда пойдёт зачистка, если игрок не назвал гекс (§12.495).
+    fn raid_spot(&self, def: usize) -> Option<Hex> {
+        aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            def,
+            None,
+        )
+        .and_then(|(_, spot)| spot)
+    }
+
+    /// Гекс-цель идущей вылазки.
+    fn mission_spot(&mut self) -> Option<Hex> {
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world).next().and_then(|m| m.spot)
     }
 
     /// Куда отряд ушёл на самом деле — замороженная цель идущей вылазки.

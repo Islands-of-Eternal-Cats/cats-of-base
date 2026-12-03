@@ -628,7 +628,7 @@ fn a_raid_under_a_blight_opens_only_when_its_site_is_clear() {
         sim.news()
     );
 
-    sim.world.resource_mut::<Blights>().clear(lair);
+    sim.clear_blight(lair);
     sim.tick_n(1);
     assert_eq!(
         sim.news(),

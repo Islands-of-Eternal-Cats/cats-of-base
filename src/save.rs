@@ -34,6 +34,7 @@ use bevy_ecs::resource::IsResource;
 use serde::{Deserialize, Serialize};
 
 use crate::components::*;
+use crate::hex::Hex;
 use crate::map::BaseMap;
 
 /// Версия формата снимка. Растёт, когда старый файл перестаёт читаться новым
@@ -56,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 59;
+pub(crate) const FORMAT: u32 = 60;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -355,22 +356,20 @@ pub(crate) struct StateDto {
     /// наборов здесь не бывает — «принимает всё» это отсутствие записи.
     #[serde(default)]
     pub(crate) bins: Vec<(i32, i32, Vec<usize>)>,
-    /// Очаги на карте: по записи на участок, `(порода, ступень, возраст)`
-    /// (§12.198). Состояние мира, а не правило: рулсет знает только стартовый
-    /// посев, а где очаг сидит сейчас и докуда дорос — история партии.
+    /// Очаги на карте (§12.198, §12.495): запись на заражённый гекс —
+    /// `(гекс, порода, ступень, часы, корень)`, по порядку гексов (`FORMAT` 60).
+    /// Состояние мира, а не правило: рулсет знает только стартовый посев, а
+    /// где очаг сидит сейчас и докуда дорос — история партии.
     ///
     /// Забыть его тише всего: карта после загрузки вычистилась бы сама собой,
     /// и партия, которую игрок оставил в кольце пожаров, встретила бы его
-    /// нетронутой. Длина равна числу участков — тем же, что задаёт `Sim::new`;
-    /// снимок с другим рулсетом сюда не доедет (`fingerprint`).
+    /// нетронутой.
     #[serde(default)]
-    /// Четвёртое число — радиус области очага по гексам (§12.494, `FORMAT` 59).
-    pub(crate) blights: Vec<Option<(usize, i32, u64, i32)>>,
-    /// Выжженная земля (§12.323): сколько тиков ещё участок не принимает
-    /// расползание. Позиционно по `sites:`. `default` безопасен: у снимка до
-    /// §12.323 выжженных участков не было, и ноль — ровно его мир.
+    pub(crate) blights: Vec<(Hex, usize, i32, u64, Hex)>,
+    /// Выжженная земля (§12.323): гекс и сколько тиков ещё он не принимает
+    /// заражение. `default` безопасен: пусто — ничего не выжжено.
     #[serde(default)]
-    pub(crate) wards: Vec<u64>,
+    pub(crate) wards: Vec<(Hex, u64)>,
     /// Правило излишка: предмет, **куда** его девать и сколько штук база
     /// придерживает (§12.87, §12.88, §12.115).
     ///
@@ -806,6 +805,9 @@ pub(crate) struct MissionDto {
     /// зачистку ходит по очагам, а не стоит на месте.
     #[serde(default)]
     pub(crate) site: Option<usize>,
+    /// Гекс-цель зачистки (§12.495), заморожен в заявке.
+    #[serde(default)]
+    pub(crate) spot: Option<Hex>,
     /// Исход, посчитанный на конце работы (§12.244): доля и провал. Состояние,
     /// а не правило: без него загруженный на дороге домой отряд посчитал бы
     /// исход второй раз — с очагом, известностью и ранами. Поднят `FORMAT`
@@ -1003,6 +1005,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     saved: m.saved,
                     verdict: m.verdict.map(|v| (v.share, v.failed)),
                     site: m.site,
+                    spot: m.spot,
                     travel: m.travel,
                     toll: m.toll,
                     abilities: m.abilities,
@@ -1066,11 +1069,16 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
             bins: world.resource::<Bins>().0.clone(),
             blights: world
                 .resource::<Blights>()
-                .0
+                .cells
                 .iter()
-                .map(|slot| slot.map(|b| (b.def, b.stage, b.age, b.reach)))
+                .map(|(&at, b)| (at, b.def, b.stage, b.age, b.root))
                 .collect(),
-            wards: world.resource::<Blights>().1.clone(),
+            wards: world
+                .resource::<Blights>()
+                .wards
+                .iter()
+                .map(|(&at, &w)| (at, w))
+                .collect(),
             selling: world
                 .resource::<Selling>()
                 .0
@@ -1264,30 +1272,26 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
             })
             .collect();
     }
-    // Длину держит рулсет, а не снимок: у мира ровно столько участков, сколько
-    // их в `sites:`, и приехавший список кладётся поверх — короткий не укоротит
-    // карту, длинный не удлинит. Отпечаток рулсета (`fingerprint`) уже отверг бы
-    // чужой контент, так что расхождение здесь означает только старый формат.
-    for (site, slot) in s.blights.iter().enumerate() {
-        let Some(&(def, stage, age, reach)) = slot.as_ref() else {
-            continue;
-        };
-        if let Some(cell) = world.resource_mut::<Blights>().0.get_mut(site) {
-            *cell = Some(Blight {
-                def,
-                stage,
-                age,
-                reach,
-            });
-        }
-    }
+    // Очаги — состояние партии целиком (§12.495): стартовый посев рулсета
+    // снимок заменяет, а не дополняет.
     {
         let mut blights = world.resource_mut::<Blights>();
-        for (site, &ward) in s.wards.iter().enumerate() {
-            if let Some(cell) = blights.1.get_mut(site) {
-                *cell = ward;
-            }
-        }
+        blights.cells = s
+            .blights
+            .iter()
+            .map(|&(at, def, stage, age, root)| {
+                (
+                    at,
+                    Blight {
+                        def,
+                        stage,
+                        age,
+                        root,
+                    },
+                )
+            })
+            .collect();
+        blights.wards = s.wards.iter().copied().collect();
     }
     world.resource_mut::<Selling>().0 = s
         .selling
@@ -1643,6 +1647,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 left: m.left,
                 span: m.span,
                 site: m.site,
+                spot: m.spot,
                 verdict: m.verdict.map(|(share, failed)| Verdict { share, failed }),
                 travel: m.travel,
                 toll: m.toll,

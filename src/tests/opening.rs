@@ -1247,3 +1247,28 @@ fn the_shipped_ruleset_finds_rations_by_the_broken_bed() {
     });
     assert!(stored, "склад не принял пайки");
 }
+
+/// Не тест, а стенд для вида (§12.495): боевая партия от настоящего старта —
+/// выход починен, вход осмотрен, на «Старых шахтах» разросшийся очаг.
+/// `SP_DUMP=путь cargo test dump_a_blighted_save -- --ignored`
+#[test]
+#[ignore]
+fn dump_a_blighted_save() {
+    let core = include_str!("../../assets/rulesets/core.yaml");
+    let mut sim = Sim::new(core).expect("рулсет");
+    dig(&mut sim);
+    let inspect = sim.mission_index("inspect").expect("осмотр");
+    sim.world.resource_mut::<Raids>().0.push(inspect);
+    let root = [1, -2];
+    {
+        let mut b = sim.world.resource_mut::<Blights>();
+        b.seed(root, 0);
+        b.cells.get_mut(&root).unwrap().stage = 3;
+        for d in crate::hex::HEX_DIRS {
+            b.spread_to([root[0] + d[0], root[1] + d[1]], 0, root);
+        }
+    }
+    sim.tick_n(5);
+    let json = sim.save().expect("снимок");
+    std::fs::write(std::env::var("SP_DUMP").expect("SP_DUMP"), json).unwrap();
+}

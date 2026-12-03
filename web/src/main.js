@@ -1091,6 +1091,7 @@ onPanelClick(raidWinEl, ".raidwin-tab", (b) => {
     raidHome = true;
     // Окрестности открываются на базе (§12.349): там «Пошарить рядом».
     mapPick = -1;
+    mapSpot = -1;
     renderRaidWindow();
     return;
   }
@@ -1099,7 +1100,10 @@ onPanelClick(raidWinEl, ".raidwin-tab", (b) => {
   const y = Number(b.dataset.y);
   raidWinAt = { x, y };
   const at = nodeSite(x, y);
-  if (at >= 0) mapPick = at;
+  if (at >= 0) {
+    mapPick = at;
+    mapSpot = -1;
+  }
   renderRaidWindow();
   if (at >= 0) scrollToSiteCard(at);
 });
@@ -1457,6 +1461,9 @@ let raids = [];
 let sites = [];
 // Гексы области очагов (§12.494) — из снимка (`blight_area`), считает ядро.
 let blightArea = [];
+// Заражённые гексы подробно (§12.495, `blight_cells`): ступень, корень, ключ
+// цели. Всё красное на карте — цель «Выжечь очаг».
+let blightCells = [];
 // Репутация по фракциям в порядке палитры (§12.43). Нужна не для ворот — их
 // считает ядро, — а чтобы назвать отказ словом: «нужно 30, у вас −10».
 let standing = [];
@@ -1682,6 +1689,7 @@ worker.onmessage = (e) => {
     // индекс от прошлого указал бы на чужое место (§12.198). Сами узлы графа
     // пересоберутся вместе с каркасом штаба.
     mapPick = -1;
+    mapSpot = -1;
     buildToolbar();
     cam = null; // карта нового мира своя — вписываем заново (§12.321)
     layout();
@@ -3876,6 +3884,7 @@ function renderSnapshot(snap) {
   raids = snap.raids ?? [];
   sites = snap.sites ?? [];
   blightArea = snap.blight_area ?? [];
+  blightCells = snap.blight_cells ?? [];
   missionsOut = snap.missions ?? [];
 
   updateSelectionOverlay();
@@ -6441,8 +6450,9 @@ function renderCaptivePanel() {
 //
 // Складывать отряды в пачку, как сделки (§12.83) и заказы (§12.164), **нельзя**:
 // складывать нечего — у каждого своё имя заказа, свой срок и своя репутация.
-// Ключ занятости заказа (§12.315): у зачистки — заказ и очаг, у прочих —
-// один заказ. Тот же ключ, каким ядро (`mission_on`) отклонит заявку.
+// Ключ занятости заказа (§12.315): у зачистки — заказ и гекс-цель (§12.495,
+// ключ `spot` из ядра), у прочих — один заказ. Тот же ключ, каким ядро
+// (`mission_on`) отклонит заявку.
 function raidKey(def, site) {
   return meta?.missions?.[def]?.cleanses ? `${def}@${site}` : `${def}`;
 }
@@ -6462,7 +6472,7 @@ function renderMissionPanel(list) {
   // Идущие вылазки — по заказу, а не по счёту: кнопка гасится именно у своей
   // (§12.59). У зачистки ключ — заказ и очаг (§12.315): в разные очаги идут
   // разные отряды, и занят только тот, куда уже пошли.
-  running = new Set(raidsOut.map((m) => raidKey(m.def, m.site)));
+  running = new Set(raidsOut.map((m) => raidKey(m.def, m.spot)));
   // Ноль гаражей — ноль отрядов, и панели нет вовсе: это «выйти некуда»,
   // и говорит об этом дверь «Вылазки» (§12.166), а не пустая панель.
   // «Пошарить рядом» (§12.349) стоит в панели той же строкой, что вылазка
@@ -12353,7 +12363,7 @@ function stepWords(i) {
     const names = (st.step_to ?? []).map((j) => `«${siteLabel(j)}»`).join(", ");
     return `через ${st.step_in} расползётся на ${names}`;
   }
-  if (st.step === "creep") return `через ${st.step_in} область подползёт на гекс ближе`;
+  if (st.step === "creep") return `через ${st.step_in} очаг расползётся на соседние гексы`;
   return `через ${st.step_in} станет ступенью ${st.stage + 1}`;
 }
 
@@ -12363,6 +12373,7 @@ function stepWords(i) {
 function syncArea() {
   const layer = raidUi?.mapCol?.querySelector(".map-area");
   if (!layer || !siteHexPx) return;
+  syncCells();
   const key = blightArea.map((c) => c.join(",")).join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -12379,6 +12390,38 @@ function syncArea() {
       })
       .join(""),
   );
+}
+
+// Красные гексы — цели (§12.495): по узлу на заражённый гекс без участка
+// (гекс участка ловит сам кружок). Клик выбирает гекс целью «Выжечь очаг» —
+// осмотр, мимо `sendAction`, как клик по кружку. Набор и выбор меняются
+// редко, поэтому слой пересобирается только по ключу.
+function syncCells() {
+  const layer = raidUi?.mapCol?.querySelector(".map-cells");
+  if (!layer || !siteHexPx) return;
+  const onSite = new Set(sites.map((st) => st.code));
+  const list = blightCells.filter((c) => !onSite.has(c.code));
+  const key =
+    list.map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`).join(";") +
+    `|${mapSpot}`;
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  layer.innerHTML = list
+    .map((c) => {
+      const [x, y] = siteHexPx(c.at);
+      const cls = [
+        "map-cell",
+        c.root ? "root" : "",
+        c.cut ? "cut" : "",
+        c.code === mapSpot ? "on" : "",
+      ].join(" ");
+      return (
+        `<path class="${cls}" data-code="${c.code}" data-tip="${esc(cellWords(c))}" ` +
+        `transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
+      );
+    })
+    .join("");
 }
 
 // Куда поползёт очаг — картинкой на карте штаба (§12.437). Цель и срок
@@ -12923,6 +12966,10 @@ function lootNextRow(node, i, g) {
 // Латать это флагом «выбирал ли руками» не пришлось ровно потому, что «авто» —
 // это отдельное состояние выбора, а не его отсутствие.
 let mapPick = -1;
+// Выбранный на карте красный гекс без участка (§12.495) — ключом `code` из
+// ядра (`CellSnap::code`). `-1` — не выбран: тогда целью служит выбранный
+// участок. Ставится кликом по гексу и снимается любым другим выбором.
+let mapSpot = -1;
 // Радиус кружка и шаг сетки в единицах SVG. `at` у участка — подача, а не
 // механика (§12.198), но с §12.292 карта держит масштаб: единица полотна —
 // `outskirts.pace` тиков пути, и шаг у обеих осей один.
@@ -12970,7 +13017,8 @@ function cardForSite(i) {
   const list = meta?.missions ?? [];
   if (st.blight != null) {
     const cure = list.findIndex(
-      (m) => m.cleanses && (raids[list.indexOf(m)]?.targets ?? []).includes(i),
+      (m) =>
+        m.cleanses && (raids[list.indexOf(m)]?.targets ?? []).includes(st.code),
     );
     if (cure >= 0) return cure;
   }
@@ -12996,10 +13044,31 @@ function scrollToSiteCard(i) {
 //
 // Список целей считает **ядро** (`RaidSnap::targets`) — тем же выражением,
 // каким заявка выберет цель, — здесь только сверяемся с выбором (инвариант 14).
+//
+// С §12.495 цель — **гекс**, ключом из ядра: выбранный красный гекс без
+// участка (`mapSpot`) или гекс выбранного участка (`SiteSnap::code`).
 function pickedTarget(def) {
   const targets = raids[def]?.targets ?? [];
-  const at = pickedSite();
+  const at = mapSpot >= 0 ? mapSpot : (sites[pickedSite()]?.code ?? -1);
   return targets.includes(at) ? at : null;
+}
+
+// Заказ на зачистку стоит на выбранном красном гексе (§12.495).
+function raidAtSpot(i, code) {
+  const m = (meta?.missions ?? [])[i];
+  return !!m?.cleanses && (raids[i]?.targets ?? []).includes(code);
+}
+
+// Заражённый гекс по ключу цели; `null` — гекс не горит.
+function cellOf(code) {
+  return blightCells.find((c) => c.code === code) ?? null;
+}
+
+// Гекс очага словом (§12.495): корень или край, ступень, отрезан ли.
+function cellWords(c) {
+  if (!c) return "";
+  const kind = c.root ? "корень очага" : c.cut ? "край, отрезанный просекой" : "край очага";
+  return `${blightLabel(c.blight)} · ${kind} · ступень ${c.stage}`;
 }
 
 // Про этот ли участок заказ (§12.243). У заказа с местом — его `site`; у
@@ -13010,7 +13079,7 @@ function raidAtSite(i, site) {
   const m = (meta?.missions ?? [])[i];
   if (!m) return false;
   if (m.site) return siteIndexOf(m.site) === site;
-  if (m.cleanses) return (raids[i]?.targets ?? []).includes(site);
+  if (m.cleanses) return (raids[i]?.targets ?? []).includes(sites[site]?.code);
   return false;
 }
 function raidPlaceless(i) {
@@ -13023,7 +13092,10 @@ function siteOfRaid(i) {
   const m = (meta?.missions ?? [])[i];
   if (!m) return -1;
   if (m.site) return siteIndexOf(m.site);
-  if (m.cleanses) return (raids[i]?.targets ?? [])[0] ?? -1;
+  if (m.cleanses) {
+    const first = (raids[i]?.targets ?? [])[0];
+    return sites.findIndex((st) => st.code === first);
+  }
   return -1;
 }
 
@@ -13076,9 +13148,14 @@ function syncRaidTrips() {
     // приходит на участок со своей дорогой и работает в кружке (§12.322).
     const walks =
       (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
-    const trail = (walks ? siteTrails : siteApproaches)[m.site];
+    // Зачистка на гекс без участка (§12.495) идёт путём из ядра
+    // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
+    const trail =
+      m.site >= 0
+        ? (walks ? siteTrails : siteApproaches)[m.site]
+        : spotTrail(m);
     // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
-    if (m.site < 0 || !trail) return;
+    if (!trail) return;
     const key = `${m.x},${m.y}`;
     seen.add(key);
     let g = layer.querySelector(`[data-key="${key}"]`);
@@ -13132,6 +13209,13 @@ function syncRaidTrips() {
   syncOrbits();
   syncHeld();
   syncFlashes();
+}
+
+// Путь до гекса-цели зачистки без участка (§12.495): клетки из ядра,
+// сглаженные как подход к участку. `null` — у вылазки нет такой цели.
+function spotTrail(m) {
+  if (!(m.spot >= 0) || !m.spot_route?.length || !siteHexPx) return null;
+  return smoothTrail(m.spot_route.map(siteHexPx));
 }
 
 // Заказ идёт вдоль дороги участка и работает на ней, а не в кружке (§12.292).
@@ -13225,7 +13309,11 @@ function syncOrbits() {
   missionsOut.forEach((m) => {
     if (!m.away || m.phase !== "work") return;
     let key, at, kind;
-    if (m.site < 0) {
+    const toSpot = m.site < 0 ? spotTrail(m) : null;
+    if (toSpot) {
+      // Работают у красного гекса (§12.495), кругом, как у участка.
+      [key, at, kind] = [`c${m.spot}`, toSpot[toSpot.length - 1], "site"];
+    } else if (m.site < 0) {
       [key, at, kind] = ["home", siteHome, "home"];
     } else {
       if (walksRoad(m)) return; // на дороге работают стопкой (`syncRaidTrips`)
@@ -13364,7 +13452,9 @@ function syncFlashes() {
     if (!was.has(key) || was.get(key) === phase) continue;
     const prev = was.get(key);
     const end =
-      m.site >= 0 ? (siteApproaches[m.site]?.at(-1) ?? siteHome) : siteHome;
+      m.site >= 0
+        ? (siteApproaches[m.site]?.at(-1) ?? siteHome)
+        : (spotTrail(m)?.at(-1) ?? siteHome);
     const at = prev === "" || phase === "" ? siteHome : end;
     const ring = document.createElementNS(
       "http://www.w3.org/2000/svg",
@@ -13472,7 +13562,7 @@ function syncRaidMap() {
     }
     // В «Окрестностях» участок выбирается так же (§12.349): по нему
     // фильтруется колонка заказов свободных котов.
-    g.classList.toggle("on", i === pick && !atHome());
+    g.classList.toggle("on", i === pick && !atHome() && mapSpot < 0);
     g.classList.toggle("hot", lit);
     g.classList.toggle("mine", going.has(i));
     // Участок занят отрядом — номером отряда на плашке у кружка (§12.292),
@@ -13617,6 +13707,29 @@ function syncRaidMap() {
     return;
   }
 
+  // Выбран красный гекс без участка (§12.495): подпись про него. Выжгли или
+  // зачистили корень, пока смотрели, — выбор снимается сам.
+  if (mapSpot >= 0) {
+    const c = cellOf(mapSpot);
+    if (!c) {
+      mapSpot = -1;
+    } else {
+      const lines = [
+        `<div class="map-h">${c.root ? "Корень очага" : "Гекс очага"}</div>`,
+        `<div class="bad">${esc(cellWords(c))}</div>`,
+        `<div class="warn">${
+          c.root
+            ? "выжечь корень — уйдёт весь очаг"
+            : c.cut
+              ? "от корня отрезан: не растёт, уйдёт вместе с корнем"
+              : "выжечь — дыра в очаге; корень затянет её, если не выжечь его"
+        }</div>`,
+      ];
+      setHtml(raidUi.note, lines.join(""));
+      return;
+    }
+  }
+
   // Подпись под графом — вся из ядра: что растёт, докуда доросло и что будет
   // дальше (§12.198).
   const i = pick;
@@ -13624,6 +13737,14 @@ function syncRaidMap() {
   const lines = [`<div class="map-h">${esc(siteLabel(i))}</div>`];
   if (st.blight != null) {
     lines.push(`<div class="bad">${esc(blightWords(i))}</div>`);
+    // Корень или край (§12.495): выжженный корень уносит весь очаг.
+    lines.push(
+      `<div class="warn">${
+        st.root
+          ? "здесь корень очага: выжечь — уйдёт весь очаг"
+          : "край очага: выжечь — дыра, корень её затянет"
+      }</div>`,
+    );
     const next = stepWords(i);
     if (next) lines.push(`<div class="warn">${esc(next)}</div>`);
     // Закрытые очагом заказы здесь не перечисляются (§12.243): с колонкой
@@ -13922,7 +14043,10 @@ function openNewsTarget(kind, def) {
     // Колонка штаба режется участком (§12.243): новость ведёт на участок
     // заказа, иначе карточка, за которой пришли, спрятана.
     const at = siteOfRaid(def);
-    if (at >= 0) mapPick = at;
+    if (at >= 0) {
+      mapPick = at;
+      mapSpot = -1;
+    }
     openRaidWindow();
   } else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его
@@ -14987,7 +15111,10 @@ function buildSciWindow() {
     const def = sciWarnEl.dataset.raid;
     if (def === "" || !e.target.closest(".warn-link")) return;
     const at = siteOfRaid(Number(def));
-    if (at >= 0) mapPick = at;
+    if (at >= 0) {
+      mapPick = at;
+      mapSpot = -1;
+    }
     openRaidWindow();
   });
   box.appendChild(sciWarnEl);
@@ -19273,7 +19400,10 @@ function openRaidWindow(x, y, pick = null) {
   // Кого клик по шлюзу привёл к «Пошарить рядом» (§12.349): они уже отмечены,
   // и окно открывается сразу на окрестностях.
   nearbyPick = new Set(pick ?? []);
-  if (pick != null) mapPick = -1;
+  if (pick != null) {
+    mapPick = -1;
+    mapSpot = -1;
+  }
   mapHome = false;
   syncNearbyPick();
   raidHome = pick != null;
@@ -19406,7 +19536,7 @@ function crewEditing(x, y) {
 let mapHome = false;
 // База на карте — одно выражение на подсветку, подпись и колонку заказов.
 function atHome() {
-  return mapPick < 0 && (raidHome || mapHome);
+  return mapPick < 0 && mapSpot < 0 && (raidHome || mapHome);
 }
 
 // Прогноз «Окрестностей» в форме узла отряда (§12.349): ядро считает его тем
@@ -19879,6 +20009,8 @@ function buildSiteGraph(holder) {
     // Область очагов (§12.494) — гексами под пятнами: пятно говорит, где
     // источник и какой он ступени, область — докуда он дотянулся.
     `<path class="map-area" d=""/>` +
+    // Красные гексы — цели зачистки (§12.495): над областью, под кружками.
+    `<g class="map-cells"></g>` +
     // Пятна — под дорогами и кружками (§12.305): заражение лежит на местности.
     all
       .map(
@@ -19938,10 +20070,28 @@ function buildSiteGraph(holder) {
     homeMark.onmousedown = () => {
       mapHome = true;
       mapPick = -1;
+      mapSpot = -1;
       renderRaidWindow();
     };
   }
   marks.forEach((g, i) => (g.blight = blights[i]));
+  // Клик по красному гексу — выбор цели зачистки (§12.495), как клик по
+  // кружку: осмотр, а не отправка. Слушатель один на слой: узлы гексов
+  // пересобираются по набору (`syncCells`).
+  const cellLayer = holder.querySelector(".map-cells");
+  if (cellLayer) {
+    cellLayer.onmousedown = (e) => {
+      const cell = e.target.closest?.(".map-cell");
+      if (!cell) return;
+      mapSpot = Number(cell.dataset.code);
+      mapPick = -1;
+      mapHome = false;
+      renderRaidWindow();
+      const cure = (meta?.missions ?? []).findIndex((_, k) => raidAtSpot(k, mapSpot));
+      const el = cure >= 0 ? raidUi?.cardEls.get(String(cure)) : null;
+      if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
+    };
+  }
   // Клик по кружку — **выбор цели, а не отправка** (§12.75, §12.199): он
   // подсвечивает участок, прокручивает к его заказу и становится целью для
   // зачистки. Сама отправка остаётся кнопкой в карточке, где рядом написана
@@ -19959,6 +20109,7 @@ function buildSiteGraph(holder) {
       // Выбор отряда и отметки свободных котов участок не трогает (§12.488):
       // смотреть карту — осмотр, а не отказ от состава.
       mapPick = i;
+      mapSpot = -1;
       mapHome = false;
       readNews(
         "raid",
@@ -21032,10 +21183,15 @@ function syncRaidCards(raid, node) {
   // выбрана база, и пропадает, когда выбран участок; заказы участков — только
   // при выбранном участке.
   const base = atHome();
+  // Выбран красный гекс без участка (§12.495) — колонка про него: там стоит
+  // только зачистка.
+  const spot = !base && mapSpot >= 0;
   const here = (i) =>
     meta.missions[i]?.nearby
       ? base
-      : node.auto === i || raidPlaceless(i) || (!base && raidAtSite(i, pick));
+      : node.auto === i ||
+        raidPlaceless(i) ||
+        (spot ? raidAtSpot(i, mapSpot) : !base && raidAtSite(i, pick));
   // Закрытый репутацией заказ карточкой не стоит (§12.246) — если только на
   // него не поставлено правило: правило ждёт ворот, и снять его можно лишь из
   // карточки.
@@ -21072,7 +21228,7 @@ function syncRaidCards(raid, node) {
     );
     // У Базы участка нет: `pickedSite` при ней отдаёт запасной участок, и
     // строка называла бы место, которое на карте не выбрано.
-    const place = base ? "База" : siteLabel(pick);
+    const place = base ? "База" : spot ? "гекс очага" : siteLabel(pick);
     want.push([
       "none",
       // Карты ещё нет (§12.435): снаружи никто не был, и звать «на карту»
@@ -21392,7 +21548,7 @@ function raidCard(i, node) {
   const g = missionsOut.some(
     (m) =>
       !missionHolds(m, node.x, node.y) &&
-      raidKey(m.def, m.site) === raidKey(i, pickedTarget(i)),
+      raidKey(m.def, m.spot) === raidKey(i, pickedTarget(i)),
   )
     ? { ...g0, busy: true }
     : g0;
@@ -21432,7 +21588,7 @@ function raidCard(i, node) {
   const hit =
     aim == null
       ? null
-      : (node.aims ?? []).find((a) => a.def === i && a.site === aim);
+      : (node.aims ?? []).find((a) => a.def === i && a.spot === aim);
   const share = hit ? hit.share : g.share;
   const failed = hit ? hit.failed : g.failed;
   const danger = hit ? hit.danger : g.danger;
@@ -21469,7 +21625,7 @@ function raidCard(i, node) {
     !g.busy && !hit && g.danger !== g.base
       ? ` (было ${g.base} — ведёт ${esc(g.guide)})`
       : hit
-        ? ` · очаг ступени ${sites[aim]?.stage ?? 1}`
+        ? ` · ${cellOf(aim)?.root ? "корень" : "край"} ступени ${cellOf(aim)?.stage ?? 1}`
         : "";
   // «Станет» (§12.293): исход, когда отряд доберёт приписанное снаряжение. Ядро
   // считает его тем же `outcome` (`shares_next`, `fails_next`); молчим, если
@@ -21632,7 +21788,7 @@ function raidCard(i, node) {
         missionsOut.some(
           (m) =>
             missionHolds(m, o.x, o.y) &&
-            raidKey(m.def, m.site) === raidKey(i, pickedTarget(i)),
+            raidKey(m.def, m.spot) === raidKey(i, pickedTarget(i)),
         ))
         ? k + 1
         : 0,
@@ -21684,7 +21840,7 @@ function raidCard(i, node) {
   // его словом ровно так же.
   const blocked = g.cleans && g.targets.length > 0 && aim == null;
   const why = blocked
-    ? "на выбранном участке очага нет — отметьте горящий на карте"
+    ? "на выбранном месте очага нет — отметьте красный гекс на карте"
     : g.title;
   const live = g.ready && !blocked;
   // У заказа, который игрок видел открытым, а заказчик закрыл (§12.246),
