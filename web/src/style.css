@@ -1954,7 +1954,8 @@ body.crew-dragging * {
    ради которого её и показали. */
 #livetip {
   position: fixed;
-  z-index: 30;
+  /* Выше главного меню (z 100): там у галочки пролога подсказка «i». */
+  z-index: 101;
   max-width: 420px;
   padding: 6px 9px;
   background: rgba(21, 23, 31, 0.96);
@@ -2183,11 +2184,66 @@ body.crew-dragging * {
   opacity: 0.75;
 }
 
-/* Переключатель пролога (§12.501): настройка новой партии, а не путь в неё —
-   пунктирная рамка отличает его от пунктов, которые начинают игру. */
-.menu-item.menu-switch {
-  border-style: dashed;
-  margin-bottom: 16px;
+/* Подпись «Новая игра» над режимами и галочка пролога в той же строке
+   (§12.501): настройка обоих режимов, а не путь в партию. */
+.menu-cap {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 18px 2px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.menu-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.menu-box-tick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--muted);
+  border-radius: 3px;
+  font-size: 10px;
+  font-style: normal;
+  color: var(--panel);
+}
+.menu-check.on .menu-box-tick {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.menu-info {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  color: var(--muted);
+  font: italic 10px Georgia, serif;
+  cursor: help;
+}
+.menu-info:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.menu-sep {
+  height: 1px;
+  margin: 8px 0 18px;
+  background: var(--line);
 }
 /* Полоска «Обживаемся…» (§12.501): автопилот проходит пролог. */
 .settle-bar {

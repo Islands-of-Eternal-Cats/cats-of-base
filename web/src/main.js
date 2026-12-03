@@ -8846,53 +8846,57 @@ function showMainMenu() {
   const cdef = challengeDef();
   const month =
     cdef && meta?.day > 0 ? days(Math.round(cdef.before / meta.day)) : "";
-  const items = [];
+  const item = (act, label, sub, primary) =>
+    `<button class="menu-item${primary ? " primary" : ""}" data-menu="${act}">` +
+    `<b>${esc(label)}</b><span>${esc(sub)}</span></button>`;
+  let head = "";
   if (gameLive) {
-    items.push([
+    head = item(
       "resume",
       "Вернуться к партии",
       "продолжить с того же места",
       true,
-    ]);
+    );
   } else if (saved) {
-    items.push(["continue", "Продолжить", "последнее автосохранение", true]);
+    head = item("continue", "Продолжить", "последнее автосохранение", true);
   }
-  items.push([
-    "free",
-    "Свободная игра",
-    "без сроков: база растёт, как захотите",
-    !gameLive && !saved,
-  ]);
-  if (cdef) {
-    items.push([
-      "challenge",
-      `Испытание: ${(cdef.label || cdef.id).toLowerCase()}`,
-      `${month ? `за ${month}` : "к сроку"}: ${cdef.hint || ""}`,
-      false,
-    ]);
-  }
-  items.push(["load", "Загрузить файл", "снимок партии с диска", false]);
-  // Переключатель пролога (§12.501) — только тому, кто его прошёл: новичку
-  // раскоп у портала и есть обучение, и пропускать его нечего.
+  // Галочка пролога (§12.501) стоит в строке подписи «Новая игра», над обоими
+  // режимами: под последним она читалась бы его настройкой. Видна только тому,
+  // кто пролог прошёл: новичку раскоп у портала и есть обучение. Что она
+  // делает — подсказкой у «i», чтобы меню не росло на абзац.
+  const skip = prologueSkipped();
   const prologue = prologuePassed()
-    ? `<button class="menu-item menu-switch" data-menu="prologue">` +
-      `<b>Пролог: ${prologueSkipped() ? "пропустить" : "пройти"}${DEBUG ? " · отладка" : ""}</b>` +
-      `<span>${
-        prologueSkipped()
-          ? "новая партия начнётся с обжитой базы: завалы разобраны, находки починены, местность вокруг шлюза исследована"
-          : "новая партия начнётся у портала, с раскопа"
-      }</span></button>`
+    ? `<span class="menu-opt">` +
+      `<label class="menu-check${skip ? " on" : ""}" data-menu="prologue">` +
+      `<i class="menu-box-tick">${skip ? "✓" : ""}</i>пропустить пролог` +
+      `${DEBUG ? " · отладка" : ""}</label>` +
+      `<span class="menu-info" data-tip="${esc(PROLOGUE_TIP)}">i</span></span>`
     : "";
+  const modes = [
+    item(
+      "free",
+      "Свободная игра",
+      "без сроков: база растёт, как захотите",
+      !gameLive && !saved,
+    ),
+  ];
+  if (cdef) {
+    modes.push(
+      item(
+        "challenge",
+        `Испытание: ${(cdef.label || cdef.id).toLowerCase()}`,
+        `${month ? `за ${month}` : "к сроку"}: ${cdef.hint || ""}`,
+        false,
+      ),
+    );
+  }
   menuEl.innerHTML =
     `<div class="menu-box"><div class="menu-title">SP / Эсперы</div>` +
-    prologue +
-    items
-      .map(
-        ([act, label, sub, primary]) =>
-          `<button class="menu-item${primary ? " primary" : ""}" data-menu="${act}">` +
-          `<b>${esc(label)}</b><span>${esc(sub)}</span></button>`,
-      )
-      .join("") +
+    head +
+    `<div class="menu-cap"><span>Новая игра</span>${prologue}</div>` +
+    modes.join("") +
+    `<div class="menu-sep"></div>` +
+    item("load", "Загрузить файл", "снимок партии с диска", false) +
     `</div>`;
   menuEl.hidden = false;
 }
@@ -8945,6 +8949,12 @@ const DEBUG = (() => {
   }
 })();
 const PROLOGUE_SKIP_KEY = "sp-prologue-skip";
+
+/// Подсказка у «i» галочки пролога в главном меню.
+const PROLOGUE_TIP =
+  "Партия начнётся с обжитой базы: завалы разобраны, находки починены, " +
+  "местность вокруг шлюза исследована.\nРаботает в обоих режимах; " +
+  "в испытании срок отсчитывается с этого момента.";
 
 /// Партия, которую сейчас поднимает автопилот: портал не играем, а первым
 /// снимком гасим новости и показываем сводку.
