@@ -225,6 +225,9 @@ pub(crate) struct Snapshot {
     /// `NodeSnap` по объединённому составу, ведущий стол — первый выбранный.
     /// `None` — выбрано меньше двух отрядов.
     pub(crate) combo: Option<NodeSnap>,
+    /// Карточка «Дойти сюда» (§12.509): выбранный отряд и гекс карты штаба.
+    /// `None` — гекс не выбран или отряда по адресу нет.
+    pub(crate) go: Option<GoSnap>,
     /// Карта внешнего мира: участки и что на них растёт (§12.198). Пусто =
     /// карты в этом рулсете нет вовсе.
     pub(crate) sites: Vec<SiteSnap>,
@@ -1587,6 +1590,38 @@ pub(crate) struct FieldCast {
     pub(crate) failed: bool,
     /// Потолок платы бодростью за дорогу туда и домой (§12.507).
     pub(crate) road_toll: i32,
+}
+
+/// Карточка «Дойти сюда» (§12.509): всё посчитано ядром (`Sim::go_snap`)
+/// тем же `field_lack`, что примет приказ и повернёт отряд домой.
+#[derive(Serialize, Clone, Default)]
+pub(crate) struct GoSnap {
+    /// Адрес отряда, как его прислал вид.
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    /// Гекс и его ключ (`spot_code`) — для `sortie` и `fieldGo`.
+    pub(crate) at: [i32; 2],
+    pub(crate) code: i32,
+    /// Отряд снаружи (иначе — дома и выйдет за шлюз).
+    pub(crate) field: bool,
+    /// Гекс базы: у отряда снаружи это «Домой».
+    pub(crate) home: bool,
+    /// Отряд уже стоит здесь.
+    pub(crate) here: bool,
+    /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `tables` ·
+    /// `gathering`, снаружи — теги `field_go_gate` и `here` · `going`; у
+    /// обоих — `hurt` · `tired` · `hungry`.
+    pub(crate) why: String,
+    /// Тиков ходьбы туда и оттуда домой.
+    pub(crate) road: i32,
+    pub(crate) back: i32,
+    /// Сколько простоят на месте, пока не повернут домой сами (`field_stay`);
+    /// `-1` — повернут, не дойдя.
+    pub(crate) stay: i32,
+    /// Потолок платы бодростью за дорогу туда и домой (§12.507).
+    pub(crate) road_toll: i32,
+    /// Кто не тянет и насколько (`field_gap`).
+    pub(crate) shorts: Vec<FieldShort>,
 }
 
 /// Кот полевого отряда, которому не хватит запаса на заказ (§12.498, §12.506).

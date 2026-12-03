@@ -325,6 +325,9 @@ pub(crate) struct Stamina {
     pub(crate) health: Option<i32>,
     /// Ставка бодрости на ходу — `tire_rate` при `Toil::Walking`.
     pub(crate) walk: i32,
+    /// Ставка бодрости стоя — `tire_rate` при `Toil::Idle` (§12.509): по ней
+    /// прогноз «Дойти сюда» считает, сколько отряд простоит на месте.
+    pub(crate) idle: i32,
     /// Сытость в рюкзаке (§12.499): сколько добавят пайки, съеденные на
     /// пороге `hungry`, — каждый не больше, чем влезет от порога до полной.
     pub(crate) meals: i32,
@@ -399,6 +402,52 @@ pub(crate) fn field_gap(
         }
     }
     ("", 0)
+}
+
+/// Потолок «простоит» (§12.509): дальше прогноз пишет «долго», а не число.
+pub(crate) const FIELD_STAY_MAX: i32 = 1_000_000;
+
+/// Сколько тиков кот простоит на гексе (§12.509), придя туда за `there` тиков
+/// ходьбы, пока отряд не повернёт домой сам: шкалы сдвигаются на дорогу и
+/// стояние ставкой `idle`, а «пора домой» спрашивает **тот же `field_lack`**,
+/// каким автоповорот (`field_step`) меряет «дойти до базы плюс шаг запаса» —
+/// `back` сюда приходит уже с этим шагом (инвариант 14). `-1` — повернёт, не
+/// дойдя: ворота приказа это и есть «простоит меньше нуля».
+///
+/// Голод на пустом желудке и привал здесь не разворачиваются по тикам, поэтому
+/// это оценка («≈»): ворота зовут её при `t = 0`, где она точна.
+pub(crate) fn field_stay(
+    needs: &NeedRules,
+    hurts: &HealthRules,
+    cat: Stamina,
+    there: i32,
+    back: i32,
+) -> i32 {
+    let after = |t: i32| Stamina {
+        energy: cat.energy.map(|e| {
+            e.saturating_sub(cat.walk.saturating_mul(there))
+                .saturating_sub(cat.idle.saturating_mul(t))
+        }),
+        fed: cat.fed.map(|f| f.saturating_sub(there).saturating_sub(t)),
+        ..cat
+    };
+    let ok = |t: i32| field_lack(needs, hurts, after(t), back, back, 0).is_empty();
+    if !ok(0) {
+        return -1;
+    }
+    if ok(FIELD_STAY_MAX) {
+        return FIELD_STAY_MAX;
+    }
+    let (mut lo, mut hi) = (0, FIELD_STAY_MAX);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if ok(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
 }
 
 /// Запас хода кота в тиках ходьбы (§12.498): сколько он пройдёт, пока не
@@ -2216,6 +2265,7 @@ pub(crate) fn stamina_of(
         fed: fed.map(|f| f.0),
         health: health.map(|h| h.0),
         walk: crate::needs::tire_rate(needs, rules, cat, crate::needs::Toil::Walking),
+        idle: crate::needs::tire_rate(needs, rules, cat, crate::needs::Toil::Idle),
         meals: 0,
         patch: 0,
         camp: None,

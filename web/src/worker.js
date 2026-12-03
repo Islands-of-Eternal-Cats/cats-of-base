@@ -34,6 +34,7 @@ const READ_ONLY = new Set([
   "setHoverAim",
   "setNearbyPick",
   "setSquadPick",
+  "setGoAim",
 ]);
 
 let sim = null;
@@ -206,6 +207,10 @@ onmessage = (e) => {
   } else if (m.type === "setSquadPick") {
     // Какие отряды взяты с собой (§12.364): только для прогноза общей вылазки.
     sim?.set_squad_pick(new Int32Array(m.cells));
+  } else if (m.type === "setGoAim") {
+    // Гекс «Дойти сюда» и отряд (§12.509): только для прогноза карточки.
+    if (m.x == null) sim?.set_go_aim(-2147483648, 0, 0, 0);
+    else sim?.set_go_aim(m.x, m.y, m.q, m.r);
   } else if (m.type === "setHandAim") {
     handAim = m.aim;
   } else if (m.type === "setHoverAim") {

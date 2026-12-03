@@ -117,7 +117,7 @@ cargo test whole_room_is_erased_completely -- --nocapture
   работы общий с обычной вылазкой, возвращение — `homecoming`; **точка невозврата одним выражением**
   `field_lack` на приказ (`Sim::field_gate`, `field_go_gate`), снимок (`FieldSnap`) и автоповорот
   (`turn_home`); отряд без заказа — `def == NO_ORDER`; обычная вылазка становится полевой по первому
-  приказу (`Sim::field_of`, кроме работающей — `working`); прогноз приказа **от гекса отряда** — `Sim::field_forecast` → `FieldSnap::casts` (§12.508), а дорога зачистки — до выбранного гекса (`missions::aimed`); **поле — у отряда** (§12.500): наружу
+  приказу (`Sim::field_of`, кроме работающей — `working`); прогноз приказа **от гекса отряда** — `Sim::field_forecast` → `FieldSnap::casts` (§12.508); «Дойти сюда» (§12.509) — `Sim::go_snap` → `Snapshot::go`: ворота и запас одним `go_plan` с `sortie`, «простоит» — `field_stay` тем же `field_lack`, что автоповорот, а у `field_go_gate` дорога с тем же шагом запаса, а дорога зачистки — до выбранного гекса (`missions::aimed`); **поле — у отряда** (§12.500): наружу
   выходит ровно один отряд, свободные ему **приданы** (`Squad` без `Enlisted`, на возвращении
   свободны), вылазка без отряда и сборная из отрядов полевой не становятся (теги `free` · `mixed`) ·
   `gear` (снаряжение: приписка на кота, за которой кот идёт сам, личные вещи и износ — §12.268;
@@ -374,6 +374,10 @@ cargo test whole_room_is_erased_completely -- --nocapture
   `pace` × 2) и везёт виду путь клетками (`SiteDef::route`); вид только переводит гекс в точку
   (`hexXY`) и ведёт путь отряда через центры этих клеток. `travel` у участка в рулсете не пишется.
   База остаётся квадратной клеткой и о гексах не знает.
+  ⚠️ **Клик по любому гексу карты штаба — выбор под «Дойти сюда»** (§12.509, `mapGo`, `aimGo`):
+  карточка одна на отряд дома и снаружи (`goCardHtml`, прогноз — `Snapshot::go` по `setGoAim`),
+  «Выйти наружу» убрана; гекс Базы — «встать у порога» или «Домой». Клик по досягаемому гексу
+  тоже только выбирает, Shift — сразу `fieldGo`. Гекс по точке — `sitePxHex`, ключ — из `GoSnap::code`.
   ⚠️ **Цель зачистки — гекс, и едет она ключом** (§12.495): поле `site` команд `launch` · `launchNodes` ·
   `scavenge` у заказа с `cleanses` несёт `hex::spot_code` гекса, фасад читает `spot_of`. Ключ вид берёт
   готовым (`CellSnap::code`, `SiteSnap::code`, `RaidSnap::targets`, `AimSnap::spot`, `MissionSnap::spot`) —
@@ -1406,6 +1410,7 @@ Escape смысл «отменить правку», а не «сбросить 
 | main → worker | `scavenge {mission, units, site}` · `setNearbyPick {units}` | свободные коты в штабе (§12.349, §12.350 — без вкладки, группой в общем списке): `scavenge(def, units, site)` — свободные коты без стола и слота на любой заказ; `setNearbyPick` (в `READ_ONLY`) — кого отметили, по ним ядро считает прогноз колонки (`Snapshot::outskirts`, тот же `NodeSnap`, что у отряда). `cancelMission {def}` отзывает их по заказу. `scavenge` в `KEEPS_CELL` |
 | main → worker | `launchNodes {mission, cells, units, site}` · `setSquadPick {cells}` | ⚠️ **С §12.489 смесь вернулась обычным выбором в штабе**: клик по шапке отряда дома берёт его в вылазку (повторный снимает), клик по свободному коту отмечает — отрядов и свободных сколько угодно, первый взятый отряд ведущий (`pickSquad`, `squadJoin`); отряд в деле выбирается один. Прогноз — `Snapshot::combo`, «Отправить» шлёт `launchNodes`. Ограничения §12.371 нет. Ниже — история. **Свободные коты с отрядом** (§12.365): клик по свободному коту при выбранном отряде дома берёт его в ту же вылазку — **только на «Пошарить рядом»** (§12.371): на дальний заказ вид их с отрядом не шлёт, кнопка гаснет с причиной (`crewWhy`, `freeJoiners`), а прогноз карточки дальнего заказа считается по отряду без них (`node.squad`). Общую вылазку **нескольких** отрядов (§12.364) ядро умеет, но с §12.368 вид её не собирает — «+ вместе» убрана, а на «Пошарить рядом» второй отряд не уходит, пока там первый (`nearbyPick`; без выбранного отряда клик по-прежнему ведёт свободных одних); `launch_nodes(def, [x, y, …], units, site)` — свободный к столу не приписывается — первый стол ведущий (брифинг, радист, шлюз), слоты держатся у всех (`Mission::joined`, `Mission::holds`), предел заказа меряет общий состав. `setSquadPick` (в `READ_ONLY`) вместе с `setNearbyPick` — по ним ядро считает прогноз `Snapshot::combo` тем же `node_snap` |
 | main → worker | `sortie {cells, units, site}` · `fieldGo {x, y, site}` · `fieldOrder {x, y, mission, site}` · `fieldHome {x, y}` | полевой отряд (§12.498): `sortie` — выйти наружу без заказа (карточка «Выйти наружу» над колонкой штаба; `cells` — ровно один отряд, `units` — приданные ему свободные, §12.500; `site` — гекс ключом, `-1` — встать у порога); прочие адресуются отрядом, как «Отменить» (`mission_at`): «иди сюда» — клик по досягаемому гексу карты (`FieldSnap::reach`), «выполни» — «Туда» в карточке заказа (`FieldSnap::orders`, `spans`), «домой» — в строке вылазки. Ворота — `field_gate` · `field_go_gate`, теги словом — `FIELD_WHY` в виде. Все четыре в `KEEPS_CELL` по доводу штаба |
+| main → worker | `setGoAim {x, y, q, r}` | гекс карты штаба и выбранный отряд под карточку «Дойти сюда» (§12.509, в `READ_ONLY`; без `x` — снять): `set_go_aim`, по нему ядро кладёт в снимок `go` (`GoSnap`). Сама карточка шлёт `sortie` (отряд дома, `site` — `GoSnap::code`), `fieldGo` или `fieldHome` |
 | main → worker | `launch {mission, x, y}` | кнопка вылазки: `launch_node(def, x, y)`, отряд берётся **с гаража** (§12.61, §12.152). Кнопка стоит **в штабе вылазок** (§12.71, §12.75): гараж — это отряд, выбранный шапкой в списке штаба (§12.350) |
 | main → worker | `setAutoRaid {mission, x, y}` | тумблер «↻» в карточке заказа: `set_auto_raid(def, x, y)` — **правило, а не заявка** (§12.67); `mission = -1` и есть снятие, как ноль у порога |
 | main → worker | `newSquad {units}` | «+ Отряд» в штабе (§12.504): `new_squad_of(units)` — отряд из отмеченных свободных котов, пустой не заводится; «+ в <имя>» при выбранном отряде шлёт `enlist` на каждого. Что сделает кнопка, считает `squadNewPlan` |
@@ -2429,7 +2434,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1267 тестов живёт в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1274 теста живёт в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki`); общие хелперы и сборка мира —

@@ -565,3 +565,129 @@ fn the_field_forecast_names_the_failure_it_will_be() {
         "и он случился"
     );
 }
+
+/// Карточка «Дойти сюда» с базы (§12.509): дорога туда и домой от гекса
+/// базы, а «простоит» — ровно столько, сколько отряд и правда простоит на
+/// месте до автоповорота: одно выражение `field_lack` на прогноз и на поворот.
+#[test]
+fn the_go_card_stands_as_long_as_the_squad_will() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    sim.set_nearby_pick(cats(&["b"]));
+    sim.set_go_aim(GATE.0, GATE.1, 3, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert!(!go.field, "отряд дома");
+    assert_eq!(go.why, "", "можно");
+    assert_eq!((go.road, go.back), (3 * PACE, 3 * PACE));
+    assert_eq!(go.code, spot_code([3, 0]));
+    assert!(
+        go.stay > 0 && go.stay < 100,
+        "простоит конечное время: {}",
+        go.stay
+    );
+
+    assert!(
+        sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), go.code),
+        "вышли"
+    );
+    sim.tick_until_away("a");
+    // С базы это оценка: к шлюзу коты идут по базе и тратят бодрость. На тике
+    // ухода прогноз считается уже от гекса базы снаружи — и совпадает.
+    let out = sim.go_snap().expect("карточка снаружи");
+    assert!(out.field, "уже снаружи");
+    assert!(
+        out.stay <= go.stay && out.stay + 10 >= go.stay,
+        "оценка с базы близка"
+    );
+    let mut stood = 0;
+    for _ in 0..400 {
+        sim.tick();
+        let field = sim.field_now().expect("снаружи");
+        if field.goal == Goal::Home {
+            assert!(field.turned, "повернули сами");
+            break;
+        }
+        if field.route.is_empty() && field.at == [3, 0] {
+            stood += 1;
+        }
+    }
+    assert!(
+        (stood - out.stay).abs() <= 1,
+        "простояли {stood}, прогноз {}",
+        out.stay
+    );
+}
+
+/// Гекс за пределом запаса (§12.509): карточка гаснет с причиной поимённо, а
+/// выход на него отклоняется — тем же `go_plan`.
+#[test]
+fn the_go_card_names_who_cannot_make_it() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    sim.set_nearby_pick(cats(&["b"]));
+    sim.set_energy("a", 30);
+    sim.set_go_aim(GATE.0, GATE.1, 5, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.why, "tired");
+    assert_eq!(go.stay, -1, "повернули бы, не дойдя");
+    let names: Vec<&str> = go.shorts.iter().map(|s| s.unit.as_str()).collect();
+    assert_eq!(names, ["a"], "не тянет только a");
+    assert!(
+        !sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), go.code),
+        "и выход отклонён"
+    );
+    assert!(
+        sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([1, 0])),
+        "а на ближний гекс — можно"
+    );
+}
+
+/// Отряд снаружи (§12.509): дорога — от его гекса, гекс базы — «Домой», а
+/// свой гекс — «уже здесь».
+#[test]
+fn the_go_card_of_a_field_squad_starts_where_it_stands() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([2, 0])));
+    sim.tick_until_away("a");
+    sim.tick_n(3 * PACE as usize);
+    assert_eq!(sim.field_now().expect("снаружи").at, [2, 0]);
+
+    sim.set_go_aim(GATE.0, GATE.1, 4, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert!(go.field && !go.home && !go.here);
+    assert_eq!(go.why, "");
+    assert_eq!((go.road, go.back), (2 * PACE, 4 * PACE), "от гекса отряда");
+
+    sim.set_go_aim(GATE.0, GATE.1, 0, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert!(go.home, "гекс базы — домой");
+    assert_eq!((go.why.as_str(), go.road), ("", 2 * PACE));
+
+    sim.set_go_aim(GATE.0, GATE.1, 2, 0);
+    assert_eq!(sim.go_snap().expect("карточка").why, "here");
+}
+
+/// Ворота «иди сюда» берут тот же шаг запаса, что автоповорот (§12.509):
+/// гекс, с которого отряд повернул бы, не дойдя, приказом не выбрать.
+#[test]
+fn a_field_squad_is_not_sent_where_it_would_turn_back() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    // Туда и обратно на 4 гекса — 40 тиков ходьбы; без шага запаса хватило бы.
+    sim.set_energy("a", 42);
+    sim.set_energy("b", 100);
+    assert!(
+        !sim.field_go(GATE.0, GATE.1, spot_code([4, 0])),
+        "повернул бы"
+    );
+    sim.set_energy("a", 46);
+    assert!(
+        sim.field_go(GATE.0, GATE.1, spot_code([4, 0])),
+        "с запасом — можно"
+    );
+}

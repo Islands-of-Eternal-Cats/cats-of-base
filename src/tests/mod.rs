@@ -330,6 +330,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         crew_view: None,
         crew_key: None,
         squad_pick: Vec::new(),
+        go_aim: None,
     }
 }
 
