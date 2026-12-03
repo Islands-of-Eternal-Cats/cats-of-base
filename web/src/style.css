@@ -2464,6 +2464,24 @@ body.rail-wide #screenbar .door-label {
   border-radius: 50%;
   background: var(--accent);
 }
+/* Дверь «Найм»: кого-то можно нанять прямо сейчас — рамка мерцает. */
+#screenbar .tool.ready {
+  animation: door-ready 1.6s ease-in-out infinite;
+}
+#screenbar .tool.active.ready {
+  animation: none;
+}
+@keyframes door-ready {
+  0%,
+  100% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 0 rgba(224, 192, 96, 0);
+  }
+  50% {
+    border-color: var(--accent);
+    box-shadow: 0 0 6px 1px rgba(224, 192, 96, 0.55);
+  }
+}
 #screenbar .tool.active.fresh,
 #screenbar .tool.active {
   border-color: var(--accent);
