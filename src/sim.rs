@@ -6147,6 +6147,7 @@ impl Sim {
             };
             snap.field = true;
             snap.here = field.at == to && field.route.is_empty();
+            snap.route = crate::hex::hex_line(field.at, to);
             if snap.home {
                 // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
                 snap.road = field_road(&rules, field.at, home);
@@ -6174,6 +6175,7 @@ impl Sim {
             return Some(snap);
         }
         // Отряд дома: ворота `sortie` словом.
+        snap.route = crate::hex::hex_line(home, to);
         let roster = self.roster_of(key.0, key.1);
         let mut all = roster.clone();
         all.extend(

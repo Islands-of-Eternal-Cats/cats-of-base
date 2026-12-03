@@ -2804,7 +2804,9 @@ body.rail-wide #screenbar .door-label {
   flex: 1 1 auto;
   justify-content: center;
 }
-.raidwin-act .raid-go {
+.raidwin-act .raid-go,
+.raidwin-act .go-go,
+.raidwin-act .field-order {
   flex: 1 1 auto;
   justify-content: center;
 }
@@ -4081,16 +4083,28 @@ body.rail-wide #screenbar .door-label {
   stroke: #eef6f6;
   stroke-width: 2;
 }
-/* Куда дойдёт отряд снаружи (§12.498): бледные гексы, клик — «иди сюда».
+/* Куда дойдёт отряд снаружи (§12.498): клик — «иди сюда». С §12.510 гексы
+   не подсвечены — карта и так видна, — загораются только под курсором.
    Гекс, где отряд стоит, обведён и не кликается. */
 .map-reach-cell {
-  fill: rgba(174, 225, 225, 0.07);
-  stroke: rgba(174, 225, 225, 0.22);
-  stroke-width: 1;
+  fill: rgba(174, 225, 225, 0);
+  stroke: none;
   cursor: pointer;
 }
 .map-reach-cell:hover {
   fill: rgba(174, 225, 225, 0.24);
+}
+/* Пунктир пути до выбранной цели (§12.511): тот же, что у ушедшего отряда
+   (`.map-trip-path`), — выбор и уход читаются одной линией. */
+.map-plan {
+  pointer-events: none;
+}
+.map-plan-path {
+  fill: none;
+  stroke: var(--squad, var(--accent));
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+  stroke-linejoin: round;
 }
 /* Гекс «Дойти сюда» (§12.509): обводка выбора, клик проходит сквозь. */
 .map-go-cell {

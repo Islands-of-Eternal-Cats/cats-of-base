@@ -644,6 +644,38 @@ fn the_go_card_names_who_cannot_make_it() {
     );
 }
 
+/// Пунктир «Дойти сюда» (§12.511) — тот самый путь, которым отряд пойдёт:
+/// гекс за гексом от базы, а снаружи — от гекса, где он стоит.
+#[test]
+fn the_go_card_draws_the_road_the_squad_will_walk() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    sim.set_nearby_pick(cats(&["b"]));
+    sim.set_go_aim(GATE.0, GATE.1, 3, -2);
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.route.first(), Some(&[0, 0]), "от базы");
+    assert_eq!(go.route.last(), Some(&[3, -2]), "до цели");
+    assert_eq!(go.route.len(), 4, "гекс за гексом");
+
+    assert!(sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), go.code));
+    sim.tick_until_away("a");
+    let field = sim.field_now().expect("снаружи");
+    let walked: Vec<[i32; 2]> = std::iter::once(field.at)
+        .chain(field.route.iter().copied())
+        .collect();
+    assert_eq!(walked, go.route, "пошли ровно по пунктиру");
+
+    sim.tick_n(PACE as usize);
+    sim.set_go_aim(GATE.0, GATE.1, 0, 0);
+    let back = sim.go_snap().expect("карточка снаружи");
+    assert_eq!(
+        back.route.first(),
+        Some(&sim.field_now().expect("снаружи").at),
+        "снаружи — от своего гекса"
+    );
+}
+
 /// Отряд снаружи (§12.509): дорога — от его гекса, гекс базы — «Домой», а
 /// свой гекс — «уже здесь».
 #[test]

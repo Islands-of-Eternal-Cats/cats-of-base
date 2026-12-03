@@ -13260,9 +13260,13 @@ function goAim() {
 let sitePxHex = null;
 // Радиус кружка и шаг сетки в единицах SVG. `at` у участка — подача, а не
 // механика (§12.198), но с §12.292 карта держит масштаб: единица полотна —
-// `outskirts.pace` тиков пути, и шаг у обеих осей один.
+// `outskirts.pace` тиков пути, и шаг у обеих осей один. С §12.510 гекс сетки
+// размером с гекс Базы: гексов вдвое больше, а шаг рулсета вдвое дешевле.
 const SITE_R = 20;
-const SITE_STEP = 100;
+const SITE_STEP = 56;
+// Кольцо дальности — через столько гексов (§12.510): на каждом шаге они
+// исчертили бы карту.
+const SITE_RING = 2;
 // Сторона текстуры местности (§12.305). Поле карты тянется за колонкой (§12.301),
 // и печь текстуру под каждый его размер значило бы платить шумом за ресайз: одна
 // квадратная кроется по полю, как `background-size: cover`.
@@ -13291,6 +13295,9 @@ let siteHexPx = null;
 // прокрутку — иначе кружок подсветится один, а отряд уйдёт на другой.
 function pickedSite() {
   if (mapPick >= 0) return mapPick;
+  // Выбор снят повторным кликом (§12.512): запасной участок не подставляем —
+  // на карте не выбрано ничего.
+  if (mapNone) return -1;
   const worst = (sites ?? [])
     .map((st, i) => [st.blight == null ? -1 : st.stage, i])
     .sort((a, b) => b[0] - a[0])[0];
@@ -13523,6 +13530,7 @@ function syncRaidTrips() {
   });
   syncReach();
   syncGoMark();
+  syncPlanPath();
   for (const g of [...layer.children]) if (!seen.has(g.dataset.key)) g.remove();
   syncOrbits();
   syncHeld();
@@ -13538,9 +13546,24 @@ function fieldPoint(f, trail) {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
+// Снять выбор на карте штаба (§12.512): ни участка, ни гекса, ни Базы.
+function clearMapPick() {
+  mapNone = true;
+  mapPick = -1;
+  mapSpot = -1;
+  mapHome = false;
+  mapGo = null;
+  renderRaidWindow();
+}
+
 // Выбрать гекс под «Дойти сюда» (§12.509): осмотр, мимо `sendAction`.
 function aimGo(hex) {
   const home = meta?.outskirts?.home ?? [0, 0];
+  // Повторный клик по выбранному гексу снимает выбор (§12.512).
+  if (mapGo && mapGo[0] === hex[0] && mapGo[1] === hex[1]) {
+    clearMapPick();
+    return;
+  }
   mapGo = hex;
   mapPick = -1;
   mapSpot = -1;
@@ -13581,6 +13604,44 @@ function syncGoMark() {
     ` d="${siteHex(r)}"/>`;
 }
 
+// Куда пойдёт отряд, пока цель только выбрана (§12.511): тот же пунктир, что
+// у ушедшего (`syncRaidTrips`), — сглаженный и в цвет отряда, — чтобы выбор и
+// уход читались одной линией. Путь считает ядро: у участка — подход
+// `siteApproaches` (тот самый, по которому пойдёт вылазка), у «Дойти сюда» —
+// `GoSnap::route` (от гекса отряда, снаружи — от его гекса). Прямую в JS не
+// считаем: она разошлась бы с ходом отряда.
+function plannedTrail() {
+  const node =
+    !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
+  const k = node ? nodes.indexOf(node) : -1;
+  const tint = k >= 0 ? squadTint(k + 1) : FREE_TINT;
+  const aim = goAim();
+  if (aim) {
+    const go = lastSnap?.go;
+    const fresh =
+      go && go.at[0] === aim[0] && go.at[1] === aim[1] && `${go.x},${go.y},${aim.join(",")}` === goAimSent;
+    const route = fresh && !go.here ? go.route ?? [] : [];
+    return { tint, trail: route.length > 1 ? smoothTrail(route.map(siteHexPx)) : [] };
+  }
+  if (!(mapPick >= 0)) return { tint, trail: [] };
+  // Отряд снаружи пойдёт от своего гекса, а этой дороги у снимка нет: молчим,
+  // чем рисовать путь от базы, которым он не пойдёт.
+  const homeSquad = node && !node.busy && !fieldOfNode(node);
+  if (!homeSquad && !nearbyPick.size) return { tint, trail: [] };
+  return { tint, trail: siteApproaches[mapPick] ?? [] };
+}
+function syncPlanPath() {
+  const layer = raidUi?.mapCol?.querySelector(".map-plan");
+  if (!layer || !siteHexPx) return;
+  const { tint, trail } = plannedTrail();
+  const points = trail.map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" ");
+  const key = `${tint}|${points}`;
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  layer.style.setProperty("--squad", tint);
+  layer.querySelector(".map-plan-path").setAttribute("points", points);
+}
+
 // Досягаемые гексы выбранного отряда снаружи (§12.498) — набор из ядра
 // (`FieldSnap::reach`, тем же `field_go_gate`, что примет приказ). Слой
 // пересобирается по ключу: набор меняется с шагом отряда, а не кадром.
@@ -13599,10 +13660,13 @@ function syncReach() {
   layer.dataset.x = fm ? String(fm.x) : "";
   layer.dataset.y = fm ? String(fm.y) : "";
   const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  // Свой гекс не обводится (§12.512): отряд на нём видно портретами, а у
+  // обычной вылазки портреты едут по дороге, и обводка вставала мимо них.
   layer.innerHTML = list
+    .filter(([, code]) => code !== fm.field.code)
     .map(([at, code]) => {
       const [x, y] = siteHexPx(at);
-      const here = code === fm.field.code;
+      const here = false;
       return (
         `<path class="map-reach-cell${here ? " here" : ""}" data-code="${code}"` +
         ` data-q="${at[0]}" data-r="${at[1]}"` +
@@ -14141,6 +14205,15 @@ function syncRaidMap() {
       setHtml(raidUi.note, lines.join(""));
       return;
     }
+  }
+
+  // Ничего не выбрано (§12.512): подпись зовёт к карте, а не называет место.
+  if (pick < 0) {
+    setHtml(
+      raidUi.note,
+      '<div class="cat-sub">выберите место на карте — участок, гекс или Базу</div>',
+    );
+    return;
   }
 
   // Подпись под графом — вся из ядра: что растёт, докуда доросло и что будет
@@ -19951,6 +20024,7 @@ function openRaidWindow(x, y, pick = null) {
     mapSpot = -1;
   }
   mapHome = false;
+  mapNone = false;
   syncNearbyPick();
   raidHome = pick != null;
   // Адресата дверь тулбара не называет: узел выбирает вид — первый свободный,
@@ -20123,12 +20197,15 @@ function crewEditing(x, y) {
 // На карте выбрана База (§12.355). Отдельно от `raidHome` («отряд не выбран»):
 // раньше одно значило другое, и выбор отряда молча уводил карту с Базы.
 let mapHome = false;
+// Выбор на карте снят повторным кликом (§12.512): тогда и без отряда База не
+// встаёт выбранной сама — на карте не выбрано ничего, пока игрок не кликнет.
+let mapNone = false;
 // База на карте — одно выражение на подсветку, подпись и колонку заказов.
 function atHome() {
   // Пустой гекс «Дойти сюда» (§12.509) — не База, даже без выбранного отряда.
   const home = meta?.outskirts?.home ?? [0, 0];
   const away = mapGo && (mapGo[0] !== home[0] || mapGo[1] !== home[1]);
-  return mapPick < 0 && mapSpot < 0 && !away && (raidHome || mapHome);
+  return mapPick < 0 && mapSpot < 0 && !away && ((raidHome && !mapNone) || mapHome);
 }
 
 // Прогноз «Окрестностей» в форме узла отряда (§12.349): ядро считает его тем
@@ -20585,7 +20662,7 @@ function buildSiteGraph(holder) {
     `<image class="map-terrain" href="${terrainTexture(SITE_LAND, SITE_LAND)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" pointer-events="none"/>` +
     `<rect class="map-field-grid" width="${w}" height="${h}" rx="10" fill="url(#map-grid)"/>` +
     (pace > 0
-      ? `<text class="map-scale" x="10" y="${h - 10}">гекс и кольцо — ${pace} пути в один конец</text>`
+      ? `<text class="map-scale" x="10" y="${h - 10}">гекс — ${pace} пути в один конец, кольцо — ${pace * SITE_RING}</text>`
       : "");
   // Кольца вокруг базы — та же мера, что и гексы (§12.310, §12.491): кольцо k —
   // все гексы в k шагах от базы, то есть шестиугольник углами по шести осям.
@@ -20604,8 +20681,8 @@ function buildSiteGraph(holder) {
     }).join(" L") +
     " Z";
   const rings = Array.from(
-    { length: far + 1 },
-    (_, k) => `<path class="map-range" d="${ringHex((k + 1) * SITE_STEP)}"/>`,
+    { length: Math.ceil(far / SITE_RING) + 1 },
+    (_, k) => `<path class="map-range" d="${ringHex((k + 1) * SITE_RING * SITE_STEP)}"/>`,
   ).join("");
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">` +
@@ -20622,6 +20699,8 @@ function buildSiteGraph(holder) {
     `<g class="map-cells"></g>` +
     // Гекс «Дойти сюда» (§12.509): обводка, не кликается — клик ловит поле.
     `<g class="map-go"></g>` +
+    // Пунктир пути, пока цель только выбрана (§12.511): как у ушедшего отряда.
+    `<g class="map-plan"><polyline class="map-plan-path"/></g>` +
     // Пятна — под дорогами и кружками (§12.305): заражение лежит на местности.
     all
       .map(
@@ -20679,6 +20758,11 @@ function buildSiteGraph(holder) {
     // Выбор отряда клик не снимает (§12.407): База — место, а не «без
     // отряда» (§12.355), и «Пошарить рядом» с §12.363 ходят и отряды.
     homeMark.onmousedown = () => {
+      if (atHome()) {
+        clearMapPick();
+        return;
+      }
+      mapNone = false;
       mapHome = true;
       mapPick = -1;
       mapSpot = -1;
@@ -20739,6 +20823,10 @@ function buildSiteGraph(holder) {
     cellLayer.onmousedown = (e) => {
       const cell = e.target.closest?.(".map-cell");
       if (!cell) return;
+      if (mapSpot === Number(cell.dataset.code)) {
+        clearMapPick();
+        return;
+      }
       mapSpot = Number(cell.dataset.code);
       mapPick = -1;
       mapHome = false;
@@ -20763,6 +20851,11 @@ function buildSiteGraph(holder) {
       // Неразведанный участок не выбирается (§12.320): колонке нечего о нём
       // сказать, а подпись под картой назвала бы его по имени.
       if (g.classList.contains("fog")) return;
+      // Повторный клик по выбранному участку снимает выбор (§12.512).
+      if (mapPick === i && mapSpot < 0 && !mapHome) {
+        clearMapPick();
+        return;
+      }
       // Выбор отряда и отметки свободных котов участок не трогает (§12.488):
       // смотреть карту — осмотр, а не отказ от состава.
       mapPick = i;
@@ -21873,7 +21966,7 @@ function fieldShortText(list) {
   );
 }
 
-// Выход наружу — только отряду (§12.500): причины погашенного «Выйти».
+// Выход наружу — только отряду (§12.500): причины погашенной «Отправить» у «Дойти сюда».
 const SORTIE_FREE =
   "наружу выходит отряд — выберите отряд, свободных можно придать ему";
 const SORTIE_MANY =
@@ -21954,7 +22047,9 @@ function goCardHtml(raid, node) {
   const sub = outside
     ? ""
     : '<div class="cat-sub">выйдут за шлюз и пойдут к гексу — дальше заказы прямо с места</div>';
-  const label = go.home && go.field ? "Домой" : outside ? "Туда" : "Выйти";
+  // Кнопка — как «Отправить» у заказа (§12.513): одно слово на «отряд
+  // уходит», погашенная — «Нельзя». «Домой» — другое действие и своё слово.
+  const label = why ? "Нельзя" : go.home && go.field ? "Домой" : "Отправить";
   const tip = why || (outside ? "Идти сюда и встать" : SORTIE_TIP);
   return (
     head(title) +
@@ -22187,7 +22282,9 @@ function syncRaidCards(raid, node) {
       // некуда — ответ на «что дальше» стоит слева, у ушедшего кота.
       mapUnmet()
         ? '<div class="cat-sub">кот снаружи — что там, станет ясно, когда вернётся</div>'
-        : busyHere || open.some(Boolean)
+        : pick < 0 && !base && !spot
+          ? '<div class="cat-sub">выберите место на карте — его заказы встанут здесь</div>'
+          : busyHere || open.some(Boolean)
           ? `<div class="cat-sub">на участке «${esc(place)}» ${busyHere ? "свободных " : ""}заказов нет — выбери другой на карте</div>`
           : nothing,
     ]);
@@ -22916,11 +23013,12 @@ function raidCard(i, node) {
     const tip = blocked ? why : (FIELD_WHY[tag] ?? tag);
     go =
       `<button class="tool field-order${ok ? " on" : " off"}"` +
-      ` data-tip="${esc(ok ? "Идти отсюда, без захода на базу: дорога и работа" : tip)}"` +
+      ` data-tip="${esc(ok ? `Идти отсюда, без захода на базу: дорога и работа · ${spanText(fm.field.spans?.[i] ?? 0)}` : tip)}"` +
       ` data-key="field${i}@${at}" data-def="${i}"` +
       (aim == null ? "" : ` data-site="${aim}"`) +
       ` data-x="${fm.x}" data-y="${fm.y}">` +
-      (ok ? `Туда · ${spanText(fm.field.spans?.[i] ?? 0)}` : "Нельзя") +
+      // Как «Отправить» у отряда дома (§12.513): срок — в строке «срок» и в подсказке.
+      (ok ? "Отправить" : "Нельзя") +
       "</button>";
     auto = "";
     // Кто из отряда не тянет и насколько — строкой (§12.498): отказ по запасу
