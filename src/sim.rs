@@ -317,7 +317,7 @@ impl Sim {
     /// ключ у неё — пара (заказ, гекс): два отряда в один гекс не идут, в
     /// разные — идут. Ключ «только заказ» держал бы второй отряд дома, пока
     /// первый жжёт другой гекс, хотя тушить есть что и есть кому.
-    fn mission_on(&mut self, def: usize, spot: Option<Hex>) -> Option<Entity> {
+    pub(crate) fn mission_on(&mut self, def: usize, spot: Option<Hex>) -> Option<Entity> {
         let per_site = self
             .world
             .resource::<MissionRules>()
@@ -8658,7 +8658,7 @@ impl Sim {
         tutor_for(world.resource::<SkillRules>(), skill, cat_e, xp, cands)
     }
 
-    fn unit_on_base(&mut self, unit_id: &str) -> Option<Entity> {
+    pub(crate) fn unit_on_base(&mut self, unit_id: &str) -> Option<Entity> {
         let mut q = self.world.query::<(Entity, &UnitId, Option<&Away>)>();
         q.iter(&self.world)
             .find(|(_, id, away)| id.0 == unit_id && away.is_none())

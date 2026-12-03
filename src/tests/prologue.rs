@@ -11,7 +11,7 @@ fn settle(sim: &mut Sim) -> u64 {
 }
 
 /// Автопилот проходит боевой пролог: завалов и руин, с которыми база может
-/// что-то сделать, не осталось, шлюз починен, вход осмотрен, кот дома.
+/// что-то сделать, не осталось, шлюз починен, местность вокруг шлюза исследована, отряд из трёх котов дома.
 #[test]
 fn the_shipped_ruleset_settles_by_autopilot() {
     let mut sim = Sim::new(CORE).expect("рулсет");
@@ -39,7 +39,8 @@ fn the_shipped_ruleset_settles_by_autopilot() {
             }
         }
     }
-    assert_eq!(sim.mission_left(), None, "кот дома");
+    assert_eq!(sim.mission_left(), None, "отряд дома");
+    assert_eq!(sim.unit_count(), 3, "найденные коты пришли");
 }
 
 /// Автопилот детерминирован: два прогона дают одну и ту же партию.
@@ -78,11 +79,14 @@ fn the_challenge_clock_starts_at_the_end_of_the_prologue() {
     );
 }
 
-/// Живой пролог ставит отметку сам — на тике возвращения с осмотра.
+/// Живой пролог ставит отметку сам — на тике возвращения с исследования
+/// местности вокруг шлюза.
 #[test]
-fn the_prologue_ends_when_the_cat_is_back_from_the_entrance() {
+fn the_prologue_ends_when_the_squad_is_back_from_the_gatehouse() {
     let mut sim = Sim::new(CORE).expect("рулсет");
-    let inspect = sim.mission_index("inspect").expect("осмотр");
+    let explore = sim
+        .mission_index("explore_gatehouse")
+        .expect("исследование");
     // Пролог играет автопилот, но отметку ставит наблюдатель — раньше передачи.
     while !sim.settle_step(1) {
         if sim.prologue_end().is_some() {
@@ -90,7 +94,7 @@ fn the_prologue_ends_when_the_cat_is_back_from_the_entrance() {
         }
     }
     let end = sim.prologue_end().expect("пролог кончился");
-    assert!(sim.world.resource::<Raids>().0.contains(&inspect));
+    assert!(sim.world.resource::<Raids>().0.contains(&explore));
     sim.tick_n(5);
     assert_eq!(sim.prologue_end(), Some(end), "отметка не двигается");
 }

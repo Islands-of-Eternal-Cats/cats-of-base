@@ -1707,6 +1707,14 @@ worker.onmessage = (e) => {
     portal = null;
     portalGfx.clear();
     portalRubbleGfx.clear();
+    // Узлы котов прежнего мира — под снос: ключ у них `id`, а тот у стартового
+    // кота в каждой партии один. Переживший смену мира узел уносил с собой
+    // позу портала, оборванного новой партией (`portal = null` выше), — кот
+    // так и ходил наклонённым и приподнятым; туда же — лёжка, брод и стук.
+    // Новый мир собирает их заново первым снимком.
+    for (const c of units.values()) c.destroy({ children: true });
+    units.clear();
+    unitTiles.clear();
     skillLevelsSeen = null;
     autoOutSeen = null;
     autoOutWho.clear();
@@ -8871,7 +8879,7 @@ function showMainMenu() {
       `<b>Пролог: ${prologueSkipped() ? "пропустить" : "пройти"}${DEBUG ? " · отладка" : ""}</b>` +
       `<span>${
         prologueSkipped()
-          ? "новая партия начнётся с обжитой базы: завалы разобраны, находки починены, вход осмотрен"
+          ? "новая партия начнётся с обжитой базы: завалы разобраны, находки починены, местность вокруг шлюза исследована"
           : "новая партия начнётся у портала, с раскопа"
       }</span></button>`
     : "";
@@ -9013,7 +9021,7 @@ function showSettledRecap(snap) {
     `<div class="finale-list">` +
     `<div class="cat-row"><span>завалы разобраны</span><b>✓</b></div>` +
     `<div class="cat-row"><span>находки обследованы, починено всё, на что хватило материала</span><b>✓</b></div>` +
-    `<div class="cat-row"><span>вход снаружи осмотрен — штаб открыт</span><b>✓</b></div>` +
+    `<div class="cat-row"><span>местность вокруг шлюза исследована — отряд в сборе</span><b>✓</b></div>` +
     `</div>` +
     clock +
     `<div class="finale-actions"><button class="finale-close">Играть</button></div></div>`;
