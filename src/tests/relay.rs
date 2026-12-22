@@ -298,7 +298,9 @@ fn a_stronger_operator_leads_faster() {
 #[test]
 fn a_squad_waits_for_its_operator() {
     let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
-    sim.set_needs(100, 30, 1);
+    // Шкала с запасом на дорогу в 200 тиков (§12.514): иначе заявку не
+    // пустила бы бодрость, а не радист.
+    sim.set_needs(1000, 30, 1);
     sim.enlist("a", 1, 2);
     sim.post_relay("d", 1, 2);
     sim.set_energy("d", 0); // радист валится с ног и спит, где стоял
@@ -950,7 +952,7 @@ fn the_first_squad_gets_the_only_on_call() {
 #[test]
 fn a_sleeping_on_call_holds_nobody() {
     let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
-    sim.set_needs(100, 30, 1);
+    sim.set_needs(1000, 30, 1);
     sim.set_role("d", "radio");
     sim.set_energy("d", 0);
     sim.enlist("a", 1, 2);

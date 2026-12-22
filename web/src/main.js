@@ -951,8 +951,7 @@ function pickSquad(x, y) {
   // Полевой отряд (§12.498) повторным кликом снимается, как отряд дома: его
   // выбирают командовать, и снятый выбор — это «приказов больше не даю».
   const field =
-    n.busy &&
-    !!missionsOut.find((m) => missionHolds(m, x, y))?.field?.live;
+    n.busy && !!missionsOut.find((m) => missionHolds(m, x, y))?.field?.live;
   if (field && leadHere) {
     raidHome = true;
     raidWinAt = null;
@@ -1125,7 +1124,8 @@ onPanelClick(raidWinEl, ".go-go", (b) => {
   const x = Number(b.dataset.x);
   const y = Number(b.dataset.y);
   const code = Number(b.dataset.code);
-  if (b.dataset.field && b.dataset.home) sendAction({ type: "fieldHome", x, y });
+  if (b.dataset.field && b.dataset.home)
+    sendAction({ type: "fieldHome", x, y });
   else if (b.dataset.field) sendAction({ type: "fieldGo", x, y, site: code });
   else {
     const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
@@ -12659,10 +12659,10 @@ function syncArea() {
     blightArea
       .map((c) => {
         const [x, y] = siteHexPx(c);
-        return siteHex(r)
-          .replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, a, b) =>
-            `${(x + +a).toFixed(1)} ${(y + +b).toFixed(1)}`,
-          );
+        return siteHex(r).replace(
+          /(-?[\d.]+) (-?[\d.]+)/g,
+          (_, a, b) => `${(x + +a).toFixed(1)} ${(y + +b).toFixed(1)}`,
+        );
       })
       .join(""),
   );
@@ -12683,8 +12683,9 @@ function syncCells() {
     (c) => !onSite.has(c.code) && !(c.at[0] === home[0] && c.at[1] === home[1]),
   );
   const key =
-    list.map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`).join(";") +
-    `|${mapSpot}`;
+    list
+      .map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`)
+      .join(";") + `|${mapSpot}`;
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
@@ -12716,8 +12717,14 @@ function syncSpreads() {
   if (!layer || !siteHexPx) return;
   const list = sites
     .map((st, i) => ({ st, i }))
-    .filter(({ st }) => (st?.step === "spread" || st?.step === "creep") && st.step_path?.length === 2);
-  const key = list.map(({ st }) => st.step_path.map((c) => c.join(",")).join(">")).join(";");
+    .filter(
+      ({ st }) =>
+        (st?.step === "spread" || st?.step === "creep") &&
+        st.step_path?.length === 2,
+    );
+  const key = list
+    .map(({ st }) => st.step_path.map((c) => c.join(",")).join(">"))
+    .join(";");
   if (layer.dataset.key !== key) {
     layer.dataset.key = key;
     const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
@@ -12947,6 +12954,13 @@ function raidGate(i, node) {
   // заявку; здесь только называем словом — и кто на базе её несёт.
   const lacks = node.lacks?.[i] ?? [];
   const lackWhy = lacks.length ? abilityWhy(lacks) : null;
+  // Не хватит запаса даже выспавшись (§12.514): ядро отклонит заявку тем же
+  // `field_gap`, что и приказ полевому отряду, — сон тут не поможет, и
+  // чинится это составом или снаряжением, поэтому названо рядом с `lackWhy`.
+  const nevers = node.nevers?.[i] ?? [];
+  const neverWhy = nevers.length
+    ? fieldShortText(nevers).replace("Не потянет:", "не потянут и выспавшись:")
+    : null;
   // Предел «Пошарить рядом» общий на всех, кто туда ходит (§12.363): отряды
   // и свободные коты делят его по сумме. Причина словом — сколько мест
   // осталось и чем это чинится (вычеркнуть лишних или дождаться своих).
@@ -12990,7 +13004,8 @@ function raidGate(i, node) {
     reachable &&
     paws >= least &&
     !over &&
-    !lackWhy;
+    !lackWhy &&
+    !neverWhy;
   // Закрытая вылазка видна и объясняется словом: лестница ответственности —
   // это то, к чему игрок идёт (§4.4). Исключения перечислены у `hiddenRaid`
   // (с §12.242 среди них и заражённый участок), и до карточки они не доходят
@@ -13048,11 +13063,13 @@ function raidGate(i, node) {
                           // не прозвучало бы — кнопка молча говорила «Нельзя».
                           lackWhy
                           ? `${hint} · ${lackWhy}`
-                          : !fit
-                            ? `${hint} · уйдут, когда соберутся все${waiting}`
-                            : paws < least
-                              ? `${hint} · готовых ${paws}, нужно ${need}`
-                              : hint;
+                          : neverWhy
+                            ? `${hint} · ${neverWhy}`
+                            : !fit
+                              ? `${hint} · уйдут, когда соберутся все${waiting}`
+                              : paws < least
+                                ? `${hint} · готовых ${paws}, нужно ${need}`
+                                : hint;
   // Причина отказа отдельной строкой от подсказки: тулбар склеивает их в один
   // `title`, а штаб (§12.71) печатает причину словом под заказом — там она и
   // должна читаться, не наводя мышь.
@@ -13090,21 +13107,23 @@ function raidGate(i, node) {
                       : // Раньше сбора (§12.455): чинится составом, а не временем.
                         lackWhy
                         ? lackWhy
-                        : !fit
-                          ? // Не в сборе — состояние **отряда**, а не заказа (§12.184):
-                            // причина одна на все карточки, и красной строкой в каждой
-                            // она была той же стеной, что «отряд занят» до §12.181.
-                            // Названа она один раз в шапке слева, где стоит и состав, —
-                            // а здесь остаётся в подсказке кнопки.
-                            null
-                          : paws < least
-                            ? // Пустой отряд — одна строка в шапке (§12.349, по §12.181):
-                              // «готовы идти 0» красным под каждой карточкой — та же
-                              // стена, причина у всех одна.
-                              enlisted === 0
-                              ? null
-                              : `готовы идти ${paws}, а нужно ${need}`
-                            : null;
+                        : neverWhy
+                          ? neverWhy
+                          : !fit
+                            ? // Не в сборе — состояние **отряда**, а не заказа (§12.184):
+                              // причина одна на все карточки, и красной строкой в каждой
+                              // она была той же стеной, что «отряд занят» до §12.181.
+                              // Названа она один раз в шапке слева, где стоит и состав, —
+                              // а здесь остаётся в подсказке кнопки.
+                              null
+                            : paws < least
+                              ? // Пустой отряд — одна строка в шапке (§12.349, по §12.181):
+                                // «готовы идти 0» красным под каждой карточкой — та же
+                                // стена, причина у всех одна.
+                                enlisted === 0
+                                ? null
+                                : `готовы идти ${paws}, а нужно ${need}`
+                              : null;
   return {
     ready,
     // Заказчик закрыл виданный заказ (§12.246): карточка без кнопки.
@@ -13129,6 +13148,9 @@ function raidGate(i, node) {
     home,
     share: node.shares?.[i] ?? 0,
     failed: !!node.fails?.[i],
+    // Кто ляжет спать перед уходом (§12.514): заявку это не гасит, а говорит,
+    // почему отряд выйдет не сразу.
+    sleeps: node.sleeps?.[i] ?? [],
   };
 }
 
@@ -13376,7 +13398,11 @@ function cellOf(code) {
 // Гекс очага словом (§12.495): корень или край, ступень, отрезан ли.
 function cellWords(c) {
   if (!c) return "";
-  const kind = c.root ? "корень очага" : c.cut ? "край без корня — угасает" : "край очага";
+  const kind = c.root
+    ? "корень очага"
+    : c.cut
+      ? "край без корня — угасает"
+      : "край очага";
   return `${blightLabel(c.blight)} · ${kind} · ступень ${c.stage}`;
 }
 
@@ -13611,17 +13637,22 @@ function syncGoMark() {
 // `GoSnap::route` (от гекса отряда, снаружи — от его гекса). Прямую в JS не
 // считаем: она разошлась бы с ходом отряда.
 function plannedTrail() {
-  const node =
-    !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
+  const node = !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
   const k = node ? nodes.indexOf(node) : -1;
   const tint = k >= 0 ? squadTint(k + 1) : FREE_TINT;
   const aim = goAim();
   if (aim) {
     const go = lastSnap?.go;
     const fresh =
-      go && go.at[0] === aim[0] && go.at[1] === aim[1] && `${go.x},${go.y},${aim.join(",")}` === goAimSent;
-    const route = fresh && !go.here ? go.route ?? [] : [];
-    return { tint, trail: route.length > 1 ? smoothTrail(route.map(siteHexPx)) : [] };
+      go &&
+      go.at[0] === aim[0] &&
+      go.at[1] === aim[1] &&
+      `${go.x},${go.y},${aim.join(",")}` === goAimSent;
+    const route = fresh && !go.here ? (go.route ?? []) : [];
+    return {
+      tint,
+      trail: route.length > 1 ? smoothTrail(route.map(siteHexPx)) : [],
+    };
   }
   if (!(mapPick >= 0)) return { tint, trail: [] };
   // Отряд снаружи пойдёт от своего гекса, а этой дороги у снимка нет: молчим,
@@ -13634,7 +13665,9 @@ function syncPlanPath() {
   const layer = raidUi?.mapCol?.querySelector(".map-plan");
   if (!layer || !siteHexPx) return;
   const { tint, trail } = plannedTrail();
-  const points = trail.map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" ");
+  const points = trail
+    .map((p) => p.map((v) => v.toFixed(1)).join(","))
+    .join(" ");
   const key = `${tint}|${points}`;
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -13648,8 +13681,7 @@ function syncPlanPath() {
 function syncReach() {
   const layer = raidUi?.mapCol?.querySelector(".map-reach");
   if (!layer || !siteHexPx) return;
-  const node =
-    !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
+  const node = !raidHome && raidWinAt ? nodeAt(raidWinAt.x, raidWinAt.y) : null;
   const fm = fieldOfNode(node);
   const list = fm?.field?.reach ?? [];
   const key = fm
@@ -17286,8 +17318,7 @@ function syncDossierPack(ui, e) {
     .filter(({ gate }) => gate !== "pack" && gate !== "unseen");
   const kit = e.kit ?? [];
   const show =
-    ui.packRows.length > 0 &&
-    (choices.length > 0 || kit.some(([i]) => i >= 0));
+    ui.packRows.length > 0 && (choices.length > 0 || kit.some(([i]) => i >= 0));
   ui.packHead.hidden = !show;
   const have = new Map((e.pack ?? []).map(([i, n]) => [i, n]));
   const short = new Map((e.kit_short ?? []).map(([i, n]) => [i, n]));
@@ -17333,16 +17364,34 @@ function syncDossierPack(ui, e) {
         : "");
     const max = def.pack ?? 1;
     const btns =
-      kitButton(k, n > 1 ? item : -1, n - 1, "−", away ? awayTip : "На штуку меньше", away) +
+      kitButton(
+        k,
+        n > 1 ? item : -1,
+        n - 1,
+        "−",
+        away ? awayTip : "На штуку меньше",
+        away,
+      ) +
       kitButton(
         k,
         item,
         n + 1,
         "+",
-        away ? awayTip : n >= max ? `В ячейку влезает ${max}` : "На штуку больше",
+        away
+          ? awayTip
+          : n >= max
+            ? `В ячейку влезает ${max}`
+            : "На штуку больше",
         away || n >= max,
       ) +
-      kitButton(k, -1, 0, "×", away ? awayTip : "Очистить ячейку: лишнее кот положит под ноги", away);
+      kitButton(
+        k,
+        -1,
+        0,
+        "×",
+        away ? awayTip : "Очистить ячейку: лишнее кот положит под ноги",
+        away,
+      );
     setHtml(
       row,
       `<div class="cat-row"><span>${itemGlyph(item)} ${esc(def.label || def.id)} × ${n}</span>` +
@@ -20205,7 +20254,9 @@ function atHome() {
   // Пустой гекс «Дойти сюда» (§12.509) — не База, даже без выбранного отряда.
   const home = meta?.outskirts?.home ?? [0, 0];
   const away = mapGo && (mapGo[0] !== home[0] || mapGo[1] !== home[1]);
-  return mapPick < 0 && mapSpot < 0 && !away && ((raidHome && !mapNone) || mapHome);
+  return (
+    mapPick < 0 && mapSpot < 0 && !away && ((raidHome && !mapNone) || mapHome)
+  );
 }
 
 // Прогноз «Окрестностей» в форме узла отряда (§12.349): ядро считает его тем
@@ -20372,7 +20423,7 @@ function buildRaidWindow(key) {
     '<div class="raidwin-tables">' +
     '<span class="tables-count"></span>' +
     '<button class="tool squad-new" data-key="squad-new"' +
-    '>Новый отряд</button>' +
+    ">Новый отряд</button>" +
     "</div>" +
     // Заголовка «Кто идёт» у колонки нет (§12.333): сводка отряда под именем
     // отряда сама и есть ответ, а подпись над ней повторяла шапку окна.
@@ -20682,7 +20733,8 @@ function buildSiteGraph(holder) {
     " Z";
   const rings = Array.from(
     { length: Math.ceil(far / SITE_RING) + 1 },
-    (_, k) => `<path class="map-range" d="${ringHex((k + 1) * SITE_RING * SITE_STEP)}"/>`,
+    (_, k) =>
+      `<path class="map-range" d="${ringHex((k + 1) * SITE_RING * SITE_STEP)}"/>`,
   ).join("");
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">` +
@@ -20814,7 +20866,9 @@ function buildSiteGraph(holder) {
         return;
       const ctm = svg.getScreenCTM();
       if (!ctm) return;
-      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+        ctm.inverse(),
+      );
       aimGo(sitePxHex([pt.x, pt.y]));
     });
   }
@@ -20832,7 +20886,9 @@ function buildSiteGraph(holder) {
       mapHome = false;
       mapGo = null;
       renderRaidWindow();
-      const cure = (meta?.missions ?? []).findIndex((_, k) => raidAtSpot(k, mapSpot));
+      const cure = (meta?.missions ?? []).findIndex((_, k) =>
+        raidAtSpot(k, mapSpot),
+      );
       const el = cure >= 0 ? raidUi?.cardEls.get(String(cure)) : null;
       if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
     };
@@ -21575,10 +21631,10 @@ function crewGroups(sel) {
       : attached
         ? "придан отряду — вернётся свободным"
         : unready
-        ? `${note || "не готов"} — сейчас не пойдёт`
-        : duty && !note
-          ? "дежурит у рации"
-          : note;
+          ? `${note || "не готов"} — сейчас не пойдёт`
+          : duty && !note
+            ? "дежурит у рации"
+            : note;
     const pick =
       `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${unready ? " idle" : ""}${can ? "" : " off"}"` +
       ` data-key="npick@${esc(e.id)}" data-id="${esc(e.id)}"` +
@@ -22011,7 +22067,11 @@ function goCardHtml(raid, node) {
   if (many && !raid) return off("Дойти сюда", SORTIE_MANY);
   const go = lastSnap?.go;
   const fresh =
-    go && go.x === node.x && go.y === node.y && go.at[0] === aim[0] && go.at[1] === aim[1];
+    go &&
+    go.x === node.x &&
+    go.y === node.y &&
+    go.at[0] === aim[0] &&
+    go.at[1] === aim[1];
   const homeHex = meta?.outskirts?.home ?? [0, 0];
   const atBase = aim[0] === homeHex[0] && aim[1] === homeHex[1];
   const outside = fresh ? go.field : !!raid?.field;
@@ -22020,7 +22080,8 @@ function goCardHtml(raid, node) {
       ? "Домой"
       : "Выйти и встать у порога"
     : "Дойти сюда";
-  if (!fresh) return head(title) + '<div class="cat-sub">считаем дорогу…</div></div>';
+  if (!fresh)
+    return head(title) + '<div class="cat-sub">считаем дорогу…</div></div>';
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
   const facts = [];
   if (go.home && go.field) {
@@ -22038,8 +22099,14 @@ function goCardHtml(raid, node) {
       ]);
   }
   if (go.road_toll > 0)
-    facts.push(["бодрости", `до −${scaleText(go.road_toll, "energy_max")} дорога`]);
+    facts.push([
+      "бодрости",
+      `до −${scaleText(go.road_toll, "energy_max")} дорога`,
+    ]);
   const short = fieldShortText(go.shorts);
+  // Дома не хватает бодрости — ляжет перед выходом (§12.514), отказом это не стало.
+  if (go.sleeps?.length)
+    facts.push(["сперва", `выспятся: ${go.sleeps.map(esc).join(", ")}`]);
   const attached =
     !outside && nearbyPick.size
       ? `<div class="cat-sub">${nearbyPick.size === 1 ? "свободный кот придан отряду и вернётся свободным" : `${plural(nearbyPick.size, "свободный кот", "свободных кота", "свободных котов")} приданы отряду и вернутся свободными`}</div>`
@@ -22285,8 +22352,8 @@ function syncRaidCards(raid, node) {
         : pick < 0 && !base && !spot
           ? '<div class="cat-sub">выберите место на карте — его заказы встанут здесь</div>'
           : busyHere || open.some(Boolean)
-          ? `<div class="cat-sub">на участке «${esc(place)}» ${busyHere ? "свободных " : ""}заказов нет — выбери другой на карте</div>`
-          : nothing,
+            ? `<div class="cat-sub">на участке «${esc(place)}» ${busyHere ? "свободных " : ""}заказов нет — выбери другой на карте</div>`
+            : nothing,
     ]);
   }
   // Что игрок здесь видел, — ради гашения новостей на закрытии (§12.243):
@@ -23007,6 +23074,12 @@ function raidCard(i, node) {
 
   // Отряд снаружи (§12.498): заказ берут прямо с места, без захода домой.
   // Ворота и срок звена считает ядро (`FieldSnap::orders`, `spans`).
+  // Сон перед уходом (§12.514): кому не хватит бодрости на дорогу и плату,
+  // тот ляжет сразу после «Отправить», и отряд его подождёт.
+  if (!fm && !quiet && g.sleeps.length)
+    rows.push(
+      `<div class="cat-sub">сперва выспятся: ${g.sleeps.map(esc).join(", ")}</div>`,
+    );
   if (fm) {
     const tag = fm.field.orders?.[i] ?? "closed";
     const ok = tag === "" && !blocked;

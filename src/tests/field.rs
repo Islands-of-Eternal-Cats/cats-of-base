@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::hex::spot_code;
+use crate::missions::STRIDE;
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 
@@ -619,8 +620,10 @@ fn the_go_card_stands_as_long_as_the_squad_will() {
     );
 }
 
-/// Гекс за пределом запаса (§12.509): карточка гаснет с причиной поимённо, а
-/// выход на него отклоняется — тем же `go_plan`.
+/// Отряд дома (§12.514): кому не хватит запаса сейчас, сперва выспится —
+/// карточка называет его и считает «простоит» по полной бодрости; а гекс, до
+/// которого не хватит и выспавшись, гаснет с причиной поимённо, и выход на
+/// него отклоняется — тем же `go_plan`.
 #[test]
 fn the_go_card_names_who_cannot_make_it() {
     let (mut sim, ..) = field_world();
@@ -630,17 +633,22 @@ fn the_go_card_names_who_cannot_make_it() {
     sim.set_energy("a", 30);
     sim.set_go_aim(GATE.0, GATE.1, 5, 0);
     let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.why, "", "выспавшись, дойдёт");
+    assert_eq!(go.sleeps, ["a"], "сперва выспится a");
+    assert_eq!(go.stay, 50, "простоит по полной бодрости");
+
+    sim.set_go_aim(GATE.0, GATE.1, 11, 0);
+    let go = sim.go_snap().expect("карточка");
     assert_eq!(go.why, "tired");
-    assert_eq!(go.stay, -1, "повернули бы, не дойдя");
     let names: Vec<&str> = go.shorts.iter().map(|s| s.unit.as_str()).collect();
-    assert_eq!(names, ["a"], "не тянет только a");
+    assert_eq!(names, ["a", "b"], "не дотянут и выспавшись");
     assert!(
         !sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), go.code),
         "и выход отклонён"
     );
     assert!(
-        sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([1, 0])),
-        "а на ближний гекс — можно"
+        sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([5, 0])),
+        "а куда хватит выспавшись — можно"
     );
 }
 
@@ -702,24 +710,125 @@ fn the_go_card_of_a_field_squad_starts_where_it_stands() {
     assert_eq!(sim.go_snap().expect("карточка").why, "here");
 }
 
-/// Ворота «иди сюда» берут тот же шаг запаса, что автоповорот (§12.509):
-/// гекс, с которого отряд повернул бы, не дойдя, приказом не выбрать.
+/// Ворота «иди сюда» и автоповорот считают одну и ту же дорогу домой — от
+/// точки, где отряд стоит, без шага запаса (§12.514): пускают ровно туда, откуда
+/// хватит вернуться, и пущенный туда отряд доходит, не повернув.
 #[test]
-fn a_field_squad_is_not_sent_where_it_would_turn_back() {
+fn a_field_squad_goes_exactly_as_far_as_it_can_come_back() {
     let (mut sim, ..) = field_world();
     sim.set_needs(100, 0, 0);
     assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
-    // Туда и обратно на 4 гекса — 40 тиков ходьбы; без шага запаса хватило бы.
-    sim.set_energy("a", 42);
+    // Туда и обратно на 4 гекса — 40 тиков ходьбы.
+    sim.set_energy("a", 39);
     sim.set_energy("b", 100);
     assert!(
         !sim.field_go(GATE.0, GATE.1, spot_code([4, 0])),
-        "повернул бы"
+        "на тик не хватает"
     );
-    sim.set_energy("a", 46);
+    sim.set_energy("a", 40);
     assert!(
         sim.field_go(GATE.0, GATE.1, spot_code([4, 0])),
-        "с запасом — можно"
+        "хватает впритык — можно"
     );
+    for _ in 0..4 * PACE {
+        sim.tick();
+        assert!(
+            !sim.field_now().expect("снаружи").turned,
+            "не повернул по дороге"
+        );
+    }
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!((field.at, field.moving()), ([4, 0], false), "дошёл");
+}
+
+/// Приказ посреди шага не переставляет отряд в центр гекса (§12.514): вперёд
+/// он дошагивает начатое, назад — идёт пройденную часть.
+#[test]
+fn an_order_mid_step_starts_where_the_squad_is() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(1000, 0, 0);
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    assert!(sim.field_go(GATE.0, GATE.1, spot_code([4, 0])));
+    sim.tick_n(2);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!((field.at, field.route[0]), ([0, 0], [1, 0]));
+    let left = field.step;
+    let len = PACE * STRIDE;
+    assert_eq!(left, len - 2 * STRIDE, "прошли два тика шага");
+
+    // Дальше по ходу — дошагивает с того же места.
+    assert!(sim.field_go(GATE.0, GATE.1, spot_code([3, 0])));
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(
+        (field.at, field.route[0], field.step),
+        ([0, 0], [1, 0], left)
+    );
+
+    // Назад — пройденную часть: числится в гексе, куда шёл, и идёт обратно.
+    assert!(sim.field_go(GATE.0, GATE.1, spot_code([-2, 0])));
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.at, [1, 0]);
+    assert_eq!(field.route, vec![[0, 0], [-1, 0], [-2, 0]]);
+    assert_eq!(field.step, 2 * STRIDE, "назад ровно два тика");
+    sim.tick_n(2);
+    assert_eq!(
+        sim.field_now().expect("снаружи").at,
+        [0, 0],
+        "вернулся за два тика"
+    );
+}
+
+/// «Знание троп» ускоряет полевой отряд так же, как режет дорогу вылазке с
+/// базы (§12.514): тропы знает кот, а не заказ.
+#[test]
+fn trails_speed_up_a_field_squad() {
+    let walk = |trails: bool| {
+        let (mut sim, ..) = field_world();
+        sim.set_needs(1000, 0, 0);
+        if trails {
+            sim.set_perk_road("trails", 50);
+            sim.set_perks("b", &["trails"]);
+        }
+        assert!(sim.go_out(GATE, &["a", "b"], spot_code([4, 0])));
+        sim.tick_until_away("a");
+        let mut ticks = 0;
+        while sim.field_now().expect("снаружи").moving() {
+            sim.tick();
+            ticks += 1;
+        }
+        ticks
+    };
+    assert_eq!(walk(false), 4 * PACE);
+    assert_eq!(walk(true), 2 * PACE, "по тропам вдвое быстрее");
+}
+
+/// Радист у рации режет дорогу и полевому отряду (§12.514), как вылазке с
+/// базы (§12.277): лишние тики пути проходятся даром.
+#[test]
+fn comms_speed_up_a_field_squad() {
+    let walk = |power: i32| {
+        let mut sim = sim_from(&["########", "#a...bc#", "#......#", "########"]);
+        sim.set_gate(1, true);
+        sim.force_tile(GATE.0, GATE.1, 1);
+        sim.set_relay(3, true);
+        sim.set_comms(3, power);
+        sim.force_tile(1, 2, 3);
+        sim.set_pace(PACE);
+        if power > 0 {
+            sim.post_relay("c", GATE.0, GATE.1);
+        }
+        assert!(sim.go_out(GATE, &["a", "b"], spot_code([4, 0])));
+        sim.tick_until_away("a");
+        let mut ticks = 0;
+        while sim.field_now().expect("снаружи").moving() {
+            sim.tick();
+            ticks += 1;
+        }
+        ticks
+    };
+    let plain = walk(0);
+    assert_eq!(plain, 4 * PACE);
+    assert!(walk(4) < plain, "с дежурным быстрее");
 }

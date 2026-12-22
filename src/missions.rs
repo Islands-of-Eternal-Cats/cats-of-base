@@ -286,9 +286,71 @@ pub(crate) fn field_route(from: Hex, to: Hex) -> Vec<Hex> {
     crate::hex::hex_line(from, to).into_iter().skip(1).collect()
 }
 
-/// Тиков ходьбы между гексами (§12.498).
-pub(crate) fn field_road(rules: &FieldRules, from: Hex, to: Hex) -> i32 {
-    crate::hex::hex_distance(from, to) * rules.step()
+/// Сотые доли тика (§12.514): путь полевого отряда меряется в них, чтобы
+/// срез троп не терялся на округлении шага — остаток переходит на следующий
+/// гекс. Тик ходьбы проходит ровно `STRIDE`.
+pub(crate) const STRIDE: i32 = 100;
+
+/// Длина шага по гексу в сотых тика у отряда с тропами (§12.514): «Знание
+/// троп» ускоряет ходьбу на свой процент — тот же, что `travel` срезает у
+/// вылазки с базы, — так что отряд с базы и полевой идут до цели одинаково,
+/// с точностью до тика. Шаг не бывает короче тика.
+pub(crate) fn hex_len(pace: i32, cut: i32) -> i32 {
+    (pace * (100 - cut.clamp(0, 100))).max(STRIDE)
+}
+
+/// Тиков, чтобы пройти `units` сотых (вверх: недошедший шаг — ещё тик).
+pub(crate) fn walk_ticks(units: i32) -> i32 {
+    (units.max(0) + STRIDE - 1) / STRIDE
+}
+
+/// Тиков ходьбы между гексами (§12.498) шагом длины `len` (`hex_len`).
+/// Рельефа пока нет: каждый гекс стоит одинаково. Цена гекса появится здесь
+/// и в `field_way` — больше путь нигде не считается.
+pub(crate) fn field_road(len: i32, from: Hex, to: Hex) -> i32 {
+    walk_ticks(crate::hex::hex_distance(from, to) * len)
+}
+
+/// Новый путь полевого отряда к гексу `to` **от точки, где он сейчас**
+/// (§12.514): отряд, вышедший из `at` к `route[0]` и не дошедший, стоит на
+/// ребре. Дорога начинается с того конца ребра, через который короче: дошагать
+/// до следующего гекса (остаток шага) или вернуться в свой (пройденная часть).
+/// Телепорта в центр гекса нет, и пройденное не пропадает.
+///
+/// Возвращает отряд с новым путём и сколько тиков ходьбы до `to`; `len` —
+/// длина шага (`hex_len`), `Field::step` — остаток шага в тех же сотых.
+/// Разворот посреди шага пишется так: отряд числится в гексе, куда шёл, и идёт
+/// назад ровно пройденную часть, — нарисован он в той же точке
+/// (`t = 1 − step/len`).
+/// Одно выражение на приказы, автоповорот, прогноз и ворота (инвариант 14).
+pub(crate) fn field_way(len: i32, field: &Field, to: Hex) -> (Field, i32) {
+    let mut out = field.clone();
+    let dist = |from: Hex| crate::hex::hex_distance(from, to) * len;
+    let left = field.step.clamp(0, len);
+    let walked = len - left;
+    match field.route.first() {
+        Some(&next) if walked > 0 => {
+            let via_next = left + dist(next);
+            let via_at = walked + dist(field.at);
+            if via_next <= via_at {
+                out.route = std::iter::once(next).chain(field_route(next, to)).collect();
+                out.step = left;
+                (out, walk_ticks(via_next))
+            } else {
+                out.at = next;
+                out.route = std::iter::once(field.at)
+                    .chain(field_route(field.at, to))
+                    .collect();
+                out.step = walked;
+                (out, walk_ticks(via_at))
+            }
+        }
+        _ => {
+            out.route = field_route(field.at, to);
+            out.step = if out.route.is_empty() { 0 } else { len };
+            (out, walk_ticks(dist(field.at)))
+        }
+    }
 }
 
 /// Заказ, нацеленный на гекс (§12.508). У зачистки своего места нет, и дорога
@@ -309,7 +371,7 @@ pub(crate) fn aimed<'a>(
     match spot {
         Some(spot) if rule.cleanses.is_some() && !rule.home && field.pace > 0 => {
             let mut aimed = rule.clone();
-            aimed.travel = 2 * field_road(field, sites.1, spot);
+            aimed.travel = 2 * field_road(field.step() * STRIDE, sites.1, spot);
             std::borrow::Cow::Owned(aimed)
         }
         _ => std::borrow::Cow::Borrowed(rule),
@@ -404,14 +466,69 @@ pub(crate) fn field_gap(
     ("", 0)
 }
 
+/// Сколько бодрости коту не хватит на вылазку с базы (§12.514): пройти
+/// `walk` тиков (туда и обратно) и отработать плату `toll` — **тем же
+/// `field_gap`**, каким меряют полевой отряд, только от гекса Базы. Сытость не
+/// меряется: её до ухода добирает еда (§12.370), раны — тоже: раненого отряд
+/// ждёт и так. Ноль — хватит; иначе недостача в очках бодрости.
+pub(crate) fn sortie_short(
+    needs: &NeedRules,
+    hurts: &HealthRules,
+    cat: Stamina,
+    walk: i32,
+    toll: i32,
+) -> i32 {
+    let cat = Stamina {
+        fed: None,
+        health: None,
+        ..cat
+    };
+    match field_gap(needs, hurts, cat, walk, walk, toll) {
+        ("tired", short) => short,
+        _ => 0,
+    }
+}
+
+/// Что бодрость значит для кота перед вылазкой с базы (§12.514): хватит,
+/// хватит только выспавшись до полной — или не хватит и выспавшись. Одно
+/// выражение на сбор (`run_missions` → `Mission::rest`), заявку и прогноз.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Readiness {
+    Ready,
+    /// Уйдёт, выспавшись: отряд ждёт, пока он поспит.
+    Sleep,
+    /// Не хватит и полной бодрости — недостача при полной.
+    Never(i32),
+}
+
+pub(crate) fn readiness(
+    needs: &NeedRules,
+    hurts: &HealthRules,
+    cat: Stamina,
+    walk: i32,
+    toll: i32,
+) -> Readiness {
+    if sortie_short(needs, hurts, cat, walk, toll) <= 0 {
+        return Readiness::Ready;
+    }
+    let full = Stamina {
+        energy: cat.energy.map(|_| needs.max),
+        ..cat
+    };
+    match sortie_short(needs, hurts, full, walk, toll) {
+        0 => Readiness::Sleep,
+        short => Readiness::Never(short),
+    }
+}
+
 /// Потолок «простоит» (§12.509): дальше прогноз пишет «долго», а не число.
 pub(crate) const FIELD_STAY_MAX: i32 = 1_000_000;
 
 /// Сколько тиков кот простоит на гексе (§12.509), придя туда за `there` тиков
 /// ходьбы, пока отряд не повернёт домой сам: шкалы сдвигаются на дорогу и
 /// стояние ставкой `idle`, а «пора домой» спрашивает **тот же `field_lack`**,
-/// каким автоповорот (`field_step`) меряет «дойти до базы плюс шаг запаса» —
-/// `back` сюда приходит уже с этим шагом (инвариант 14). `-1` — повернёт, не
+/// каким автоповорот (`field_step`) меряет «дойти до базы»
+/// (инвариант 14). `-1` — повернёт, не
 /// дойдя: ворота приказа это и есть «простоит меньше нуля».
 ///
 /// Голод на пустом желудке и привал здесь не разворачиваются по тикам, поэтому
@@ -726,8 +843,10 @@ pub(crate) fn crew_traits<'a>(
 }
 
 /// Дорога отряда в тиках (§12.256): «Знание троп» срезает свой процент. Это
-/// **единственное** место этой арифметики — срок, стадия и граница исхода
-/// берут дорогу отсюда, а у ушедшего отряда она заморожена (`Mission::travel`).
+/// **единственное** место этой арифметики для вылазки с базы — срок, стадия и
+/// граница исхода берут дорогу отсюда, а у ушедшего отряда она заморожена
+/// (`Mission::travel`). Полевой отряд режет тот же процент скоростью шага
+/// (`hex_len`, §12.514): тропы ускоряют ходьбу, а не укорачивают заказ.
 pub(crate) fn travel(rule: &MissionRule, crew: Crew) -> i32 {
     rule.travel * (100 - crew.road_cut.clamp(0, 100)) / 100
 }
@@ -983,6 +1102,37 @@ pub(crate) fn outcome(danger: i32, strength: i32) -> Outcome {
         },
         failed,
     }
+}
+
+/// Коты собирающегося отряда, которым сперва выспаться (§12.514):
+/// `Readiness::Sleep`. Кому не хватит и полной бодрости, ждать незачем — его
+/// не пустила заявка, а если он всё же здесь, сон его не починит.
+#[allow(clippy::too_many_arguments)]
+fn rest_due(
+    needs: &NeedRules,
+    food: &FoodRules,
+    items: &ItemRules,
+    stats: &StatRules,
+    hurts: &HealthRules,
+    crew: &CrewQuery,
+    squad: &[(Entity, (i32, i32), bool, bool, i32, i32)],
+    walk: i32,
+    toll: i32,
+) -> Vec<Entity> {
+    if needs.max <= 0 {
+        return Vec::new();
+    }
+    squad
+        .iter()
+        .filter(|&&(e, ..)| {
+            crew.get(e)
+                .is_ok_and(|(.., energy, _, health, cat, _, (_, fed, pack))| {
+                    let st = stamina_of(needs, food, items, stats, energy, health, cat, fed, pack);
+                    readiness(needs, hurts, st, walk, toll) == Readiness::Sleep
+                })
+        })
+        .map(|&(e, ..)| e)
+        .collect()
 }
 
 /// Держит выбранный игроком отряд идущим к месту брифинга, а собравшийся — к шлюзу.
@@ -1479,6 +1629,16 @@ pub(crate) fn run_missions(
                         abilities: ability_rules.active(&raids),
                         blights: &blights,
                         home: site_rules.1,
+                        boost: {
+                            let node = mission.key();
+                            road_boost(
+                                duty_at
+                                    .iter()
+                                    .filter(|(spot, _)| *spot == node)
+                                    .map(|(_, g)| g)
+                                    .sum(),
+                            )
+                        },
                     },
                     field,
                     &mut mission,
@@ -1904,18 +2064,58 @@ pub(crate) fn run_missions(
         // гексе базы или идёт к названному гексу.
         let Some(rule) = rule_of else {
             mission.due = 0;
+            // Кому сперва выспаться (§12.514): дорога до названного гекса и
+            // обратно — тем же шагом с тропами, каким отряд пойдёт.
+            let len = hex_len(
+                field_rules.step(),
+                crew_traits(
+                    &items,
+                    &perk_rules,
+                    crew.iter()
+                        .filter(|(_, s, ..)| s.0 == mission_e)
+                        .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+                )
+                .road_cut,
+            );
+            let to = mission
+                .field
+                .as_ref()
+                .and_then(|f| f.route.last().copied())
+                .unwrap_or(site_rules.1);
+            let walk = 2 * field_road(len, site_rules.1, to);
+            mission.rest = rest_due(
+                &needs,
+                &food,
+                &items,
+                &stat_rules,
+                &hurts,
+                &crew,
+                &squad,
+                walk,
+                0,
+            );
             let ready = exit.is_some()
+                && mission.rest.is_empty()
                 && !crate::sites::home_overgrown(&site_rules, &blights)
                 && !squad.is_empty()
                 && squad
                     .iter()
                     .all(|&(_, at, walking, ..)| at == gate && !walking);
             if ready && let Some(field) = mission.field.as_mut() {
+                // Шаг — со срезом троп (§12.514), как в `field_step`.
+                let cut = crew_traits(
+                    &items,
+                    &perk_rules,
+                    crew.iter()
+                        .filter(|(_, s, ..)| s.0 == mission_e)
+                        .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+                )
+                .road_cut;
                 field.at = site_rules.1;
                 field.step = if field.route.is_empty() {
                     0
                 } else {
-                    field_rules.step()
+                    hex_len(field_rules.step(), cut)
                 };
                 for &(cat_e, ..) in &squad {
                     commands.entity(cat_e).insert(Away);
@@ -1956,10 +2156,24 @@ pub(crate) fn run_missions(
         } else {
             duration(rule, squad.len(), traits)
         };
+        // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
+        // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
+        mission.rest = rest_due(
+            &needs,
+            &food,
+            &items,
+            &stat_rules,
+            &hurts,
+            &crew,
+            &squad,
+            travel(rule, traits),
+            rule.toll,
+        );
         // Заросший вход (§12.497) держит сбор: наружу не выйти, пока его не
         // расчистили, — кроме самой расчистки. Отряд ждёт у шлюза, как ждёт
         // спящего.
         let ready = exit.is_some()
+            && mission.rest.is_empty()
             && (rule.home || !crate::sites::home_overgrown(&site_rules, &blights))
             && !operator_waits
             && !squad.is_empty()
@@ -2023,16 +2237,40 @@ pub(crate) struct FieldCtx<'a> {
     pub(crate) abilities: u64,
     pub(crate) blights: &'a Blights,
     pub(crate) home: Hex,
+    /// Насколько связь ускоряет дорогу сейчас (`relay::road_boost`, §12.277):
+    /// дежурный у рации режет тики пути полевому отряду так же, как вылазке
+    /// с базы (§12.514).
+    pub(crate) boost: i32,
 }
 
 /// Повернуть полевой отряд домой (§12.498): заказ, к которому шли или на
 /// котором работали, бросается — исхода у него не будет, плата за отработанное
 /// уже взята. Одно место на приказ игрока и на автоповорот.
-pub(crate) fn turn_home(field: &mut Field, mission: &mut Mission, home: Hex, pace: i32) {
+/// Путь домой — от точки, где отряд стоит (`field_way`, §12.514): посреди
+/// шага он не прыгает в центр гекса, а идёт назад пройденную часть или
+/// дошагивает, что короче.
+pub(crate) fn turn_home(field: &mut Field, mission: &mut Mission, home: Hex, len: i32) {
+    let (way, _) = field_way(len, field, home);
+    *field = way;
     field.goal = Goal::Home;
-    field.route = field_route(field.at, home);
-    field.step = if field.route.is_empty() { 0 } else { pace };
     drop_order(field, mission);
+}
+
+/// Тик ходьбы полевого отряда (§12.498): `STRIDE` сотых пути, а дошёл до
+/// гекса — встал на него, и перебор идёт в следующий шаг длины `len` (§12.514).
+fn advance(field: &mut Field, len: i32) {
+    if !field.moving() {
+        return;
+    }
+    field.step -= STRIDE;
+    if field.step <= 0 {
+        field.at = field.route.remove(0);
+        field.step = if field.route.is_empty() {
+            0
+        } else {
+            len + field.step
+        };
+    }
 }
 
 /// Снять с полевого отряда заказ (§12.498): `def` отпускается, чтобы заказ
@@ -2056,8 +2294,8 @@ pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
 /// (`hunger`, §12.370).
 ///
 /// **Запас кончился — отряд поворачивает домой сам**: каждый тик ядро
-/// спрашивает `field_lack` у каждого кота, хватит ли ему дойти до базы (плюс
-/// шаг запаса — повернуть надо, пока ещё можно), а у работающего — ещё и
+/// спрашивает `field_lack` у каждого кота, хватит ли ему дойти до базы от
+/// точки, где отряд стоит (`field_way`, §12.514), а у работающего — ещё и
 /// доработать. Не хватает одному — домой идут все: отряд не делится.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn field_step(
@@ -2069,7 +2307,17 @@ pub(crate) fn field_step(
     cats: &[Entity],
     crew: &mut CrewQuery,
 ) -> FieldStep {
-    let pace = ctx.rules.step();
+    // Шаг по гексу со срезом троп (§12.514): «Знание троп» знает кот отряда,
+    // и по тропам идёт весь отряд — снаружи так же, как с базы (`travel`).
+    let cut = crew_traits(
+        ctx.items,
+        ctx.perks,
+        cats.iter()
+            .filter_map(|&e| crew.get(e).ok())
+            .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+    )
+    .road_cut;
+    let pace = hex_len(ctx.rules.step(), cut);
     // Рюкзак — первым (§12.499): поел и перевязался до платы этого тика.
     for &cat_e in cats {
         if let Ok((.., health, _, _, (_, fed, Some(mut pack)))) = crew.get_mut(cat_e) {
@@ -2178,11 +2426,20 @@ pub(crate) fn field_step(
             }
         }
         if field.moving() {
-            field.step -= 1;
-            if field.step <= 0 {
-                field.at = field.route.remove(0);
-                field.step = if field.route.is_empty() { 0 } else { pace };
+            advance(&mut field, pace);
+            // Связь режет дорогу (§12.277, §12.514): по очку `covered` на
+            // процент, сотня — лишний тик пути даром, без платы бодростью, как
+            // у вылазки с базы. Стоящему эфир ничего не копит.
+            mission.covered += ctx.boost;
+            while mission.covered >= 100 && field.moving() {
+                advance(&mut field, pace);
+                mission.covered -= 100;
+                mission.saved += 1;
             }
+        }
+        mission.covered = mission.covered.min(100);
+        if !field.moving() {
+            mission.covered = 0;
         }
     }
 
@@ -2219,8 +2476,12 @@ pub(crate) fn field_step(
     }
 
     // Точка невозврата: дойти до базы (и доработать начатое) хватит не всем.
+    // Дорога домой — от точки на ребре (`field_way`, §12.514): она меняется
+    // на тик за тик, без скачка на целый шаг у нового гекса, поэтому шага
+    // запаса нет — автоповорот ровно там, где кончается запас, и ворота
+    // приказа спрашивают ту же дорогу.
     if field.goal != Goal::Home {
-        let back = field_road(ctx.rules, field.at, ctx.home) + pace;
+        let back = field_way(pace, &field, ctx.home).1;
         let (stay, toll) = match (field.goal, rule) {
             (Goal::Work, Some(rule)) if field.work > 0 => {
                 (field.work, (rule.toll - mission.drained).max(0))

@@ -1816,3 +1816,56 @@ fn work_done_follows_the_phase() {
     // Без работы на месте дуга полна с конца дороги туда.
     assert_eq!(work_done(40, 40, 0), 1000);
 }
+
+// --- бодрость перед вылазкой (§12.514) -----------------------------------------
+
+/// Коту не хватит бодрости на дорогу и плату заказа — заявка принята, он
+/// сперва ложится, отряд ждёт, и уходят все, когда он выспался.
+#[test]
+fn a_tired_squad_sleeps_before_it_leaves() {
+    let (mut sim, _) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+    sim.set_needs(1000, 0, 50);
+    // Дорога 100 тиков и плата 600: нужно 700 бодрости.
+    let m = sim.set_risky_mission(2, 100, 0, 600, &[(0, 5)]);
+    sim.set_energy("a", 500);
+    assert!(sim.launch(m, squad(&["a", "b"])), "заявка принята");
+    sim.tick_n(3);
+    assert!(sim.is_resting("a"), "a сперва лёг");
+    assert!(!sim.is_resting("b"), "b хватает — не ложится");
+    let mut left_with = None;
+    for _ in 0..100 {
+        sim.tick();
+        if sim.is_away("a") {
+            left_with = Some(sim.energy_of("a"));
+            break;
+        }
+    }
+    let energy = left_with.expect("отряд ушёл");
+    assert!(energy >= 700, "ушёл, выспавшись: {energy}");
+    assert!(sim.is_away("b"), "и b с ним");
+}
+
+/// Не хватит двоим — ложатся оба в один тик, а не по очереди.
+#[test]
+fn the_short_ones_lie_down_together() {
+    let (mut sim, _) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+    sim.set_needs(1000, 0, 50);
+    let m = sim.set_risky_mission(2, 100, 0, 600, &[(0, 5)]);
+    sim.set_energy("a", 500);
+    sim.set_energy("b", 600);
+    assert!(sim.launch(m, squad(&["a", "b"])));
+    sim.tick_n(3);
+    assert!(sim.is_resting("a") && sim.is_resting("b"), "легли оба");
+}
+
+/// Не хватит и полной бодрости — заявку не принять: сон не поможет.
+#[test]
+fn a_raid_beyond_full_energy_is_refused() {
+    let (mut sim, _) = sim_with_gate(&["#######", "#a...b#", "#######"], (3, 1), 2, 10);
+    sim.set_needs(1000, 0, 50);
+    let m = sim.set_risky_mission(2, 100, 0, 950, &[(0, 5)]);
+    assert!(
+        !sim.launch(m, squad(&["a", "b"])),
+        "1050 бодрости не бывает"
+    );
+}

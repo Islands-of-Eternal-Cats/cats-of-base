@@ -347,6 +347,20 @@ pub(crate) fn assign_rest(
     mut blueprints: Query<&mut Blueprint>,
     mut topics: Query<&mut Research>,
     mut orders: Query<&mut Craft>,
+    // Отряд на сборе (§12.514): кому сперва выспаться, решил `run_missions`
+    // (`Mission::rest`). Кто ест, одевается или лежит раненым — ляжет потом.
+    missions: Query<&Mission>,
+    gathering: Query<
+        (Entity, &Position),
+        (
+            With<Squad>,
+            Without<Rest>,
+            Without<Away>,
+            Without<Healing>,
+            Without<Eating>,
+            Without<Equipping>,
+        ),
+    >,
 ) {
     // Занято и то, к чему идут, и то, на чём лежат: кот, свалившийся прямо на
     // лежанку, места в `Rest` не держит, но занимает его собой.
@@ -357,6 +371,35 @@ pub(crate) fn assign_rest(
         .map(|(pos, rest)| ((pos.x, pos.y), rest.spot))
         .collect();
     let mut free = crate::watch::free_beds(&map, &rules, &lying);
+
+    // 0. Отряд перед вылазкой (§12.514): кому не хватит бодрости на дорогу и
+    // плату заказа, ложится — все разом, в один тик, — и спит до полной
+    // (`sleep`), а отряд ждёт. Лежанки нет — спит где стоит: вылазка важнее
+    // скорости сна, и ждать свободной кровати значило бы ждать вечно.
+    let mut put: Vec<Entity> = Vec::new();
+    let mut due: Vec<Entity> = missions
+        .iter()
+        .flat_map(|m| m.rest.iter().copied())
+        .collect();
+    due.sort_unstable();
+    for (cat_e, pos) in &gathering {
+        if due.binary_search(&cat_e).is_err() {
+            continue;
+        }
+        put.push(cat_e);
+        match claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) {
+            Some(bed) => {
+                commands.entity(cat_e).remove::<Stride>();
+                lie_down(&mut commands, cat_e, bed);
+            }
+            None => {
+                commands
+                    .entity(cat_e)
+                    .remove::<(Path, Stride)>()
+                    .insert(Rest { spot: None });
+            }
+        }
+    }
     if free.is_empty() {
         return; // лежанок нет вовсе или все заняты — работаем до упора
     }
@@ -365,7 +408,7 @@ pub(crate) fn assign_rest(
     // лечь. Выключатель игрока отменяет ровно это — второй порог, а не сон.
     if auto.0 && needs.critical > 0 {
         for (cat_e, pos, energy, assignment, haul, researching, crafting, treating) in &busy_cats {
-            if energy.0 > needs.critical || free.is_empty() {
+            if energy.0 > needs.critical || free.is_empty() || put.contains(&cat_e) {
                 continue;
             }
             let Some(bed) = claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) else {
@@ -604,13 +647,18 @@ pub(crate) fn sleep(
     rules: Res<TileRules>,
     needs: Res<NeedRules>,
     mut commands: Commands,
-    mut cats: Query<(Entity, &Position, &mut Energy, Option<&Path>), With<Rest>>,
+    mut cats: Query<(Entity, &Position, &mut Energy, Option<&Path>, Has<Squad>), With<Rest>>,
 ) {
-    for (cat_e, pos, mut energy, path) in &mut cats {
+    for (cat_e, pos, mut energy, path, squad) in &mut cats {
         if path.is_some() {
             continue; // ещё идёт к лежанке
         }
         let (rate, ceiling) = sleeping_at(&rules, &needs, map.tile_at(pos.x, pos.y));
+        // Кот отряда перед вылазкой спит **до полной** (§12.514): потолок
+        // места освобождает кровать для других, а отряду, который его ждёт,
+        // нужен запас на всю дорогу. До полной — и затем, чтобы ждущий
+        // соседа проснувшийся не просел снова и не лёг вторым кругом.
+        let ceiling = if squad { needs.max } else { ceiling };
         energy.0 = (energy.0 + rate).min(needs.max);
         if energy.0 >= ceiling {
             commands.entity(cat_e).remove::<Rest>();

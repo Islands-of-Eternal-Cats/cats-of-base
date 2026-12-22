@@ -40,11 +40,12 @@ use crate::hex::{Hex, spot_code, spot_of};
 use crate::jobs::{BUILD_WORK, Plan, build_spot, may_build, site_clutter, work_spot};
 use crate::map::{BaseMap, DIRS, rect_cells};
 use crate::missions::{
-    Crew, FIELD_STAY_MAX, Phase, Stamina, crew_danger, crew_force, crew_traits, drop_order,
-    duration, exit_cells, faction_is_met, field_lack, field_road, field_route, field_stay,
-    field_work, gather_squad, guide_cut, guide_of, guide_value, loot_count, nearest_exit,
-    node_cells, node_count, numbered_as, order_hex, outcome, phase, squad_label, squad_name_gate,
-    stamina_of, sway, tidy_squad_name, travel, turn_home, way, work_done,
+    Crew, FIELD_STAY_MAX, Phase, Readiness, Stamina, crew_danger, crew_force, crew_traits,
+    drop_order, duration, exit_cells, faction_is_met, field_lack, field_road, field_route,
+    field_stay, field_way, field_work, gather_squad, guide_cut, guide_of, guide_value, loot_count,
+    nearest_exit, node_cells, node_count, numbered_as, order_hex, outcome, phase, readiness,
+    squad_label, squad_name_gate, stamina_of, sway, tidy_squad_name, travel, turn_home, way,
+    work_done,
 };
 use crate::movement::note_clutter;
 use crate::movement::{Busy, is_stuck};
@@ -156,11 +157,21 @@ pub struct Sim {
     pub(crate) go_aim: Option<((i32, i32), Hex)>,
 }
 
+/// Недостача `short` в процентах шкалы `max`, вверх и не меньше процента
+/// (§12.506): «не хватит на 0 %» читалось бы как «хватит».
+fn short_pct(short: i32, max: i32) -> i32 {
+    match max {
+        m if m > 0 => ((short as i64 * 100 + m as i64 - 1) / m as i64).max(1) as i32,
+        _ => 0,
+    }
+}
+
 /// План «дойти до гекса и встать» (§12.509): ворота тегом, кто не тянет,
 /// дорога туда и домой и сколько отряд простоит на месте.
 struct GoPlan {
     why: &'static str,
     shorts: Vec<FieldShort>,
+    sleeps: Vec<String>,
     road: i32,
     back: i32,
     stay: i32,
@@ -173,6 +184,7 @@ impl GoSnap {
         self.back = plan.back;
         self.stay = plan.stay;
         self.shorts = plan.shorts;
+        self.sleeps = plan.sleeps;
         self.road_toll = walk_rate * (plan.road + plan.back);
     }
 }
@@ -4675,6 +4687,102 @@ impl Sim {
         )
     }
 
+    /// Длина шага по гексу у этих котов в сотых тика (§12.514): `outskirts.pace`,
+    /// ускоренный тропами лучшего в отряде (`missions::hex_len`) — тот же, каким
+    /// полевой отряд шагает (`field_step`).
+    fn hex_pace(&self, cats: &[Entity]) -> i32 {
+        let rules = self.world.resource::<FieldRules>();
+        crate::missions::hex_len(rules.step(), self.traits_of(cats).road_cut)
+    }
+
+    /// Готовность котов к заказу с базы (§12.514): дорога туда и обратно этим
+    /// составом (с тропами, до названной цели) и плата заказа — тем же
+    /// `missions::readiness`, каким `run_missions` решает, кому сперва
+    /// выспаться. Пусто — заказа нет. По `id`.
+    fn sortie_readiness(
+        &mut self,
+        cats: &[Entity],
+        def: usize,
+        spot: Option<Hex>,
+    ) -> Vec<(String, Readiness)> {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Vec::new();
+        };
+        let traits = self
+            .traits_of(cats)
+            .fielded(rule.abilities, self.abilities_active());
+        let walk = travel(
+            &crate::missions::aimed(
+                &rule,
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<FieldRules>(),
+                spot,
+            ),
+            traits,
+        );
+        self.readiness_on(cats, walk, rule.toll)
+    }
+
+    /// `readiness` по котам: пройти `walk` тиков и отработать `toll` (§12.514).
+    fn readiness_on(&mut self, cats: &[Entity], walk: i32, toll: i32) -> Vec<(String, Readiness)> {
+        let crew = self.stamina_of_cats(cats);
+        let needs = self.world.resource::<NeedRules>();
+        let hurts = self.world.resource::<HealthRules>();
+        crew.into_iter()
+            .map(|(id, c)| (id, readiness(needs, hurts, c, walk, toll)))
+            .collect()
+    }
+
+    /// По каждому заказу — кому сперва выспаться и кто не дотянет и выспавшись
+    /// (§12.514), для карточек штаба. Цель зачистки — та, куда пошёл бы отряд
+    /// без выбора (`aim_of`), как у прогноза срока.
+    fn node_rests(&mut self, x: i32, y: i32) -> (Vec<Vec<String>>, Vec<Vec<FieldShort>>) {
+        let roster = self.roster_of(x, y);
+        let cats: Vec<Entity> = self
+            .node_crew(&roster)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let max = self.world.resource::<NeedRules>().max;
+        let count = self.world.resource::<MissionRules>().0.len();
+        let (mut sleeps, mut nevers) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        for def in 0..count {
+            let spot = aim_of(
+                self.world.resource::<MissionRules>(),
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                def,
+                None,
+            )
+            .and_then(|(_, spot)| spot);
+            let (mut sleep, mut never) = (Vec::new(), Vec::new());
+            for (unit, r) in self.sortie_readiness(&cats, def, spot) {
+                match r {
+                    Readiness::Ready => {}
+                    Readiness::Sleep => sleep.push(unit),
+                    Readiness::Never(short) => never.push(FieldShort {
+                        unit,
+                        why: "tired".to_string(),
+                        pct: short_pct(short, max),
+                    }),
+                }
+            }
+            sleeps.push(sleep);
+            nevers.push(never);
+        }
+        (sleeps, nevers)
+    }
+
+    /// Шаг по гексу у отряда вылазки (`hex_pace`).
+    fn mission_pace(&mut self, mission_e: Entity) -> i32 {
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        self.hex_pace(&cats)
+    }
+
     fn traits_of(&self, cats: &[Entity]) -> Crew {
         crew_traits(
             self.world.resource::<ItemRules>(),
@@ -4909,6 +5017,7 @@ impl Sim {
         };
         let (node_traits, next_traits) = node_traits;
         let active = self.abilities_active();
+        let (sleeps, nevers) = self.node_rests(x, y);
         NodeSnap {
             x,
             y,
@@ -5031,6 +5140,8 @@ impl Sim {
             linked_spans: self.node_linked_spans(x, y),
             undressed: self.undressed_of(x, y),
             teaching: self.teaching_of(x, y),
+            sleeps,
+            nevers,
         }
     }
 
@@ -5412,6 +5523,17 @@ impl Sim {
         if !self.traits_of(&cats).covers(rule.abilities) {
             return false;
         }
+        // Бодрость (§12.514): кому не хватит на дорогу и плату заказа, сперва
+        // выспится — отряд подождёт (`Mission::rest`); а кому не хватит и
+        // полной, того заявка не пустит — тем же `readiness`, что у сбора и
+        // у полевого отряда.
+        if self
+            .sortie_readiness(&cats, def, spot)
+            .iter()
+            .any(|(_, r)| matches!(r, Readiness::Never(_)))
+        {
+            return false;
+        }
 
         // Место брифинга, которое держит этот слот, — дом отряда (§12.279).
         // Свободное берётся в порядке обхода карты, то есть детерминированно
@@ -5460,6 +5582,7 @@ impl Sim {
             drained: 0,
             harmed: 0,
             due: 0,
+            rest: Vec::new(),
             field: None,
         });
         let mission_e = mission_e.id();
@@ -5674,10 +5797,7 @@ impl Sim {
         let needs = self.world.resource::<NeedRules>();
         let hurts = self.world.resource::<HealthRules>();
         let food = self.world.resource::<FoodRules>();
-        let pct = |short: i32, max: i32| match max {
-            m if m > 0 => ((short as i64 * 100 + m as i64 - 1) / m as i64).max(1) as i32,
-            _ => 0,
-        };
+        let pct = short_pct;
         let mut tag = "";
         let mut shorts = Vec::new();
         for (unit, c) in cats {
@@ -5715,18 +5835,18 @@ impl Sim {
             return "auto";
         }
         let cats = self.field_stamina(mission_e);
-        self.field_go_lack(&field, &cats, to)
+        let pace = self.mission_pace(mission_e);
+        self.field_go_lack(&field, &cats, to, pace)
     }
 
     /// Хватит ли запаса полевому отряду дойти до гекса и вернуться домой
     /// (§12.498) — арифметика `field_go_gate` без проверок состояния: снимок
     /// зовёт её по сотне гексов, посчитав отряд один раз.
-    fn field_go_lack(&self, field: &Field, cats: &[Stamina], to: Hex) -> &'static str {
-        let rules = self.world.resource::<FieldRules>();
+    fn field_go_lack(&self, field: &Field, cats: &[Stamina], to: Hex, pace: i32) -> &'static str {
         let home = self.world.resource::<SiteRules>().1;
-        // Шаг запаса — тот же, что у автоповорота (`field_step`): иначе
-        // приказ пускал бы на гекс, с которого отряд повернёт, не дойдя (§12.509).
-        let walk = field_road(rules, field.at, to) + field_road(rules, to, home) + rules.step();
+        // Дорога от точки на ребре (`field_way`, §12.514) — та же, что у
+        // автоповорота: шага запаса больше нет, автоповорот точен.
+        let walk = field_way(pace, field, to).1 + field_road(pace, to, home);
         let needs = self.world.resource::<NeedRules>();
         let hurts = self.world.resource::<HealthRules>();
         cats.iter()
@@ -5851,11 +5971,11 @@ impl Sim {
             return Err("lacks");
         }
         let traits = traits.fielded(rule.abilities, self.abilities_active());
-        let rules = *self.world.resource::<FieldRules>();
+        let pace = self.hex_pace(&cats);
         let sites = self.world.resource::<SiteRules>();
         let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let there = field_road(&rules, field.at, target);
-        let back = field_road(&rules, target, home);
+        let there = field_way(pace, &field, target).1;
+        let back = field_road(pace, target, home);
         let work = field_work(&rule, cats.len(), traits);
         Ok((there + back, there + work + back, rule.toll, there + work))
     }
@@ -5893,13 +6013,12 @@ impl Sim {
         if !self.field_go_gate(mission_e, to).is_empty() {
             return false;
         }
-        let Ok(mut field) = self.field_of(mission_e, false) else {
+        let Ok(field) = self.field_of(mission_e, false) else {
             return false;
         };
-        let pace = self.world.resource::<FieldRules>().step();
+        let pace = self.mission_pace(mission_e);
+        let (mut field, _) = field_way(pace, &field, to);
         field.goal = Goal::Stand;
-        field.route = field_route(field.at, to);
-        field.step = if field.route.is_empty() { 0 } else { pace };
         field.turned = false;
         self.make_field(mission_e, field.clone());
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
@@ -5930,14 +6049,13 @@ impl Sim {
         ) else {
             return false;
         };
-        let Ok(mut field) = self.field_of(mission_e, false) else {
+        let Ok(field) = self.field_of(mission_e, false) else {
             return false;
         };
         let target = order_hex(self.world.resource::<SiteRules>(), site, spot);
-        let pace = self.world.resource::<FieldRules>().step();
+        let pace = self.mission_pace(mission_e);
+        let (mut field, _) = field_way(pace, &field, target);
         field.goal = Goal::Work;
-        field.route = field_route(field.at, target);
-        field.step = if field.route.is_empty() { 0 } else { pace };
         field.work = 0;
         field.work_span = 0;
         field.turned = false;
@@ -5968,7 +6086,7 @@ impl Sim {
             return false;
         };
         let home = self.world.resource::<SiteRules>().1;
-        let pace = self.world.resource::<FieldRules>().step();
+        let pace = self.mission_pace(mission_e);
         self.make_field(mission_e, field.clone());
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
             turn_home(&mut field, &mut m, home, pace);
@@ -6068,6 +6186,7 @@ impl Sim {
                 drained: 0,
                 harmed: 0,
                 due: 0,
+                rest: Vec::new(),
                 field: Some(Field {
                     at: home,
                     route,
@@ -6088,20 +6207,36 @@ impl Sim {
 
     /// План «дойти до гекса и встать» (§12.509) для этих котов: от гекса
     /// `from` (`None` — отряд дома, идёт от базы). Ворота, кто не тянет и
-    /// сколько простоят — **одним `field_lack`** с шагом запаса, как у
-    /// автоповорота и у `field_go_gate` (инвариант 14).
-    fn go_plan(&mut self, cats: &[Entity], from: Option<Hex>, to: Hex) -> GoPlan {
-        let rules = *self.world.resource::<FieldRules>();
+    /// сколько простоят — **одним `field_lack`**, как у автоповорота
+    /// и у `field_go_gate` (инвариант 14).
+    fn go_plan(&mut self, cats: &[Entity], from: Option<&Field>, to: Hex) -> GoPlan {
+        let pace = self.hex_pace(cats);
         let home = self.world.resource::<SiteRules>().1;
-        let road = field_road(&rules, from.unwrap_or(home), to);
-        let back = field_road(&rules, to, home);
-        let walk = road + back + rules.step();
-        let crew = self.stamina_of_cats(cats);
+        let road = from.map_or(field_road(pace, home, to), |f| field_way(pace, f, to).1);
+        let back = field_road(pace, to, home);
+        let walk = road + back;
+        let mut crew = self.stamina_of_cats(cats);
+        // Отряд дома (§12.514): кому не хватит, сперва выспится до полной —
+        // ворота и «простоит» считаются по тому, с чем он уйдёт.
+        let mut sleeps = Vec::new();
+        if from.is_none() {
+            let max = self.world.resource::<NeedRules>().max;
+            let ready = self.readiness_on(cats, walk, 0);
+            // Не дотянет и выспавшись — недостачу называем тоже при полной.
+            for (unit, c) in &mut crew {
+                match ready.iter().find(|(u, _)| u == unit).map(|(_, r)| *r) {
+                    Some(Readiness::Sleep) => sleeps.push(unit.clone()),
+                    Some(Readiness::Never(_)) => {}
+                    _ => continue,
+                }
+                c.energy = c.energy.map(|_| max);
+            }
+        }
         let stay = {
             let needs = self.world.resource::<NeedRules>();
             let hurts = self.world.resource::<HealthRules>();
             crew.iter()
-                .map(|&(_, c)| field_stay(needs, hurts, c, road, back + rules.step()))
+                .map(|&(_, c)| field_stay(needs, hurts, c, road, back))
                 .min()
                 .unwrap_or(FIELD_STAY_MAX)
         };
@@ -6109,6 +6244,7 @@ impl Sim {
         GoPlan {
             why,
             shorts,
+            sleeps,
             road,
             back,
             stay,
@@ -6122,7 +6258,6 @@ impl Sim {
     pub(crate) fn go_snap(&mut self) -> Option<GoSnap> {
         let ((x, y), to) = self.go_aim?;
         let key = self.squad_at(x, y, false)?;
-        let rules = *self.world.resource::<FieldRules>();
         let home = self.world.resource::<SiteRules>().1;
         let walk_rate = self.walk_rate();
         let mut snap = GoSnap {
@@ -6147,10 +6282,14 @@ impl Sim {
             };
             snap.field = true;
             snap.here = field.at == to && field.route.is_empty();
-            snap.route = crate::hex::hex_line(field.at, to);
+            // Путь — от точки на ребре (§12.514): тем же `field_way`, каким
+            // отряд пойдёт.
+            let pace = self.mission_pace(mission_e);
+            let (way, road) = field_way(pace, &field, to);
+            snap.route = std::iter::once(way.at).chain(way.route).collect();
             if snap.home {
                 // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
-                snap.road = field_road(&rules, field.at, home);
+                snap.road = road;
                 snap.road_toll = walk_rate * snap.road;
                 snap.why = match self.field_ruled(mission_e) {
                     true => "auto",
@@ -6165,7 +6304,7 @@ impl Sim {
                 .into_iter()
                 .map(|(e, _)| e)
                 .collect();
-            let plan = self.go_plan(&cats, Some(field.at), to);
+            let plan = self.go_plan(&cats, Some(&field), to);
             snap.why = match self.field_go_gate(mission_e, to) {
                 "" if snap.here => "here",
                 why => why,
@@ -6259,11 +6398,11 @@ impl Sim {
         let traits = self
             .traits_of(&cats)
             .fielded(rule.abilities, self.abilities_active());
-        let rules = *self.world.resource::<FieldRules>();
+        let pace = self.hex_pace(&cats);
         let sites = self.world.resource::<SiteRules>();
         let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let road = field_road(&rules, field.at, target);
-        let back = field_road(&rules, target, home);
+        let road = field_way(pace, field, target).1;
+        let back = field_road(pace, target, home);
         Some(FieldCast {
             road,
             back,
@@ -6291,7 +6430,7 @@ impl Sim {
             .world
             .get::<Mission>(mission_e)
             .is_some_and(|m| m.field.is_some());
-        let rules = *self.world.resource::<FieldRules>();
+        let pace = self.mission_pace(mission_e);
         let home = self.world.resource::<SiteRules>().1;
         let reserve = {
             let cats = self.field_stamina(mission_e);
@@ -6322,14 +6461,14 @@ impl Sim {
         // Работающему «иди сюда» не отдать — досягаемого у него нет.
         let radius = match field.goal == Goal::Work && field.work > 0 {
             true => -1,
-            false => (reserve / rules.step()).clamp(0, FIELD_REACH),
+            false => (reserve * crate::missions::STRIDE / pace).clamp(0, FIELD_REACH),
         };
         let cats = self.field_stamina(mission_e);
         let mut reach = Vec::new();
         for dq in -radius..=radius {
             for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
                 let to = [field.at[0] + dq, field.at[1] + dr];
-                if self.field_go_lack(&field, &cats, to).is_empty() {
+                if self.field_go_lack(&field, &cats, to, pace).is_empty() {
                     reach.push((to, spot_code(to)));
                 }
             }
@@ -6340,7 +6479,7 @@ impl Sim {
             code: spot_code(field.at),
             route: field.route.clone(),
             step: field.step,
-            pace: rules.step(),
+            pace,
             goal: field.goal.tag().to_string(),
             work: match field.work_span {
                 0 => 0,
@@ -6350,7 +6489,7 @@ impl Sim {
             turned: field.turned,
             camp: field.camp,
             reserve,
-            home: field_road(&rules, field.at, home),
+            home: field_way(pace, &field, home).1,
             orders,
             spans,
             shorts,

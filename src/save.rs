@@ -881,6 +881,10 @@ pub(crate) struct FieldDto {
     pub(crate) route: Vec<Hex>,
     #[serde(default)]
     pub(crate) step: i32,
+    /// `step` в сотых тика (§12.514). Снимок до него писал тики — их
+    /// загрузка переводит, и отряд идёт оставшийся шаг столько же тиков.
+    #[serde(default)]
+    pub(crate) units: bool,
     /// `stand` · `work` · `home` — тег, как в снимке.
     #[serde(default)]
     pub(crate) goal: String,
@@ -1075,6 +1079,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                         at: f.at,
                         route: f.route.clone(),
                         step: f.step,
+                        units: true,
                         goal: f.goal.tag().to_string(),
                         work: f.work,
                         work_span: f.work_span,
@@ -1742,10 +1747,14 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 harmed: m.harmed,
                 // Прогноз сбора (§12.370) пересчитает следующий тик.
                 due: 0,
+                rest: Vec::new(),
                 field: m.field.as_ref().map(|f| Field {
                     at: f.at,
                     route: f.route.clone(),
-                    step: f.step,
+                    step: match f.units {
+                        true => f.step,
+                        false => f.step * crate::missions::STRIDE,
+                    },
                     goal: match f.goal.as_str() {
                         "work" => Goal::Work,
                         "home" => Goal::Home,
