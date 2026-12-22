@@ -1217,7 +1217,8 @@ pub(crate) fn gather_squad(
         ),
     >,
     // Радисты (§12.286): за стол брифинга садится и приписанный к отряду
-    // радист. Все, кто на базе, — по ним считается «сели ли все».
+    // радист. Одолженный дежурный (`lent`) — нет (§12.519): он не член отряда,
+    // идёт сразу к рации (`assign_relay`), и брифинг его не ждёт. Все, кто на базе, — по ним считается «сели ли все».
     operators: Query<(&Posted, &UnitId), Without<Away>>,
     // Уже сидящие (или идущие) на своём стуле — их стул держит `OnDuty`.
     seated_ops: Query<(Entity, &Posted, &UnitId, &Position, &OnDuty, Option<&Path>)>,
@@ -1335,7 +1336,7 @@ pub(crate) fn gather_squad(
         // столом продолжают состав, по `id`.
         let mut ops: Vec<&str> = operators
             .iter()
-            .filter(|(p, _)| p.spot == key)
+            .filter(|(p, _)| p.spot == key && !p.lent)
             .map(|(_, id)| id.0.as_str())
             .collect();
         ops.sort_unstable();
@@ -1353,6 +1354,7 @@ pub(crate) fn gather_squad(
                 .iter()
                 .filter(|(_, p, id, at, duty, path)| {
                     p.spot == key
+                        && !p.lent
                         && Some(duty.spot) == op_seat(id.0.as_str())
                         && (at.x, at.y) == duty.spot
                         && path.is_none_or(|p| p.steps.is_empty())
@@ -1361,7 +1363,7 @@ pub(crate) fn gather_squad(
             // Радиста, пришедшего к столу, сажаем на его стул: `OnDuty` на
             // стуле — та же занятость, что у рации, и раздатчики его не тронут.
             for (cat_e, p, id, at) in &free_ops {
-                if p.spot != key {
+                if p.spot != key || p.lent {
                     continue;
                 }
                 let Some(seat) = op_seat(id.0.as_str()) else {
@@ -1378,7 +1380,7 @@ pub(crate) fn gather_squad(
             // его стул: `OnDuty` держит прежний, `free_ops` его не видит, и
             // брифинг ждал бы, пока радист не свалится без сил.
             for (cat_e, p, id, at, duty, _) in &seated_ops {
-                if p.spot != key {
+                if p.spot != key || p.lent {
                     continue;
                 }
                 let Some(seat) = op_seat(id.0.as_str()) else {

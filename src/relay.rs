@@ -197,6 +197,14 @@ pub(crate) fn assign_relay(
         .filter(|(_, m)| m.exit.is_some())
         .map(|(_, m)| m.key())
         .collect();
+    // Одолженный дежурный брифинга не сидит (§12.519): за рацию ему пора, как
+    // только отряд сел за стол. Севшего не поднимаем, пока вылазка жива: счёт
+    // брифинга умеет начаться заново, и кот бегал бы туда-обратно.
+    let calling: Vec<(i32, i32)> = missions
+        .iter()
+        .filter(|(_, m)| m.calls_on_air())
+        .map(|(_, m)| m.key())
+        .collect();
 
     // Вылазки этого стола больше нет (вернулась, отозвана, распущена) —
     // одолженный возвращается в пул (§12.468). Снимается здесь, в одном
@@ -226,11 +234,15 @@ pub(crate) fn assign_relay(
     let mut evicted: Vec<Entity> = Vec::new();
     for (cat_e, duty, post) in &posted {
         // Стул за столом брифинга — не наш: его держит и снимает `gather_squad`.
-        if !radios.contains(&duty.spot) && post.is_some_and(|p| briefing.contains(&p.spot)) {
+        if !radios.contains(&duty.spot)
+            && post.is_some_and(|p| !p.lent && briefing.contains(&p.spot))
+        {
             continue;
         }
         let gone = !radios.contains(&duty.spot);
-        let needed = post.is_some_and(|p| away_nodes.contains(&p.spot));
+        let needed = post.is_some_and(|p| {
+            away_nodes.contains(&p.spot) || (p.lent && briefing.contains(&p.spot))
+        });
         if gone || !needed {
             commands.entity(cat_e).remove::<OnDuty>();
             evicted.push(cat_e);
@@ -256,7 +268,10 @@ pub(crate) fn assign_relay(
     // раньше по `id`, а ближайшую — по дороге (§12.14).
     let mut idle: Vec<(&str, Entity, (i32, i32), (i32, i32))> = free_cats
         .iter()
-        .filter(|(.., post)| away_nodes.contains(&post.spot))
+        .filter(|(.., post)| {
+            let due = if post.lent { &calling } else { &away_nodes };
+            due.contains(&post.spot)
+        })
         .map(|(e, id, p, post)| (id.0.as_str(), e, (p.x, p.y), post.spot))
         .collect();
     idle.sort_unstable_by_key(|&(id, ..)| id);

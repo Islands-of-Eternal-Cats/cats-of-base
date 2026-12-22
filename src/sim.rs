@@ -10279,8 +10279,17 @@ impl Sim {
     /// **Идущего поесть — тоже** (§12.439), по тому же доводу: `assign_eat`
     /// стоит в цепочке ещё раньше и тем же тиком слал сорванного к пайку снова.
     /// Бойца сбор отпускает есть с §12.370, радиста — теперь тоже.
+    ///
+    /// **Одолженного дежурного снимают позже** (§12.519): за стол он не
+    /// садится, и пока отряд собирается (бойцы могут и отсыпаться), он обещан
+    /// вылазке, но работает как работал.
     fn summon_operators(&mut self, node: (i32, i32)) {
         self.lend_on_call(node);
+        let on_air = {
+            let mut q = self.world.query::<&Mission>();
+            q.iter(&self.world)
+                .any(|m| m.key() == node && m.calls_on_air())
+        };
         let ops: Vec<String> = {
             let mut q = self.world.query_filtered::<(&Posted, &UnitId), (
                 Without<OnDuty>,
@@ -10289,7 +10298,7 @@ impl Sim {
                 Without<Eating>,
             )>();
             q.iter(&self.world)
-                .filter(|(p, _)| p.spot == node)
+                .filter(|(p, _)| p.spot == node && (on_air || !p.lent))
                 .map(|(_, id)| id.0.clone())
                 .collect()
         };

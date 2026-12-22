@@ -484,6 +484,63 @@ fn the_operator_sits_through_the_briefing_then_takes_the_radio() {
     panic!("отряд так и не ушёл");
 }
 
+/// Дежурный, которого никто к отряду не приписывал, брифинга не сидит
+/// (§12.519): пока отряд собирается, он при деле, сели — идёт прямо к рации.
+#[test]
+fn an_on_call_operator_skips_the_briefing() {
+    let mut sim = hall_with_radio();
+    assert!(sim.dismiss("c"), "к отряду он не приписан");
+    sim.set_role("a", "");
+    sim.set_role("b", "");
+    assert!(sim.set_role("c", "radio"));
+    sim.set_brief(TABLE, 20);
+    let def = sim.set_mission(2, 60, &[]);
+    assert!(sim.launch(def, squad(&["a", "b"])));
+    assert!(sim.is_lent("c"), "обещан вылазке сразу");
+    assert_eq!(sim.duty_of("c"), None, "но с места не сорван");
+
+    let mut early = false;
+    for _ in 0..300 {
+        sim.tick_n(1);
+        assert_ne!(sim.pos_of("c"), SEAT_OP, "за стол он не садится");
+        assert!(
+            sim.duty_of("c").is_none_or(|at| at == RADIO_AT),
+            "и стула не занимает"
+        );
+        early |= sim.mission_exit().is_none() && sim.pos_of("c") == RADIO_AT;
+        if sim.is_away("a") {
+            assert!(early, "за рацию сел ещё на брифинге");
+            assert_eq!(sim.pos_of("c"), RADIO_AT);
+            return;
+        }
+    }
+    panic!("отряд так и не ушёл");
+}
+
+/// Пока боец отсыпается, дежурный работает, а не ждёт его у рации (§12.519).
+#[test]
+fn an_on_call_operator_works_while_the_squad_sleeps() {
+    let mut sim = hall_with_radio();
+    assert!(sim.dismiss("c"), "к отряду он не приписан");
+    sim.set_role("a", "");
+    sim.set_role("b", "");
+    assert!(sim.set_role("c", "radio"));
+    sim.set_needs(1000, 30, 1);
+    sim.set_energy("a", 0);
+    sim.tick_n(2);
+    let def = sim.set_mission(2, 60, &[]);
+    let node = sim.node_cells_of()[0];
+    assert!(sim.enlist("a", node.0, node.1));
+    assert!(sim.enlist("b", node.0, node.1));
+    assert!(sim.launch_node(def, node.0, node.1, -1));
+    for _ in 0..60 {
+        sim.tick_n(1);
+        assert!(sim.is_resting("a"));
+        assert!(sim.is_lent("c"), "обещание держится");
+        assert_eq!(sim.duty_of("c"), None, "к рации рано");
+    }
+}
+
 /// Спящий радист держит брифинг, как спящий боец: дверь не выбирается, пока
 /// он не сел за стол.
 #[test]

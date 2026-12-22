@@ -5288,9 +5288,6 @@ function jobLabel(e) {
     // и слова у него те же, что у бойцов рядом: одна ветка на обоих.
     case "brief": {
       const m = squadMissionOf(e);
-      // Дежурный под шапкой вылазки не стоит (§12.517) — чей это сбор,
-      // говорит только его строка.
-      if (e.post_lent && m) return `поведёт: ${raidName(m)}`;
       if (going) return m?.march ? "идёт к шлюзу" : "идёт к столу";
       return m?.briefing ? "слушает брифинг" : "ждёт отряд";
     }
@@ -5318,7 +5315,9 @@ function jobLabel(e) {
       // ведёт, говорит только это слово.
       if (going) return "идёт к рации";
       const m = ledRaidOf(e);
-      return m ? `ведёт: ${raidName(m)}` : "держит связь с группой";
+      if (!m) return "держит связь с группой";
+      // За рацию он садится ещё на брифинге (§12.519): вести пока некого.
+      return `${m.away ? "ведёт" : "поведёт"}: ${raidName(m)}`;
     }
     case "build":
       return going ? "идёт на площадку" : "строит";
