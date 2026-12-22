@@ -725,7 +725,9 @@ raidWinEl.addEventListener("pointerdown", (e) => {
   const cat = (lastSnap?.entities ?? []).find((c) => c.id === pick.dataset.id);
   // Ушедший и пленный не тащатся — их нет на базе. Отряд в деле заморожен
   // (§12.22). Радист тащится от места радиста своего отряда (§12.393).
-  if (!cat || cat.away) return;
+  // Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
+  // бойцом до её конца не идёт.
+  if (!cat || cat.away || cat.post_lent) return;
   const from =
     cat.post_x !== -1 && nodeAt(cat.post_x, cat.post_y)
       ? { x: cat.post_x, y: cat.post_y, radio: true }
@@ -5229,6 +5231,16 @@ function pickedRaidOf(e) {
     (m) => m.x === e.pick_x && m.y === e.pick_y,
   );
 }
+// Вылазка, которую дежурный ведёт (§12.517): с самого начала (`post_lent`) или
+// подхватив в поле. Приписанный к отряду радист сюда не входит — он стоит в
+// самом отряде.
+function ledRaidOf(e) {
+  if (e?.post_lent)
+    return (lastSnap?.missions ?? []).find(
+      (m) => m.x === e.post_x && m.y === e.post_y,
+    );
+  return pickedRaidOf(e);
+}
 // Имя вылазки: её отряд, а у свободных котов отряда нет — тогда заказ.
 function raidName(m) {
   return nodeAt(m.x, m.y)?.name ?? missionLabel(m.def);
@@ -5276,6 +5288,9 @@ function jobLabel(e) {
     // и слова у него те же, что у бойцов рядом: одна ветка на обоих.
     case "brief": {
       const m = squadMissionOf(e);
+      // Дежурный под шапкой вылазки не стоит (§12.517) — чей это сбор,
+      // говорит только его строка.
+      if (e.post_lent && m) return `поведёт: ${raidName(m)}`;
       if (going) return m?.march ? "идёт к шлюзу" : "идёт к столу";
       return m?.briefing ? "слушает брифинг" : "ждёт отряд";
     }
@@ -5299,10 +5314,10 @@ function jobLabel(e) {
     case "wait_pupil":
       return "ждёт ученика";
     case "relay": {
+      // Дежурный под шапкой вылазки не стоит (§12.517), и какую группу он
+      // ведёт, говорит только это слово.
       if (going) return "идёт к рации";
-      // Подхватил чужую вылазку (§12.515): под её шапкой он не стоит, и какую
-      // группу ведёт, говорит только это слово.
-      const m = pickedRaidOf(e);
+      const m = ledRaidOf(e);
       return m ? `ведёт: ${raidName(m)}` : "держит связь с группой";
     }
     case "build":
@@ -5988,7 +6003,8 @@ function crewList(snap, x, y) {
     const no = squadNo(e);
     // Радист отряда (§12.278) — отдельное место: он числится за этой рацией,
     // но остаётся на базе, и в состав не входит (роли взаимоисключающие).
-    const op = e.post_x === x && e.post_y === y;
+    // Одолженный дежурный отряду не принадлежит и сюда не идёт (§12.517).
+    const op = e.post_x === x && e.post_y === y && !e.post_lent;
     const opOf = opNo(e);
     const band = mine ? 0 : op ? 1 : no || opOf ? 3 : 2;
     // Раненого ядро в отряд не пустит (§12.37), и молчащая строка читалась бы
@@ -6544,7 +6560,7 @@ function cellWork(snap, x, y, def) {
       // Ключ вылазки — из приписки или подхвата (§12.515); у свободных котов
       // отряда нет, и ускорение берём у самой вылазки.
       const led =
-        pickedRaidOf(on) ??
+        ledRaidOf(on) ??
         (snap.missions ?? []).find(
           (m) => m.x === on.post_x && m.y === on.post_y,
         );
@@ -16929,7 +16945,7 @@ const ROLE_GLYPH = { radio: "relay", science: "science" };
 const ROLE_DOES = {
   "": "обычные руки — работает на базе и ходит на вылазки",
   radio:
-    "остаётся на базе и дежурит у рации — ведёт новую вылазку, а без неё сам подхватывает отряд, идущий без связи",
+    "остаётся на базе и дежурит у рации — ведёт вылазку до возвращения, а свободный сам подхватывает группу, идущую без связи",
   science: "остаётся на базе — в отряд не идёт и за рацию не садится",
 };
 // Почему роль сейчас не сменить (`role_lock` из ядра, §12.479).
@@ -21588,7 +21604,8 @@ function crewGroups(sel) {
   const cats = (lastSnap?.entities ?? [])
     .filter(
       (e) =>
-        !(e.crew_x !== -1) && !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
+        e.crew_x === -1 &&
+        (e.post_lent || e.post_x === -1 || !nodeAt(e.post_x, e.post_y)),
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const picked = cats.filter((e) => nearbyPick.has(e.id));
@@ -21607,15 +21624,10 @@ function crewGroups(sel) {
   // своя группа на вылазку, внизу вместе с отрядами в деле. Туда же —
   // свободные, взятые с отрядом (§12.365): к столу они не приписаны, и в
   // составе отряда их нет.
-  // Дежурный, одолженный вылазке без отрядов (§12.468, §12.469), — тоже её:
-  // приписан он к ключу вылазки, а у такой вылазки ключ — стол, не отряд, и
-  // шапки отряда, под которой он встал бы радистом, нет.
-  const outOf = (e) =>
-    missionsOut.find(
-      (m) =>
-        m.squad.includes(e.id) ||
-        (e.post_lent && e.post_x === m.x && e.post_y === m.y),
-    );
+  // Дежурного радиста здесь нет (§12.517): вёл он вылазку с начала или
+  // подхватил в поле, место у него одно — «Специалисты», а в вылазке его
+  // называет строка «связь» (`linkRow`).
+  const outOf = (e) => missionsOut.find((m) => m.squad.includes(e.id));
   const freeGroups = [];
   const outskirtsUnfit = new Set(lastSnap?.outskirts?.unfit ?? []);
   const rowOf = (e) => {
@@ -21682,7 +21694,9 @@ function crewGroups(sel) {
             ? "ранен"
             : outOf(e)
               ? "уже собирается на вылазку"
-              : "",
+              : e.post_lent
+                ? "держит связь с группой"
+                : "",
         );
     return {
       id: `free:${e.id}`,
@@ -22191,16 +22205,26 @@ function carriedChips(carried) {
 
 // Строка полевого отряда слева (§12.498): что делают, запас хода, ноша и
 // «Домой». Запас и дорогу домой считает ядро (`field_reserve`, `field_road`).
-// Кто ведёт вылазку по дороге прямо сейчас (§12.515). На работе связь ничего не
-// ускоряет, и строки нет. Число и имя — из ядра (`boost`, `operator`).
+// Кто ведёт вылазку прямо сейчас (§12.515). На работе и на стоянке радист
+// остаётся на связи (§12.516), но ускоряет он только дорогу — там строка
+// говорит об обратной. Число и имя — из ядра (`boost`, `operator`).
 function linkRow(m) {
   const road = m.field?.live
     ? m.field.route.length > 0
     : m.phase === "travel" || m.phase === "back";
-  if (!m.away || !road || !m.operator || !(m.boost > 0)) return "";
+  if (!m.away) {
+    // Ещё собираются: дежурный уже назван, но в эфир не вышел (§12.517).
+    const op = (lastSnap?.entities ?? []).find(
+      (e) => e.post_lent && e.post_x === m.x && e.post_y === m.y,
+    );
+    return op
+      ? `<div class="cat-sub crew-link">связь: ${esc(op.id)}</div>`
+      : "";
+  }
+  if (!m.operator || !(m.boost > 0)) return "";
   return (
-    `<div class="cat-sub crew-link" data-tip="${esc(`Дорога ${roadCutWord(m.boost)}, пока ${m.operator} за рацией`)}">` +
-    `связь: ${esc(m.operator)} · дорога −${roadCut(m.boost)} %</div>`
+    `<div class="cat-sub crew-link" data-tip="${esc(`Дорога ${roadCutWord(m.boost)}, пока ${m.operator} за рацией${road ? "" : ". Саму работу связь не ускоряет"}`)}">` +
+    `связь: ${esc(m.operator)} · ${road ? "дорога" : "обратная дорога"} −${roadCut(m.boost)} %</div>`
   );
 }
 
@@ -22689,30 +22713,22 @@ function radioDrainOf(node) {
     : `${names} — последний дежурный радист: у других вылазок связи не будет`;
 }
 
-// Откуда возьмётся связь этой вылазки (§12.515): дежурный перейдёт с
-// подхваченной — или его нет, и тогда почему. Обычный случай («позовут
-// дежурного») молчит: его говорит срок («−50 % радист»). Кого позовут, решает
-// ядро (`node.operator`); здесь только слово.
+// Почему связи у этой вылазки не будет (§12.515, §12.518): дежурный спит,
+// ранен или ведёт другую группу — её он не бросит, — либо заняты все рации.
+// Обычный случай молчит: о нём говорит срок («−50 % радист»). Кого позовут,
+// решает ядро (`node.operator`); здесь только слово.
 function linkSourceOf(node) {
-  if (!node?.crew?.length || node.busy || !radioOnBase()) return "";
-  const cats = lastSnap?.entities ?? [];
-  if (node.operator) {
-    const m = pickedRaidOf(cats.find((e) => e.id === node.operator));
-    return m
-      ? `связь: ${node.operator} перейдёт сюда — «${raidName(m)}» дойдёт без связи`
-      : "";
-  }
-  const why = cats
-    .filter((e) => e.on_call && !e.away && !node.crew.includes(e.id))
+  if (!node?.crew?.length || node.busy || node.operator || !radioOnBase())
+    return "";
+  const duty = (lastSnap?.entities ?? []).filter(
+    (e) => e.on_call && !e.away && !node.crew.includes(e.id),
+  );
+  const why = duty
     .map((e) => {
       if (wounded.has(e.id)) return `${e.id} ранен`;
       if (e.job === "rest") return `${e.id} спит`;
-      const m =
-        e.post_lent &&
-        (lastSnap.missions ?? []).find(
-          (r) => r.x === e.post_x && r.y === e.post_y,
-        );
-      return m ? `${e.id} ведёт «${raidName(m)}»` : "";
+      const m = ledRaidOf(e);
+      return m ? `${e.id} ведёт «${raidName(m)}»` : "свободной рации нет";
     })
     .filter(Boolean);
   return why.length ? `без связи: ${why.join(", ")}` : "";
@@ -23213,10 +23229,6 @@ function roadCutWord(pct) {
 // кончилось», и срезанное не отнимается.
 function commsLost(raid) {
   if ((raid.boost ?? 0) > 0) return [];
-  // На работе и на стоянке связь не нужна, и подхвативший отходит от рации сам
-  // (§12.515) — это не обрыв.
-  if (raid.phase === "work" || (raid.field?.live && !raid.field.route.length))
-    return [];
   return raid.comms > 0 ? ["связь оборвалась"] : [];
 }
 

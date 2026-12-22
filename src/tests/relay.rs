@@ -1089,34 +1089,32 @@ fn a_promised_operator_is_not_taken_away() {
     }
 }
 
-/// Новая вылазка забирает подхватившего, и прогноз обещает его заранее.
+/// Подхвативший ведёт отряд до возвращения (§12.518): новая вылазка его не
+/// забирает, уходит без связи, и прогноз этого не скрывает. Вернулся первый —
+/// дежурный подхватывает новую уже в поле.
 #[test]
-fn a_new_raid_takes_the_operator_from_a_pickup() {
+fn a_new_raid_does_not_take_the_operator_from_the_field() {
     let (mut sim, first, second) = sim_with_a_bare_squad(100, 900);
     sim.tick_n(120);
     assert!(sim.is_picked("d"));
-    let saved = sim.covered_of(second);
 
-    assert_eq!(sim.operator_of(1, 2), "d", "штаб обещает подхватившего");
-    assert!(sim.operator_boost_at(1, 2) > 0);
+    assert_eq!(sim.operator_of(1, 2), "", "штаб связи не обещает");
+    assert_eq!(sim.operator_boost_at(1, 2), 0);
+    sim.set_mission_ticks(first, 3000);
     assert!(sim.launch_node(first, 1, 2, -1));
-    sim.tick_n(15);
-    assert_eq!(sim.post_of("d"), Some((1, 2)), "он перешёл к новой вылазке");
-    assert!(!sim.is_picked("d"), "и ведёт её по-настоящему");
-    assert!(sim.is_away("a"));
-    assert!(sim.covered_of(second) >= saved, "срезанное не отнимается");
-
-    sim.tick_n(100);
-    assert_eq!(
-        sim.post_of("d"),
-        Some((2, 2)),
-        "вернулись — подхватил снова"
-    );
+    while sim.raid_left(second).is_some_and(|left| left > 1) {
+        assert_eq!(sim.post_of("d"), Some((2, 2)), "ведёт прежний отряд");
+        sim.tick();
+    }
+    assert!(sim.is_away("a"), "новая ушла без связи");
+    sim.tick_n(5);
+    assert_eq!(sim.post_of("d"), Some((1, 2)), "освободился — подхватил её");
 }
 
-/// Рация одна, и её держит подхват: радист новой вылазки садится за неё.
+/// Рация одна, и за ней ведут отряд: второй дежурный её не отбирает, и связи
+/// новой вылазке никто не обещает.
 #[test]
-fn a_pickup_yields_the_only_radio() {
+fn a_new_raid_does_not_take_the_only_radio() {
     let (mut sim, first, second) = sim_with_two_radios(2, 0, 100);
     sim.set_mission_ticks(second, 900);
     off_call(&mut sim, &["a", "b", "c", "d"]);
@@ -1129,13 +1127,13 @@ fn a_pickup_yields_the_only_radio() {
     sim.tick_n(5);
     assert!(sim.is_picked("d"), "ушедший без связи отряд подхвачен");
 
-    // Второй дежурный свободен — новую вылазку поведёт он, а рация одна.
     sim.set_role("c", "radio");
+    assert_eq!(sim.operator_of(1, 2), "", "свободной рации нет");
     assert!(sim.launch_node(first, 1, 2, -1));
     sim.tick_n(25);
-    assert_eq!(sim.post_of("c"), Some((1, 2)));
-    assert_eq!(sim.duty_of("c"), Some((5, 2)), "рация досталась ему");
-    assert_eq!(sim.post_of("d"), None, "подхват уступил");
+    assert!(sim.is_away("a"));
+    assert_eq!(sim.post_of("c"), None, "сесть негде — не зовут");
+    assert_eq!(sim.post_of("d"), Some((2, 2)), "и прежний отряд не брошен");
 }
 
 /// Подхват тратит только запас: садится бодрый, встаёт на половине шкалы.
@@ -1166,10 +1164,10 @@ fn a_pickup_spends_only_the_reserve() {
     assert_eq!(sim.duty_of("d"), None);
 }
 
-/// Работу связь не ускоряет: пока отряд на месте, подхвата нет, а по дороге
-/// домой он садится.
+/// Подхват не ждёт дороги и не прерывается работой (§12.516): дежурный садится
+/// посреди неё и ведёт отряд до возвращения.
 #[test]
-fn a_pickup_waits_for_the_road() {
+fn a_pickup_stays_through_the_work() {
     let (mut sim, _, second) = sim_with_two_radios(2, 2, 40);
     sim.set_mission_work(second, 100);
     off_call(&mut sim, &["a", "b", "c", "d"]);
@@ -1179,12 +1177,30 @@ fn a_pickup_waits_for_the_road() {
         sim.tick();
     }
     sim.set_role("d", "radio");
-    while sim.mission_phase() == Some("work") {
-        assert_eq!(sim.post_of("d"), None, "на работе рация не нужна");
+    sim.tick_n(2);
+    assert!(sim.is_picked("d"), "сел, пока отряд работает");
+    while sim.raid_left(second).is_some_and(|left| left > 1) {
+        assert_eq!(sim.post_of("d"), Some((2, 2)), "и не встаёт до конца");
         sim.tick();
     }
     sim.tick_n(3);
-    assert!(sim.is_picked("d"), "домой ведёт дежурный");
+    assert_eq!(sim.post_of("d"), None, "вернулись — свободен");
+}
+
+/// Вылазку из одних свободных котов, без отряда, дежурный подхватывает так же.
+#[test]
+fn a_pickup_leads_a_raid_without_a_squad() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 400);
+    off_call(&mut sim, &["a", "b", "c", "d"]);
+    assert!(sim.launch_nodes(first, vec![], vec!["a".to_string()], -1));
+    sim.tick_n(25);
+    assert!(sim.is_away("a"));
+    assert_eq!(sim.covered_of(first), Some(0), "ушли без связи");
+
+    sim.set_role("d", "radio");
+    sim.tick_n(40);
+    assert!(sim.is_picked("d"));
+    assert!(sim.covered_of(first).unwrap_or(0) > 0, "дорога режется");
 }
 
 /// Смена: радист, с которым отряд ушёл, уснул — его подменяет другой, и

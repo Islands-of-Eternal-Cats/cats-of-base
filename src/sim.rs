@@ -7475,25 +7475,46 @@ impl Sim {
         crate::relay::relay_cells(map, tiles).any(|(x, y)| tiles.comms_of(map.tile_at(x, y)) > 0)
     }
 
+    /// Сколько раций с толком свободно (§12.518): все, кроме обещанных тем, кто
+    /// уже ведёт живую вылазку — на сборе или в поле.
+    pub(crate) fn free_radios(&mut self) -> usize {
+        let raids: Vec<(i32, i32)> = {
+            let mut q = self.world.query::<&Mission>();
+            q.iter(&self.world).map(|m| m.key()).collect()
+        };
+        let claimed = {
+            let mut q = self.world.query::<&Posted>();
+            q.iter(&self.world)
+                .filter(|p| raids.contains(&p.spot))
+                .count()
+        };
+        let map = self.world.resource::<BaseMap>();
+        let tiles = self.world.resource::<TileRules>();
+        crate::relay::relay_cells(map, tiles)
+            .filter(|&(x, y)| tiles.comms_of(map.tile_at(x, y)) > 0)
+            .count()
+            .saturating_sub(claimed)
+    }
+
     /// Дежурный связист, которого отряд позвал бы **сейчас** (§12.468):
     /// дежурный (`on_call`), на базе, без приписки и не в заявке, готовый идти
     /// тем же правилом, что боец (`ready_crew`: не ранен, не спит при «Беречь
     /// себя»); при равенстве — первый по `id` (инвариант 9). Подхвативший
-    /// чужой отряд (§12.515) тоже годится, но после незанятых.
+    /// отряд в поле (§12.515) не годится: он ведёт его до возвращения
+    /// (§12.518). И нет свободной рации — звать некого: сесть ему негде.
     ///
     /// **Одно выражение на зов и на прогноз** (инвариант 14): штаб обещает
     /// связь ровно того кота, которого позовёт заявка.
     pub(crate) fn on_call_pick(&mut self) -> Option<Entity> {
-        if !self.useful_radio() {
+        if self.free_radios() == 0 {
             return None;
         }
-        let cats: Vec<(Entity, bool, String)> = {
+        let cats: Vec<(Entity, String)> = {
             let mut q = self
                 .world
-                .query_filtered::<(Entity, &UnitId, Option<&Posted>), (Without<Squad>, Without<Away>)>();
+                .query_filtered::<(Entity, &UnitId), (Without<Posted>, Without<Squad>, Without<Away>)>();
             q.iter(&self.world)
-                .filter(|(.., post)| post.is_none_or(|p| p.picked))
-                .map(|(e, id, post)| (e, post.is_some(), id.0.clone()))
+                .map(|(e, id)| (e, id.0.clone()))
                 .collect()
         };
         // Прогноз по отмеченным (`crew_view`, §12.349, §12.364): кто идёт
@@ -7504,14 +7525,13 @@ impl Sim {
             .as_ref()
             .map(|(_, units)| units.clone())
             .unwrap_or_default();
-        let mut order: Vec<(bool, String)> = cats
+        let mut ids: Vec<String> = cats
             .into_iter()
-            .filter(|&(e, ..)| self.on_call(e))
-            .map(|(_, picked, id)| (picked, id))
-            .filter(|(_, id)| !going.contains(id))
+            .filter(|&(e, _)| self.on_call(e))
+            .map(|(_, id)| id)
+            .filter(|id| !going.contains(id))
             .collect();
-        order.sort_unstable();
-        let ids: Vec<String> = order.into_iter().map(|(_, id)| id).collect();
+        ids.sort_unstable();
         self.ready_crew(&ids).first().map(|&(e, _)| e)
     }
 
@@ -7550,9 +7570,6 @@ impl Sim {
             return;
         }
         if let Some(e) = self.on_call_pick() {
-            // Подхватившего чужой отряд (§12.515) поднимаем из-за рации: новой
-            // вылазке нужна вся дорога, а прежнюю он вёл сверх обещанного.
-            self.drop_post(e);
             self.world.entity_mut(e).insert(Posted {
                 spot: node,
                 lent: true,
@@ -7574,9 +7591,9 @@ impl Sim {
     /// **Автоподхват связи и смены радистов** (§12.515): свободный дежурный
     /// сам ведёт отряд, который идёт без связи.
     ///
-    /// Приписка обычная (`Posted::lent`), но слабая (`picked`): её снимает новая
-    /// вылазка, выбор игрока, конец перегона (работу связь не ускоряет) и
-    /// бодрость ниже `PICK_UNTIL`. Смена выходит сама: одолженный, ушедший
+    /// Приписка обычная (`Posted::lent`), но с отметкой (`picked`): новая
+    /// вылазка её не снимает (§12.518), а снимают выбор игрока и бодрость ниже `PICK_UNTIL`. Работа на месте
+    /// подхвата не прерывает (§12.516): отряд ведут до возвращения. Смена выходит сама: одолженный, ушедший
     /// спать, возвращается в пул, а отряд без связи подхватывает следующий.
     /// Двое на одном отряде не сидят никогда.
     ///
@@ -7585,14 +7602,14 @@ impl Sim {
     fn pick_up_links(&mut self) {
         let pace = self.world.resource::<FieldRules>().step();
         let home = self.world.resource::<SiteRules>().1;
-        // Живые вылазки: ключ, ушли ли, дорога впереди.
+        // Живые вылазки: ключ, ушли ли, сколько ещё снаружи и сколько дороги.
         type Road = ((i32, i32), bool, Option<(i32, i32)>);
         let mut raids: Vec<Road> = {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world)
                 .filter(|m| !m.solo)
                 .map(|m| {
-                    let road = crate::missions::road_ahead(m, pace, home);
+                    let road = crate::missions::time_ahead(m, pace, home);
                     (m.key(), m.left > 0, road)
                 })
                 .collect()
@@ -7629,8 +7646,9 @@ impl Sim {
             }
         }
 
-        // Свои и одолженные радисты садятся первыми, подхват — на оставшиеся
-        // рации: занятая им рация не держит новую вылазку без связи.
+        // Приписанные и одолженные садятся первыми, подхват — на оставшиеся
+        // рации. Уступает он только радисту, которого приписал игрок:
+        // дежурного без свободной рации не зовут вовсе (`free_radios`).
         let radios: Vec<(i32, i32)> = {
             let map = self.world.resource::<BaseMap>();
             let tiles = self.world.resource::<TileRules>();
@@ -7686,7 +7704,7 @@ impl Sim {
             };
             let map = self.world.resource::<BaseMap>();
             let tiles = self.world.resource::<TileRules>();
-            // Дойти он обязан раньше, чем кончится перегон, иначе ходил зря.
+            // Дойти он обязан раньше, чем отряд вернётся, иначе ходил зря.
             let Some(i) = idle.iter().position(|&(_, at)| {
                 let reach = Reach::all(map, tiles, at);
                 radios
