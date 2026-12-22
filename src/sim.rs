@@ -5217,13 +5217,16 @@ impl Sim {
             Has<Enlisted>,
             Has<Squad>,
             Has<Away>,
-            Has<Posted>,
+            Option<&Posted>,
         )>();
         // Радист — свой или одолженный на вылазку (§12.468) — не свободен:
-        // он держит связь отряду и в вылазку бойцом не идёт.
+        // он держит связь отряду и в вылазку бойцом не идёт. Подхвативший
+        // отряд по дороге (§12.515) свободен: его никому не обещали.
         let cats: Vec<(Entity, String)> = q
             .iter(&self.world)
-            .filter(|(.., enlisted, squad, away, posted)| !enlisted && !squad && !away && !posted)
+            .filter(|(.., enlisted, squad, away, posted)| {
+                !enlisted && !squad && !away && posted.is_none_or(|p| p.picked)
+            })
             .map(|(e, u, ..)| (e, u.0.clone()))
             .collect();
         // Специалист в списке есть (§12.480): на одну вылазку его берёт явный
@@ -5614,6 +5617,10 @@ impl Sim {
         ready: &[Entity],
     ) {
         for (cat_e, from) in crew {
+            // Подхваченный отряд (§12.515) бойца не держит: игрок взял его в поле.
+            if self.world.get::<Posted>(cat_e).is_some_and(|p| p.picked) {
+                self.drop_post(cat_e);
+            }
             self.world.entity_mut(cat_e).insert(Squad(mission_e));
             // Неготовый ждёт у себя: ни задачи с него не снимаем, ни маршрута
             // не даём (§12.191). Разбудить его здесь значило бы отменить
@@ -7344,10 +7351,25 @@ impl Sim {
         let boost = self.operator_boost_at(x, y);
         let spans = self.node_spans(x, y);
         let (roads, _) = self.node_terms(x, y);
+        // Свободных рядом с базой дежурный не ведёт (§12.468) — и обещать им
+        // связь нельзя. Условие то же, каким заявка решает, что стола не нужно.
+        let loose: Option<Vec<String>> = ((x, y) == NEARBY_AT).then(|| self.nearby_pick.clone());
+        let rules = self.world.resource::<MissionRules>();
         spans
             .iter()
             .zip(roads.iter())
-            .map(|(&span, &road)| crate::missions::linked_span(road, span, boost))
+            .enumerate()
+            .map(|(def, (&span, &road))| {
+                let solo = loose
+                    .as_ref()
+                    .zip(rules.0.get(def))
+                    .is_some_and(|(units, rule)| rule.free_may_go(units));
+                if solo {
+                    span
+                } else {
+                    crate::missions::linked_span(road, span, boost)
+                }
+            })
             .collect()
     }
 
@@ -7427,6 +7449,7 @@ impl Sim {
         // Радист, взятый вылазкой (одолженный) или сидящий за рацией своего
         // отряда в поле: смена роли сняла бы связь посреди дела (§12.479).
         if let Some(p) = self.world.get::<Posted>(cat)
+            && !p.picked
             && (p.lent || self.world.get::<OnDuty>(cat).is_some())
         {
             return "lent";
@@ -7455,7 +7478,8 @@ impl Sim {
     /// Дежурный связист, которого отряд позвал бы **сейчас** (§12.468):
     /// дежурный (`on_call`), на базе, без приписки и не в заявке, готовый идти
     /// тем же правилом, что боец (`ready_crew`: не ранен, не спит при «Беречь
-    /// себя»); при равенстве — первый по `id` (инвариант 9).
+    /// себя»); при равенстве — первый по `id` (инвариант 9). Подхвативший
+    /// чужой отряд (§12.515) тоже годится, но после незанятых.
     ///
     /// **Одно выражение на зов и на прогноз** (инвариант 14): штаб обещает
     /// связь ровно того кота, которого позовёт заявка.
@@ -7463,12 +7487,13 @@ impl Sim {
         if !self.useful_radio() {
             return None;
         }
-        let cats: Vec<(Entity, String)> = {
+        let cats: Vec<(Entity, bool, String)> = {
             let mut q = self
                 .world
-                .query_filtered::<(Entity, &UnitId), (Without<Posted>, Without<Squad>, Without<Away>)>();
+                .query_filtered::<(Entity, &UnitId, Option<&Posted>), (Without<Squad>, Without<Away>)>();
             q.iter(&self.world)
-                .map(|(e, id)| (e, id.0.clone()))
+                .filter(|(.., post)| post.is_none_or(|p| p.picked))
+                .map(|(e, id, post)| (e, post.is_some(), id.0.clone()))
                 .collect()
         };
         // Прогноз по отмеченным (`crew_view`, §12.349, §12.364): кто идёт
@@ -7479,13 +7504,14 @@ impl Sim {
             .as_ref()
             .map(|(_, units)| units.clone())
             .unwrap_or_default();
-        let mut ids: Vec<String> = cats
+        let mut order: Vec<(bool, String)> = cats
             .into_iter()
-            .filter(|&(e, _)| self.on_call(e))
-            .map(|(_, id)| id)
-            .filter(|id| !going.contains(id))
+            .filter(|&(e, ..)| self.on_call(e))
+            .map(|(_, picked, id)| (picked, id))
+            .filter(|(_, id)| !going.contains(id))
             .collect();
-        ids.sort_unstable();
+        order.sort_unstable();
+        let ids: Vec<String> = order.into_iter().map(|(_, id)| id).collect();
         self.ready_crew(&ids).first().map(|&(e, _)| e)
     }
 
@@ -7513,27 +7539,234 @@ impl Sim {
         let gone: Vec<Entity> = {
             let mut q = self.world.query::<(Entity, &Posted)>();
             q.iter(&self.world)
-                .filter(|(e, p)| p.lent && p.spot == node && !fit.contains(e))
+                .filter(|(e, p)| p.lent && p.spot == node && (p.picked || !fit.contains(e)))
                 .map(|(e, _)| e)
                 .collect()
         };
         for e in gone {
-            let on_duty = self.world.get::<OnDuty>(e).is_some();
-            let mut cat = self.world.entity_mut(e);
-            cat.remove::<Posted>();
-            if on_duty {
-                cat.remove::<(OnDuty, Path, Stride)>();
-            }
+            self.drop_post(e);
         }
         if self.has_operator(node) {
             return;
         }
         if let Some(e) = self.on_call_pick() {
+            // Подхватившего чужой отряд (§12.515) поднимаем из-за рации: новой
+            // вылазке нужна вся дорога, а прежнюю он вёл сверх обещанного.
+            self.drop_post(e);
             self.world.entity_mut(e).insert(Posted {
                 spot: node,
                 lent: true,
+                picked: false,
             });
         }
+    }
+
+    /// Снять приписку радиста вместе с дежурством и дорогой к рации.
+    fn drop_post(&mut self, cat_e: Entity) {
+        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
+        let mut cat = self.world.entity_mut(cat_e);
+        cat.remove::<Posted>();
+        if on_duty {
+            cat.remove::<(OnDuty, Path, Stride)>();
+        }
+    }
+
+    /// **Автоподхват связи и смены радистов** (§12.515): свободный дежурный
+    /// сам ведёт отряд, который идёт без связи.
+    ///
+    /// Приписка обычная (`Posted::lent`), но слабая (`picked`): её снимает новая
+    /// вылазка, выбор игрока, конец перегона (работу связь не ускоряет) и
+    /// бодрость ниже `PICK_UNTIL`. Смена выходит сама: одолженный, ушедший
+    /// спать, возвращается в пул, а отряд без связи подхватывает следующий.
+    /// Двое на одном отряде не сидят никогда.
+    ///
+    /// Живёт в фасаде, рядом с зовом дежурного на сбор: кто дежурный, решает
+    /// `on_call`, и второго экземпляра этого правила в системе быть не должно.
+    fn pick_up_links(&mut self) {
+        let pace = self.world.resource::<FieldRules>().step();
+        let home = self.world.resource::<SiteRules>().1;
+        // Живые вылазки: ключ, ушли ли, дорога впереди.
+        type Road = ((i32, i32), bool, Option<(i32, i32)>);
+        let mut raids: Vec<Road> = {
+            let mut q = self.world.query::<&Mission>();
+            q.iter(&self.world)
+                .filter(|m| !m.solo)
+                .map(|m| {
+                    let road = crate::missions::road_ahead(m, pace, home);
+                    (m.key(), m.left > 0, road)
+                })
+                .collect()
+        };
+        if raids.is_empty() {
+            return;
+        }
+        // Сперва те, у кого дороги впереди больше; ничью решает ключ (§11).
+        raids.sort_unstable_by_key(|&((x, y), _, road)| (-road.map_or(0, |(_, all)| all), y, x));
+
+        // Одолженный, уснувший или раненый, пока отряд в поле, свободен от
+        // него: выспится — подхватит снова, если отряд ещё без связи.
+        // Привязанный игроком (`!lent`) вернётся сам, его лишь подменяют.
+        let posts: Vec<(Entity, Posted, bool)> = {
+            let mut q = self
+                .world
+                .query::<(Entity, &Posted, Has<Rest>, Has<Healing>, Has<Away>)>();
+            q.iter(&self.world)
+                .map(|(e, p, rest, ill, away)| (e, *p, !rest && !ill && !away))
+                .collect()
+        };
+        let mut leads: Vec<(i32, i32)> = Vec::new();
+        let mut picks: Vec<(Entity, (i32, i32))> = Vec::new();
+        for (e, post, able) in posts {
+            let Some(&(_, out, _)) = raids.iter().find(|(key, ..)| *key == post.spot) else {
+                continue;
+            };
+            if post.picked {
+                picks.push((e, post.spot));
+            } else if able {
+                leads.push(post.spot);
+            } else if post.lent && out {
+                self.drop_post(e);
+            }
+        }
+
+        // Свои и одолженные радисты садятся первыми, подхват — на оставшиеся
+        // рации: занятая им рация не держит новую вылазку без связи.
+        let radios: Vec<(i32, i32)> = {
+            let map = self.world.resource::<BaseMap>();
+            let tiles = self.world.resource::<TileRules>();
+            crate::relay::relay_cells(map, tiles)
+                .filter(|&(x, y)| tiles.comms_of(map.tile_at(x, y)) > 0)
+                .collect()
+        };
+        let mut room = radios.len().saturating_sub(leads.len());
+        let mut bare: Vec<((i32, i32), i32)> = Vec::new();
+        for &(key, _, road) in &raids {
+            let mine: Vec<Entity> = picks
+                .iter()
+                .filter(|(_, spot)| *spot == key)
+                .map(|&(e, _)| e)
+                .collect();
+            let wanted = road.filter(|_| !leads.contains(&key));
+            let mut held = false;
+            for e in mine {
+                let fit = self.on_call(e)
+                    && self.world.get::<Rest>(e).is_none()
+                    && self.world.get::<Healing>(e).is_none()
+                    && crate::relay::has_reserve(
+                        self.world.resource::<NeedRules>(),
+                        self.world.get::<Energy>(e),
+                        crate::relay::PICK_UNTIL,
+                    );
+                if wanted.is_some() && fit && !held && room > 0 {
+                    held = true;
+                    room -= 1;
+                } else {
+                    self.drop_post(e);
+                }
+            }
+            if let Some((leg, _)) = wanted
+                && !held
+            {
+                bare.push((key, leg));
+            }
+        }
+        if bare.is_empty() || room == 0 {
+            return;
+        }
+
+        let mut idle = self.idle_on_call();
+        let mut seated = false;
+        for (key, leg) in bare {
+            if room == 0 {
+                break;
+            }
+            let busy: Vec<(i32, i32)> = {
+                let mut q = self.world.query::<&OnDuty>();
+                q.iter(&self.world).map(|d| d.spot).collect()
+            };
+            let map = self.world.resource::<BaseMap>();
+            let tiles = self.world.resource::<TileRules>();
+            // Дойти он обязан раньше, чем кончится перегон, иначе ходил зря.
+            let Some(i) = idle.iter().position(|&(_, at)| {
+                let reach = Reach::all(map, tiles, at);
+                radios
+                    .iter()
+                    .filter(|r| !busy.contains(r))
+                    .filter_map(|r| reach.dist_at(r.0, r.1))
+                    .any(|d| d < leg)
+            }) else {
+                continue;
+            };
+            let (e, _) = idle.remove(i);
+            // Дремлющий бредёт к лежанке — этот маршрут больше не нужен.
+            self.release_task(e);
+            self.world.entity_mut(e).insert(Posted {
+                spot: key,
+                lent: true,
+                picked: true,
+            });
+            room -= 1;
+            seated = true;
+        }
+        // Сажаем сразу, как `summon_operators`: раздатчики подвоза и стройки
+        // стоят в цепочке раньше и увели бы его тем же тиком.
+        if seated {
+            let _ = self.world.run_system_once(crate::relay::assign_relay);
+        }
+    }
+
+    /// Дежурные, которым сейчас нечем заняться, по `id` (§12.515): подхват
+    /// никого не будит, не отрывает от дела, еды и учёбы и не перебивает приказ
+    /// игрока. Голодного не берёт: из-за рации он за пайком не встанет.
+    fn idle_on_call(&mut self) -> Vec<(Entity, (i32, i32))> {
+        let hungry = self.world.resource::<FoodRules>().hungry;
+        let cats: Vec<(String, Entity)> = {
+            let mut q = self.world.query_filtered::<(
+                Entity,
+                &UnitId,
+                Option<&Energy>,
+                Option<&Fed>,
+                Has<Order>,
+                Has<Path>,
+            ), (
+                (
+                    Without<Assignment>,
+                    Without<Haul>,
+                    Without<Rest>,
+                    Without<Study>,
+                    Without<Researching>,
+                    Without<Crafting>,
+                    Without<Equipping>,
+                    Without<Eating>,
+                    Without<Healing>,
+                    Without<Treating>,
+                ),
+                (
+                    Without<Squad>,
+                    Without<OnDuty>,
+                    Without<Away>,
+                    Without<Posted>,
+                    Without<Enrolled>,
+                    Without<Carrying>,
+                ),
+            )>();
+            let needs = self.world.resource::<NeedRules>();
+            q.iter(&self.world)
+                .filter(|(_, _, energy, fed, order, walks)| {
+                    crate::relay::has_reserve(needs, *energy, crate::relay::PICK_FROM)
+                        && fed.is_none_or(|f| f.0 > hungry)
+                        && !(*order && *walks)
+                })
+                .map(|(e, id, ..)| (id.0.clone(), e))
+                .collect()
+        };
+        let mut ids: Vec<String> = cats
+            .into_iter()
+            .filter(|&(_, e)| self.on_call(e))
+            .map(|(id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        self.ready_crew(&ids)
     }
 
     /// Кто приписан радистом к этой рации (§12.278); пусто — никто.
@@ -7597,6 +7830,29 @@ impl Sim {
                 .map(|(d, _, sk)| crate::relay::duty_gain(tiles, map, skills, sk, d.spot))
                 .sum(),
         )
+    }
+
+    /// Кто держит связь прямо сейчас, по `id`: ключ вылазки, кот и вклад за тик
+    /// (§12.515). Сидит за рацией, без маршрута; стул брифинга — не эфир
+    /// (§12.286). Тот же признак и тот же `duty_gain`, по которым копит
+    /// `run_missions` (инвариант 14).
+    pub(crate) fn links(&mut self) -> Vec<((i32, i32), String, i32)> {
+        let mut q = self
+            .world
+            .query_filtered::<(&OnDuty, &Posted, &UnitId, Option<&Skills>), Without<Path>>();
+        let map = self.world.resource::<BaseMap>();
+        let tiles = self.world.resource::<TileRules>();
+        let skills = self.world.resource::<SkillRules>();
+        let mut out: Vec<((i32, i32), String, i32)> = q
+            .iter(&self.world)
+            .filter(|(d, ..)| tiles.is_relay_node(map.tile_at(d.spot.0, d.spot.1)))
+            .map(|(d, p, id, sk)| {
+                let gain = crate::relay::duty_gain(tiles, map, skills, sk, d.spot);
+                (p.spot, id.0.clone(), gain)
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Кто из состава держит сбор, по `id` и по алфавиту (§12.184).
@@ -8929,6 +9185,7 @@ impl Sim {
         cat.remove::<Enlisted>().insert(Posted {
             spot: (x, y),
             lent: false,
+            picked: false,
         });
         if chosen {
             cat.insert(Role(Spec::Radio));
@@ -9708,6 +9965,8 @@ impl Sim {
         for node in gathering {
             self.summon_operators(node);
         }
+        // Подхват (§12.515) — после сбора: новой вылазке дежурный нужнее.
+        self.pick_up_links();
         self.schedule.run(&mut self.world);
         // Сторож вещей (§12.317): на каждом тике каждого теста вещи сходятся со
         // счётом. Сверка в цепочке это обеспечивает, так что ловится система,
@@ -10410,9 +10669,11 @@ impl Sim {
                     // «пойдут» от «уже идёт».
                     order_x: order.map_or(-1, |o| o.x),
                     order_y: order.map_or(-1, |o| o.y),
-                    post_x: post.map_or(-1, |p| p.spot.0),
-                    post_y: post.map_or(-1, |p| p.spot.1),
-                    post_lent: post.is_some_and(|p| p.lent),
+                    post_x: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.0),
+                    post_y: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.1),
+                    post_lent: post.is_some_and(|p| p.lent && !p.picked),
+                    pick_x: post.filter(|p| p.picked).map_or(-1, |p| p.spot.0),
+                    pick_y: post.filter(|p| p.picked).map_or(-1, |p| p.spot.1),
                     on_call: on_call.contains(&id.0),
                     role: roles
                         .iter()
@@ -10843,17 +11104,7 @@ impl Sim {
             // (§12.60). Ровно тот же признак, по которому копит `run_missions`.
             // С §12.285 ключ — стол отряда из приписки, а не клетка рации; стул
             // за столом брифинга (§12.286) эфиром не считается.
-            let manned: Vec<(i32, i32)> = {
-                let mut q = self
-                    .world
-                    .query_filtered::<(&OnDuty, &Posted), Without<Path>>();
-                let map = self.world.resource::<BaseMap>();
-                let tiles = self.world.resource::<TileRules>();
-                q.iter(&self.world)
-                    .filter(|(d, _)| tiles.is_relay_node(map.tile_at(d.spot.0, d.spot.1)))
-                    .map(|(_, p)| p.spot)
-                    .collect()
-            };
+            let manned = self.links();
             let active = self.abilities_active();
             let mut q = self.world.query::<(Entity, &Mission)>();
             let rules = self.world.resource::<MissionRules>();
@@ -11013,7 +11264,19 @@ impl Sim {
                     solo: m.solo,
                     joined: m.joined.clone(),
                     comms,
-                    manned: manned.contains(&m.key()),
+                    manned: manned.iter().any(|(key, ..)| *key == m.key()),
+                    operator: manned
+                        .iter()
+                        .find(|(key, ..)| *key == m.key())
+                        .map(|(_, id, _)| id.clone())
+                        .unwrap_or_default(),
+                    boost: road_boost(
+                        manned
+                            .iter()
+                            .filter(|(key, ..)| *key == m.key())
+                            .map(|(.., gain)| gain)
+                            .sum(),
+                    ),
                     trails: traits.road_cut,
                     samples: traits.work_toll,
                     gather: rule.map_or(100, |r| crate::missions::gather(traits, r.squad_max)),

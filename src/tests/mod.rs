@@ -2338,6 +2338,12 @@ impl Sim {
         self.world.get::<Posted>(cat).is_some_and(|p| p.lent)
     }
 
+    /// Подхватил ли кот отряд уже в поле (§12.515).
+    fn is_picked(&mut self, unit: &str) -> bool {
+        let cat = self.entity_of(unit);
+        self.world.get::<Posted>(cat).is_some_and(|p| p.picked)
+    }
+
     /// В отряде какого узла кот числится (§12.61).
     /// Индекс заказа по `id` — для тестов на боевом рулсете.
     fn mission_index(&self, id: &str) -> Option<usize> {
@@ -3026,6 +3032,12 @@ impl Sim {
         if let Some(rule) = rules.0.get_mut(mission) {
             rule.stealth = true;
         }
+    }
+
+    /// Дорога заказа (без работы на месте) — чтобы развести сроки двух отрядов.
+    fn set_mission_ticks(&mut self, mission: usize, ticks: i32) {
+        let mut rules = self.world.resource_mut::<MissionRules>();
+        rules.0[mission].travel = ticks;
     }
 
     /// Работа на месте в очках: её отряд вырабатывает сообща (§12.70).

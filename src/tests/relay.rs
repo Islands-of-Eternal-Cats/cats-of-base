@@ -1042,3 +1042,289 @@ fn an_on_call_picked_as_a_fighter_gives_no_link() {
     assert_eq!(node.operator, "", "единственный дежурный идёт бойцом");
     assert_eq!(node.operator_boost, 0, "и дорогу короче не обещают");
 }
+
+const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
+
+// --- автоподхват и смены (§12.515) -------------------------------------------
+
+/// Два отряда в поле, дежурный `d` один: `a` ушёл с ним на короткую вылазку,
+/// `b` — без связи на длинную. Рации две, `c` не дежурит.
+fn sim_with_a_bare_squad(short: i32, long: i32) -> (Sim, usize, usize) {
+    let (mut sim, first, second) = sim_with_two_radios(2, 2, short);
+    sim.set_mission_ticks(second, long);
+    off_call(&mut sim, &["a", "b", "c"]);
+    sim.enlist("a", 1, 2);
+    sim.enlist("b", 2, 2);
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(12);
+    assert!(sim.launch_node(second, 2, 2, -1));
+    sim.tick_n(12);
+    assert!(sim.is_away("a") && sim.is_away("b"), "оба в поле");
+    assert_eq!(sim.post_of("d"), Some((1, 2)), "дежурный ведёт первый");
+    assert!(!sim.is_picked("d"), "и ведёт его с самого начала");
+    (sim, first, second)
+}
+
+/// Освободившийся дежурный сам садится вести отряд, ушедший без связи.
+#[test]
+fn a_freed_operator_picks_up_a_bare_squad() {
+    let (mut sim, first, second) = sim_with_a_bare_squad(100, 600);
+    assert_eq!(sim.covered_of(second), Some(0), "второй идёт без связи");
+    sim.tick_n(120);
+
+    assert_eq!(sim.raid_left(first), None, "первый вернулся");
+    assert_eq!(sim.post_of("d"), Some((2, 2)), "дежурный подхватил второй");
+    assert!(sim.is_picked("d"));
+    assert!(sim.covered_of(second).unwrap_or(0) > 0, "дорога режется");
+}
+
+/// Отряд, которому связь обещана с самого начала, радиста не теряет: новая
+/// вылазка уходит без него.
+#[test]
+fn a_promised_operator_is_not_taken_away() {
+    let (mut sim, ..) = sim_with_a_bare_squad(600, 600);
+    for _ in 0..100 {
+        sim.tick();
+        assert_eq!(sim.post_of("d"), Some((1, 2)));
+    }
+}
+
+/// Новая вылазка забирает подхватившего, и прогноз обещает его заранее.
+#[test]
+fn a_new_raid_takes_the_operator_from_a_pickup() {
+    let (mut sim, first, second) = sim_with_a_bare_squad(100, 900);
+    sim.tick_n(120);
+    assert!(sim.is_picked("d"));
+    let saved = sim.covered_of(second);
+
+    assert_eq!(sim.operator_of(1, 2), "d", "штаб обещает подхватившего");
+    assert!(sim.operator_boost_at(1, 2) > 0);
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(15);
+    assert_eq!(sim.post_of("d"), Some((1, 2)), "он перешёл к новой вылазке");
+    assert!(!sim.is_picked("d"), "и ведёт её по-настоящему");
+    assert!(sim.is_away("a"));
+    assert!(sim.covered_of(second) >= saved, "срезанное не отнимается");
+
+    sim.tick_n(100);
+    assert_eq!(
+        sim.post_of("d"),
+        Some((2, 2)),
+        "вернулись — подхватил снова"
+    );
+}
+
+/// Рация одна, и её держит подхват: радист новой вылазки садится за неё.
+#[test]
+fn a_pickup_yields_the_only_radio() {
+    let (mut sim, first, second) = sim_with_two_radios(2, 0, 100);
+    sim.set_mission_ticks(second, 900);
+    off_call(&mut sim, &["a", "b", "c", "d"]);
+    sim.enlist("a", 1, 2);
+    sim.enlist("b", 2, 2);
+    assert!(sim.launch_node(second, 2, 2, -1));
+    sim.tick_n(12);
+    assert!(sim.is_away("b"));
+    sim.set_role("d", "radio");
+    sim.tick_n(5);
+    assert!(sim.is_picked("d"), "ушедший без связи отряд подхвачен");
+
+    // Второй дежурный свободен — новую вылазку поведёт он, а рация одна.
+    sim.set_role("c", "radio");
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(25);
+    assert_eq!(sim.post_of("c"), Some((1, 2)));
+    assert_eq!(sim.duty_of("c"), Some((5, 2)), "рация досталась ему");
+    assert_eq!(sim.post_of("d"), None, "подхват уступил");
+}
+
+/// Подхват тратит только запас: садится бодрый, встаёт на половине шкалы.
+#[test]
+fn a_pickup_spends_only_the_reserve() {
+    let (mut sim, ..) = sim_with_a_bare_squad(60, 3000);
+    sim.set_needs(1000, 30, 1);
+    for id in ["a", "b", "c"] {
+        sim.set_energy(id, 1000);
+    }
+    sim.set_energy("d", 700);
+    // Дремать ему незачем: бодрость держим сами.
+    for _ in 0..80 {
+        sim.set_energy("d", 700);
+        sim.tick();
+    }
+    assert_eq!(sim.post_of("d"), None, "с 70 % не подхватывает");
+
+    sim.set_energy("d", 760);
+    sim.tick_n(3);
+    assert!(sim.is_picked("d"), "с 76 % — подхватывает");
+    sim.set_energy("d", 510);
+    sim.tick_n(2);
+    assert!(sim.is_picked("d"), "между порогами сидит");
+    sim.set_energy("d", 499);
+    sim.tick_n(2);
+    assert_eq!(sim.post_of("d"), None, "ниже половины встаёт");
+    assert_eq!(sim.duty_of("d"), None);
+}
+
+/// Работу связь не ускоряет: пока отряд на месте, подхвата нет, а по дороге
+/// домой он садится.
+#[test]
+fn a_pickup_waits_for_the_road() {
+    let (mut sim, _, second) = sim_with_two_radios(2, 2, 40);
+    sim.set_mission_work(second, 100);
+    off_call(&mut sim, &["a", "b", "c", "d"]);
+    sim.enlist("b", 2, 2);
+    assert!(sim.launch_node(second, 2, 2, -1));
+    while sim.mission_phase() != Some("work") {
+        sim.tick();
+    }
+    sim.set_role("d", "radio");
+    while sim.mission_phase() == Some("work") {
+        assert_eq!(sim.post_of("d"), None, "на работе рация не нужна");
+        sim.tick();
+    }
+    sim.tick_n(3);
+    assert!(sim.is_picked("d"), "домой ведёт дежурный");
+}
+
+/// Смена: радист, с которым отряд ушёл, уснул — его подменяет другой, и
+/// двое на одном отряде не сидят никогда.
+#[test]
+fn a_tired_operator_is_relieved() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 2000);
+    sim.set_needs(20_000, 300, 1);
+    for id in ["a", "b", "c", "d"] {
+        sim.set_energy(id, 20_000);
+    }
+    off_call(&mut sim, &["a", "b"]);
+    sim.enlist("a", 1, 2);
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(25);
+    assert_eq!(sim.post_of("c"), Some((1, 2)), "ведёт первый по `id`");
+    sim.set_energy("d", 20_000);
+    sim.set_energy("c", 1);
+    let mut relieved = false;
+    for _ in 0..200 {
+        sim.tick();
+        let both = [sim.duty_of("c"), sim.duty_of("d")];
+        assert!(both.iter().flatten().count() <= 1, "на отряде один радист");
+        relieved |= sim.is_picked("d");
+    }
+    assert!(relieved, "уснувшего сменили");
+}
+
+/// Радиста, привязанного игроком, лишь подменяют: выспался — сел сам, а
+/// сменщик уступил.
+#[test]
+fn a_pinned_operator_comes_back_to_his_squad() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 6000);
+    sim.set_needs(20_000, 300, 10);
+    for id in ["a", "b", "c", "d"] {
+        sim.set_energy(id, 20_000);
+    }
+    off_call(&mut sim, &["a", "b"]);
+    sim.enlist("a", 1, 2);
+    assert!(sim.post_relay("c", 1, 2));
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(25);
+    sim.set_energy("c", 0);
+    sim.tick_n(15);
+    assert_eq!(sim.post_of("c"), Some((1, 2)), "привязка цела");
+    assert!(sim.is_picked("d"), "его подменили");
+
+    sim.set_energy("c", 19_990);
+    sim.tick_n(20);
+    assert!(sim.duty_of("c").is_some(), "свой радист вернулся к рации");
+    assert_eq!(sim.post_of("d"), None, "сменщик уступил");
+}
+
+/// Подхвативший остаётся в распоряжении игрока: его берут бойцом и меняют ему
+/// специализацию, а одолженного с начала вылазки — нет.
+#[test]
+fn a_pickup_does_not_hold_the_cat_from_the_player() {
+    let (mut sim, first, _) = sim_with_a_bare_squad(100, 900);
+    assert!(!sim.free_cats().contains(&"d".to_string()));
+    sim.tick_n(120);
+    assert!(sim.is_picked("d"));
+    assert!(sim.free_cats().contains(&"d".to_string()));
+
+    sim.launch(first, squad(&["d"]));
+    assert!(sim.in_squad("d"), "взят бойцом");
+    assert_eq!(sim.post_of("d"), None, "и рацию оставил");
+    assert_eq!(sim.duty_of("d"), None);
+}
+
+/// Подхват не отрывает от дела и не перебивает запись к парте.
+#[test]
+fn a_pickup_takes_only_the_idle() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 900);
+    off_call(&mut sim, &["a", "b", "c", "d"]);
+    sim.enlist("a", 1, 2);
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(12);
+    sim.add_blueprint(7, 2, 2);
+    while !sim.has_assignment("d") {
+        sim.tick();
+    }
+    sim.set_role("d", "radio");
+    while sim.has_assignment("d") {
+        assert_eq!(sim.post_of("d"), None, "занятого не зовут");
+        sim.tick();
+    }
+    sim.tick_n(2);
+    assert!(sim.is_picked("d"), "доделал — подхватил");
+}
+
+/// Подхват переживает сохранение подхватом, а не обещанной связью.
+#[test]
+fn a_pickup_survives_the_save() {
+    let mut sim = Sim::new(CORE).expect("рулсет");
+    let cat = sim.entity_of("excellent");
+    sim.world.entity_mut(cat).insert(Posted {
+        spot: (3, 4),
+        lent: true,
+        picked: true,
+    });
+    let json = sim.save().expect("снимок");
+    let mut back = Sim::load_from(CORE, &json).expect("загрузка");
+    assert!(back.is_picked("excellent"));
+}
+
+/// Запаса подхвата хватает на самую длинную дорогу боевого рулсета, а нижний
+/// порог выше усталости: иначе дежурный вставал бы прямо в сон, и новая
+/// вылазка уходила бы без связи.
+#[test]
+fn the_shipped_ruleset_affords_a_pickup() {
+    let sim = Sim::new(CORE).expect("рулсет");
+    let needs = sim.world.resource::<NeedRules>();
+    let until = needs.max * crate::relay::PICK_UNTIL / 100;
+    let ticks = (needs.max * crate::relay::PICK_FROM / 100 - until) / needs.drain.max(1);
+    let road = sim
+        .world
+        .resource::<MissionRules>()
+        .0
+        .iter()
+        .map(|m| m.travel)
+        .max();
+    assert!(until > needs.tired);
+    assert!(
+        ticks >= road.unwrap_or(0),
+        "{ticks} тиков на дорогу {road:?}"
+    );
+}
+
+/// Свободных рядом с базой дежурный не ведёт (§12.468), и прогноз связи им не
+/// обещает; на дальний заказ тот же состав уходит со связью.
+#[test]
+fn a_loose_nearby_raid_is_promised_no_link() {
+    let (mut sim, _) = sim_with_comms(2, 100);
+    let near = sim.set_mission(1, 100, &[]);
+    sim.world.resource_mut::<MissionRules>().0[near].nearby = true;
+    off_call(&mut sim, &["a", "b"]);
+    sim.set_nearby_pick(vec!["a".to_string()]);
+
+    let node = sim.outskirts_snap();
+    assert_eq!(node.linked_spans[near], node.spans[near]);
+    let far = near - 1;
+    assert!(node.linked_spans[far] < node.spans[far]);
+}

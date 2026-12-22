@@ -582,6 +582,10 @@ pub(crate) struct EntityDto {
     /// это, поэтому `FORMAT` не двигается.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lent: bool,
+    /// Дежурный подхватил отряд уже в поле (§12.515). Необязательное по тому же
+    /// доводу, что `lent`: в старом снимке подхвата не бывает.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) picked: bool,
     /// Специализация, выбранная игроком (§12.475): ключ `Spec::key`, `None` —
     /// не выбирал, действует умолчание. Необязательное, поэтому `FORMAT` не
     /// двигается: старый снимок её не знает, и действует умолчание.
@@ -993,6 +997,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 on_duty: e.get::<OnDuty>().map(|d| d.spot),
                 posted: e.get::<Posted>().map(|p| p.spot),
                 lent: e.get::<Posted>().is_some_and(|p| p.lent),
+                picked: e.get::<Posted>().is_some_and(|p| p.picked),
                 role: e.get::<Role>().map(|r| r.0.key().to_string()),
                 off_call: false,
                 enlisted: e.get::<Enlisted>().map(|c| c.spot),
@@ -1610,6 +1615,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
             e.insert(Posted {
                 spot,
                 lent: dto.lent,
+                picked: dto.picked,
             });
         }
         if let Some(spec) = dto.role.as_deref().and_then(Spec::from_key) {

@@ -1062,6 +1062,34 @@ pub(crate) fn back_ticks(travel: i32, span: i32) -> i32 {
     (span - travel / 2 - work).max(0)
 }
 
+/// Дорога, на которой отряду сейчас пригодится связь (§12.515): сколько тиков
+/// осталось до конца этого перегона и сколько всего дороги впереди, с обратной.
+/// `None` — связь ничего не ускорит: отряд на базе, работает, стоит или на
+/// привале. Вылазку без стола (`solo`) дежурный не ведёт (§12.468).
+pub(crate) fn road_ahead(m: &Mission, pace: i32, home: Hex) -> Option<(i32, i32)> {
+    if m.solo || m.left <= 0 {
+        return None;
+    }
+    if let Some(field) = &m.field {
+        let &last = field.route.last()?;
+        if field.camp {
+            return None;
+        }
+        let len = hex_len(pace, 0);
+        let rest = i32::try_from(field.route.len() - 1).unwrap_or(0);
+        let leg = walk_ticks(field.step + rest * len);
+        return Some((leg, leg + field_road(len, last, home)));
+    }
+    match phase(m.travel, m.span, m.left) {
+        Phase::Travel => {
+            let leg = m.travel / 2 - (m.span - m.left);
+            Some((leg, leg + back_ticks(m.travel, m.span)))
+        }
+        Phase::Work => None,
+        Phase::Back => Some((m.left, m.left)),
+    }
+}
+
 /// Срок вылазки, если радист продержит связь всю дорогу (§12.277, §12.278):
 /// дорога туда и обратно проходится в `(100 + boost) / 100` раза быстрее, работа
 /// — как была. Это прогноз для штаба, а не правило: срез идёт по тикам
@@ -2007,6 +2035,13 @@ pub(crate) fn run_missions(
             // это и делает нейтралитет нулевым, а не бесплатным. Две зеркальные
             // вылазки, взятые по очереди, оставляют базу там же, где нашли.
             sway(&mut standing, &factions, rule, out.share);
+            // В плену остался единственный кот отряда: домой идти некому, и
+            // вылазка кончилась здесь. Иначе она без состава не завершилась бы
+            // никогда — держала бы стол и своего радиста (§12.515).
+            if captive.is_some() && squad.len() == 1 {
+                commands.entity(mission_e).despawn();
+                continue;
+            }
             // Домой отряд несёт долю — по ней возвращение положит добычу.
             // Полевой отряд добычу несёт с собой и остаётся на месте ждать
             // приказа (§12.498); обычный несёт домой исход.

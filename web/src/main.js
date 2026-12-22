@@ -5222,6 +5222,18 @@ function squadMissionOf(e) {
   );
 }
 
+// Вылазка, которую дежурный подхватил уже в поле (§12.515): ключ — `pick_x/y`.
+function pickedRaidOf(e) {
+  if (!e || e.pick_x === -1) return null;
+  return (lastSnap?.missions ?? []).find(
+    (m) => m.x === e.pick_x && m.y === e.pick_y,
+  );
+}
+// Имя вылазки: её отряд, а у свободных котов отряда нет — тогда заказ.
+function raidName(m) {
+  return nodeAt(m.x, m.y)?.name ?? missionLabel(m.def);
+}
+
 function jobLabel(e) {
   const going = !!e.moving;
   switch (e.job) {
@@ -5286,8 +5298,13 @@ function jobLabel(e) {
       return "ждёт учителя";
     case "wait_pupil":
       return "ждёт ученика";
-    case "relay":
-      return going ? "идёт к рации" : "держит связь с группой";
+    case "relay": {
+      if (going) return "идёт к рации";
+      // Подхватил чужую вылазку (§12.515): под её шапкой он не стоит, и какую
+      // группу ведёт, говорит только это слово.
+      const m = pickedRaidOf(e);
+      return m ? `ведёт: ${raidName(m)}` : "держит связь с группой";
+    }
     case "build":
       return going ? "идёт на площадку" : "строит";
     case "demolish":
@@ -6524,9 +6541,18 @@ function cellWork(snap, x, y, def) {
     if (!def.comms) {
       out.push("дежурить незачем: рация без связи");
     } else if (on) {
-      const node = nodeAt(on.post_x, on.post_y);
+      // Ключ вылазки — из приписки или подхвата (§12.515); у свободных котов
+      // отряда нет, и ускорение берём у самой вылазки.
+      const led =
+        pickedRaidOf(on) ??
+        (snap.missions ?? []).find(
+          (m) => m.x === on.post_x && m.y === on.post_y,
+        );
       out.push(
-        `на связи ${esc(on.id)} · ${esc(node?.name ?? "")}: дорога ${roadCutWord(node?.boost ?? 0)}`,
+        `на связи ${esc(on.id)}` +
+          (led
+            ? ` · ${esc(raidName(led))}: дорога ${roadCutWord(led.boost ?? 0)}`
+            : ""),
       );
     } else {
       out.push("свободна: радист отряда сядет сюда сам, когда отряд выйдет");
@@ -16902,7 +16928,8 @@ const ROLE_LABEL = { radio: "Радист", science: "Учёный" };
 const ROLE_GLYPH = { radio: "relay", science: "science" };
 const ROLE_DOES = {
   "": "обычные руки — работает на базе и ходит на вылазки",
-  radio: "остаётся на базе и дежурит у рации — связь отряду без своего радиста",
+  radio:
+    "остаётся на базе и дежурит у рации — ведёт новую вылазку, а без неё сам подхватывает отряд, идущий без связи",
   science: "остаётся на базе — в отряд не идёт и за рацию не садится",
 };
 // Почему роль сейчас не сменить (`role_lock` из ядра, §12.479).
@@ -21380,12 +21407,12 @@ function squadStats(away, raid, node, guide) {
     );
   }
   const boost = away
-    ? raid.manned
-      ? (node?.boost ?? 0)
-      : 0
+    ? (raid.boost ?? 0)
     : (node?.operator_boost ?? 0);
   if (boost > 0) {
-    const who = node?.operator
+    const who = away
+      ? ` · на связи ${raid.operator}`
+      : node?.operator
       ? node.operator_lent
         ? ` · дежурный ${node.operator}, если будет свободен`
         : ` · радист ${node.operator}`
@@ -22164,6 +22191,19 @@ function carriedChips(carried) {
 
 // Строка полевого отряда слева (§12.498): что делают, запас хода, ноша и
 // «Домой». Запас и дорогу домой считает ядро (`field_reserve`, `field_road`).
+// Кто ведёт вылазку по дороге прямо сейчас (§12.515). На работе связь ничего не
+// ускоряет, и строки нет. Число и имя — из ядра (`boost`, `operator`).
+function linkRow(m) {
+  const road = m.field?.live
+    ? m.field.route.length > 0
+    : m.phase === "travel" || m.phase === "back";
+  if (!m.away || !road || !m.operator || !(m.boost > 0)) return "";
+  return (
+    `<div class="cat-sub crew-link" data-tip="${esc(`Дорога ${roadCutWord(m.boost)}, пока ${m.operator} за рацией`)}">` +
+    `связь: ${esc(m.operator)} · дорога −${roadCut(m.boost)} %</div>`
+  );
+}
+
 function fieldTripHtml(m) {
   const f = m.field;
   const def = (meta.missions ?? [])[m.def];
@@ -22185,7 +22225,8 @@ function fieldTripHtml(m) {
     `<i>до базы ${spanText(f.home)}${reserve}</i></div>` +
     (f.carried?.length
       ? `<div class="raidwin-loot">несут ${carriedChips(f.carried)}</div>`
-      : "");
+      : "") +
+    linkRow(m);
   const act =
     f.goal !== "home"
       ? `<button class="tool field-home" data-key="home@${m.x},${m.y}"` +
@@ -22210,6 +22251,7 @@ function tripHtml(m, node) {
           `<i>сила ${m.strength} против сложности ${m.danger}</i></div>`
         : "") +
       missionLootRow(def, m.share, !!m.samples, m.loot, m.gather, true);
+  const link = linkRow(m);
   const act = [];
   if (!m.away)
     act.push(
@@ -22230,7 +22272,7 @@ function tripHtml(m, node) {
     );
   if (node) act.push(ruleButtons(node));
   return (
-    `<div class="crew-trip-what">${what || "&nbsp;"}</div>` +
+    `<div class="crew-trip-what">${what + link || "&nbsp;"}</div>` +
     (act.some(Boolean)
       ? `<div class="crew-trip-act">${act.join("")}</div>`
       : "")
@@ -22647,6 +22689,35 @@ function radioDrainOf(node) {
     : `${names} — последний дежурный радист: у других вылазок связи не будет`;
 }
 
+// Откуда возьмётся связь этой вылазки (§12.515): дежурный перейдёт с
+// подхваченной — или его нет, и тогда почему. Обычный случай («позовут
+// дежурного») молчит: его говорит срок («−50 % радист»). Кого позовут, решает
+// ядро (`node.operator`); здесь только слово.
+function linkSourceOf(node) {
+  if (!node?.crew?.length || node.busy || !radioOnBase()) return "";
+  const cats = lastSnap?.entities ?? [];
+  if (node.operator) {
+    const m = pickedRaidOf(cats.find((e) => e.id === node.operator));
+    return m
+      ? `связь: ${node.operator} перейдёт сюда — «${raidName(m)}» дойдёт без связи`
+      : "";
+  }
+  const why = cats
+    .filter((e) => e.on_call && !e.away && !node.crew.includes(e.id))
+    .map((e) => {
+      if (wounded.has(e.id)) return `${e.id} ранен`;
+      if (e.job === "rest") return `${e.id} спит`;
+      const m =
+        e.post_lent &&
+        (lastSnap.missions ?? []).find(
+          (r) => r.x === e.post_x && r.y === e.post_y,
+        );
+      return m ? `${e.id} ведёт «${raidName(m)}»` : "";
+    })
+    .filter(Boolean);
+  return why.length ? `без связи: ${why.join(", ")}` : "";
+}
+
 // Учёные в составе (§12.480): роль «Учёный» у кого-то из идущих — лаборатория
 // на время вылазки без них. Состав — из ядра (`node.crew`), роль — его же.
 function labDrainOf(node) {
@@ -22868,7 +22939,9 @@ function raidCard(i, node) {
     !empty &&
     !hit &&
     node?.operator_boost > 0 &&
-    node.linked_spans?.[i] != null;
+    node.linked_spans?.[i] != null &&
+    // Сроки равны — связь этому заказу не положена (§12.468).
+    node.linked_spans[i] !== node.spans[i];
   const linkedSpan = linked ? node.linked_spans[i] : null;
   const linkedRoad = linked
     ? `дорога ${roadN - (node.spans[i] - linkedSpan)}` +
@@ -23000,6 +23073,12 @@ function raidCard(i, node) {
   const radioLeft = radioDrainOf(node);
   if (radioLeft)
     rows.push(`<div class="cat-sub raidwin-radio">${esc(radioLeft)}</div>`);
+  // Свободных рядом с базой дежурный не ведёт (§12.468) — у них сроки со
+  // связью и без неё равны (`linked`). У отряда снаружи связь уже названа в его
+  // полосе (`linkRow`).
+  const link = cast || (def.nearby && !linked) ? "" : linkSourceOf(node);
+  if (link)
+    rows.push(`<div class="cat-sub raidwin-radio">${esc(link)}</div>`);
   // Учёный, взятый на вылазку явным выбором (§12.480): цена — лаборатория
   // без этих рук. Слова нейтральные: у учёного бывает любой пол.
   const labLeft = labDrainOf(node);
@@ -23133,8 +23212,11 @@ function roadCutWord(pct) {
 // строку значков сводки, а оборванная связь значка не имеет — она «было и
 // кончилось», и срезанное не отнимается.
 function commsLost(raid) {
-  const node = nodeAt(raid.x, raid.y);
-  if (raid.manned && (node?.boost ?? 0) > 0) return [];
+  if ((raid.boost ?? 0) > 0) return [];
+  // На работе и на стоянке связь не нужна, и подхвативший отходит от рации сам
+  // (§12.515) — это не обрыв.
+  if (raid.phase === "work" || (raid.field?.live && !raid.field.route.length))
+    return [];
   return raid.comms > 0 ? ["связь оборвалась"] : [];
 }
 

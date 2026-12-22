@@ -50,6 +50,19 @@ fn a_failed_raid_leaves_a_cat_behind() {
     assert!(!sim.in_squad("a"), "но отряда за ним больше нет");
 }
 
+/// В плен попал единственный кот отряда — возвращаться некому, и вылазка
+/// кончается сразу, а не держит стол вечно.
+#[test]
+fn a_raid_that_loses_its_only_cat_is_over() {
+    let (mut sim, _, _) = world_with_a_doomed_raid();
+    let lone = sim.set_risky_mission(1, 5, 100, 0, &[]);
+    assert!(sim.launch(lone, squad(&["a"])));
+    sim.tick_n(30);
+
+    assert!(sim.is_captive("a"));
+    assert_eq!(sim.raid_count(), 0, "вылазка закрыта");
+}
+
 /// Раны на выбор не влияют: остаётся первый по `id`, кто бы каким ни вернулся.
 /// «Оставили того, кому досталось больше» — это история про отряд, бросающий
 /// раненого, и её в игре нет (§12.40).
