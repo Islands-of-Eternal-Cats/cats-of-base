@@ -105,6 +105,40 @@ fn a_field_squad_walks_hex_by_hex() {
     assert!(field.route.is_empty());
 }
 
+/// Стадия полевого отряда идёт по его делу (§12.529): по ней карта штаба
+/// рисует работающих кругом. Свободные коты без группы — та же вылазка.
+#[test]
+fn a_field_squad_names_its_phase() {
+    use crate::missions::{Phase, field_done, field_phase};
+    let (mut sim, near, _) = field_world();
+    sim.set_mission_work(near, 40);
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field_phase(&field), None, "стоит у порога");
+
+    assert!(sim.field_order(GATE.0, GATE.1, near, -1));
+    let mut seen = Vec::new();
+    let mut done = 0;
+    for _ in 0..100 {
+        let field = sim.field_now().expect("снаружи");
+        let phase = field_phase(&field);
+        if phase == Some(Phase::Work) {
+            done = done.max(field_done(&field));
+        }
+        if seen.last() != Some(&phase) {
+            seen.push(phase);
+        }
+        sim.tick();
+    }
+    assert_eq!(seen, [Some(Phase::Travel), Some(Phase::Work), None]);
+    assert!(done > 500, "доля работы растёт: {done}");
+
+    assert!(sim.field_home(GATE.0, GATE.1));
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field_phase(&field), Some(Phase::Back));
+}
+
 /// Два заказа подряд без захода домой: добыча обоих едет с отрядом и ложится
 /// на шлюз одной кучей, только когда отряд вошёл.
 #[test]

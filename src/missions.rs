@@ -1068,6 +1068,26 @@ pub(crate) fn phase(travel: i32, span: i32, left: i32) -> Phase {
     }
 }
 
+/// Стадия полевого отряда (§12.529): замороженного срока у него нет (`span`
+/// ноль), и `phase` отвечала бы «возвращаются» про любого — и про работающего.
+/// `None` — стоит на гексе: ни дороги, ни работы.
+pub(crate) fn field_phase(field: &Field) -> Option<Phase> {
+    match (field.moving(), field.goal) {
+        (_, Goal::Home) => Some(Phase::Back),
+        (true, _) => Some(Phase::Travel),
+        (false, Goal::Work) => Some(Phase::Work),
+        (false, Goal::Stand) => None,
+    }
+}
+
+/// Докуда сделана работа полевого отряда, в тысячных; ноль — не работают.
+pub(crate) fn field_done(field: &Field) -> i32 {
+    match field.work_span {
+        0 => 0,
+        span => (span - field.work) * 1000 / span,
+    }
+}
+
 /// Докуда отряд дошёл по пути к месту, в тысячных (§12.292): 0 — у шлюза,
 /// 1000 — на месте (у участка-дороги — в конце дороги). Туда доля растёт за
 /// первую половину дороги, на работе стоит на 1000, назад убывает по

@@ -6820,10 +6820,7 @@ impl Sim {
             step: field.step,
             pace,
             goal: field.goal.tag().to_string(),
-            work: match field.work_span {
-                0 => 0,
-                span => (span - field.work) * 1000 / span,
-            },
+            work: crate::missions::field_done(&field),
             carried: field.carried.clone(),
             turned: field.turned,
             camp: field.camp,
@@ -11823,8 +11820,12 @@ impl Sim {
                     // шлюза, никакой дороги ещё нет, а «идут к месту» под
                     // стоящей на базе бригадой читается как поломка — ровно та
                     // же, из-за которой рядом живёт `resting`.
-                    phase: match (rule, mine().any(|&(_, _, away, ..)| away)) {
-                        (Some(_), true) => phase(road, span, m.left).tag(),
+                    // У полевого отряда срока нет, стадия — по его делу (§12.529).
+                    phase: match (&m.field, rule, mine().any(|&(_, _, away, ..)| away)) {
+                        (Some(f), _, true) => {
+                            crate::missions::field_phase(f).map_or("", |p| p.tag())
+                        }
+                        (None, Some(_), true) => phase(road, span, m.left).tag(),
                         _ => "",
                     },
                     // Где отряд на карте (§12.292) — тем же разложением срока.
@@ -11833,8 +11834,9 @@ impl Sim {
                         _ => 0,
                     },
                     // Докуда сделана работа (§12.397) — тем же разложением.
-                    work: match (rule, mine().any(|&(_, _, away, ..)| away)) {
-                        (Some(_), true) => work_done(road, span, m.left),
+                    work: match (&m.field, rule, mine().any(|&(_, _, away, ..)| away)) {
+                        (Some(f), _, true) => crate::missions::field_done(f),
+                        (None, Some(_), true) => work_done(road, span, m.left),
                         _ => 0,
                     },
                     // Ждать отряд может только на базе: за шлюзом не спят.

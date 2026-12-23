@@ -13853,7 +13853,7 @@ function syncRaidTrips() {
     // Отряд ещё на базе (собирается) не рисуется: где он, и так ясно, а цель
     // названа плашкой у кружка и пунктиром пути.
     const there = m.phase === "work" && !walksRoad(m);
-    const show = fieldTrail ? "" : there || !(m.way > 0) ? "none" : "";
+    const show = there || !(fieldTrail || m.way > 0) ? "none" : "";
     if (mark.style.display !== show) mark.style.display = show;
     const what = (meta?.missions ?? [])[m.def]?.label ?? "";
     const who = tags.map((t) => t.who).join(" · ");
@@ -14086,8 +14086,12 @@ function tripStackSvg(m, tags) {
   const carried = (m.loot ?? []).find(
     ([, n]) => Math.floor((n * Math.min(100, m.share)) / 100) > 0,
   );
-  const item =
-    m.phase === "back" && !m.failed && m.share > 0 ? carried?.[0] : null;
+  // Полевой отряд несёт ношу с собой, куда бы ни шёл: она едет из ядра.
+  const item = m.field?.live
+    ? m.field.carried?.[0]?.[0]
+    : m.phase === "back" && !m.failed && m.share > 0
+      ? carried?.[0]
+      : null;
   const it = item != null ? (meta?.items ?? [])[item] : null;
   const loot =
     it && ITEM_GLYPHS[it.id]
@@ -14265,7 +14269,13 @@ function syncFlashes() {
       m.site >= 0
         ? (siteApproaches[m.site]?.at(-1) ?? siteHome)
         : (spotTrail(m)?.at(-1) ?? siteHome);
-    const at = prev === "" || phase === "" ? siteHome : end;
+    // Полевой отряд (§12.529) меняет стадию там, где стоит, а не у базы.
+    const at =
+      m.field?.live && siteHexPx
+        ? siteHexPx(m.field.at)
+        : prev === "" || phase === ""
+          ? siteHome
+          : end;
     const ring = document.createElementNS(
       "http://www.w3.org/2000/svg",
       "circle",
