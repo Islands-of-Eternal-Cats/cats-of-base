@@ -8916,6 +8916,31 @@ function startGame(mode) {
   setSpeed(1);
 }
 
+/// Режим, выбранный в главном меню (§12.521). Помнится в профиле; без цели со
+/// сроком в рулсете испытания нет, и остаётся свободная игра.
+const MENU_MODE_KEY = "sp-menu-mode";
+let menuModePick = null;
+
+function menuMode() {
+  if (menuModePick === null) {
+    try {
+      menuModePick = localStorage.getItem(MENU_MODE_KEY);
+    } catch {
+      // Хранилище закрыто — выбор по умолчанию.
+    }
+  }
+  return menuModePick === "challenge" && challengeDef() ? "challenge" : "free";
+}
+
+function setMenuMode(mode) {
+  menuModePick = mode;
+  try {
+    localStorage.setItem(MENU_MODE_KEY, mode);
+  } catch {
+    // Хранилище закрыто — выбор живёт до перезагрузки страницы.
+  }
+}
+
 function hideMainMenu() {
   menuEl.hidden = true;
 }
@@ -8942,10 +8967,10 @@ function showMainMenu() {
   } else if (saved) {
     head = item("continue", "Продолжить", "последнее автосохранение", true);
   }
-  // Галочка пролога (§12.501) стоит в строке подписи «Новая игра», над обоими
-  // режимами: под последним она читалась бы его настройкой. Видна только тому,
-  // кто пролог прошёл: новичку раскоп у портала и есть обучение. Что она
-  // делает — подсказкой у «i», чтобы меню не росло на абзац.
+  // Режим выбирают, а запускает «Старт» (§12.521): клик по режиму мира не
+  // трогает, поэтому галочка пролога стоит рядом с кнопкой — между выбором и
+  // запуском. Видна она только тому, кто пролог прошёл (§12.501): новичку
+  // раскоп у портала и есть обучение. Что она делает — подсказкой у «i».
   const skip = prologueSkipped();
   const prologue = prologuePassed()
     ? `<span class="menu-opt">` +
@@ -8954,29 +8979,34 @@ function showMainMenu() {
       `${DEBUG ? " · отладка" : ""}</label>` +
       `<span class="menu-info" data-tip="${esc(PROLOGUE_TIP)}">i</span></span>`
     : "";
+  const mode = menuMode();
+  const choice = (act, label, sub) =>
+    `<button class="menu-item menu-mode${mode === act ? " on" : ""}" ` +
+    `role="radio" aria-checked="${mode === act}" data-menu="${act}">` +
+    `<i class="menu-dot"></i><div><b>${esc(label)}</b>` +
+    `<span>${esc(sub)}</span></div></button>`;
   const modes = [
-    item(
-      "free",
-      "Свободная игра",
-      "без сроков: база растёт, как захотите",
-      !gameLive && !saved,
-    ),
+    choice("free", "Свободная игра", "без сроков: база растёт, как захотите"),
   ];
   if (cdef) {
     modes.push(
-      item(
+      choice(
         "challenge",
         `Испытание: ${(cdef.label || cdef.id).toLowerCase()}`,
         `${month ? `за ${month}` : "к сроку"}: ${cdef.hint || ""}`,
-        false,
       ),
     );
   }
+  // Залит «Старт», только когда продолжать нечего: иначе главное — «Продолжить».
+  const start =
+    `<div class="menu-start-row">${prologue}` +
+    `<button class="menu-start${head ? "" : " primary"}" data-menu="start">Старт</button></div>`;
   menuEl.innerHTML =
     `<div class="menu-box"><div class="menu-title">SP / Эсперы</div>` +
     head +
-    `<div class="menu-cap"><span>Новая игра</span>${prologue}</div>` +
-    modes.join("") +
+    `<div class="menu-cap">Новая игра</div>` +
+    `<div role="radiogroup" aria-label="Режим новой игры">${modes.join("")}</div>` +
+    start +
     `<div class="menu-sep"></div>` +
     item("load", "Загрузить файл", "снимок партии с диска", false) +
     `</div>`;
@@ -8994,13 +9024,18 @@ menuEl.addEventListener("click", (e) => {
     worldAsked = true;
     if (saved) worker.postMessage({ type: "load", json: saved });
   } else if (act === "free" || act === "challenge") {
+    setMenuMode(act);
+    showMainMenu();
+    // Меню собрано заново — фокус клавиатуры возвращаем на выбранный режим.
+    menuEl.querySelector(`[data-menu="${act}"]`)?.focus();
+  } else if (act === "start") {
     // Партия, которую затрёт новая, — идущая или в автосейве, — спрашивается:
     // автосохранение перепишет её через десяток секунд.
     const loses = gameLive || localStorage.getItem(SAVE_KEY) !== null;
     if (loses && !confirm("Начать новую партию? Текущая будет потеряна.")) {
       return;
     }
-    startGame(act);
+    startGame(menuMode());
   } else if (act === "load") {
     pickSaveFile();
   } else if (act === "prologue") {
