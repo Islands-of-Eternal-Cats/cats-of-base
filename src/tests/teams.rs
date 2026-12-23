@@ -237,3 +237,39 @@ fn a_new_squad_takes_only_free_cats() {
     );
     assert_eq!(sim.roster_at(one.0, one.1), squad(&["a"]));
 }
+
+/// Дежурный, который ведёт свободных котов, группы при загрузке не заводит
+/// (§12.533). Его временная приписка называет стол вылазки, и загрузка
+/// принимала её за отряд старого сейва: появлялась пустая «Группа 1», и вылазка
+/// переписывалась на неё.
+#[test]
+fn a_lent_operator_does_not_found_a_squad_on_load() {
+    let yaml = include_str!("../../assets/rulesets/core.yaml");
+    let mut live = opened(Sim::new(yaml).expect("рулсет"));
+    // Стол без отряда: свободные коты уходят из-за него сами.
+    let fixed = live.tile_index("briefing_table").expect("стол");
+    live.world.resource_mut::<BaseMap>().note_erected(fixed);
+    let table = live.structure_index("muster").expect("место брифинга");
+    live.force_structure(table, 3, 10);
+    let def = live.mission_index("junkyard").expect("заказ");
+    assert!(live.launch_nodes(def, vec![], vec!["sp2".into()], -1));
+    let mut q = live.world.query::<&Mission>();
+    let node = q.single(&live.world).expect("вылазка").node;
+    let cat = live.entity_of("sp3");
+    live.world.entity_mut(cat).insert(Posted {
+        spot: node,
+        lent: true,
+        picked: false,
+    });
+
+    let json = live.save().expect("снимок");
+    let mut loaded = Sim::load_from(yaml, &json).expect("загрузка");
+    assert!(
+        loaded.world.resource::<Teams>().list.is_empty(),
+        "групп игрок не заводил",
+    );
+    let mut q = loaded.world.query::<&Mission>();
+    let crew = q.single(&loaded.world).expect("вылазка").crew;
+    assert_eq!(crew, None, "вылазка осталась без группы");
+    assert_eq!(loaded.post_of("sp3"), Some(node), "и дежурный при ней");
+}

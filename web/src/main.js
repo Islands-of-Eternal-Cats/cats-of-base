@@ -949,10 +949,11 @@ function pickSquad(x, y) {
   // Выбранная База переживает смену отряда (§12.355).
   mapHome = atHome();
   crewEdit = null;
-  // Полевой отряд (§12.498) повторным кликом снимается, как отряд дома: его
-  // выбирают командовать, и снятый выбор — это «приказов больше не даю».
+  // Отряд, который слушает приказы (§12.498, §12.531), повторным кликом
+  // снимается, как отряд дома: его выбирают командовать, и снятый выбор — это
+  // «приказов больше не даю».
   const field =
-    n.busy && !!missionsOut.find((m) => missionHolds(m, x, y))?.field?.live;
+    n.busy && takesOrders(missionsOut.find((m) => missionHolds(m, x, y)));
   if (field && leadHere) {
     raidHome = true;
     raidWinAt = null;
@@ -6058,7 +6059,10 @@ function crewList(snap, x, y) {
     const hurt = wounded.has(e.id);
     // Пока узел ведёт вылазку, состав уже в поле и не переигрывается: для этого
     // есть отзыв (`cancel_mission`), а не правка списка.
-    const off = hurt || !!node?.busy || !!e.away;
+    // Ушедшие, которым можно приказать (§12.531), не гаснут: клик по строке
+    // выбирает их отряд.
+    const orders = mine && !!raid?.squad.includes(e.id) && takesOrders(raid);
+    const off = !orders && (hurt || !!node?.busy || !!e.away);
     // Имя отряда — из ядра (`NodeSnap::name`, §12.300): номер вид не собирает.
     const where = no
       ? ` · ${esc(nodes[no - 1].name)}`
@@ -6108,7 +6112,9 @@ function crewList(snap, x, y) {
     // считалось, что «ранен» в самой строке и «в поле» в шапке отвечают за них.
     // Отвечали они на «что с котом», а не на «почему клик ничего не делает», —
     // и это разные вопросы, второй из которых оставался без ответа.
-    const tip = hurt
+    const tip = orders
+      ? ORDERS_TIP
+      : hurt
       ? "Ранен — на вылазку не берут, пока не заживёт"
       : node?.busy
         ? left
@@ -9641,6 +9647,13 @@ function nodeAt(tx, ty) {
 function squadRuled(n) {
   return !!n && n.auto >= 0;
 }
+// Слушает ли вылазка приказы снаружи (§12.531): и полевая, и с приказом
+// «выполни и вернись» — в пути и на дороге домой. Решает ядро: у собирающихся,
+// работающих с базы, на автоправиле и у «Пошарить рядом» поля нет
+// (`MissionSnap::field`).
+const ORDERS_TIP =
+  "Отряд слушает приказы: клик — выбрать, дальше гекс или участок на карте";
+const takesOrders = (m) => !!m?.field;
 // Отряды на автоповторе (§12.525) — список ядра. Ищут правило по группе, по
 // свободному коту и по идущей вылазке: у отряда без групп другого адреса нет.
 const rulesOf = () => lastSnap?.rules ?? [];
@@ -13757,8 +13770,9 @@ function nodeSite(x, y) {
   return siteIndexOf(meta?.missions?.[auto]?.site) ?? -1;
 }
 
-// Точка на ломаной на доле `f` её длины (0…1): там стоит значок отряда.
-function pointAlong(trail, f) {
+// Остаток ломаной от доли `f` её длины (0…1) до конца: первая точка — где
+// стоит значок отряда, дальше — что ему ещё идти (§12.532).
+function trailFrom(trail, f) {
   const seg = trail
     .slice(1)
     .map((p, k) => Math.hypot(p[0] - trail[k][0], p[1] - trail[k][1]));
@@ -13767,15 +13781,53 @@ function pointAlong(trail, f) {
     if (left <= seg[k] || k === seg.length - 1) {
       const t = seg[k] > 0 ? Math.min(1, left / seg[k]) : 0;
       const [a, b] = [trail[k], trail[k + 1]];
-      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      return [
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+        ...trail.slice(k + 1),
+      ];
     }
     left -= seg[k];
   }
-  return trail[0];
+  return trail;
 }
 
-// Значки ушедших отрядов на карте штаба (§12.292, §12.397): пунктир пути и
-// на нём **стопка портретов** отряда там, где он сейчас. Где стоять, считает
+// Путь отряда на карте штаба, который ещё впереди (§12.532): первая точка — где
+// отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Пусто —
+// рисовать нечего.
+function tripAhead(m) {
+  // Вдоль дороги участка идёт только **его собственный** заказ — тот, чью
+  // дорогу пишет участок (`lay_roads`). Зачистка очага (§12.198)
+  // приходит на участок со своей дорогой и работает в кружке (§12.322).
+  const walks =
+    (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
+  // Зачистка на гекс без участка (§12.495) идёт путём из ядра
+  // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
+  // Полевой отряд (§12.498) идёт по гексам из ядра: от своего гекса через
+  // оставшийся путь; где он внутри шага — доля `step` от `pace`.
+  const fieldTrail =
+    m.field?.live && siteHexPx
+      ? [m.field.at, ...(m.field.route ?? [])].map(siteHexPx)
+      : null;
+  const trail =
+    fieldTrail ??
+    (m.site >= 0
+      ? (walks ? siteTrails : siteApproaches)[m.site]
+      : spotTrail(m));
+  if (!trail) return { ahead: null, fieldTrail: null };
+  // Рисуется только путь впереди (§12.532): пройденное ни на что не отвечает.
+  // `way` мерит от базы, поэтому на обратной дороге ломаная идёт с конца.
+  const back = m.phase === "back";
+  const way = (m.way ?? 0) / 1000;
+  const ahead = fieldTrail
+    ? [fieldPoint(m.field, fieldTrail), ...fieldTrail.slice(1)]
+    : back
+      ? trailFrom([...trail].reverse(), 1 - way)
+      : trailFrom(trail, way);
+  return { ahead, fieldTrail };
+}
+
+// Значки ушедших отрядов на карте штаба (§12.292, §12.397): пунктир пути
+// впереди (§12.532) и в его начале **стопка портретов** отряда там, где он сейчас. Где стоять, считает
 // ядро (`MissionSnap::way`, тем же разложением срока, что и стадия, —
 // инвариант 14); здесь только длина ломаной. Узлы живут по отряду и правятся
 // на месте, как всё в штабе (§12.118): пересборка съедала бы клик по соседу и
@@ -13788,26 +13840,9 @@ function syncRaidTrips() {
   layer.ownerSVGElement?.classList.toggle("paused", speed === 0);
   const seen = new Set();
   missionsOut.forEach((m) => {
-    // Вдоль дороги участка идёт только **его собственный** заказ — тот, чью
-    // дорогу пишет участок (`lay_roads`). Зачистка очага (§12.198)
-    // приходит на участок со своей дорогой и работает в кружке (§12.322).
-    const walks =
-      (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
-    // Зачистка на гекс без участка (§12.495) идёт путём из ядра
-    // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
-    // Полевой отряд (§12.498) идёт по гексам из ядра: от своего гекса через
-    // оставшийся путь; где он внутри шага — доля `step` от `pace`.
-    const fieldTrail =
-      m.field?.live && siteHexPx
-        ? [m.field.at, ...(m.field.route ?? [])].map(siteHexPx)
-        : null;
-    const trail =
-      fieldTrail ??
-      (m.site >= 0
-        ? (walks ? siteTrails : siteApproaches)[m.site]
-        : spotTrail(m));
+    const { ahead, fieldTrail } = tripAhead(m);
     // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
-    if (!trail) return;
+    if (!ahead) return;
     const key = `${m.x},${m.y}`;
     seen.add(key);
     let g = layer.querySelector(`[data-key="${key}"]`);
@@ -13821,16 +13856,24 @@ function syncRaidTrips() {
         `<g class="map-trip-mark"></g>`;
       layer.appendChild(g);
     }
-    const path = trail
-      .map((p) => p.map((v) => v.toFixed(1)).join(","))
-      .join(" ");
-    for (const line of g.querySelectorAll("polyline"))
+    const back = m.phase === "back";
+    const setPoints = (line, pts) => {
+      const path = pts
+        .map((p) => p.map((v) => v.toFixed(1)).join(","))
+        .join(" ");
       if (line.getAttribute("points") !== path)
         line.setAttribute("points", path);
+    };
+    // Пунктир пишется от цели к отряду: штрихи отсчитываются от первой точки, и
+    // начатые от отряда ползли бы вместе с ним каждый тик.
+    const toSquad = [...ahead].reverse();
+    setPoints(g.querySelector(".map-trip-path"), toSquad);
     // Связь (§12.277): пока радист за рацией, по пути от базы бегут импульсы.
     // Режет она только дорогу, поэтому на работе импульсов нет.
     const radio = g.querySelector(".map-trip-radio");
-    const live = m.manned && (m.phase === "travel" || m.phase === "back");
+    // Бегут они прочь от базы: домой база — цель, наружу — за спиной отряда.
+    setPoints(radio, back ? toSquad : ahead);
+    const live = m.manned && (m.phase === "travel" || back);
     if (radio.style.display !== (live ? "" : "none"))
       radio.style.display = live ? "" : "none";
     const tags = tripTags(m);
@@ -13843,9 +13886,7 @@ function syncRaidTrips() {
     }
     // Место пишется CSS-свойством, а не атрибутом: снимок двигает стопку
     // скачком раз в тик, а переход в стиле сглаживает его в ровный ход.
-    const [x, y] = fieldTrail
-      ? fieldPoint(m.field, fieldTrail)
-      : pointAlong(trail, (m.way ?? 0) / 1000);
+    const [x, y] = ahead[0];
     const at = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     if (mark.style.transform !== at) mark.style.transform = at;
     // На работе отряд стоит кругом у участка (`syncOrbits`), а не стопкой на
@@ -13944,7 +13985,7 @@ function syncGoMark() {
 // у ушедшего (`syncRaidTrips`), — сглаженный и в цвет отряда, — чтобы выбор и
 // уход читались одной линией. Путь считает ядро: у участка — подход
 // `siteApproaches` (тот самый, по которому пойдёт вылазка), у «Дойти сюда» —
-// `GoSnap::route` (от гекса отряда, снаружи — от его гекса). Прямую в JS не
+// `GoSnap::route` (снаружи — от точки, где отряд нарисован, §12.534). Прямую в JS не
 // считаем: она разошлась бы с ходом отряда.
 function plannedTrail() {
   const node = !raidHome && raidWinAt ? pickAt(raidWinAt.x, raidWinAt.y) : null;
@@ -13959,10 +14000,14 @@ function plannedTrail() {
       go.at[1] === aim[1] &&
       `${go.x},${go.y},${aim.join(",")}` === goAimSent;
     const route = fresh && !go.here ? (go.route ?? []) : [];
-    return {
-      tint,
-      trail: route.length > 1 ? smoothTrail(route.map(siteHexPx)) : [],
-    };
+    if (route.length < 2) return { tint, trail: [] };
+    const line = route.map(siteHexPx);
+    // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),
+    // а не от центра гекса, где он числится: та выходила мимо портретов.
+    const out = fieldOfNode(node);
+    const from = out && tripAhead(out).ahead?.[0];
+    if (from) line[0] = from;
+    return { tint, trail: smoothTrail(line) };
   }
   if (!(mapPick >= 0)) return { tint, trail: [] };
   // Отряд снаружи пойдёт от своего гекса, а этой дороги у снимка нет: молчим,
@@ -21838,9 +21883,10 @@ function crewGroups(sel) {
         y: n.y,
         on,
         busy: n.busy,
-        // Полевой отряд (§12.498) ждёт приказов — его выбор подсвечивается
-        // акцентом, как у отряда дома: клик по гексу и «Туда» адресованы ему.
-        field: !!(n.busy && raid?.field?.live),
+        // Отряд слушает приказы (§12.498, §12.531) — его выбор подсвечивается
+        // акцентом, как у отряда дома: клик по гексу и «Отправить» адресованы
+        // ему.
+        field: n.busy && takesOrders(raid),
         ruled: squadRuled(n),
         folded,
         // В правке у имени карандаш переименования (§12.359).
@@ -21973,10 +22019,15 @@ function crewGroups(sel) {
           : duty && !note
             ? "дежурит у рации"
             : note;
+    // Ушедший свободный кот отмечаться не может, зато его отряду можно
+    // приказать (§12.531): клик по строке выбирает вылазку, как у кота группы.
+    const orders = !!trip && takesOrders(trip);
     const pick =
-      `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${unready ? " idle" : ""}${can ? "" : " off"}"` +
+      (orders
+        ? `<button class="tool crew-pick" data-x="${trip.x}" data-y="${trip.y}"`
+        : `<button class="tool crew-pick nearby-pick${on ? " on" : ""}${unready ? " idle" : ""}${can ? "" : " off"}"`) +
       ` data-key="npick@${esc(e.id)}" data-id="${esc(e.id)}"` +
-      ` data-tip="${esc(tip)}">` +
+      ` data-tip="${esc(orders ? ORDERS_TIP : tip)}">` +
       portraitHtml(e.sprite, "crew-face", catFacts(e)) +
       '<span class="crew-text">' +
       `<span class="crew-id">${esc(e.id)}${guideMark(e, led, null, guide)}</span>` +
@@ -22065,7 +22116,7 @@ function crewGroups(sel) {
               on: !!sel?.loose && sel.x === m.x && sel.y === m.y,
               busy: true,
               loose: true,
-              field: !!m.field?.live,
+              field: takesOrders(m),
               html: squadHeadHtml(esc(loose.name), m, loose),
             },
             rows: [],
@@ -22615,7 +22666,16 @@ function tripHtml(m, node, rule) {
           `<i>сила ${m.strength} против сложности ${m.danger}</i></div>`
         : "") +
       missionLootRow(def, m.share, !!m.samples, m.loot, m.gather, true);
-  const link = linkRow(m);
+  // Перенаправить можно и того, кто вернётся сам (§12.531): без слова полоса
+  // вылазки читалась бы как «ждите возвращения».
+  const orders = takesOrders(m)
+    ? '<div class="cat-sub crew-link">слушают приказы' +
+      (m.field.reserve >= 1e9
+        ? ""
+        : ` · запас хода ${spanText(m.field.reserve)}`) +
+      "</div>"
+    : "";
+  const link = orders + linkRow(m);
   const act = [];
   if (!m.away)
     act.push(

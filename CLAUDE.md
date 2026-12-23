@@ -360,6 +360,11 @@ cargo test whole_room_is_erased_completely -- --nocapture
   ⚠️ **«↻» ставит правило на весь собранный отряд** (§12.525, отменяет §12.493): группы, свободные или
   смесь. «Автомиссии» рисуют отряд одним блоком по `Snapshot::rules` (`ruleOfNode` · `ruleOfCat` ·
   `ruleOfRaid`), × шлёт `dropAutoSquad`. Стол нужен любому отряду, и «все столы заняты» — причина и у группы.
+  ⚠️ **Отряд в пути и по дороге домой слушает приказы** (§12.531, `takesOrders` — у вылазки есть
+  `MissionSnap::field`): шапка яркая, клик по строке любого его кота выбирает отряд. `FieldSnap::live` —
+  другое: ждёт ли он приказа или вернётся сам.
+  ⚠️ **Путь отряда на карте штаба считает одно выражение — `tripAhead`** (§12.532, §12.534): только
+  то, что впереди, и от точки, где стоят портреты; с неё же начинается пунктир «Дойти сюда».
   ⚠️ **Заказ чужого автоправила из колонки штаба выброшен, как ушедший** (§12.486, `ruledElsewhere`
   в `syncRaidCards`), даже пока отряд ждёт сбора.
   ⚠️ **Записка временно спрятана** (`HIDE_NOTE` в `main.js`, `lore:note` в `HIDDEN_ARTICLES`
@@ -2475,7 +2480,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1337 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1338 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `repeat` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki` · `workers`); общие хелперы и сборка мира —
