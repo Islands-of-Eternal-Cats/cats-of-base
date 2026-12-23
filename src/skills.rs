@@ -634,7 +634,7 @@ pub(crate) fn assign_study(
     // Кот дрожал на месте, брифинг ждал радиста, класс — ученика.
     let gathering: Vec<(i32, i32)> = missions
         .iter()
-        .filter(|m| m.left == 0)
+        .filter(|m| !m.gone)
         .map(|m| m.key())
         .collect();
     let mut idle: Vec<(&str, Entity, (i32, i32), usize, i32, i32)> = free_cats
@@ -942,7 +942,7 @@ pub(crate) fn assign_self_study(
     // Радист собирающегося отряда сидит брифинг, а не урок (§12.286).
     let gathering: Vec<(i32, i32)> = missions
         .iter()
-        .filter(|m| m.left == 0)
+        .filter(|m| !m.gone)
         .map(|m| m.key())
         .collect();
     let mut free: Vec<_> = idle

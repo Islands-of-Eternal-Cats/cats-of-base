@@ -40,12 +40,12 @@ use crate::hex::{Hex, spot_code, spot_of};
 use crate::jobs::{BUILD_WORK, Plan, build_spot, may_build, site_clutter, work_spot};
 use crate::map::{BaseMap, DIRS, rect_cells};
 use crate::missions::{
-    Crew, FIELD_STAY_MAX, Phase, Readiness, Stamina, crew_danger, crew_force, crew_traits,
-    drop_order, duration, exit_cells, faction_is_met, field_lack, field_road, field_route,
-    field_stay, field_way, field_work, gather_squad, guide_cut, guide_of, guide_value, loot_count,
-    nearest_exit, node_cells, node_count, numbered_as, order_hex, outcome, phase, readiness,
-    squad_label, squad_name_gate, stamina_of, sway, tidy_squad_name, travel, turn_home, way,
-    work_done,
+    Crew, FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, crew_traits, drop_order,
+    duration, exit_cells, faction_is_met, field_lack, field_phase, field_road, field_route,
+    field_stay, field_way, field_work, gather_squad, guide_cut, guide_of, guide_value, hex_len,
+    nearest_exit, node_cells, node_count, numbered_as, order_hex, order_spur, outcome, readiness,
+    squad_label, squad_name_gate, stamina_of, sway, take_order, tidy_squad_name, travel, trip_left,
+    turn_home, way, way_back,
 };
 use crate::movement::note_clutter;
 use crate::movement::{Busy, is_stuck};
@@ -2727,8 +2727,7 @@ impl Sim {
             rs.sites.iter().map(|s| SiteRule { at: s.at }).collect(),
             rs.outskirts.home,
         ));
-        // Шаг по гексу для полевого отряда (§12.498): у обычной вылазки он уже
-        // в дороге заказа, полевой шагает по гексам сам.
+        // Шаг по гексу для полевого отряда (§12.498, §12.530).
         world.insert_resource(FieldRules {
             pace: rs.outskirts.pace,
             pack: rs.outskirts.pack,
@@ -5441,10 +5440,12 @@ impl Sim {
             // Вылазок по заказу бывает несколько (§12.363): отряды и свободные
             // коты разом. Состав — все, срок — самой долгой.
             let missions: Vec<(Entity, i32)> = {
+                let pace = self.world.resource::<FieldRules>().step();
+                let home = self.world.resource::<SiteRules>().1;
                 let mut q = self.world.query::<(Entity, &Mission)>();
                 q.iter(&self.world)
                     .filter(|(_, m)| m.def == def)
-                    .map(|(e, m)| (e, m.left))
+                    .map(|(e, m)| (e, trip_left(m, hex_len(pace, m.cut), home)))
                     .collect()
             };
             let running = !missions.is_empty();
@@ -5852,12 +5853,13 @@ impl Sim {
             spot,
             // Срок пока неизвестен: он зависит от того, сколько лап дойдёт до
             // шлюза, и замерзает в момент ухода (§12.70).
-            left: 0,
+            gone: false,
             span: 0,
             covered: 0,
             saved: 0,
             verdict: None,
-            travel: 0,
+            cut: 0,
+            leg: 0,
             toll: 0,
             abilities: 0,
             gather: 0,
@@ -5869,7 +5871,7 @@ impl Sim {
             harmed: 0,
             due: 0,
             rest: Vec::new(),
-            field: None,
+            field: Field::default(),
         });
         let mission_e = mission_e.id();
         // Спящие в `crew` теперь есть (§12.191) — их отсекает `ready` ниже, и
@@ -5951,67 +5953,28 @@ impl Sim {
             .map(|(e, _)| e)
     }
 
-    /// Полевое состояние вылазки (§12.498) — какое есть, а у обычной вылазки в
-    /// поле — каким оно станет по первому приказу: гекс по доле пути (`way`) на
-    /// прямой от базы к месту заказа, а добыча отработанного заказа — с собой.
+    /// Отряд вылазки как адресат приказа снаружи (§12.498, §12.530).
     ///
-    /// Отказ — тег: `home` (отряд ещё на базе), `working` (обычная вылазка
-    /// работает на месте: её исход не бросают, приказ — после конца работы),
-    /// `free` («Пошарить рядом» без стола: приказы снаружи идут тому, кто
-    /// занял стол, — иначе в поле ходило бы больше вылазок, чем столов).
-    /// Состав любой: отряд, смесь, свободные коты (§12.523). `working_ok`
-    /// пускает и работающих — «Домой» бросает работу.
+    /// Отказ — тег: `home` (отряд ещё на базе), `working` (отряд с приказом
+    /// «выполни и вернись» работает на месте: её исход не бросают, приказ —
+    /// после конца работы), `free` («Пошарить рядом» без стола: приказы снаружи
+    /// идут тому, кто занял стол, — иначе в поле ходило бы больше вылазок, чем
+    /// столов). Состав любой: отряд, смесь, свободные коты (§12.523).
+    /// `working_ok` пускает и работающих — «Домой» бросает работу.
     fn field_of(&mut self, mission_e: Entity, working_ok: bool) -> Result<Field, &'static str> {
-        if !self.crew_of(mission_e).iter().any(|&(_, away)| away) {
-            return Err("home");
-        }
         let Some(m) = self.world.get::<Mission>(mission_e) else {
             return Err("home");
         };
-        if let Some(field) = &m.field {
-            return Ok(field.clone());
+        if !m.gone {
+            return Err("home");
         }
         if m.solo {
             return Err("free");
         }
-        let (def, site, spot, verdict) = (m.def, m.site, m.spot, m.verdict);
-        let (trip, span, left) = (m.travel, m.span, m.left);
-        let (toll, abilities, gather) = (m.toll, m.abilities, m.gather);
-        let working = verdict.is_none() && phase(trip, span, left) == Phase::Work;
-        if working && !working_ok {
+        if m.field.back && m.field.working() && !working_ok {
             return Err("working");
         }
-        let sites = self.world.resource::<SiteRules>();
-        let home = sites.1;
-        let line = crate::hex::hex_line(home, order_hex(sites, site, spot));
-        let last = line.len().saturating_sub(1) as i64;
-        let idx = (i64::from(way(trip, span, left)) * last + 500) / 1000;
-        let at = line[usize::try_from(idx.clamp(0, last)).unwrap_or(0)];
-        let mut field = Field {
-            at,
-            ..Field::default()
-        };
-        if let (Some(v), Some(rule)) = (verdict, self.world.resource::<MissionRules>().0.get(def)) {
-            let crew = Crew {
-                road_cut: 0,
-                work_toll: toll,
-                abilities,
-                toll_grants: 0,
-                collectors: gather,
-                paws: 100,
-                sweep: false,
-            };
-            let n = self.world.resource::<RaidTally>().of(def).saturating_sub(1);
-            let items = self.world.resource::<ItemRules>();
-            for &(item, count) in rule.loot_for(n) {
-                let got = loot_count(items, crew, item, count, 0) * v.share / 100;
-                if got > 0 {
-                    field.carry(item, got);
-                }
-            }
-            field.rescued = rule.rescue && !v.failed;
-        }
-        Ok(field)
+        Ok(m.field.clone())
     }
 
     /// Шкалы котов вылазки для запаса хода (§12.498), по `id`.
@@ -6125,7 +6088,7 @@ impl Sim {
             Ok(f) => f,
             Err(t) => return t,
         };
-        if field.goal == Goal::Work && field.work > 0 {
+        if field.working() {
             return "working";
         }
         if self.field_ruled(mission_e) {
@@ -6143,7 +6106,7 @@ impl Sim {
         let home = self.world.resource::<SiteRules>().1;
         // Дорога от точки на ребре (`field_way`, §12.514) — та же, что у
         // автоповорота: шага запаса больше нет, автоповорот точен.
-        let walk = field_way(pace, field, to).1 + field_road(pace, to, home);
+        let walk = field_way(pace, field, to, 0).1 + field_road(pace, to, home);
         let needs = self.world.resource::<NeedRules>();
         let hurts = self.world.resource::<HealthRules>();
         cats.iter()
@@ -6213,7 +6176,7 @@ impl Sim {
         asked: Option<Hex>,
     ) -> Result<(i32, i32, i32, i32, Vec<String>), &'static str> {
         let field = self.field_of(mission_e, false)?;
-        if field.goal == Goal::Work && field.work > 0 {
+        if field.working() {
             return Err("working");
         }
         if self.field_ruled(mission_e) {
@@ -6272,8 +6235,9 @@ impl Sim {
         let pace = self.hex_pace(&cats);
         let sites = self.world.resource::<SiteRules>();
         let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let there = field_way(pace, &field, target).1;
-        let back = field_road(pace, target, home);
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let there = field_way(pace, &field, target, spur).1;
+        let back = way_back(pace, target, spur, home);
         let workers = self.workers_of(&cats, def, Some(there + back));
         if rule.rescue && workers.len() < rule.squad {
             return Err("few");
@@ -6293,32 +6257,23 @@ impl Sim {
         ))
     }
 
-    /// Сделать вылазку полевой (§12.498): по первому приказу обычная вылазка
-    /// в поле становится фигурой на гексе — срок и заказ сброшены, добыча
-    /// отработанного заказа с собой. Полевой ничего не делает.
-    fn make_field(&mut self, mission_e: Entity, field: Field) {
-        let Some(mut m) = self.world.get_mut::<Mission>(mission_e) else {
-            return;
-        };
-        if m.field.is_some() {
-            return;
-        }
-        m.field = Some(field);
-        m.def = NO_ORDER;
-        m.site = None;
-        m.spot = None;
-        m.workers.clear();
-        m.verdict = None;
-        m.left = 0;
-        m.span = 0;
-        m.travel = 0;
-        m.drained = 0;
-        m.harmed = 0;
+    /// Подход к месту заказа для этих котов (§12.530) — тем же `order_spur`,
+    /// каким приказ проложит путь: одно выражение на ворота и прогноз.
+    fn spur_of(
+        &self,
+        rule: &MissionRule,
+        cats: &[Entity],
+        spot: Option<Hex>,
+        target: Hex,
+        len: i32,
+    ) -> i32 {
+        let sites = self.world.resource::<SiteRules>();
+        let rule = crate::missions::aimed(rule, sites, self.world.resource::<FieldRules>(), spot);
+        order_spur(&rule, sites, len, self.traits_of(cats).road_cut, target)
     }
 
-    /// Приказ отряду снаружи: идти на гекс и стоять (§12.498). Обычная
-    /// вылазка в поле становится полевой: заказ, к которому шли, бросается, а
-    /// добыча отработанного — с собой. Адрес — отряд, как у «Отменить».
+    /// Приказ отряду снаружи: идти на гекс и стоять (§12.498). Заказ,
+    /// к которому шли, бросается, а добыча отработанного — с собой. Адрес — отряд, как у «Отменить».
     pub fn field_go(&mut self, x: i32, y: i32, code: i32) -> bool {
         note(&mut self.world, format!("field_go {x} {y} {code}"));
         let (Some(mission_e), Some(to)) = (self.mission_at(x, y), spot_of(code)) else {
@@ -6331,13 +6286,12 @@ impl Sim {
             return false;
         };
         let pace = self.mission_pace(mission_e);
-        let (mut field, _) = field_way(pace, &field, to);
+        let (mut field, _) = field_way(pace, &field, to, 0);
         field.goal = Goal::Stand;
         field.turned = false;
-        self.make_field(mission_e, field.clone());
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
             drop_order(&mut field, &mut m);
-            m.field = Some(field);
+            m.field = field;
         }
         true
     }
@@ -6363,7 +6317,12 @@ impl Sim {
         ) else {
             return false;
         };
-        let Ok(field) = self.field_of(mission_e, false) else {
+        let Ok(mut field) = self.field_of(mission_e, false) else {
+            return false;
+        };
+        // Приказ снаружи назад не ведёт: отработал — жди следующего.
+        field.back = false;
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
             return false;
         };
         let target = order_hex(self.world.resource::<SiteRules>(), site, spot);
@@ -6374,24 +6333,31 @@ impl Sim {
             .collect();
         let pace = self.hex_pace(&cats);
         let home = self.world.resource::<SiteRules>().1;
-        let walk = field_way(pace, &field, target).1 + field_road(pace, target, home);
-        let workers = self.workers_of(&cats, def, Some(walk));
-        let workers = self.workers_field(&cats, &workers);
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let walk = field_way(pace, &field, target, spur).1 + way_back(pace, target, spur, home);
+        let hands = self.workers_of(&cats, def, Some(walk));
+        let workers = self.workers_field(&cats, &hands);
         self.worker_pick.remove(&def);
-        let (mut field, _) = field_way(pace, &field, target);
-        field.goal = Goal::Work;
-        field.work = 0;
-        field.work_span = 0;
-        field.turned = false;
-        self.make_field(mission_e, field.clone());
+        let traits = self
+            .order_traits(&cats, &hands)
+            .fielded(rule.abilities, self.abilities_active());
+        let sites = self.world.resource::<SiteRules>().clone();
+        let field_rules = *self.world.resource::<FieldRules>();
+        let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
             m.def = def;
             m.site = site;
             m.spot = spot;
             m.workers = workers;
-            m.drained = 0;
-            m.harmed = 0;
-            m.field = Some(field);
+            take_order(
+                &mut m,
+                &field,
+                &aimed,
+                &sites,
+                &field_rules,
+                traits,
+                hands.len(),
+            );
         }
         true
     }
@@ -6412,10 +6378,12 @@ impl Sim {
         };
         let home = self.world.resource::<SiteRules>().1;
         let pace = self.mission_pace(mission_e);
-        self.make_field(mission_e, field.clone());
+        if field.goal == Goal::Home {
+            return true;
+        }
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
             turn_home(&mut field, &mut m, home, pace);
-            m.field = Some(field);
+            m.field = field;
         }
         true
     }
@@ -6493,12 +6461,13 @@ impl Sim {
                 brief: 0,
                 site: None,
                 spot: None,
-                left: 0,
+                gone: false,
                 span: 0,
                 covered: 0,
                 saved: 0,
                 verdict: None,
-                travel: 0,
+                cut: 0,
+                leg: 0,
                 toll: 0,
                 abilities: 0,
                 gather: 0,
@@ -6510,11 +6479,11 @@ impl Sim {
                 harmed: 0,
                 due: 0,
                 rest: Vec::new(),
-                field: Some(Field {
+                field: Field {
                     at: home,
                     route,
                     ..Field::default()
-                }),
+                },
             })
             .id();
         self.muster_crew(mission_e, crew, &ready);
@@ -6536,7 +6505,7 @@ impl Sim {
     fn go_plan(&mut self, cats: &[Entity], from: Option<&Field>, to: Hex) -> GoPlan {
         let pace = self.hex_pace(cats);
         let home = self.world.resource::<SiteRules>().1;
-        let road = from.map_or(field_road(pace, home, to), |f| field_way(pace, f, to).1);
+        let road = from.map_or(field_road(pace, home, to), |f| field_way(pace, f, to, 0).1);
         let back = field_road(pace, to, home);
         let walk = road + back;
         let mut crew = self.stamina_of_cats(cats);
@@ -6604,11 +6573,11 @@ impl Sim {
                 }
             };
             snap.field = true;
-            snap.here = field.at == to && field.route.is_empty();
+            snap.here = field.at == to && !field.moving();
             // Путь — от точки на ребре (§12.514): тем же `field_way`, каким
             // отряд пойдёт.
             let pace = self.mission_pace(mission_e);
-            let (way, road) = field_way(pace, &field, to);
+            let (way, road) = field_way(pace, &field, to, 0);
             snap.route = std::iter::once(way.at).chain(way.route).collect();
             if snap.home {
                 // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
@@ -6715,8 +6684,9 @@ impl Sim {
         let pace = self.hex_pace(&cats);
         let sites = self.world.resource::<SiteRules>();
         let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let road = field_way(pace, field, target).1;
-        let back = field_road(pace, target, home);
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let road = field_way(pace, field, target, spur).1;
+        let back = way_back(pace, target, spur, home);
         let workers = self.workers_of(&cats, def, Some(road + back));
         let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
         let skill_rules = self.world.resource::<SkillRules>();
@@ -6765,10 +6735,12 @@ impl Sim {
         if self.field_ruled(mission_e) {
             return (mission_e, None, "auto".to_string());
         }
-        let live = self
+        // Отряд с приказом «выполни и вернись» штаб показывает вылазкой.
+        let live = !field.back;
+        let work = self
             .world
             .get::<Mission>(mission_e)
-            .is_some_and(|m| m.field.is_some());
+            .map_or(0, crate::missions::field_done);
         let pace = self.mission_pace(mission_e);
         let home = self.world.resource::<SiteRules>().1;
         let reserve = {
@@ -6798,7 +6770,7 @@ impl Sim {
         // Досягаемое — круг, который запас хода покрывает туда и обратно,
         // вдобавок к дороге домой; дальше `field_go_gate` режет точно.
         // Работающему «иди сюда» не отдать — досягаемого у него нет.
-        let radius = match field.goal == Goal::Work && field.work > 0 {
+        let radius = match field.working() {
             true => -1,
             false => (reserve * crate::missions::STRIDE / pace).clamp(0, FIELD_REACH),
         };
@@ -6820,12 +6792,12 @@ impl Sim {
             step: field.step,
             pace,
             goal: field.goal.tag().to_string(),
-            work: crate::missions::field_done(&field),
+            work,
             carried: field.carried.clone(),
             turned: field.turned,
             camp: field.camp,
             reserve,
-            home: field_way(pace, &field, home).1,
+            home: field_way(pace, &field, home, 0).1,
             orders,
             spans,
             shorts,
@@ -8165,7 +8137,7 @@ impl Sim {
                 .filter(|m| !m.solo)
                 .map(|m| {
                     let road = crate::missions::time_ahead(m, pace, home);
-                    (m.key(), m.left > 0, road)
+                    (m.key(), m.gone, road)
                 })
                 .collect()
         };
@@ -10543,7 +10515,7 @@ impl Sim {
         let mut gathering: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world)
-                .filter(|m| m.left == 0 && !m.solo)
+                .filter(|m| !m.gone && !m.solo)
                 .map(Mission::key)
                 .collect()
         };
@@ -11742,9 +11714,9 @@ impl Sim {
                     paws: a.paws + c.paws,
                     sweep: a.sweep || c.sweep,
                 });
-                let traits = match m.span {
-                    0 => joined.fielded(rule.map_or(0, |r| r.abilities), active),
-                    _ => Crew {
+                let traits = match m.gone {
+                    false => joined.fielded(rule.map_or(0, |r| r.abilities), active),
+                    true => Crew {
                         road_cut,
                         work_toll: m.toll,
                         abilities: m.abilities,
@@ -11767,10 +11739,7 @@ impl Sim {
                     0 => rule.map_or(0, |r| duration(r, hands().count(), traits)),
                     frozen => frozen,
                 };
-                let road = match m.span {
-                    0 => rule.map_or(0, |r| travel(r, traits)),
-                    _ => m.travel,
-                };
+                let len = hex_len(field_rules.step(), m.cut);
                 // С §12.277 связь в силу не входит: она режет дорогу, и
                 // в снимок едет числом уже срезанных тиков (`comms`).
                 let comms = m.saved;
@@ -11800,7 +11769,7 @@ impl Sim {
                     // По нему вид узнаёт вылазку отряда и радиста на брифинге.
                     x: m.key().0,
                     y: m.key().1,
-                    left: m.left,
+                    left: trip_left(m, len, home),
                     total: span,
                     squad: mine().map(|(_, id, ..)| id.clone()).collect(),
                     workers: hands().map(|(_, id, ..)| id.clone()).collect(),
@@ -11820,24 +11789,20 @@ impl Sim {
                     // шлюза, никакой дороги ещё нет, а «идут к месту» под
                     // стоящей на базе бригадой читается как поломка — ровно та
                     // же, из-за которой рядом живёт `resting`.
-                    // У полевого отряда срока нет, стадия — по его делу (§12.529).
-                    phase: match (&m.field, rule, mine().any(|&(_, _, away, ..)| away)) {
-                        (Some(f), _, true) => {
-                            crate::missions::field_phase(f).map_or("", |p| p.tag())
-                        }
-                        (None, Some(_), true) => phase(road, span, m.left).tag(),
-                        _ => "",
+                    // Одно выражение на все вылазки — по делу отряда (§12.529, §12.530).
+                    phase: match m.gone {
+                        true => field_phase(&m.field).map_or("", |p| p.tag()),
+                        false => "",
                     },
-                    // Где отряд на карте (§12.292) — тем же разложением срока.
-                    way: match (rule, mine().any(|&(_, _, away, ..)| away)) {
-                        (Some(_), true) => way(road, span, m.left),
-                        _ => 0,
+                    // Где отряд на карте (§12.292): доля пути от базы к месту.
+                    way: match m.gone {
+                        true => way(m, len, home),
+                        false => 0,
                     },
-                    // Докуда сделана работа (§12.397) — тем же разложением.
-                    work: match (&m.field, rule, mine().any(|&(_, _, away, ..)| away)) {
-                        (Some(f), _, true) => crate::missions::field_done(f),
-                        (None, Some(_), true) => work_done(road, span, m.left),
-                        _ => 0,
+                    // Докуда сделана работа (§12.397).
+                    work: match m.gone {
+                        true => crate::missions::field_done(m),
+                        false => 0,
                     },
                     // Ждать отряд может только на базе: за шлюзом не спят.
                     resting: mine().any(|&(.., resting, _, _, _)| resting),

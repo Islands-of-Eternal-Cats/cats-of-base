@@ -2413,8 +2413,11 @@ impl Sim {
 
     /// Идёт ли вылазка по этому заказу и сколько ей осталось.
     fn raid_left(&mut self, def: usize) -> Option<i32> {
+        let (pace, home) = self.field_scale();
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).find(|m| m.def == def).map(|m| m.left)
+        q.iter(&self.world)
+            .find(|m| m.def == def)
+            .map(|m| left_of(m, pace, home))
     }
 
     /// Сделать предмет снаряжением: сколько силы он даёт отряду (§12.29).
@@ -2521,7 +2524,7 @@ impl Sim {
     /// нет.
     fn mission_travel(&mut self) -> Option<i32> {
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).next().map(|m| m.travel)
+        q.iter(&self.world).next().map(|m| 2 * m.leg / 100)
     }
 
     /// Приписать **всем** котам мира одни и те же вещи (§12.268) — мимо ворот
@@ -3656,9 +3659,24 @@ impl Sim {
         q.iter(&self.world).next().map(|m| m.span)
     }
 
-    fn mission_left(&mut self) -> Option<i32> {
+    /// Шаг по гексу и гекс базы — мера дороги отряда (§12.530).
+    fn field_scale(&self) -> (i32, crate::hex::Hex) {
+        (
+            self.world.resource::<FieldRules>().step(),
+            self.world.resource::<SiteRules>().1,
+        )
+    }
+
+    /// Докуда сделана работа на месте, в тысячных (§12.397) — как в снимке.
+    fn mission_done(&mut self) -> Option<i32> {
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).next().map(|m| m.left)
+        q.iter(&self.world).next().map(crate::missions::field_done)
+    }
+
+    fn mission_left(&mut self) -> Option<i32> {
+        let (pace, home) = self.field_scale();
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world).next().map(|m| left_of(m, pace, home))
     }
 
     /// Где отряд сейчас (§12.168) — тем же выражением, каким стадию считает
@@ -3666,29 +3684,19 @@ impl Sim {
     /// и стадии тоже.
     fn mission_phase(&mut self) -> Option<&'static str> {
         let mut q = self.world.query::<&Mission>();
-        let (span, left, travel) = q
-            .iter(&self.world)
-            .next()
-            .map(|m| (m.span, m.left, m.travel))?;
-        if span == 0 {
-            return None;
-        }
-        Some(crate::missions::phase(travel, span, left).tag())
+        let m = q.iter(&self.world).next().filter(|m| m.gone)?;
+        crate::missions::field_phase(&m.field).map(|p| p.tag())
     }
 
     /// Докуда отряд дошёл по пути к месту, в тысячных (§12.292) — тем же
     /// выражением, каким значок ставит снимок. `None` — миссии нет или отряд
     /// ещё не ушёл.
     fn mission_way(&mut self) -> Option<i32> {
+        let (pace, home) = self.field_scale();
         let mut q = self.world.query::<&Mission>();
-        let (span, left, travel) = q
-            .iter(&self.world)
-            .next()
-            .map(|m| (m.span, m.left, m.travel))?;
-        if span == 0 {
-            return None;
-        }
-        Some(crate::missions::way(travel, span, left))
+        let m = q.iter(&self.world).next().filter(|m| m.gone)?;
+        let len = crate::missions::hex_len(pace, m.cut);
+        Some(crate::missions::way(m, len, home))
     }
 
     /// Место брифинга миссии; `None` — миссии нет.
@@ -3882,4 +3890,9 @@ impl Sim {
             .filter(|(dx, dy)| map.tile_at(x + dx, y + dy) >= 0)
             .count() as i32
     }
+}
+
+/// Сколько отряду осталось снаружи (§12.530) — как в снимке.
+fn left_of(m: &Mission, pace: i32, home: crate::hex::Hex) -> i32 {
+    crate::missions::trip_left(m, crate::missions::hex_len(pace, m.cut), home)
 }

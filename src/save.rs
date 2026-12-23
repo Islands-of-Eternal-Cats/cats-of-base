@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 65;
+pub(crate) const FORMAT: u32 = 66;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -811,7 +811,9 @@ pub(crate) struct MissionDto {
     /// Сколько отряд уже просидел на брифинге (§12.280).
     #[serde(default)]
     pub(crate) brief: i32,
-    pub(crate) left: i32,
+    /// Отряд за шлюзом (§12.530).
+    #[serde(default)]
+    pub(crate) gone: bool,
     /// Набежавшая связь (§12.60). Состояние вылазки, а не правило: без него
     /// загруженная партия теряла бы накопленный бонус.
     #[serde(default)]
@@ -844,7 +846,9 @@ pub(crate) struct MissionDto {
     /// до 37: у старого снимка отряд в поле приехал бы с нулевой дорогой, то
     /// есть сразу «работают», и без образцов.
     #[serde(default)]
-    pub(crate) travel: i32,
+    pub(crate) cut: i32,
+    #[serde(default)]
+    pub(crate) leg: i32,
     #[serde(default)]
     pub(crate) toll: i32,
     /// Возможности ушедшего отряда (§12.260), маской.
@@ -871,9 +875,9 @@ pub(crate) struct MissionDto {
     pub(crate) drained: i32,
     #[serde(default)]
     pub(crate) harmed: i32,
-    /// Полевое состояние отряда (§12.498). `FORMAT` 61.
+    /// Отряд снаружи (§12.498); с `FORMAT` 66 — у каждой вылазки (§12.530).
     #[serde(default)]
-    pub(crate) field: Option<FieldDto>,
+    pub(crate) field: FieldDto,
 }
 
 /// Отряд снаружи как фигура на карте (§12.498) — `Field` один в один.
@@ -884,13 +888,16 @@ pub(crate) struct FieldDto {
     pub(crate) route: Vec<Hex>,
     #[serde(default)]
     pub(crate) step: i32,
-    /// `step` в сотых тика (§12.514). Снимок до него писал тики — их
-    /// загрузка переводит, и отряд идёт оставшийся шаг столько же тиков.
-    #[serde(default)]
-    pub(crate) units: bool,
     /// `stand` · `work` · `home` — тег, как в снимке.
     #[serde(default)]
     pub(crate) goal: String,
+    /// Подход к месту заказа и приказ «выполни и вернись» (§12.530).
+    #[serde(default)]
+    pub(crate) spur: i32,
+    #[serde(default)]
+    pub(crate) off: i32,
+    #[serde(default)]
+    pub(crate) back: bool,
     #[serde(default)]
     pub(crate) work: i32,
     #[serde(default)]
@@ -1063,14 +1070,15 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     node: m.node,
                     exit: m.exit,
                     brief: m.brief,
-                    left: m.left,
+                    gone: m.gone,
                     span: m.span,
                     covered: m.covered,
                     saved: m.saved,
                     verdict: m.verdict.map(|v| (v.share, v.failed)),
                     site: m.site,
                     spot: m.spot,
-                    travel: m.travel,
+                    cut: m.cut,
+                    leg: m.leg,
                     toll: m.toll,
                     abilities: m.abilities,
                     gather: m.gather,
@@ -1080,19 +1088,21 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     workers: m.workers.clone(),
                     drained: m.drained,
                     harmed: m.harmed,
-                    field: m.field.as_ref().map(|f| FieldDto {
-                        at: f.at,
-                        route: f.route.clone(),
-                        step: f.step,
-                        units: true,
-                        goal: f.goal.tag().to_string(),
-                        work: f.work,
-                        work_span: f.work_span,
-                        carried: f.carried.clone(),
-                        rescued: f.rescued,
-                        turned: f.turned,
-                        camp: f.camp,
-                    }),
+                    field: FieldDto {
+                        at: m.field.at,
+                        route: m.field.route.clone(),
+                        step: m.field.step,
+                        spur: m.field.spur,
+                        off: m.field.off,
+                        back: m.field.back,
+                        goal: m.field.goal.tag().to_string(),
+                        work: m.field.work,
+                        work_span: m.field.work_span,
+                        carried: m.field.carried.clone(),
+                        rescued: m.field.rescued,
+                        turned: m.field.turned,
+                        camp: m.field.camp,
+                    },
                 }),
                 thing: match (e.get::<Thing>(), e.get::<Place>()) {
                     (Some(t), Some(p)) => {
@@ -1727,12 +1737,13 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 node: m.node,
                 exit: m.exit,
                 brief: m.brief,
-                left: m.left,
+                gone: m.gone,
                 span: m.span,
                 site: m.site,
                 spot: m.spot,
                 verdict: m.verdict.map(|(share, failed)| Verdict { share, failed }),
-                travel: m.travel,
+                cut: m.cut,
+                leg: m.leg,
                 toll: m.toll,
                 abilities: m.abilities,
                 gather: m.gather,
@@ -1745,25 +1756,25 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 // Прогноз сбора (§12.370) пересчитает следующий тик.
                 due: 0,
                 rest: Vec::new(),
-                field: m.field.as_ref().map(|f| Field {
-                    at: f.at,
-                    route: f.route.clone(),
-                    step: match f.units {
-                        true => f.step,
-                        false => f.step * crate::missions::STRIDE,
-                    },
-                    goal: match f.goal.as_str() {
+                field: Field {
+                    at: m.field.at,
+                    route: m.field.route.clone(),
+                    step: m.field.step,
+                    spur: m.field.spur,
+                    off: m.field.off,
+                    back: m.field.back,
+                    goal: match m.field.goal.as_str() {
                         "work" => Goal::Work,
                         "home" => Goal::Home,
                         _ => Goal::Stand,
                     },
-                    work: f.work,
-                    work_span: f.work_span,
-                    carried: f.carried.clone(),
-                    rescued: f.rescued,
-                    turned: f.turned,
-                    camp: f.camp,
-                }),
+                    work: m.field.work,
+                    work_span: m.field.work_span,
+                    carried: m.field.carried.clone(),
+                    rescued: m.field.rescued,
+                    turned: m.field.turned,
+                    camp: m.field.camp,
+                },
             });
         }
     }

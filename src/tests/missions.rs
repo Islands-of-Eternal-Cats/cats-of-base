@@ -1791,27 +1791,32 @@ fn a_mission_without_a_road_still_brings_its_loot() {
     );
 }
 
-/// Доля работы (§12.397) — тем же разложением срока, что и стадия: ноль, пока
-/// идут к месту, растёт только на работе и стоит на тысяче, когда стадия уже
-/// «возвращаются» (инвариант 14).
+/// Доля работы (§12.397) идёт за стадией: ноль, пока идут к месту, растёт
+/// только на работе и стоит на тысяче, когда стадия уже «возвращаются».
 #[test]
 fn work_done_follows_the_phase() {
-    use crate::missions::{Phase, phase, work_done};
-    let (travel, span) = (40, 140);
-    for left in (0..=span).rev() {
-        let w = work_done(travel, span, left);
-        match phase(travel, span, left) {
-            Phase::Travel => assert_eq!(w, 0, "в дороге работы нет, left={left}"),
-            Phase::Work => assert!((0..1000).contains(&w), "работа идёт, left={left}"),
-            Phase::Back => assert_eq!(w, 1000, "работа кончена, left={left}"),
+    let (mut sim, _) = sim_with_gate(&["#####", "#a..#", "#####"], (3, 1), 2, 10);
+    let m = sim.set_mission(1, 40, &[(0, 5)]);
+    sim.set_mission_work(m, 100);
+    assert!(sim.launch(m, squad(&["a"])));
+    let mut seen = Vec::new();
+    let mut last = 0;
+    for _ in 0..200 {
+        sim.tick();
+        let (Some(phase), Some(done)) = (sim.mission_phase(), sim.mission_done()) else {
+            continue;
+        };
+        match phase {
+            "travel" => assert_eq!(done, 0, "в дороге работы нет"),
+            "work" => assert!((last..1000).contains(&done), "работа идёт: {done}"),
+            _ => assert_eq!(done, 1000, "работа кончена"),
+        }
+        last = done;
+        if seen.last() != Some(&phase) {
+            seen.push(phase);
         }
     }
-    assert!(
-        work_done(travel, span, 70) > work_done(travel, span, 100),
-        "растёт"
-    );
-    // Без работы на месте дуга полна с конца дороги туда.
-    assert_eq!(work_done(40, 40, 0), 1000);
+    assert_eq!(seen, ["travel", "work", "back"]);
 }
 
 // --- бодрость перед вылазкой (§12.514) -----------------------------------------

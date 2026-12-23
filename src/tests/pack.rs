@@ -70,7 +70,9 @@ impl Sim {
 
     fn field_of_only(&mut self) -> Option<Field> {
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).find_map(|m| m.field.clone())
+        q.iter(&self.world)
+            .find(|m| m.gone)
+            .map(|m| m.field.clone())
     }
 
     fn the_mission(&mut self) -> Entity {
