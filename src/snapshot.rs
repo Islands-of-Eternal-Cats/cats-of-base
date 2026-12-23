@@ -225,6 +225,8 @@ pub(crate) struct Snapshot {
     /// `NodeSnap` по объединённому составу, ведущий стол — первый выбранный.
     /// `None` — выбрано меньше двух отрядов.
     pub(crate) combo: Option<NodeSnap>,
+    /// Отряды на автоповторе (§12.525), в порядке очереди.
+    pub(crate) rules: Vec<RuleSnap>,
     /// Карточка «Дойти сюда» (§12.509): выбранный отряд и гекс карты штаба.
     /// `None` — гекс не выбран или отряда по адресу нет.
     pub(crate) go: Option<GoSnap>,
@@ -1265,6 +1267,23 @@ pub(crate) struct NearbySnap {
     pub(crate) left: usize,
 }
 
+/// Отряд на автоповторе (§12.525): кто ходит, держит ли стол и почему стоит.
+#[derive(Serialize)]
+pub(crate) struct RuleSnap {
+    pub(crate) id: u32,
+    pub(crate) def: usize,
+    /// Группы — ключами, первая ведущая; свободные — по `id`.
+    pub(crate) teams: Vec<(i32, i32)>,
+    pub(crate) units: Vec<String>,
+    /// Кто из групп остаётся дома (§12.524).
+    pub(crate) home: Vec<String>,
+    /// Есть ли у отряда стол; нет — ждёт, пока освободится.
+    pub(crate) table: bool,
+    /// Прогноз и причины простоя по всему отряду — теми же выражениями, какими
+    /// решает `run_auto_raids`.
+    pub(crate) node: NodeSnap,
+}
+
 /// Узел связи: где он, кто в его отряде и занят ли он вылазкой (§12.61).
 ///
 /// Едет списком, потому что с §12.59 узлов может быть несколько, а с §12.61 у
@@ -1304,6 +1323,13 @@ pub(crate) struct NodeSnap {
     /// игрок получит (инвариант 14). Длина обоих списков — число заказов.
     pub(crate) spans: Vec<i32>,
     pub(crate) dangers: Vec<i32>,
+    /// Кто работает на каждом заказе (§12.522), их сила — по надетому и по
+    /// приписанному — и кто их ведёт. Прочие из `ready` ждут рядом. Весь
+    /// прогноз заказа считается по ним (`Sim::workers_of`).
+    pub(crate) workers: Vec<Vec<String>>,
+    pub(crate) powers: Vec<i32>,
+    pub(crate) powers_next: Vec<i32>,
+    pub(crate) leads: Vec<String>,
     /// Прогноз по **каждой цели** заказа на зачистку (§12.198): у такого заказа
     /// целей несколько, а сложность у них разная — она растёт со ступенью
     /// очага. Список рядом со `spans`/`dangers`, а не вместо них: те про заказ,
@@ -1430,6 +1456,8 @@ pub(crate) struct MissionSnap {
     pub(crate) total: i32,
     /// Кто в отряде и сколько нужно всего.
     pub(crate) squad: Vec<String>,
+    /// Кто из отряда работает на заказе (§12.522); прочие ждут рядом.
+    pub(crate) workers: Vec<String>,
     pub(crate) size: usize,
     /// Отряд ушёл с базы: отозвать его уже нельзя.
     pub(crate) away: bool,
@@ -1598,6 +1626,8 @@ pub(crate) struct FieldCast {
     pub(crate) back: i32,
     /// Тиков работы на месте этим составом.
     pub(crate) work: i32,
+    /// Кто на нём работает (§12.522); прочие ждут рядом.
+    pub(crate) workers: Vec<String>,
     /// Сложность, урезанная проводником, с надбавкой очага.
     pub(crate) danger: i32,
     /// Сила отряда против этого заказа (на разведке — лучший).
@@ -1612,7 +1642,8 @@ pub(crate) struct FieldCast {
 /// тем же `field_lack`, что примет приказ и повернёт отряд домой.
 #[derive(Serialize, Clone, Default)]
 pub(crate) struct GoSnap {
-    /// Адрес отряда, как его прислал вид.
+    /// Адрес, как его прислал вид: отряд, стол вылазки без отрядов или
+    /// заглушка «Окрестностей» — одни свободные коты (§12.523).
     pub(crate) x: i32,
     pub(crate) y: i32,
     /// Гекс и его ключ (`spot_code`) — для `sortie` и `fieldGo`.
@@ -1628,8 +1659,8 @@ pub(crate) struct GoSnap {
     /// от базы) до цели, той же прямой `hex_line`, какой пойдёт приказ. Вид
     /// рисует по нему пунктир ещё до отправки и прямую в JS не считает.
     pub(crate) route: Vec<[i32; 2]>,
-    /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `tables` ·
-    /// `gathering`, снаружи — теги `field_go_gate` и `here` · `going`; у
+    /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `notable` ·
+    /// `tables` · `gathering`, снаружи — теги `field_go_gate` и `here` · `going`; у
     /// обоих — `hurt` · `tired` · `hungry`.
     pub(crate) why: String,
     /// Тиков ходьбы туда и оттуда домой.

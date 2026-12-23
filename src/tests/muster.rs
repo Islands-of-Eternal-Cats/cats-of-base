@@ -609,15 +609,15 @@ fn two_squads() -> (Sim, (i32, i32), (i32, i32)) {
 #[test]
 fn a_squad_keeps_the_name_the_player_gave_it() {
     let (mut sim, first, second) = two_squads();
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1", "Группа 2"]);
 
     assert_eq!(sim.rename_squad(second.0, second.1, "  Мусорщики  "), "");
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Мусорщики"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1", "Мусорщики"]);
 
     let yaml = include_str!("../../assets/rulesets/core.yaml");
     let saved = sim.save().expect("снимок");
     let mut loaded = Sim::load(yaml, &saved).expect("загрузка");
-    assert_eq!(loaded.squad_labels(), ["Отряд 1", "Мусорщики"]);
+    assert_eq!(loaded.squad_labels(), ["Группа 1", "Мусорщики"]);
     assert_eq!(loaded.rename_squad(first.0, first.1, "Альфа"), "");
     assert_eq!(loaded.squad_labels(), ["Альфа", "Мусорщики"]);
 }
@@ -629,11 +629,11 @@ fn an_empty_or_own_number_name_restores_the_default() {
     let (mut sim, first, _) = two_squads();
     assert_eq!(sim.rename_squad(first.0, first.1, "Альфа"), "");
     assert_eq!(sim.rename_squad(first.0, first.1, "   "), "");
-    assert_eq!(sim.squad_labels()[0], "Отряд 1");
+    assert_eq!(sim.squad_labels()[0], "Группа 1");
 
     assert_eq!(sim.rename_squad(first.0, first.1, "Альфа"), "");
-    assert_eq!(sim.rename_squad(first.0, first.1, "отряд 1"), "");
-    assert_eq!(sim.squad_labels()[0], "Отряд 1");
+    assert_eq!(sim.rename_squad(first.0, first.1, "группа 1"), "");
+    assert_eq!(sim.squad_labels()[0], "Группа 1");
 }
 
 /// Двух отрядов с одним именем не бывает — ни с именем игрока, ни с чужим
@@ -643,12 +643,12 @@ fn a_squad_name_is_never_shared() {
     let (mut sim, first, second) = two_squads();
     assert_eq!(sim.rename_squad(first.0, first.1, "Альфа"), "");
     assert_eq!(sim.rename_squad(second.0, second.1, "альфа"), "taken");
-    assert_eq!(sim.rename_squad(second.0, second.1, "Отряд 1"), "numbered");
-    assert_eq!(sim.rename_squad(first.0, first.1, "Отряд 2"), "numbered");
-    assert_eq!(sim.rename_squad(first.0, first.1, "Отряд 7"), "numbered");
+    assert_eq!(sim.rename_squad(second.0, second.1, "Группа 1"), "numbered");
+    assert_eq!(sim.rename_squad(first.0, first.1, "Группа 2"), "numbered");
+    assert_eq!(sim.rename_squad(first.0, first.1, "Группа 7"), "numbered");
     assert_eq!(
         sim.squad_labels(),
-        ["Альфа", "Отряд 2"],
+        ["Альфа", "Группа 2"],
         "отказ имени не меняет"
     );
 }
@@ -676,5 +676,5 @@ fn the_name_outlives_the_table() {
     sim.force_tile(5, 3, 0);
     sim.tick_n(1);
     assert_eq!(sim.node_cells_of().len(), 1, "стол снесён");
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Мусорщики"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1", "Мусорщики"]);
 }

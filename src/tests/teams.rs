@@ -31,7 +31,7 @@ fn a_squad_needs_no_table() {
     let two = key(sim.new_squad());
     assert!(sim.enlist("a", one.0, one.1));
     assert!(sim.enlist("b", two.0, two.1));
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1", "Группа 2"]);
     assert_eq!(
         sim.roster_at(two.0, two.1),
         squad(&["b"]),
@@ -39,7 +39,7 @@ fn a_squad_needs_no_table() {
     );
 }
 
-/// Стол отряда не приводит (§12.470): пустой «Отряд 1» за первым столом
+/// Стол отряда не приводит (§12.470): пустой «Группа 1» за первым столом
 /// загораживал свободных котов, а отряды заводит игрок.
 #[test]
 fn a_table_brings_no_squad() {
@@ -215,7 +215,7 @@ fn a_new_squad_is_made_of_the_picked_cats() {
     assert_eq!(sim.roster_at(one.0, one.1), squad(&["a", "c"]));
     let two = key(sim.new_squad_of(squad(&["b"])));
     assert_eq!(sim.roster_at(two.0, two.1), squad(&["b"]));
-    assert_eq!(sim.squad_labels(), ["Отряд 1", "Отряд 2"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1", "Группа 2"]);
 }
 
 /// Котов, уже числящихся в отряде, и ушедших новый отряд не берёт; не годен
@@ -228,7 +228,7 @@ fn a_new_squad_takes_only_free_cats() {
         sim.new_squad_of(squad(&["a", "nobody"])).is_empty(),
         "годных нет — отряда нет"
     );
-    assert_eq!(sim.squad_labels(), ["Отряд 1"]);
+    assert_eq!(sim.squad_labels(), ["Группа 1"]);
     let two = key(sim.new_squad_of(squad(&["a", "b"])));
     assert_eq!(
         sim.roster_at(two.0, two.1),

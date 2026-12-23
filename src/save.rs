@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 63;
+pub(crate) const FORMAT: u32 = 65;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -350,13 +350,9 @@ pub(crate) struct StateDto {
     /// Пороги автопроизводства по индексу рецепта (§12.65).
     #[serde(default)]
     pub(crate) stocking: Vec<i32>,
-    /// Автовылазки: клетка узла и заказ, на который он ходит сам (§12.67).
-    /// Четвёртое поле — бывший признак паузы (§12.77); паузы с §12.440 нет,
-    /// пишется всегда `true`, а правило с `false` из старого снимка читается
-    /// снятым. Форму не меняем, чтобы старые автосейвы грузились, и `FORMAT`
-    /// поэтому не двигается.
+    /// Отряды на автоповторе (§12.67, §12.525).
     #[serde(default)]
-    pub(crate) auto_raids: Vec<(i32, i32, usize, bool)>,
+    pub(crate) auto_raids: Vec<AutoSquad>,
     /// Отряды (§12.469): номер, имя, стол-псевдоним. Необязательное: старый
     /// снимок отрядов не знает, и `Sim::adopt_tables` заводит их по столам.
     #[serde(default)]
@@ -867,6 +863,9 @@ pub(crate) struct MissionDto {
     /// узнает его по столу.
     #[serde(default)]
     pub(crate) crew: Option<(i32, i32)>,
+    /// Кто работает на заказе (§12.522). `FORMAT` 64.
+    #[serde(default)]
+    pub(crate) workers: Vec<String>,
     /// Уже снятые бодрость и здоровье (§12.369). `FORMAT` 53.
     #[serde(default)]
     pub(crate) drained: i32,
@@ -1078,6 +1077,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     solo: m.solo,
                     joined: m.joined.clone(),
                     crew: m.crew,
+                    workers: m.workers.clone(),
                     drained: m.drained,
                     harmed: m.harmed,
                     field: m.field.as_ref().map(|f| FieldDto {
@@ -1132,12 +1132,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
             auto_tidy: world.resource::<AutoTidy>().0,
             auto_rest: world.resource::<AutoRest>().0,
             stocking: world.resource::<Stocking>().0.clone(),
-            auto_raids: world
-                .resource::<AutoRaids>()
-                .0
-                .iter()
-                .map(|&(x, y, def)| (x, y, def, true))
-                .collect(),
+            auto_raids: world.resource::<AutoRaids>().0.clone(),
             teams: world
                 .resource::<Teams>()
                 .list
@@ -1332,12 +1327,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
     world.resource_mut::<AutoTidy>().0 = s.auto_tidy;
     world.resource_mut::<AutoRest>().0 = s.auto_rest;
     world.resource_mut::<Stocking>().0 = s.stocking.clone();
-    world.resource_mut::<AutoRaids>().0 = s
-        .auto_raids
-        .iter()
-        .filter(|&&(.., on)| on)
-        .map(|&(x, y, def, _)| (x, y, def))
-        .collect();
+    world.resource_mut::<AutoRaids>().0 = s.auto_raids.clone();
     world.resource_mut::<Bins>().0 = s.bins.clone();
     {
         let mut teams = world.resource_mut::<Teams>();
@@ -1749,6 +1739,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 solo: m.solo,
                 crew: m.crew,
                 joined: m.joined.clone(),
+                workers: m.workers.clone(),
                 drained: m.drained,
                 harmed: m.harmed,
                 // Прогноз сбора (§12.370) пересчитает следующий тик.

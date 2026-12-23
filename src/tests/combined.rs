@@ -34,17 +34,16 @@ fn two_squads_leave_as_one_raid() {
     assert!(gone, "ушли все трое разом");
 }
 
-/// Предел заказа меряет объединённый состав.
+/// Отряды больше предела заказа идут вместе, а работает на нём предел
+/// (§12.522).
 #[test]
-fn the_limit_counts_both_squads() {
+fn two_squads_over_the_limit_go_and_share_the_work() {
     let mut sim = two_squads();
     let def = sim.set_mission(1, 30, &[(0, 5)]);
     sim.set_squad_range(def, 1, 2);
-    assert!(
-        !sim.launch_nodes(def, vec![1, 2, 4, 2], vec![], -1),
-        "трое при пределе в двоих не уходят"
-    );
-    assert_eq!(sim.raid_count(), 0);
+    assert!(sim.launch_nodes(def, vec![1, 2, 4, 2], vec![], -1));
+    assert!(sim.in_squad("a") && sim.in_squad("b") && sim.in_squad("c"));
+    assert_eq!(sim.workers_now(), ["a", "b"], "работают двое");
 }
 
 /// Отозвать общую вылазку можно с любого её стола — отзывается вся.
@@ -114,17 +113,13 @@ fn a_squad_takes_free_cats_along() {
     assert_eq!(sim.enlisted_at("c"), None, "и остался свободным");
 }
 
-/// Предел заказа считает и свободных; занятого свободным не назовёшь.
+/// Кота из отряда свободным не назовёшь: заявка отклоняется целиком.
 #[test]
-fn free_cats_count_toward_the_limit() {
+fn a_squad_member_is_not_a_free_cat() {
     let mut sim = two_squads();
     assert!(sim.dismiss("c"));
     let def = sim.set_mission(1, 30, &[(0, 5)]);
     sim.set_squad_range(def, 1, 2);
-    assert!(
-        !sim.launch_nodes(def, vec![1, 2], vec!["c".into()], -1),
-        "двое отряда и свободный при пределе в двоих"
-    );
     assert!(
         !sim.launch_nodes(def, vec![1, 2], vec!["a".into()], -1),
         "кот из отряда — не свободный"

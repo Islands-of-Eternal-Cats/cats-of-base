@@ -390,15 +390,48 @@ fn an_attached_cat_comes_home_free() {
     );
 }
 
-/// Наружу без отряда не выходят (§12.500): у похода нет ни лица, ни стола.
+/// Свободные коты выходят наружу и без отряда (§12.523): стол держат, приказ
+/// получают по нему, а вернувшись — снова свободны.
 #[test]
-fn free_cats_alone_do_not_go_outside() {
-    let (mut sim, ..) = field_world();
+fn free_cats_alone_go_outside_from_a_table() {
+    let (mut sim, near, _) = field_world();
+    assert!(sim.sortie(vec![], cats(&["a"]), -1), "без отряда");
     assert!(
-        !sim.sortie(vec![], cats(&["a", "b"]), -1),
-        "без отряда — нельзя"
+        !sim.sortie(vec![], cats(&["b"]), -1),
+        "стол один — второй вылазки нет"
     );
-    assert_eq!(sim.missions_now(), 0);
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+    let (x, y) = sim.world.get::<Mission>(mission).expect("вылазка").key();
+    assert_eq!((x, y), GATE, "ключ — занятый стол");
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "");
+    assert_eq!(sim.field_gate(mission, near, None).0, "");
+    assert!(
+        sim.field_go(x, y, crate::hex::spot_code([1, 0])),
+        "идут к гексу"
+    );
+    assert!(sim.field_home(x, y), "домой");
+    sim.tick_n(200);
+    assert!(!sim.is_away("a"), "вернулись");
+    assert_eq!(sim.enlisted_at("a"), None);
+    assert_eq!(sim.missions_now(), 0, "стол свободен");
+}
+
+/// Карточка «Дойти сюда» для одних свободных котов (§12.523): адрес —
+/// заглушка «Окрестностей», ворота — те же, что у `sortie`.
+#[test]
+fn the_go_card_answers_free_cats() {
+    let (mut sim, ..) = field_world();
+    let at = crate::sim::NEARBY_AT;
+    sim.set_go_aim(at.0, at.1, 1, 0);
+    assert_eq!(sim.go_snap().expect("карточка").why, "empty");
+    sim.set_nearby_pick(cats(&["a"]));
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.why, "");
+    assert!(go.road > 0);
+    assert!(sim.sortie(vec![], cats(&["a"]), go.code), "и пускает");
+    sim.set_nearby_pick(cats(&["b"]));
+    assert_eq!(sim.go_snap().expect("карточка").why, "tables");
 }
 
 /// Мир с двумя столами-шлюзами: `GATE` и `SECOND`.
@@ -412,34 +445,52 @@ fn two_squad_world() -> (Sim, usize) {
     (sim, near)
 }
 
-/// Сборная из двух отрядов наружу не выходит (§12.500).
+/// Два отряда выходят наружу одной вылазкой (§12.523): стол один, а приказ
+/// доходит по адресу любого из них.
 #[test]
-fn two_squads_do_not_go_outside_together() {
+fn two_squads_go_outside_together() {
     let (mut sim, _) = two_squad_world();
     let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
-    assert!(!sim.sortie(cells, vec![], -1), "сборная — нельзя");
-    assert_eq!(sim.missions_now(), 0);
+    sim.set_squad_pick(cells.clone());
+    sim.set_go_aim(GATE.0, GATE.1, 1, 0);
+    assert_eq!(sim.go_snap().expect("карточка").why, "");
+    assert!(sim.sortie(cells, vec![], -1), "сборная");
+    assert_eq!(sim.missions_now(), 1, "вылазка одна");
+    sim.tick_until_away("a");
+    sim.tick_until_away("b");
+    let code = crate::hex::spot_code([1, 0]);
+    assert!(sim.field_go(SECOND.0, SECOND.1, code), "по второму отряду");
+    assert!(sim.field_home(GATE.0, GATE.1), "и по ведущему");
+    sim.tick_n(200);
+    assert!(!sim.is_away("a") && !sim.is_away("b"), "дома оба");
+    assert_eq!(sim.roster_at(SECOND.0, SECOND.1), cats(&["b"]));
 }
 
-/// Сборная на обычной вылазке полевых приказов не получает (§12.500): ходит
-/// туда и обратно, а ворота называют причину.
+/// Отряд на автоправиле наружу не берут ни ведущим, ни вторым (§12.400).
 #[test]
-fn a_mixed_raid_takes_no_field_orders() {
+fn a_ruled_squad_does_not_go_outside_with_others() {
+    let (mut sim, near) = two_squad_world();
+    assert!(sim.set_auto_raid(near as i32, SECOND.0, SECOND.1));
+    let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
+    assert!(!sim.sortie(cells, vec![], -1));
+}
+
+/// Сборная на обычной вылазке получает полевые приказы (§12.523).
+#[test]
+fn a_mixed_raid_takes_field_orders() {
     let (mut sim, near) = two_squad_world();
     let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
     assert!(sim.launch_nodes(near, cells, vec![], -1), "сборная ушла");
     sim.tick_until_away("a");
     sim.tick_until_away("b");
     let mission = sim.only_mission();
-    assert_eq!(sim.field_go_gate(mission, [1, 0]), "mixed");
-    assert_eq!(sim.field_gate(mission, near, None).0, "mixed");
-    assert!(!sim.field_home(GATE.0, GATE.1), "и «Домой» ей не нужен");
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "");
+    assert!(sim.field_home(GATE.0, GATE.1), "«Домой»");
 }
 
-/// Свободные коты на обычной вылазке без отряда полевых приказов не
-/// получают (§12.500).
+/// Свободные коты на обычной вылазке из-за стола — тоже (§12.523).
 #[test]
-fn a_raid_without_a_squad_takes_no_field_orders() {
+fn a_raid_of_free_cats_takes_field_orders() {
     let (mut sim, near, _) = field_world();
     assert!(
         sim.launch_nodes(near, vec![], cats(&["a", "b"]), -1),
@@ -447,7 +498,7 @@ fn a_raid_without_a_squad_takes_no_field_orders() {
     );
     sim.tick_until_away("a");
     let mission = sim.only_mission();
-    assert_eq!(sim.field_go_gate(mission, [1, 0]), "free");
+    assert_eq!(sim.field_go_gate(mission, [1, 0]), "");
 }
 
 /// Отряд с приданным котом на обычной вылазке приказ получает: поле — у

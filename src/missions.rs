@@ -61,13 +61,14 @@ pub(crate) fn node_cells(map: &BaseMap, rules: &TileRules, owners: &Owners) -> V
 /// длинное разламывало бы все три.
 pub(crate) const SQUAD_NAME_MAX: usize = 18;
 
-/// Как отряд называется на экране (§12.300): имя игрока, а без него — номер.
-/// **Одно выражение на снимок и на ворота имени**: «Отряд N» — это и подпись, и
+/// Как группа называется на экране (§12.300, §12.524): имя игрока, а без него
+/// — номер. «Отрядом» на экране зовутся те, кто пошёл на вылазку.
+/// **Одно выражение на снимок и на ворота имени**: «Группа N» — это и подпись, и
 /// то, с чем имя игрока не вправе совпасть, и второй экземпляр этой строки в
 /// виде разошёлся бы с первым на первой же правке слова.
 pub(crate) fn squad_label(n: usize, name: &str) -> String {
     if name.is_empty() {
-        format!("Отряд {n}")
+        format!("Группа {n}")
     } else {
         name.to_string()
     }
@@ -84,9 +85,9 @@ pub(crate) fn tidy_squad_name(raw: &str) -> String {
         .join(" ")
 }
 
-/// Номер, если имя имеет форму номерной подписи («Отряд 3», в любом регистре).
+/// Номер, если имя имеет форму номерной подписи («Группа 3», в любом регистре).
 /// Такое имя занято **всегда**, даже когда отряда с этим номером ещё нет: стол
-/// построят позже, и два «Отряда 5» встанут рядом. Своё же номерное имя —
+/// построят позже, и две «Группы 5» встанут рядом. Своё же номерное имя —
 /// это просто возврат к умолчанию.
 pub(crate) fn numbered_as(name: &str) -> Option<usize> {
     let zero = squad_label(0, "");
@@ -107,8 +108,8 @@ pub(crate) fn numbered_as(name: &str) -> Option<usize> {
 /// - `long` — длиннее `SQUAD_NAME_MAX`;
 /// - `taken` — так уже зовут другой отряд: две «Альфы» сделали бы
 ///   бессмысленной подпись «в других отрядах: Альфа», ради которой имя и есть;
-/// - `numbered` — имя номерное (`numbered_as`): «Отряд 2» у первого отряда
-///   спорил бы со вторым, а «Отряд 5» — с пятым, когда его построят.
+/// - `numbered` — имя номерное (`numbered_as`): «Группа 2» у первой группы
+///   спорил бы со вторым, а «Группа 5» — с пятой, когда её соберут.
 ///
 /// Сравнение без учёта регистра: «альфа» и «Альфа» глазами одно имя.
 pub(crate) fn squad_name_gate(name: &str, others: &[String]) -> &'static str {
@@ -689,12 +690,14 @@ fn capped_paws(rule: &MissionRule, paws: usize) -> usize {
 /// §12.113 по доводу §12.23 — с броском кубика игрок не отличит «взял слишком
 /// много» от «не повезло».
 ///
+/// `paws` — **весь отряд**, а не работники (§12.522): десять котов у забора
+/// шумят, даже если внутрь пошёл один.
+///
 /// `extra` — надбавка за ступень очага там, куда отряд идёт (§12.198). Она
 /// складывается со сложностью заказа **до** деления на проводника: заражённый
 /// участок это то же место, только хуже, и опытный проводник помогает против
 /// него ровно так же. Ноль = карты нет или участок чист.
 pub(crate) fn crew_danger(rule: &MissionRule, extra: i32, guide: i32, paws: usize) -> i32 {
-    let paws = capped_paws(rule, paws);
     let danger = raid_danger(rule.danger + extra, guide);
     if rule.stealth {
         // Пустой отряд считается за одну лапу: множитель не должен обнулять
@@ -840,6 +843,99 @@ pub(crate) fn crew_traits<'a>(
         crew.sweep |= items.sweeps_any(gear);
     }
     crew
+}
+
+/// Свёртка отряда на заказе (§12.522): приборы и возможности — у работников,
+/// тропы — у любого, кто идёт: дорога у отряда общая.
+pub(crate) fn order_crew(workers: Crew, all: Crew) -> Crew {
+    Crew {
+        road_cut: all.road_cut,
+        ..workers
+    }
+}
+
+/// Кот глазами выбора работников (§12.522).
+pub(crate) struct Hand {
+    pub(crate) cat: Entity,
+    pub(crate) id: String,
+    /// Вклад в силу отряда — тот же, что в исходе.
+    pub(crate) force: i32,
+    /// Ступень проводника (`guide_of`).
+    pub(crate) guide: i32,
+    pub(crate) abilities: u64,
+    pub(crate) collects: bool,
+    /// Потянет ли дорогу и плату: 0 — сейчас, 1 — выспавшись, 2 — нет.
+    pub(crate) tired: u8,
+}
+
+/// Кто встанет на заказ, если игрок не выбрал сам (§12.522): не больше
+/// `limit` котов.
+///
+/// Порядок — от необходимого к полезному: носители возможностей, без которых
+/// заказ не берут; приборы сбора, если заказ даёт образцы (`samples`); дальше
+/// те, кто в силах, по убыванию силы. Проводник входит, только если с ним
+/// отношение силы к опасности лучше, чем с последним по силе. Ничьи — по `id`
+/// (§11).
+pub(crate) fn pick_workers(
+    rule: &MissionRule,
+    samples: bool,
+    limit: usize,
+    mut hands: Vec<Hand>,
+) -> Vec<Entity> {
+    hands.sort_by(|a, b| {
+        (a.tired, -a.force, -a.guide, &a.id).cmp(&(b.tired, -b.force, -b.guide, &b.id))
+    });
+    if hands.len() <= limit {
+        return hands.iter().map(|h| h.cat).collect();
+    }
+    // Номера в `hands`; первые `fixed` — те, без кого заказ не взять.
+    let mut picked: Vec<usize> = Vec::new();
+    let mut lack = rule.abilities;
+    for (i, h) in hands.iter().enumerate() {
+        if picked.len() < limit && lack & h.abilities != 0 {
+            lack &= !h.abilities;
+            picked.push(i);
+        }
+    }
+    for (i, h) in hands.iter().enumerate() {
+        if samples && h.collects && picked.len() < limit && !picked.contains(&i) {
+            picked.push(i);
+        }
+    }
+    let fixed = picked.len();
+    for i in 0..hands.len() {
+        if picked.len() < limit && !picked.contains(&i) {
+            picked.push(i);
+        }
+    }
+    // Проводник — вместо последнего по силе, если исход с ним лучше: лучшая
+    // ступень среди тех, кто в силах не хуже вытесняемого.
+    let score = |set: &[usize]| {
+        let force = crew_force(rule, set.iter().map(|&i| hands[i].force));
+        let guide = set.iter().map(|&i| hands[i].guide).max().unwrap_or(0);
+        (i64::from(force), i64::from(raid_danger(1000, guide)))
+    };
+    if picked.len() > fixed
+        && let Some(&last) = picked.last()
+        && let Some(guide) = (0..hands.len())
+            .filter(|i| !picked.contains(i) && hands[*i].tired <= hands[last].tired)
+            .min_by_key(|&i| (-hands[i].guide, i))
+    {
+        let mut other = picked.clone();
+        other.pop();
+        other.push(guide);
+        let ((f0, d0), (f1, d1)) = (score(&picked), score(&other));
+        if f1 * d0 > f0 * d1 {
+            picked = other;
+        }
+    }
+    picked.into_iter().map(|i| hands[i].cat).collect()
+}
+
+/// Плата бодростью за работу на месте для одного кота (§12.522): работнику —
+/// плата заказа `toll`, ждущему рядом — простой за те же тики.
+pub(crate) fn stay_toll(works: bool, toll: i32, idle: i32, work: i32) -> i32 {
+    if works { toll } else { idle * work }
 }
 
 /// Дорога отряда в тиках (§12.256): «Знание троп» срезает свой процент. Это
@@ -1048,6 +1144,20 @@ pub(crate) fn road_toll(
         * if starving { food.starve.max(1) } else { 1 }
 }
 
+/// Плата коту за тик простоя снаружи (§12.498, §12.522): стоит у гекса или
+/// ждёт, пока другие работают на заказе.
+pub(crate) fn idle_toll(
+    needs: &NeedRules,
+    food: &FoodRules,
+    stats: &StatRules,
+    cat: Option<&Stats>,
+    fed: Option<&Fed>,
+) -> i32 {
+    let starving = fed.is_some_and(|f| f.0 <= 0);
+    crate::needs::tire_rate(needs, stats, cat, crate::needs::Toil::Idle)
+        * if starving { food.starve.max(1) } else { 1 }
+}
+
 /// Сколько тиков срока занимает дорога назад (§12.244): то, что остаётся от
 /// срока после половины дороги и работы. Работа — это всё, что срок набрал
 /// сверх дороги: `duration` складывает его ровно так, и вычитание здесь не
@@ -1152,7 +1262,8 @@ fn rest_due(
     crew: &CrewQuery,
     squad: &[(Entity, (i32, i32), bool, bool, i32, i32)],
     walk: i32,
-    toll: i32,
+    // Плата заказа, тики работы на месте и кто работает (§12.522).
+    (toll, work, hands): (i32, i32, &[Entity]),
 ) -> Vec<Entity> {
     if needs.max <= 0 {
         return Vec::new();
@@ -1163,6 +1274,7 @@ fn rest_due(
             crew.get(e)
                 .is_ok_and(|(.., energy, _, health, cat, _, (_, fed, pack))| {
                     let st = stamina_of(needs, food, items, stats, energy, health, cat, fed, pack);
+                    let toll = stay_toll(hands.contains(&e), toll, st.idle, work);
                     readiness(needs, hurts, st, walk, toll) == Readiness::Sleep
                 })
         })
@@ -1601,6 +1713,14 @@ pub(crate) fn run_missions(
             })
             .collect();
 
+        // Кто из отряда работает на заказе (§12.522): по ним исход, плата,
+        // раны, износ и опыт. Прочие идут вместе и ждут рядом.
+        let hands: Vec<Entity> = crew
+            .iter()
+            .filter(|(_, s, id, ..)| s.0 == mission_e && mission.works(&id.0))
+            .map(|(e, ..)| e)
+            .collect();
+
         // Отряд в поле. База о нём ничего не знает: ни обычной усталости, ни
         // маршрутов — вылазка считается, а не симулируется (§12.22). Исход
         // встаёт на конце работы (§12.244), плата заказа копится до него по
@@ -1618,7 +1738,7 @@ pub(crate) fn run_missions(
             if let Some(skill) = raid
                 && toiling
             {
-                for &(cat_e, ..) in &squad {
+                for &cat_e in &hands {
                     commands.entity(cat_e).insert(Worked(skill));
                 }
             }
@@ -1639,10 +1759,11 @@ pub(crate) fn run_missions(
             // разведка умножает на число лап (§12.113). Надбавка за очаг там,
             // куда ходили (§12.198): цель заморожена в момент заявки, а ступень
             // берётся **сейчас** — в этом и цена промедления.
-            let guide = squad.iter().map(|&(.., g)| g).max().unwrap_or(0);
+            let working = || squad.iter().filter(|(e, ..)| hands.contains(e));
+            let guide = working().map(|&(.., g)| g).max().unwrap_or(0);
             let extra = spot_danger(&blight_rules, &site_rules, &blights, mission.spot);
             let out = rule_of.map(|rule| {
-                let force: i32 = crew_force(rule, squad.iter().map(|&(.., f, _)| f));
+                let force: i32 = crew_force(rule, working().map(|&(.., f, _)| f));
                 outcome(crew_danger(rule, extra, guide, squad.len()), force)
             });
 
@@ -1682,6 +1803,7 @@ pub(crate) fn run_missions(
                     rule_of,
                     out,
                     &cats,
+                    &hands,
                     &mut crew,
                 );
                 match step {
@@ -1763,6 +1885,18 @@ pub(crate) fn run_missions(
                     }
                 }
 
+                // Ждущие рядом (§12.522) за тик работы платят простоем.
+                if phase(mission.travel, mission.span, mission.left) == Phase::Work {
+                    for &(cat_e, ..) in squad.iter().filter(|(e, ..)| !hands.contains(e)) {
+                        if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+                            && let Some(mut energy) = energy
+                        {
+                            let rate = idle_toll(&needs, &food, &stat_rules, stats, fed.as_deref());
+                            energy.0 = (energy.0 - rate).max(0);
+                        }
+                    }
+                }
+
                 // Плата заказа копится **по тикам** (§12.369), а не падает разом
                 // на конце работы: и бодрость (§12.507), и раны — за работу на
                 // месте, раны по прогнозу исхода. Сколько уже взято, помнит сама вылазка
@@ -1773,7 +1907,7 @@ pub(crate) fn run_missions(
                 if mission.verdict.is_none() {
                     let (drain, harm) = wear_due(rule, &mission, out.share);
                     let (more_drain, more_harm) = (drain - mission.drained, harm - mission.harmed);
-                    for &(cat_e, ..) in &squad {
+                    for &cat_e in &hands {
                         if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
                             if let Some(mut energy) = energy {
                                 energy.0 = (energy.0 - more_drain).max(0);
@@ -1903,7 +2037,7 @@ pub(crate) fn run_missions(
                 && rescue_is_possible(&rules, fame.0, on_base)
             {
                 crew.iter()
-                    .filter(|(_, s, ..)| s.0 == mission_e)
+                    .filter(|(e, ..)| hands.contains(e))
                     .map(|(e, _, id, ..)| (id.0.as_str(), e))
                     .min()
                     .map(|(_, e)| e)
@@ -1914,7 +2048,7 @@ pub(crate) fn run_missions(
                 lost_this_tick += 1;
             }
 
-            for &(cat_e, ..) in &squad {
+            for &cat_e in &hands {
                 let taken_captive = Some(cat_e) == captive;
                 // Пленный остаётся в поле: `Away` при нём, из отряда он выбыл
                 // здесь же — домой идут без него, и на возвращении его уже нет
@@ -2078,6 +2212,7 @@ pub(crate) fn run_missions(
                 mission.def = NO_ORDER;
                 mission.site = None;
                 mission.spot = None;
+                mission.workers.clear();
                 mission.drained = 0;
                 mission.harmed = 0;
                 mission.field = Some(field);
@@ -2136,7 +2271,7 @@ pub(crate) fn run_missions(
                 &crew,
                 &squad,
                 walk,
-                0,
+                (0, 0, &[]),
             );
             let ready = exit.is_some()
                 && mission.rest.is_empty()
@@ -2187,18 +2322,21 @@ pub(crate) fn run_missions(
         // тропами и приборами, что замёрзнут на уходе, — по нынешнему составу.
         // Срез связью сюда не входит: прогноз про запас, и пусть он будет с
         // запасом.
-        let traits = crew_traits(
-            &items,
-            &perk_rules,
-            crew.iter()
-                .filter(|(_, s, ..)| s.0 == mission_e)
-                .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
-        );
+        let traits_of = |cats: &dyn Fn(Entity) -> bool| {
+            crew_traits(
+                &items,
+                &perk_rules,
+                crew.iter()
+                    .filter(|(e, s, ..)| s.0 == mission_e && cats(*e))
+                    .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+            )
+        };
+        let traits = order_crew(traits_of(&|e| hands.contains(&e)), traits_of(&|_| true));
         let traits = traits.fielded(rule.abilities, ability_rules.active(&raids));
         mission.due = if squad.is_empty() {
             0
         } else {
-            duration(rule, squad.len(), traits)
+            duration(rule, hands.len(), traits)
         };
         // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
         // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
@@ -2211,7 +2349,7 @@ pub(crate) fn run_missions(
             &crew,
             &squad,
             travel(rule, traits),
-            rule.toll,
+            (rule.toll, field_work(rule, hands.len(), traits), &hands),
         );
         // Заросший вход (§12.497) держит сбор: наружу не выйти, пока его не
         // расчистили, — кроме самой расчистки. Отряд ждёт у шлюза, как ждёт
@@ -2233,7 +2371,7 @@ pub(crate) fn run_missions(
             // и дорога с добычей теперь его, а не того, кто остался дома.
             // Неосвоенная возможность в поле не работает (§12.261) — и
             // замерзает уже урезанной, как дорога (`traits` выше).
-            mission.span = duration(rule, squad.len(), traits);
+            mission.span = duration(rule, hands.len(), traits);
             mission.travel = travel(rule, traits);
             mission.toll = traits.work_toll;
             mission.abilities = traits.abilities;
@@ -2325,6 +2463,7 @@ pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
     mission.def = NO_ORDER;
     mission.site = None;
     mission.spot = None;
+    mission.workers.clear();
     mission.drained = 0;
     mission.harmed = 0;
 }
@@ -2349,6 +2488,8 @@ pub(crate) fn field_step(
     rule: Option<&MissionRule>,
     out: Option<Outcome>,
     cats: &[Entity],
+    // Кто работает на заказе (§12.522); без заказа — все.
+    hands: &[Entity],
     crew: &mut CrewQuery,
 ) -> FieldStep {
     // Шаг по гексу со срезом троп (§12.514): «Знание троп» знает кот отряда,
@@ -2406,13 +2547,7 @@ pub(crate) fn field_step(
                     rested &= energy.0 >= ceiling;
                 }
                 None => {
-                    let starving = fed.is_some_and(|f| f.0 <= 0);
-                    let rate = crate::needs::tire_rate(
-                        ctx.needs,
-                        ctx.stats,
-                        stats,
-                        crate::needs::Toil::Idle,
-                    ) * if starving { ctx.food.starve.max(1) } else { 1 };
+                    let rate = idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref());
                     energy.0 = (energy.0 - rate).max(0);
                 }
             }
@@ -2430,7 +2565,15 @@ pub(crate) fn field_step(
             let drain = rule.toll * done / span;
             let harm = rule.harm * (100 - out.share) / 100 * done / span;
             let (more_drain, more_harm) = (drain - mission.drained, harm - mission.harmed);
-            for &cat_e in cats {
+            for &cat_e in cats.iter().filter(|e| !hands.contains(e)) {
+                if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+                    && let Some(mut energy) = energy
+                {
+                    let rate = idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref());
+                    energy.0 = (energy.0 - rate).max(0);
+                }
+            }
+            for &cat_e in hands {
                 if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
                     if let Some(mut energy) = energy {
                         energy.0 = (energy.0 - more_drain).max(0);
@@ -2460,11 +2603,7 @@ pub(crate) fn field_step(
                     crate::needs::Toil::Walking => {
                         road_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref())
                     }
-                    _ => {
-                        let starving = fed.is_some_and(|f| f.0 <= 0);
-                        crate::needs::tire_rate(ctx.needs, ctx.stats, stats, toil)
-                            * if starving { ctx.food.starve.max(1) } else { 1 }
-                    }
+                    _ => idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref()),
                 };
                 energy.0 = (energy.0 - rate).max(0);
             }
@@ -2499,12 +2638,13 @@ pub(crate) fn field_step(
                 let traits = crew_traits(
                     ctx.items,
                     ctx.perks,
-                    cats.iter()
+                    hands
+                        .iter()
                         .filter_map(|&e| crew.get(e).ok())
                         .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
                 );
                 let traits = traits.fielded(rule.abilities, ctx.abilities);
-                field.work_span = field_work(rule, cats.len(), traits);
+                field.work_span = field_work(rule, hands.len(), traits);
                 field.work = field.work_span;
                 mission.toll = traits.work_toll;
                 mission.abilities = traits.abilities;
@@ -2538,6 +2678,7 @@ pub(crate) fn field_step(
                     let cat = stamina_of(
                         ctx.needs, ctx.food, ctx.items, ctx.stats, energy, health, stats, fed, pack,
                     );
+                    let toll = stay_toll(hands.contains(&e), toll, cat.idle, stay);
                     !field_lack(ctx.needs, ctx.hurts, cat, back, back + stay, toll).is_empty()
                 })
         });

@@ -205,7 +205,7 @@ fn crowd() -> (Sim, usize) {
 }
 
 /// Несколько отрядов разом (§12.363): предел заказа считается по сумме
-/// записанных котов, а не по одному отряду.
+/// работников (§12.522), а лишний кот отряда ждёт рядом.
 #[test]
 fn two_squads_scavenge_together_within_the_limit() {
     let (mut sim, def) = crowd();
@@ -217,12 +217,8 @@ fn two_squads_scavenge_together_within_the_limit() {
         "первый отряд — двое из трёх"
     );
     assert_eq!(sim.raid_gates(def).room, Some(1));
-    assert!(
-        !sim.launch_node(def, 6, 1, -1),
-        "второй отряд из двоих перебрал бы предел"
-    );
-    assert!(sim.dismiss("d"));
-    assert!(sim.launch_node(def, 6, 1, -1), "из одного — влезает");
+    assert!(sim.launch_node(def, 6, 1, -1), "второй идёт весь");
+    assert!(sim.in_squad("c") && sim.in_squad("d"));
     assert_eq!(sim.raid_gates(def).room, Some(0));
 }
 
@@ -233,10 +229,9 @@ fn a_squad_and_free_cats_share_the_limit() {
     assert!(sim.enlist("a", 2, 1) && sim.enlist("b", 2, 1));
     assert!(sim.launch_node(def, 2, 1, -1));
     assert!(
-        !sim.scavenge(def, vec!["c".into(), "d".into()], -1),
-        "двое свободных сверх предела не идут"
+        sim.scavenge(def, vec!["c".into(), "d".into()], -1),
+        "двое на одно место: второй ждёт рядом"
     );
-    assert!(sim.scavenge(def, vec!["c".into()], -1), "один — идёт");
     assert!(!sim.scavenge(def, vec!["e".into()], -1), "мест больше нет");
     // Отозвали свободных — место вернулось.
     assert!(sim.cancel_mission(def));

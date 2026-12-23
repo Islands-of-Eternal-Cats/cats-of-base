@@ -35,6 +35,8 @@ const READ_ONLY = new Set([
   "setNearbyPick",
   "setSquadPick",
   "setGoAim",
+  "setWorkers",
+  "setStay",
 ]);
 
 let sim = null;
@@ -207,6 +209,13 @@ onmessage = (e) => {
   } else if (m.type === "setSquadPick") {
     // Какие отряды взяты с собой (§12.364): только для прогноза общей вылазки.
     sim?.set_squad_pick(new Int32Array(m.cells));
+  } else if (m.type === "setWorkers") {
+    // Кому работать на заказе (§12.522): читают прогноз и заявка. `crew` —
+    // отряд, для которого выбирали; пустой список — выбирает ядро.
+    sim?.set_workers(m.mission, m.units, m.crew);
+  } else if (m.type === "setStay") {
+    // Кто из выбранных групп остаётся дома (§12.524): прогноз и заявка.
+    sim?.set_stay_pick(m.units);
   } else if (m.type === "setGoAim") {
     // Гекс «Дойти сюда» и отряд (§12.509): только для прогноза карточки.
     if (m.x == null) sim?.set_go_aim(-2147483648, 0, 0, 0);
@@ -295,6 +304,13 @@ onmessage = (e) => {
     // поле отряд отправляет ядро — каждым тиком, пока отряд готов. Отсюда и
     // отсутствие пары «отменить»: `-1` и есть снятие, как ноль у порога.
     sim.set_auto_raid(m.mission, m.x, m.y);
+  } else if (m.type === "setAutoSquad" && sim) {
+    // Автоповтор всем отрядом (§12.525): группы клетками подряд, первая
+    // ведущая, и свободные коты.
+    sim.set_auto_squad(m.mission, new Int32Array(m.cells), m.units);
+  } else if (m.type === "dropAutoSquad" && sim) {
+    // Снять правило по номеру: у отряда без групп другого адреса нет.
+    sim.drop_auto_squad(m.id);
   } else if (m.type === "renameSquad" && sim) {
     // Имя отряда (§12.300). Ворота имени — в ядре: ответ уезжает обратно тегом,
     // и вид называет отказ словом у самого поля, а не гасит его молча.

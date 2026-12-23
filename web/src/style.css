@@ -1235,6 +1235,13 @@ body.crew-dragging * {
   border: 1px dashed var(--line);
   border-radius: 7px;
 }
+/* Остаётся дома на эту вылазку (§12.524): строка на месте, но бледная. */
+.raidwin-crew .crew-row:has(> .crew-pick.stay) {
+  border-style: dashed;
+}
+.crew-row .crew-pick.stay {
+  opacity: 0.5;
+}
 .raidwin-crew .crew-row:has(> .crew-pick.idle) {
   border-color: var(--bad);
   box-shadow: inset 0 0 0 1px var(--bad);
@@ -1575,7 +1582,7 @@ body.crew-dragging * {
   color: var(--text);
 }
 
-/* Состав заказа кругами (§12.464). */
+/* Состав заказа: «работают» и «ждут рядом» (§12.464, §12.522). */
 .pips {
   display: inline-flex;
   align-items: center;
@@ -1608,19 +1615,23 @@ body.crew-dragging * {
 .pip.cat.off {
   opacity: 0.45;
 }
-.pip.cat.over {
-  border-color: var(--bad, #e05555);
+/* Ряд — зона броска: во всю ширину, а не по портретам. */
+.pips[data-work] {
+  display: flex;
 }
-.pip.cat.over::after {
-  content: "";
-  position: absolute;
-  left: -2px;
-  right: -2px;
-  top: 50%;
-  height: 2px;
-  margin-top: -1px;
-  background: var(--bad, #e05555);
-  transform: rotate(-45deg);
+.pip.act {
+  cursor: pointer;
+}
+.pip.act:hover {
+  border-color: var(--accent);
+}
+.pips.drop-ok {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+.crew-ghost > .pip {
+  display: block;
 }
 .pip.need {
   border: 1.5px solid var(--text);
@@ -4943,6 +4954,13 @@ body.rail-wide #screenbar .door-label {
   animation:
     near-orbit 14s linear infinite reverse,
     near-bob 1.1s ease-in-out infinite alternate;
+}
+/* Ждёт рядом, пока другие работают (§12.522). */
+.near-orbit.waits {
+  opacity: 0.45;
+}
+.near-orbit.waits .near-face {
+  animation: near-orbit 14s linear infinite reverse;
 }
 /* Дуга работы: бледная дорожка и заполнение цветом отряда. */
 .orbit-track {

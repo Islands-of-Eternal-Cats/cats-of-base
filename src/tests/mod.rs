@@ -37,6 +37,7 @@ mod paths;
 mod prologue;
 mod record;
 mod relay;
+mod repeat;
 mod research;
 mod roles;
 mod sampling;
@@ -59,6 +60,7 @@ mod tutoring;
 mod voids;
 mod watch;
 mod wiki;
+mod workers;
 
 use bevy_ecs::prelude::*;
 
@@ -326,7 +328,9 @@ fn sim_from(rows: &[&str]) -> Sim {
         // Схема собрана мимо YAML, рулсета за ней нет — отпечатывать нечего.
         // Тесты сохранения работают на боевом `core.yaml`, где он настоящий.
         ruleset: 0,
+        worker_pick: std::collections::BTreeMap::new(),
         nearby_pick: Vec::new(),
+        stay_pick: Vec::new(),
         crew_view: None,
         crew_key: None,
         squad_pick: Vec::new(),
