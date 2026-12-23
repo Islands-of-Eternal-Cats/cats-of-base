@@ -8974,33 +8974,19 @@ function startGame(mode) {
   setSpeed(1);
 }
 
-/// Режим, выбранный в главном меню (§12.521). Помнится в профиле; без цели со
-/// сроком в рулсете испытания нет, и остаётся свободная игра.
-const MENU_MODE_KEY = "sp-menu-mode";
+/// Режим, выбранный в главном меню (§12.521). Живёт, пока меню открыто: заранее
+/// не выбрано ничего (§12.526) — залитая строка рядом с «Продолжить» читалась
+/// как уже принятое решение. Без цели со сроком в рулсете испытания нет, режим
+/// один, и выбирать не из чего.
 let menuModePick = null;
 
 function menuMode() {
-  if (menuModePick === null) {
-    try {
-      menuModePick = localStorage.getItem(MENU_MODE_KEY);
-    } catch {
-      // Хранилище закрыто — выбор по умолчанию.
-    }
-  }
-  return menuModePick === "challenge" && challengeDef() ? "challenge" : "free";
-}
-
-function setMenuMode(mode) {
-  menuModePick = mode;
-  try {
-    localStorage.setItem(MENU_MODE_KEY, mode);
-  } catch {
-    // Хранилище закрыто — выбор живёт до перезагрузки страницы.
-  }
+  return challengeDef() ? menuModePick : "free";
 }
 
 function hideMainMenu() {
   menuEl.hidden = true;
+  menuModePick = null;
 }
 
 /// Главное меню. Строится при каждом открытии и кадром не перерисовывается,
@@ -9055,10 +9041,16 @@ function showMainMenu() {
       ),
     );
   }
-  // Залит «Старт», только когда продолжать нечего: иначе главное — «Продолжить».
+  // Без выбранного режима «Старт» погашен и называет причину (§12.53, §12.526).
+  // Залит он, только когда продолжать нечего: иначе главное — «Продолжить».
+  const startLook = !mode
+    ? ` off" aria-disabled="true" data-tip="Сначала выберите режим`
+    : head
+      ? ""
+      : " primary";
   const start =
     `<div class="menu-start-row">${prologue}` +
-    `<button class="menu-start${head ? "" : " primary"}" data-menu="start">Старт</button></div>`;
+    `<button class="menu-start${startLook}" data-menu="start">Старт</button></div>`;
   menuEl.innerHTML =
     `<div class="menu-box"><div class="menu-title">SP / Эсперы</div>` +
     head +
@@ -9082,18 +9074,20 @@ menuEl.addEventListener("click", (e) => {
     worldAsked = true;
     if (saved) worker.postMessage({ type: "load", json: saved });
   } else if (act === "free" || act === "challenge") {
-    setMenuMode(act);
+    menuModePick = act;
     showMainMenu();
     // Меню собрано заново — фокус клавиатуры возвращаем на выбранный режим.
     menuEl.querySelector(`[data-menu="${act}"]`)?.focus();
   } else if (act === "start") {
+    const mode = menuMode();
+    if (!mode) return;
     // Партия, которую затрёт новая, — идущая или в автосейве, — спрашивается:
     // автосохранение перепишет её через десяток секунд.
     const loses = gameLive || localStorage.getItem(SAVE_KEY) !== null;
     if (loses && !confirm("Начать новую партию? Текущая будет потеряна.")) {
       return;
     }
-    startGame(menuMode());
+    startGame(mode);
   } else if (act === "load") {
     pickSaveFile();
   } else if (act === "prologue") {
@@ -21656,7 +21650,7 @@ function summaryHtml(raid, node) {
     // плохое: проводника нет вовсе, и сложность заказа никто не режет
     // (у пустого отряда вместо этого «в отряде никого», §12.188).
     (crew.length && !guide ? "<div>проводника нет</div>" : "") +
-    // Что отряд даёт заказу сверх силы (§12.340): проводник, тропы, радист и
+    // Что отряд даёт заказу сверх силы (§12.340): проводник, тропы и
     // прибор сбора — значками с числом, как в строке кота. До §12.340 тропы
     // и сбор стояли здесь словами, а вычета сложности и связи у отряда дома
     // не было вовсе — их приходилось собирать по строкам котов.
@@ -21713,7 +21707,7 @@ function summarySub(comms, crewCount) {
 }
 
 // Суммарные свойства отряда в сводке (§12.340) — строкой значков с числом:
-// вычет сложности проводником, тропы, радист и прибор сбора. Чего нет, того
+// вычет сложности проводником, тропы и прибор сбора. Чего нет, того
 // и нет в строке: отсутствие перка не новость (§12.256).
 //
 // ⚠️ **Тропы и связь не складываются в одно «время в пути»**, хотя оба режут
@@ -21723,9 +21717,11 @@ function summarySub(comms, crewCount) {
 // заказу стоит в его карточке, из ядра (`spans`, `linked_spans`).
 //
 // Числа — из ядра: вычет — `guide_cut` проводника, тропы и сбор — `trails` и
-// `samples` (у ушедшего — замороженные на вылазке), связь — `operator_boost`
-// у отряда дома (прогноз приписанного радиста) и `boost` у ушедшего, пока
-// радист держит эфир.
+// `samples` (у ушедшего — замороженные на вылазке).
+//
+// Связи здесь нет (§12.527): дежурный приходит и уходит, это не свойство
+// группы. Кто ведёт ушедших и сколько это даёт, говорит `linkRow`, прогноз со
+// связью — срок в карточке заказа.
 function squadStats(away, raid, node, guide) {
   const src = away ? raid : node;
   const chip = (glyph, text, tip, cls = "") =>
@@ -21744,26 +21740,6 @@ function squadStats(away, raid, node, guide) {
         "trails",
         `−${src.trails} %`,
         `Знание троп: дорога отряда −${src.trails} %`,
-      ),
-    );
-  }
-  const boost = away
-    ? (raid.boost ?? 0)
-    : (node?.operator_boost ?? 0);
-  if (boost > 0) {
-    const who = away
-      ? ` · на связи ${raid.operator}`
-      : node?.operator
-      ? node.operator_lent
-        ? ` · дежурный ${node.operator}, если будет свободен`
-        : ` · радист ${node.operator}`
-      : "";
-    out.push(
-      chip(
-        "relay",
-        `−${roadCut(boost)} %`,
-        `Связь: дорога отряда ${roadCutWord(boost)}${who}` +
-          (away ? "" : ". Пока радист держит эфир"),
       ),
     );
   }
@@ -22452,19 +22428,13 @@ const GO_WHY = {
   hungry: "не хватит сытости дойти и вернуться на базу",
 };
 
-// Карточка «Дойти сюда» (§12.509). `null` — гекс не выбран.
+// Карточка «Дойти сюда» (§12.509). `null` — гекс не выбран или идти некому:
+// без выбранной группы и отмеченных котов карточки нет (§12.528).
 function goCardHtml(raid, node) {
   const aim = goAim();
-  if (!aim) return null;
+  if (!aim || !node || (node.nearby && !nearbyPick.size)) return null;
   const head = (title) =>
     `<div class="raidwin-card go-card"><div class="raidwin-name">${title}</div>`;
-  const off = (title, why) =>
-    head(title) +
-    `<div class="raidwin-why">${why}</div>` +
-    `<div class="raidwin-act"><button class="tool off" data-tip="${esc(why)}">Нельзя</button></div></div>`;
-  if (!node || (node.nearby && !nearbyPick.size)) {
-    return off("Дойти сюда", "выберите слева группу или отметьте котов");
-  }
   const go = lastSnap?.go;
   const fresh =
     go &&
@@ -22721,6 +22691,7 @@ function syncRaidCards(raid, node) {
   // Выбран пустой гекс под «Дойти сюда» (§12.509): заказов участков на нём
   // нет, колонка — про него.
   const empty = !base && !spot && !!goAim();
+  const goCard = goCardHtml(raid, node);
   const here = (i) =>
     meta.missions[i]?.nearby
       ? base
@@ -22755,7 +22726,7 @@ function syncRaidCards(raid, node) {
       "none",
       '<div class="cat-sub">отряд в деле — его вылазка слева, в «На вылазках»</div>',
     ]);
-  } else if (want.every(([, html]) => !html) && !goAim()) {
+  } else if (want.every(([, html]) => !html) && !goCard) {
     // Колонка пуста по разным причинам, и называть их надо своими словами
     // (§12.53): заказы есть, но не на этом участке, — слово зовёт к карте, а
     // не к известности.
@@ -22773,7 +22744,11 @@ function syncRaidCards(raid, node) {
       // некуда — ответ на «что дальше» стоит слева, у ушедшего кота.
       mapUnmet()
         ? '<div class="cat-sub">кот снаружи — что там, станет ясно, когда вернётся</div>'
-        : pick < 0 && !base && !spot
+        : empty
+          ? // Идти некому (§12.528): карточки «Дойти сюда» нет, а пустая
+            // колонка читалась бы поломкой.
+            '<div class="cat-sub">заказов здесь нет — выберите слева, кого сюда отправить</div>'
+          : pick < 0 && !base && !spot
           ? '<div class="cat-sub">выберите место на карте — его заказы встанут здесь</div>'
           : busyHere || open.some(Boolean)
             ? `<div class="cat-sub">на участке «${esc(place)}» ${busyHere ? "свободных " : ""}заказов нет — выбери другой на карте</div>`
@@ -22835,8 +22810,8 @@ function syncRaidCards(raid, node) {
   // (`fieldGo`), а гекс Базы у него — «Домой». Прогноз и ворота считает ядро
   // (`Snapshot::go`, тот же `field_lack`, что примет приказ и повернёт отряд);
   // погашенная кнопка называет причину словом (§12.53). Состав — любой
-  // (§12.523): отряды, свободные коты или и те и другие.
-  const goCard = goCardHtml(raid, node);
+  // (§12.523): отряды, свободные коты или и те и другие; никого — карточки нет
+  // (§12.528).
   if (goCard) want.unshift(["go", goCard]);
 
   const els = raidUi.cardEls;

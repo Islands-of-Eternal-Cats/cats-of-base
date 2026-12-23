@@ -2253,6 +2253,14 @@ body.crew-dragging * {
 .menu-start:hover {
   background: rgba(224, 192, 96, 0.16);
 }
+/* Режим не выбран (§12.526): причина — в подсказке. */
+.menu-start.off,
+.menu-start.off:hover {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
 .menu-start.primary {
   background: var(--accent);
   color: var(--panel);
