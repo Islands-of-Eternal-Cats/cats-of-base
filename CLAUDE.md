@@ -1832,6 +1832,10 @@ note_seen → note_reached → check_goals`.
    сдавали полные лапы каждый: «занято 16 / 10». Механизм старше ярусов, но прикрывал его сам
    выбор адресата — «ближайшая клетка с местом» **разводила** котов по большому складу; ярусы
    развод убрали. Второго способа узнать, сколько лежит на клетке, заводить нельзя.
+   ⚠️ **Место занимает и груз в пути** (§12.536): раздача и подъём меряют склад, каким он станет
+   (`book_load`, `stock_ahead`), и место — под тип и ярус (`top_room`), а не по базе целиком; иначе
+   в ящик на 5 мест полные лапы везут все свободные. Есть ли куче куда ехать — одно выражение
+   `rises` на пометку, раздачу, подъём и добор: со склада на склад того же яруса не носят.
    **Отсюда и правило раздачи по остатку** (§12.48): носильщиков у адресата столько, на сколько
    хватает недостачи, но берущий с кучи обязан вычесть чужой груз в пути (`less_incoming`) —
    иначе второй кот поднимет уже везомое, на месте этого никто не ждёт, и лишнее осядет в лапах.
@@ -2480,7 +2484,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1338 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1342 теста живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `repeat` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki` · `workers`); общие хелперы и сборка мира —

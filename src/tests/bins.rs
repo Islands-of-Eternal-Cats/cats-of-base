@@ -407,3 +407,61 @@ fn the_shipped_ruleset_stacks_storage_tiers() {
         "хотя бы один ящик в рулсете есть — иначе механика выключена молча",
     );
 }
+
+// --- сколько котов идёт за товаром ------------------------------------------
+
+/// Пять котов у склада с деталями и ящик на пять мест (§12.536): в лапы
+/// поднимают столько, сколько ящику ещё нужно, а не полные лапы у каждого.
+/// Место обычного склада тут не в счёт — со склада на склад не носят.
+#[test]
+fn a_bin_is_filled_by_as_many_paws_as_it_needs() {
+    let mut sim = sim_from(&["##############", "#abcde.......#", "##############"]);
+    scrap_shelves(&mut sim);
+    sim.set_capacity(2, 5);
+    // Две полки, как у игрока: груз лежит на разных клетках.
+    sim.force_tile(8, 1, 1);
+    sim.put_scrap(8, 1, 10);
+    sim.put_scrap(9, 1, 10);
+    for cat in ["a", "b", "c", "d", "e"] {
+        sim.set_carry(cat, 4);
+    }
+
+    for tick in 0..400 {
+        sim.tick_n(1);
+        let paws = sim.scrap_total() - (1..13).map(|x| sim.scrap_at(x, 1)).sum::<i32>();
+        assert!(
+            paws + sim.scrap_at(3, 1) <= 5,
+            "тик {tick}: в лапах {paws}, в ящике {} при ёмкости 5",
+            sim.scrap_at(3, 1),
+        );
+        let walking = ["a", "b", "c", "d", "e"]
+            .iter()
+            .filter(|cat| sim.has_haul(cat))
+            .count();
+        assert!(walking <= 2, "тик {tick}: за пятью штуками идут {walking}");
+    }
+    assert_eq!(sim.scrap_at(3, 1), 5, "ящик полон");
+    assert_eq!(sim.scrap_total(), 20, "ничего не потерялось");
+}
+
+/// Ящик заполняется, пока за товаром идут: лишнего кот не поднимает и со
+/// склада на склад не несёт.
+#[test]
+fn stored_goods_never_move_to_the_same_tier() {
+    let mut sim = sim_from(&CORRIDOR);
+    scrap_shelves(&mut sim);
+    sim.force_tile(7, 1, 1); // второй склад, ближе к ящику
+    sim.put_scrap(9, 1, 8);
+    sim.set_carry("a", 4);
+    // Кот вышел к складу — и тут ящик наполнили без него.
+    while !sim.has_haul("a") {
+        sim.tick_n(1);
+    }
+    sim.put_scrap(3, 1, 10);
+
+    for _ in 0..200 {
+        sim.tick_n(1);
+        assert_eq!(sim.scrap_at(9, 1), 8, "склад не трогают");
+        assert_eq!(sim.scrap_at(7, 1), 0, "на соседний склад не везут");
+    }
+}
