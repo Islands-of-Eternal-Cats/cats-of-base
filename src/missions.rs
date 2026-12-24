@@ -1010,6 +1010,54 @@ pub(crate) fn loot_count(
     }
 }
 
+/// Добыча вылазки в штуках: доля исхода `share` от порции `turn` и часть
+/// сделанной работы `done` (сделано, всего). Приборы — замороженные приказом.
+/// Одно выражение на конец работы и на брошенную работу (§12.545).
+fn mission_loot(
+    items: &ItemRules,
+    mission: &Mission,
+    rule: &MissionRule,
+    turn: usize,
+    share: i32,
+    done: (i32, i32),
+) -> Vec<(usize, i32)> {
+    let traits = Crew {
+        road_cut: 0,
+        work_toll: mission.toll,
+        abilities: mission.abilities,
+        toll_grants: 0,
+        collectors: mission.gather,
+        paws: 100,
+        sweep: false,
+    };
+    rule.loot_for(turn)
+        .iter()
+        .map(|&(item, count)| {
+            let whole = loot_count(items, traits, item, count, 0) * share / 100;
+            (item, whole * done.0 / done.1.max(1))
+        })
+        .filter(|&(_, n)| n > 0)
+        .collect()
+}
+
+/// Что отряд унесёт, брось он работу прямо сейчас (§12.545): у заказа с
+/// `partial` — добыча по отработанному, у прочих ничего. Одно выражение на
+/// приказ игрока, на автоповорот и на подсказку в штабе (инвариант 14).
+pub(crate) fn worked_loot(
+    items: &ItemRules,
+    mission: &Mission,
+    field: &Field,
+    rule: &MissionRule,
+    turn: usize,
+    out: Outcome,
+) -> Vec<(usize, i32)> {
+    if !rule.partial || !field.working() || out.failed {
+        return Vec::new();
+    }
+    let done = (field.work_span - field.work, field.work_span);
+    mission_loot(items, mission, rule, turn, out.share, done)
+}
+
 /// Доля запаса образцов в процентах, которую соберёт отряд (§12.264, §12.267).
 ///
 /// Знаменатель — **предел состава заказа**, а не число ушедших лап: два кота
@@ -1775,6 +1823,7 @@ pub(crate) fn run_missions(
                     items: &items,
                     perks: &perk_rules,
                     blights: &blights,
+                    turn: tally.of(mission.def),
                     home: site_rules.1,
                     boost,
                 },
@@ -2011,24 +2060,12 @@ pub(crate) fn run_missions(
             // (§12.530): «выполни и вернись» ведёт домой, и заказ остаётся за
             // отрядом до возвращения (§12.59); приказ снаружи отпускает заказ,
             // и отряд ждёт следующего на месте.
-            let traits = Crew {
-                road_cut: 0,
-                work_toll: mission.toll,
-                abilities: mission.abilities,
-                toll_grants: 0,
-                collectors: mission.gather,
-                paws: 100,
-                sweep: false,
-            };
             // Номер этого выполнения (§12.349): счёт уже вырос выше, значит
             // своё — на единицу меньше. Провал его не двигает, но и не несёт.
             let n = tally.of(mission.def).saturating_sub(1);
             let mut field = std::mem::take(&mut mission.field);
-            for &(item, count) in rule.loot_for(n) {
-                let got = loot_count(&items, traits, item, count, 0) * out.share / 100;
-                if got > 0 {
-                    field.carry(item, got);
-                }
+            for (item, got) in mission_loot(&items, &mission, rule, n, out.share, (1, 1)) {
+                field.carry(item, got);
             }
             field.rescued |= rule.rescue && !out.failed;
             if field.back {
@@ -2231,6 +2268,8 @@ pub(crate) struct FieldCtx<'a> {
     pub(crate) items: &'a ItemRules,
     pub(crate) perks: &'a PerkRules,
     pub(crate) blights: &'a Blights,
+    /// Номер выполнения заказа — какую порцию добычи отдаёт место (§12.349).
+    pub(crate) turn: usize,
     pub(crate) home: Hex,
     /// Насколько связь ускоряет дорогу сейчас (`relay::road_boost`, §12.277):
     /// дежурный у рации режет тики пути полевому отряду так же, как вылазке
@@ -2240,7 +2279,7 @@ pub(crate) struct FieldCtx<'a> {
 
 /// Повернуть полевой отряд домой (§12.498): заказ, к которому шли или на
 /// котором работали, бросается — исхода у него не будет, плата за отработанное
-/// уже взята. Одно место на приказ игрока и на автоповорот.
+/// уже взята, а добычу по нему (`worked_loot`, §12.545) кладёт зовущий. Одно место на приказ игрока и на автоповорот.
 /// Путь домой — от точки, где отряд стоит (`field_way`, §12.514): посреди
 /// шага он не прыгает в центр гекса, а идёт назад пройденную часть или
 /// дошагивает, что короче.
@@ -2559,6 +2598,13 @@ pub(crate) fn field_step(
                 })
         });
         if short {
+            // Отработанное — с собой и тут (§12.545): заказ бросает не игрок,
+            // а запас, но место то же.
+            if let (Some(rule), Some(out)) = (rule, out) {
+                for (item, n) in worked_loot(ctx.items, mission, &field, rule, ctx.turn, out) {
+                    field.carry(item, n);
+                }
+            }
             turn_home(&mut field, mission, ctx.home, pace);
             field.turned = true;
         }

@@ -3206,6 +3206,8 @@ pub(crate) struct MissionRule {
     pub(crate) raided: Option<usize>,
     /// Сюжетный «приходи один» (§12.367): кто именно.
     pub(crate) alone: Option<String>,
+    /// Брошенная работа отдаёт добычу по отработанному (§12.545).
+    pub(crate) partial: bool,
     /// Заказ без отряда (§12.349): ходят только свободные коты, без стола и
     /// слота; отряду и правилу автовылазки он не назначается.
     pub(crate) nearby: bool,

@@ -22463,7 +22463,7 @@ function fieldOfNode(node) {
 // Отказы полевого приказа словом (`field_gate`, `field_go_gate`, §12.498).
 const FIELD_WHY = {
   home: "отряд ещё на базе",
-  working: "работают на месте — приказ после конца работы",
+  same: "отряд уже делает этот заказ",
   auto: "группа на автоправиле — снимите правило",
   story: "этот заказ отряду снаружи не взять",
   closed: "заказ сейчас закрыт",
@@ -22581,6 +22581,7 @@ function goCardHtml(raid, node) {
     "</div>" +
     (why ? `<div class="raidwin-why">${why}</div>` : "") +
     (short ? `<div class="raidwin-why">${short}</div>` : "") +
+    (outside && !why ? abandonRow(raid) : "") +
     `<div class="raidwin-act"><button class="tool go-go ${why ? "off" : "on"}"` +
     ` data-key="go@${node.x},${node.y}" data-x="${node.x}" data-y="${node.y}"` +
     ` data-code="${go.code}" data-field="${go.field ? 1 : ""}" data-home="${go.home ? 1 : ""}"` +
@@ -22615,6 +22616,23 @@ function carriedChips(carried) {
   );
   return m.size ? costChips(m) : "";
 }
+
+// Снять отряд с работы можно в любой тик (§12.545), и цена обязана быть видна
+// до нажатия: что он унесёт за отработанное, считает ядро (`FieldSnap::kept`).
+// Пусто — не работают. `same` — заказ, который отряд и делает: бросать нечего.
+function abandonRow(m) {
+  if (m?.phase !== "work" || !m.field) return "";
+  const kept = carriedChips(m.field.kept);
+  if (kept)
+    return `<div class="raidwin-loot">бросят сейчас — унесут ${kept}</div>`;
+  const partial = (meta?.missions ?? [])[m.def]?.partial;
+  return (
+    '<div class="cat-sub">бросят сейчас — ' +
+    `${partial ? "пока ничего не унесут" : "за этот заказ ничего не получат"}</div>`
+  );
+}
+const HOME_TIP =
+  "Бросить начатое и вернуться на базу. Известность и репутацию даёт только законченный заказ";
 
 // Строка полевого отряда слева (§12.498): что делают, запас хода, ноша и
 // «Домой». Запас и дорогу домой считает ядро (`field_reserve`, `field_road`).
@@ -22663,12 +22681,13 @@ function fieldTripHtml(m) {
     (f.carried?.length
       ? `<div class="raidwin-loot">несут ${carriedChips(f.carried)}</div>`
       : "") +
+    abandonRow(m) +
     linkRow(m);
   const act =
     f.goal !== "home"
       ? `<button class="tool field-home" data-key="home@${m.x},${m.y}"` +
         ` data-x="${m.x}" data-y="${m.y}"` +
-        ` data-tip="Бросить начатое и вернуться на базу — добыча с собой">Домой</button>`
+        ` data-tip="${HOME_TIP}">Домой</button>`
       : "";
   return (
     `<div class="crew-trip-what">${info}</div>` +
@@ -22695,7 +22714,8 @@ function tripHtml(m, node, rule) {
       (m.field.reserve >= 1e9
         ? ""
         : ` · запас хода ${spanText(m.field.reserve)}`) +
-      "</div>"
+      "</div>" +
+      abandonRow(m)
     : "";
   const link = orders + linkRow(m);
   const act = [];
@@ -22709,12 +22729,12 @@ function tripHtml(m, node, rule) {
             : "Отряд ещё не ушёл — вернуть его и отменить заявку"
         }">Отменить</button>`,
     );
-  // Обычная вылазка по дороге к месту (§12.498): развернуть домой.
-  if (m.field && m.phase === "travel")
+  // По дороге к месту (§12.498) и с самой работы (§12.545): развернуть домой.
+  if (m.field && (m.phase === "travel" || m.phase === "work"))
     act.push(
       `<button class="tool field-home" data-key="home@${m.x},${m.y}"` +
         ` data-x="${m.x}" data-y="${m.y}"` +
-        ` data-tip="Бросить заказ и вернуться на базу">Домой</button>`,
+        ` data-tip="${HOME_TIP}">Домой</button>`,
     );
   if (rule) act.push(ruleButtons(rule));
   return (
@@ -23457,6 +23477,10 @@ function raidCard(i, node) {
       node?.loots?.[i],
       node?.gathers?.[i],
     ),
+    // Свойство заказа (§12.545): его разбирают по кускам.
+    def.partial
+      ? '<div class="cat-sub">можно бросить на полпути: добыча по отработанному</div>'
+      : "",
     missionSidesRow(def, raids[i]?.drops ?? []),
     lootNextRow(node, i, g),
   ]) {
@@ -23611,6 +23635,7 @@ function raidCard(i, node) {
     // спальник, паёк), а в одной подсказке «Нельзя» его не находили.
     const short = blocked ? "" : fieldShortText(fm.field.shorts?.[i]);
     if (short) rows.push(`<div class="raidwin-why">${esc(short)}</div>`);
+    if (ok) rows.push(abandonRow(fm));
   }
   return (
     `<div class="raidwin-card${g.ready || fm ? "" : " off"}">` +

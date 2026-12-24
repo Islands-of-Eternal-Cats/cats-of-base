@@ -120,8 +120,8 @@ cargo test whole_room_is_erased_completely -- --nocapture
   `Field::spur` (`order_spur`), вышла ли — `Mission::gone`; «Вылазка» растёт, пока у отряда есть заказ;
   вылазку с базы домой разворачивает только бодрость, голод и раны — нет; **точка невозврата одним выражением**
   `field_lack` на приказ (`Sim::field_gate`, `field_go_gate`), снимок (`FieldSnap`) и автоповорот
-  (`turn_home`); отряд без заказа — `def == NO_ORDER`; приказ снаружи снимает `back` (`Sim::field_of`; работающему
-  с базы приказа нет — `working`); прогноз приказа **от гекса отряда** — `Sim::field_forecast` → `FieldSnap::casts` (§12.508); «Дойти сюда» (§12.509) — `Sim::go_snap` → `Snapshot::go`: ворота и запас одним `go_plan` с `sortie`, «простоит» — `field_stay` тем же `field_lack`, что автоповорот, а путь отовсюду — от точки на ребре гекса, `missions::field_way`, без шага запаса (§12.514), дорога зачистки — до выбранного гекса (`missions::aimed`); **сон перед уходом** (§12.514): кому не хватит бодрости на дорогу и плату, спит до полной, и отряд ждёт (`missions::readiness` → `Mission::rest`), а кому не хватит и полной, того заявка не пустит; **состав в поле любой** (§12.523, отменяет §12.500): наружу (`sortie`) выходят отряды и свободные
+  (`turn_home`); отряд без заказа — `def == NO_ORDER`; приказ снаружи снимает `back` (`Sim::field_of`; работающий
+  на месте слышит его тоже, §12.545); прогноз приказа **от гекса отряда** — `Sim::field_forecast` → `FieldSnap::casts` (§12.508); «Дойти сюда» (§12.509) — `Sim::go_snap` → `Snapshot::go`: ворота и запас одним `go_plan` с `sortie`, «простоит» — `field_stay` тем же `field_lack`, что автоповорот, а путь отовсюду — от точки на ребре гекса, `missions::field_way`, без шага запаса (§12.514), дорога зачистки — до выбранного гекса (`missions::aimed`); **сон перед уходом** (§12.514): кому не хватит бодрости на дорогу и плату, спит до полной, и отряд ждёт (`missions::readiness` → `Mission::rest`), а кому не хватит и полной, того заявка не пустит; **состав в поле любой** (§12.523, отменяет §12.500): наружу (`sortie`) выходят отряды и свободные
   коты, вместе или порознь, за одним столом; приказ адресуется вылазке (`Sim::mission_at`: любой её отряд, а без отрядов — её стол);
   приказов снаружи не берёт только «Пошарить рядом» (`solo`, тег `free`); в штабе вылазка без отрядов выбирается шапкой
   «Без отряда» (`pickAt`, `looseNode`)) ·
@@ -363,6 +363,10 @@ cargo test whole_room_is_erased_completely -- --nocapture
   ⚠️ **Отряд в пути и по дороге домой слушает приказы** (§12.531, `takesOrders` — у вылазки есть
   `MissionSnap::field`): шапка яркая, клик по строке любого его кота выбирает отряд. `FieldSnap::live` —
   другое: ждёт ли он приказа или вернётся сам.
+  ⚠️ **Работающий отряд слушает приказы тоже** (§12.545): начатый заказ бросается, а добычу по отработанному
+  даёт только заказ с `partial` («Свалка», «Разбор ангара») — `missions::worked_loot`, одно выражение на
+  приказы (`Sim::field_kept`), автоповорот и строку «бросят сейчас — унесут» (`FieldSnap::kept`, `abandonRow`).
+  Известность, репутация и `RaidTally` — только за законченный. Приказ на тот же заказ — отказ `same`.
   ⚠️ **Путь отряда на карте штаба считает одно выражение — `tripAhead`** (§12.532, §12.534): только
   то, что впереди, и от точки, где стоят портреты; с неё же начинается пунктир «Дойти сюда».
   ⚠️ **Заказ чужого автоправила из колонки штаба выброшен, как ушедший** (§12.486, `ruledElsewhere`
@@ -2491,7 +2495,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1342 теста живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1350 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `repeat` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki` · `workers`); общие хелперы и сборка мира —

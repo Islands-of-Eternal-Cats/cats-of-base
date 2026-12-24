@@ -1134,6 +1134,11 @@ main#stage.mode-cursor #mode-banner {
 .crew-trip-what .raidwin-verdict > * {
   white-space: nowrap;
 }
+/* «до базы … · запас хода …» длиннее колонки — переносится по словам, иначе
+   уходит под «Домой». */
+.crew-trip-what .raidwin-verdict > i {
+  white-space: normal;
+}
 .crew-trip-what .raidwin-verdict,
 .crew-trip-what .raidwin-loot,
 .crew-trip-what .raidwin-gather {

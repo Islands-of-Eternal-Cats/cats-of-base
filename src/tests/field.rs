@@ -243,23 +243,128 @@ fn a_raid_on_its_way_home_takes_the_next_order() {
     assert_eq!(sim.item_at(x, y, 0), 8, "добыча обоих на шлюзе");
 }
 
-/// Обычная вылазка, которая работает на месте, приказа не принимает: её исход
-/// не бросают.
-#[test]
-fn a_working_raid_is_not_redirected() {
-    let (mut sim, near, far) = field_world();
+/// Мир, где вылазка с базы отработала на ближнем `done` тиков из двадцати
+/// (`work` 40 на двоих), а добыча там — двадцать штук лома.
+fn working_raid(partial: bool, done: usize) -> (Sim, usize, usize) {
+    let (mut sim, _, far) = field_world();
+    let near = sim.set_mission(2, 10, &[(0, 20)]);
+    let site = sim.set_site("Свалка", (1, 0));
+    sim.set_mission_site(near, site);
     sim.set_mission_work(near, 40);
+    if partial {
+        sim.set_partial(near);
+    }
     assert!(sim.launch(near, cats(&["a", "b"])));
     for _ in 0..100 {
         sim.tick();
         if sim.mission_phase() == Some("work") {
-            break;
+            let field = sim.field_now().expect("снаружи");
+            assert_eq!(field.work_span, 20);
+            sim.tick_n(done - (field.work_span - field.work) as usize);
+            return (sim, near, far);
         }
     }
-    assert_eq!(sim.mission_phase(), Some("work"));
+    panic!("до работы не дошли");
+}
+
+/// Работающую вылазку можно перенаправить (§12.545): начатый заказ бросается,
+/// и у обычного заказа за него ничего не дают — ни добычи, ни журнала.
+#[test]
+fn a_working_raid_is_redirected_and_drops_its_order() {
+    let (mut sim, near, far) = working_raid(false, 10);
     let mission = sim.only_mission();
-    assert_eq!(sim.field_gate(mission, far, None).0, "working");
-    assert!(!sim.field_order(GATE.0, GATE.1, far, -1));
+    assert_eq!(sim.field_kept(mission), vec![]);
+    assert!(sim.field_order(GATE.0, GATE.1, far, -1));
+    assert!(sim.field_now().expect("снаружи").carried.is_empty());
+
+    sim.tick_n(100);
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.goal, Goal::Stand, "отработали и ждут приказа");
+    assert_eq!(field.carried, vec![(0, 3)], "только добыча дальнего");
+    assert_eq!(sim.tally_of(near), 0, "брошенный не выполнен");
+    assert_eq!(sim.tally_of(far), 1);
+}
+
+/// Приказ на тот же заказ начал бы работу заново — ворота его не берут.
+#[test]
+fn a_working_raid_refuses_its_own_order() {
+    let (mut sim, near, _) = working_raid(true, 10);
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_gate(mission, near, None).0, "same");
+    assert!(!sim.field_order(GATE.0, GATE.1, near, -1));
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!(field.work, 10, "работа цела");
+    assert!(field.carried.is_empty());
+}
+
+/// Заказ с `partial` отдаёт брошенной работой добычу по отработанному — всеми
+/// тремя приказами одинаково и ровно ту, что обещал снимок.
+#[test]
+fn an_abandoned_partial_order_pays_by_the_work_done() {
+    for order in ["home", "go", "order"] {
+        let (mut sim, near, far) = working_raid(true, 10);
+        let mission = sim.only_mission();
+        assert_eq!(sim.field_kept(mission), vec![(0, 10)], "половина");
+        assert!(match order {
+            "home" => sim.field_home(GATE.0, GATE.1),
+            "go" => sim.field_go(GATE.0, GATE.1, spot_code([2, 0])),
+            _ => sim.field_order(GATE.0, GATE.1, far, -1),
+        });
+        let field = sim.field_now().expect("снаружи");
+        assert_eq!(field.carried, vec![(0, 10)], "{order}");
+        assert_eq!(sim.field_kept(mission), vec![], "второй раз не платят");
+        assert_eq!(sim.tally_of(near), 0, "{order}: заказ не выполнен");
+        assert_eq!(sim.fame(), 0);
+        if order == "home" {
+            sim.tick_n(60);
+            assert!(!sim.is_away("a"), "вернулись");
+            assert_eq!(sim.item_at(GATE.0, GATE.1, 0), 10, "и принесли");
+        }
+    }
+}
+
+/// Кончился запас посреди работы — отряд поворачивает сам и отработанное тоже
+/// несёт с собой.
+#[test]
+fn a_tired_squad_keeps_the_work_done() {
+    let (mut sim, _, _) = working_raid(true, 10);
+    sim.set_needs(1000, 0, 0);
+    sim.set_energy("a", 1);
+    sim.set_energy("b", 1000);
+    sim.tick();
+    let field = sim.field_now().expect("снаружи");
+    assert!(field.turned, "повернули сами");
+    assert_eq!(
+        field.carried,
+        vec![(0, 11)],
+        "одиннадцать тиков из двадцати"
+    );
+}
+
+/// Провальную работу бросают с пустыми лапами: доля исхода у неё нулевая.
+#[test]
+fn an_abandoned_failure_pays_nothing() {
+    let (mut sim, near, _) = working_raid(true, 10);
+    sim.world.resource_mut::<MissionRules>().0[near].danger = 100;
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_kept(mission), vec![]);
+}
+
+/// По частям в боевом рулсете разбирают Свалку и ангар; у обоих есть работа на
+/// месте — без неё делить нечего.
+#[test]
+fn the_shipped_ruleset_pays_partly_for_the_junkyard_and_the_hangar() {
+    let sim = Sim::new(CORE).expect("рулсет");
+    let partial: Vec<bool> = ["junkyard", "hangar", "convoy", "lair", "purge"]
+        .iter()
+        .map(|id| {
+            let at = sim.mission_index(id).expect("заказ");
+            let rule = &sim.world.resource::<MissionRules>().0[at];
+            assert!(!rule.partial || rule.work > 0, "{id}: делить нечего");
+            rule.partial
+        })
+        .collect();
+    assert_eq!(partial, [true, true, false, false, false]);
 }
 
 /// Снаружи коты устают по времени, и у точки невозврата отряд сам

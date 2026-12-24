@@ -3055,6 +3055,11 @@ impl Sim {
         }
     }
 
+    /// Брошенная работа отдаёт добычу по отработанному (§12.545).
+    fn set_partial(&mut self, mission: usize) {
+        self.world.resource_mut::<MissionRules>().0[mission].partial = true;
+    }
+
     /// Убывающая добыча заказа (§12.349): порции по выполнениям и круг пола.
     fn set_yields(
         &mut self,
