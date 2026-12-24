@@ -1021,6 +1021,29 @@ fn no_radio_means_no_call() {
     assert_eq!(sim.post_of("b"), None, "без связи никого не позвали");
 }
 
+/// Карточка «Дойти сюда» обещает связь тем же правилом, что карточка заказа
+/// (§12.551): дежурный дома — дорога короче, идёт бойцом — нет.
+#[test]
+fn the_go_card_promises_the_link_a_raid_would_get() {
+    let (mut sim, _) = sim_with_comms(2, 60);
+    off_call(&mut sim, &["a", "c"]);
+    let at = crate::sim::NEARBY_AT;
+    sim.set_go_aim(at.0, at.1, 4, 0);
+    sim.set_nearby_pick(squad(&["a"]));
+    let boost = sim.outskirts_snap().operator_boost;
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.crew, ["a"]);
+    assert_eq!(go.boost, boost, "та же связь, что у заказа");
+    assert!(go.road > 0 && go.linked_road < go.road, "дорога короче");
+    assert!(go.linked_back < go.back, "и домой тоже");
+
+    sim.set_nearby_pick(squad(&["a", "b"]));
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(go.crew, ["a", "b"]);
+    assert_eq!(go.boost, 0, "единственный дежурный идёт сам");
+    assert_eq!((go.linked_road, go.linked_back), (go.road, go.back));
+}
+
 /// Дежурный, отмеченный бойцом, связи не даёт (§12.472): заявка возьмёт его в
 /// состав раньше зова, и прогноз, обещавший связь с ним, обманывал бы.
 #[test]

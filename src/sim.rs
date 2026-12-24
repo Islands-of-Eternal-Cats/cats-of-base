@@ -201,6 +201,13 @@ impl GoSnap {
         self.shorts = plan.shorts;
         self.sleeps = plan.sleeps;
         self.road_toll = walk_rate * (plan.road + plan.back);
+        self.link();
+    }
+
+    /// Дорога со связью (§12.551) — тем же `linked_span`, что срок заказа.
+    fn link(&mut self) {
+        let linked = |road| crate::missions::linked_span(road, road, self.boost);
+        (self.linked_road, self.linked_back) = (linked(self.road), linked(self.back));
     }
 }
 
@@ -6690,10 +6697,27 @@ impl Sim {
             let pace = self.mission_pace(mission_e);
             let (way, road) = field_way(pace, &field, to, 0);
             snap.route = std::iter::once(way.at).chain(way.route).collect();
+            let cats: Vec<Entity> = self
+                .crew_of(mission_e)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
+            snap.crew = self.names_of(&cats);
+            snap.crew.sort_unstable();
+            snap.trails = self.traits_of(&cats).road_cut;
+            let key = self.world.get::<Mission>(mission_e).map(Mission::key);
+            snap.boost = road_boost(
+                self.links()
+                    .iter()
+                    .filter(|(at, ..)| Some(*at) == key)
+                    .map(|(.., gain)| gain)
+                    .sum(),
+            );
             if snap.home {
                 // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
                 snap.road = road;
                 snap.road_toll = walk_rate * snap.road;
+                snap.link();
                 snap.why = match self.field_ruled(mission_e) {
                     true => "auto",
                     false if field.goal == Goal::Home => "going",
@@ -6702,11 +6726,6 @@ impl Sim {
                 .to_string();
                 return Some(snap);
             }
-            let cats: Vec<Entity> = self
-                .crew_of(mission_e)
-                .into_iter()
-                .map(|(e, _)| e)
-                .collect();
             let plan = self.go_plan(&cats, Some(&field), to);
             snap.why = match self.field_go_gate(mission_e, to) {
                 "" if snap.here => "here",
@@ -6745,6 +6764,14 @@ impl Sim {
         all.sort_unstable();
         all.dedup();
         let cats: Vec<Entity> = self.node_crew(&all).into_iter().map(|(e, _)| e).collect();
+        snap.crew = self.names_of(&cats);
+        snap.crew.sort_unstable();
+        snap.trails = self.traits_of(&cats).road_cut;
+        // Связь — тем же выражением, что в прогнозе заказа. Состав подменён,
+        // как там: дежурный, идущий сам, вылазку не ведёт (§12.472).
+        self.crew_view = Some(((x, y), snap.crew.clone()));
+        snap.boost = self.operator_boost_at(x, y);
+        self.crew_view = None;
         let plan = self.go_plan(&cats, None, to);
         let why = if cats.is_empty() {
             "empty"

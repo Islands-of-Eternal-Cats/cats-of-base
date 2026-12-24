@@ -22582,6 +22582,31 @@ const GO_WHY = {
   hungry: "не хватит сытости дойти и вернуться на базу",
 };
 
+// Состав «Дойти сюда» портретами (§12.551) — как ряды «работают» и «ждут рядом»
+// у заказа, но без клика: работы на гексе нет, и выбирать работников не из кого.
+// Свободному подсказка говорит, что свободным он и вернётся (§12.500).
+function goCrewHtml(go, node) {
+  const late = new Set(go.field ? [] : (node.unfit ?? []));
+  const free = new Set(go.field ? [] : (lastSnap?.free ?? []));
+  const pip = (id) => {
+    const e = (lastSnap?.entities ?? []).find((u) => u.id === id);
+    const tip = [
+      id,
+      e?.raid_force != null ? `сила ${e.raid_force}` : "",
+      late.has(id) ? "сбор его ждёт" : "",
+      free.has(id) ? "без группы: вернётся свободным" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      `<span class="pip cat${late.has(id) ? " off" : ""}" data-tip="${esc(tip)}">` +
+      portraitHtml(e?.sprite, "pip-face") +
+      "</span>"
+    );
+  };
+  return `<span class="pips">${go.crew.map(pip).join("")}</span>`;
+}
+
 // Карточка «Дойти сюда» (§12.509). `null` — гекс не выбран или идти некому:
 // без выбранной группы и отмеченных котов карточки нет (§12.528).
 function goCardHtml(raid, node) {
@@ -22607,14 +22632,28 @@ function goCardHtml(raid, node) {
   if (!fresh)
     return head(title) + '<div class="cat-sub">считаем дорогу…</div></div>';
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
+  // Факты — теми же парами и словами, что у заказа (§12.551): срок с причинами
+  // короткой дороги, кто идёт, цена. Вердикта, добычи и награды нет — на пустом
+  // гексе брать нечего. Числа — из ядра, со связью — `linked_*`.
   const facts = [];
+  const cuts = [
+    go.trails > 0 ? `−${go.trails} % тропы` : "",
+    go.linked_road + go.linked_back < go.road + go.back
+      ? `−${roadCut(go.boost)} % радист`
+      : "",
+  ].filter(Boolean);
+  const about = go.boost > 0 ? "≈" : "";
+  const cutTxt = cuts.length ? ` (${cuts.join(", ")})` : "";
   if (go.home && go.field) {
-    facts.push(["дорога", `домой ${spanText(go.road)}`]);
+    facts.push(["срок", `${about}${spanText(go.linked_road)} дорога домой${cutTxt}`]);
   } else {
-    facts.push([
-      "дорога",
-      `${outside ? "отсюда" : "от базы"} ${spanText(go.road)} · домой оттуда ${spanText(go.back)}`,
-    ]);
+    // Гекс базы из дома: идти некуда, и «0 тиков» сроком не пишем.
+    if (go.road + go.back > 0)
+      facts.push([
+        "срок",
+        `${about}${spanText(go.linked_road)} дорога ${outside ? "отсюда" : "туда"}${cutTxt}` +
+          ` · домой ещё ${go.linked_back}`,
+      ]);
     if (go.stay >= 1e6) facts.push(["простоят", "сколько угодно"]);
     else if (go.stay >= 0)
       facts.push([
@@ -22622,23 +22661,23 @@ function goCardHtml(raid, node) {
         `≈${spanText(go.stay)}, потом повернут домой сами`,
       ]);
   }
-  if (go.road_toll > 0)
-    facts.push([
-      "бодрости",
-      `до −${scaleText(go.road_toll, "energy_max")} дорога`,
-    ]);
+  if (go.crew.length) facts.push(["идут", goCrewHtml(go, node)]);
   const short = fieldShortText(go.shorts);
   // Дома не хватает бодрости — ляжет перед выходом (§12.514), отказом это не стало.
   if (go.sleeps?.length)
     facts.push(["сперва", `выспятся: ${go.sleeps.map(esc).join(", ")}`]);
-  // Свободные при отряде (§12.500): без слова это читалось бы зачислением.
-  const attached =
-    !outside && !node.nearby && nearbyPick.size
-      ? `<div class="cat-sub">${nearbyPick.size === 1 ? "свободный кот идёт с отрядом и вернётся свободным" : `${plural(nearbyPick.size, "свободный кот", "свободных кота", "свободных котов")} идут с отрядом и вернутся свободными`}</div>`
-      : "";
+  facts.push(...missionCostFacts({}, null, go.road_toll));
   const sub = outside
     ? ""
     : '<div class="cat-sub">выйдут за шлюз и пойдут к гексу — дальше заказы прямо с места</div>';
+  // Чем база заплатит за уход этого состава — те же строки, что у заказа. У
+  // отряда снаружи связь уже названа в его полосе (`linkRow`).
+  const drains = outside
+    ? ""
+    : [radioDrainOf(node), linkSourceOf(node), labDrainOf(node)]
+        .filter(Boolean)
+        .map((t) => `<div class="cat-sub raidwin-radio">${esc(t)}</div>`)
+        .join("");
   // Кнопка — как «Отправить» у заказа (§12.513): одно слово на «отряд
   // уходит», погашенная — «Нельзя». «Домой» — другое действие и своё слово.
   const label = why ? "Нельзя" : go.home && go.field ? "Домой" : "Отправить";
@@ -22646,12 +22685,12 @@ function goCardHtml(raid, node) {
   return (
     head(title) +
     sub +
-    attached +
     '<div class="raid-facts">' +
     facts.map(([k, v]) => `<i>${k}</i><span>${v}</span>`).join("") +
     "</div>" +
     (why ? `<div class="raidwin-why">${why}</div>` : "") +
     (short ? `<div class="raidwin-why">${short}</div>` : "") +
+    drains +
     (outside && !why ? abandonRow(raid) : "") +
     `<div class="raidwin-act"><button class="tool go-go ${why ? "off" : "on"}"` +
     ` data-key="go@${node.x},${node.y}" data-x="${node.x}" data-y="${node.y}"` +

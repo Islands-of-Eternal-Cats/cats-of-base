@@ -421,7 +421,7 @@ cargo test whole_room_is_erased_completely -- --nocapture
   (`hexXY`) и ведёт путь отряда через центры этих клеток. `travel` у участка в рулсете не пишется.
   База остаётся квадратной клеткой и о гексах не знает.
   ⚠️ **Клик по любому гексу карты штаба — выбор под «Дойти сюда»** (§12.509, `mapGo`, `aimGo`):
-  карточка одна на отряд дома и снаружи (`goCardHtml`, прогноз — `Snapshot::go` по `setGoAim`; никто не выбран — карточки нет, §12.528),
+  карточка одна на отряд дома и снаружи (`goCardHtml`, прогноз — `Snapshot::go` по `setGoAim`; никто не выбран — карточки нет, §12.528; форма — как у заказа: срок с тропами и связью `GoSnap::linked_road`, «идут» портретами `goCrewHtml`, цена, §12.551),
   «Выйти наружу» убрана; гекс Базы — «встать у порога» или «Домой». Клик по досягаемому гексу
   тоже только выбирает, Shift — сразу `fieldGo`. Повторный клик по выбранному снимает выбор (§12.512, `clearMapPick`,
   `mapNone`): запасного участка и Базы тогда не подставляется. Гекс по точке — `sitePxHex`, ключ — из `GoSnap::code`.
@@ -2511,7 +2511,7 @@ note_seen → note_reached → check_goals`.
 
 ## Тесты
 
-1369 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
+1370 тестов живут в `src/tests/` по механикам (`paths` · `voids` · `orders` · `nearby` · `opening` · `combined` · `jobs` · `demolition` ·
 `hauling` · `tidying` · `skills` · `stats` · `study` · `research` · `needs` · `news` · `food` · `health` · `items` · `layers` · `missions` · `muster` ·
 `captivity` · `fame` · `factions` · `trade` · `terrain` · `timeline` · `gear` · `crafting` · `crowd` · `panel` ·
 `goals` · `field` · `pack` · `prologue` · `hand` · `record` · `relay` · `repeat` · `reserve` · `roles` · `sampling` · `save` · `seen` · `self_study` · `sites` · `structures` · `things` · `tutoring` · `bins` · `tech_tree` · `watch` · `wiki` · `workers`); общие хелперы и сборка мира —
