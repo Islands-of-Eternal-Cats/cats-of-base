@@ -205,9 +205,27 @@ pub(crate) fn grow_lairs(
         && order
             .patron
             .is_some_and(|f| standing.value_of(f) >= rules.tips);
-    for lair in &mut lairs.cells {
-        lair.known = lair.known || tipped || lair.rank >= top || near(lair.at);
+    for lair in lairs.cells.iter_mut().filter(|l| !l.known) {
+        lair.by = if near(lair.at) {
+            Some(Found::Squad)
+        } else if lair.rank >= top {
+            Some(Found::Grown)
+        } else {
+            tipped.then_some(Found::Patron)
+        };
+        lair.known = lair.by.is_some();
     }
+}
+
+/// Где встанет отряд, посланный на гекс `to` по пути `way` (концы включительно):
+/// у логова — на последнем гексе перед ним (§12.554), иначе на самом гексе. В
+/// логове отряд бывает, только когда его берёт, а разведке довольно соседнего.
+/// Пока часы логов стоят, карта о рейдерах молчит — молчит и приказ.
+pub(crate) fn stand_off(lairs: &Lairs, way: &[Hex], to: Hex) -> Hex {
+    if !lairs.awake || lairs.at(to).is_none() {
+        return to;
+    }
+    way.iter().rev().find(|&&h| h != to).copied().unwrap_or(to)
 }
 
 /// Итог работы на логове: полная доля снимает его, неполная сбивает ступень —

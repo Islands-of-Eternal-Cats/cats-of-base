@@ -224,6 +224,113 @@ fn a_squad_passing_by_reveals_a_lair() {
     assert!(sim.lair(CAMPS[0]).is_none(), "взял и стоит снаружи дальше");
 }
 
+/// Посланный прямо на «?» встаёт перед ним, раскрывает и ждёт приказа (§12.554).
+#[test]
+fn a_squad_sent_to_a_mark_stops_beside_it() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.tick();
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code(CAMPS[0])));
+    for _ in 0..100 {
+        sim.tick();
+        let at = sim.field_now().map(|f| f.at);
+        assert_ne!(at, Some(CAMPS[0]), "в логово без заказа не заходят");
+    }
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!((field.at, field.moving()), ([2, 0], false));
+    let lair = sim.lair(CAMPS[0]).expect("стоит");
+    assert_eq!((lair.known, lair.by), (true, Some(Found::Squad)));
+
+    // Тем же приказом снаружи, уже к раскрытому: остаётся где стоит.
+    let e = sim.only_mission();
+    let (x, y) = sim.world.get::<Mission>(e).expect("вылазка").key();
+    assert!(sim.field_go(x, y, spot_code(CAMPS[0])));
+    sim.tick_n(20);
+    assert_eq!(sim.field_now().map(|f| f.at), Some([2, 0]));
+    assert!(
+        sim.field_order(x, y, m, spot_code(CAMPS[0])),
+        "взять — можно"
+    );
+}
+
+/// Снаружи — так же: и приказ, и карточка ведут до соседнего гекса.
+#[test]
+fn an_order_outside_and_its_card_stop_beside_the_mark() {
+    let (mut sim, _) = lair_world();
+    sim.put_lair(CAMPS[1], 1, false);
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code([1, 0])));
+    sim.tick_n(60);
+    let e = sim.only_mission();
+    let (x, y) = sim.world.get::<Mission>(e).expect("вылазка").key();
+    sim.set_go_aim(x, y, CAMPS[1][0], CAMPS[1][1]);
+    let go = sim.go_snap().expect("карточка");
+    assert!(go.beside);
+    assert_eq!((go.at, go.route.last()), (CAMPS[1], Some(&[-2, 0])));
+    assert_eq!(go.road, 15, "три шага, а не четыре");
+    assert!(sim.field_go(x, y, spot_code(CAMPS[1])));
+    sim.tick_n(60);
+    assert_eq!(sim.field_now().map(|f| f.at), Some([-2, 0]));
+    assert!(sim.lair(CAMPS[1]).expect("стоит").known);
+}
+
+/// Идущий мимо не останавливается: приказ игрока важнее находки.
+#[test]
+fn a_squad_passing_a_mark_keeps_walking() {
+    let (mut sim, _) = lair_world();
+    sim.put_lair([2, 0], 1, false);
+    sim.tick();
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code([1, 2])));
+    sim.tick_n(100);
+    assert_eq!(sim.field_now().map(|f| f.at), Some([1, 2]));
+}
+
+/// До открытия заказа карта о рейдерах молчит — и остановка их не выдаёт.
+#[test]
+fn a_sleeping_lair_does_not_give_itself_away() {
+    let (mut sim, m) = lair_world();
+    sim.set_mission_fame(m, 0, 60);
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.tick();
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code(CAMPS[0])));
+    sim.tick_n(100);
+    assert_eq!(sim.field_now().map(|f| f.at), Some(CAMPS[0]));
+}
+
+/// Находка — новость, и одна на событие: у севшего и тут же названного
+/// заказчиком логова «видели рейдеров» молчит.
+#[test]
+fn a_found_lair_is_news_once() {
+    let feed = |sim: &Sim| -> Vec<(NewsKind, usize)> {
+        let news = sim.news();
+        news.iter()
+            .filter(|n| matches!(n.0, NewsKind::Lair | NewsKind::LairFound))
+            .map(|n| (n.0, n.1))
+            .collect()
+    };
+    let (mut sim, m) = lair_world();
+    let police = sim.set_faction(100);
+    sim.set_mission_factions(m, Some(police), None, 0);
+    sim.lair_rules().tips = 30;
+    sim.lair_rules().grows = 0;
+    sim.put_lair(CAMPS[0], 1, true);
+    sim.tick();
+    assert!(feed(&sim).is_empty(), "раскрытое с начала — не новость");
+
+    sim.put_lair(CAMPS[1], 1, false);
+    sim.tick();
+    sim.put_lair(CAMPS[2], 3, false);
+    sim.tick();
+    let mut want = vec![(NewsKind::Lair, 1), (NewsKind::LairFound, 2)];
+    assert_eq!(feed(&sim), want, "лагерь виден сразу");
+    assert_eq!(sim.lair(CAMPS[2]).and_then(|l| l.by), Some(Found::Grown));
+
+    sim.set_standing(police, 30);
+    sim.tick_n(5);
+    want.push((NewsKind::LairFound, 1));
+    assert_eq!(feed(&sim), want);
+    assert_eq!(sim.lair(CAMPS[1]).and_then(|l| l.by), Some(Found::Patron));
+}
+
 /// Доверие заказчика раскрывает логова само.
 #[test]
 fn a_trusting_patron_names_the_place() {

@@ -1045,6 +1045,7 @@ impl Sim {
             // (§12.202).
             AutoRules::COUNT,
             self.world.resource::<LairRules>().camps.len(),
+            self.world.resource::<LairRules>().camps.len(),
         ];
         // Базовая линия снимается молча: партия начинается с открытой первой
         // ступени, и объявлять её новостью не о чем. У загруженной партии линия
@@ -1109,6 +1110,7 @@ impl Sim {
                         let camp = self.world.resource::<LairRules>().camps[def];
                         self.world.resource::<Lairs>().at(camp).is_some()
                     }
+                    NewsKind::LairFound => self.lair_is_found(def),
                 };
                 let was = self.world.resource::<News>().was_open(kind, def);
                 // **Открывшийся рецепт объявляет себя сам** (§12.145): он
@@ -1126,7 +1128,13 @@ impl Sim {
                 // видит до решения — в карточке заказа (`RaidSnap::drops`), —
                 // а после — строкой причины в «Найме».
                 // Уход рейдеров молчит: логово игрок снял сам (§12.552).
-                let mut quiet = kind == NewsKind::Lair && !open;
+                // Севшее и тут же раскрытое (его назвал заказчик) объявляет одна
+                // строка — о находке (§12.554).
+                let mut quiet = match kind {
+                    NewsKind::Lair => !open || self.lair_is_found(def),
+                    NewsKind::LairFound => !open,
+                    _ => false,
+                };
                 if kind == NewsKind::Recruit {
                     let mut met = self.world.resource_mut::<RecruitsMet>();
                     quiet = !open || met.met(def);
@@ -1143,6 +1151,15 @@ impl Sim {
         }
         self.world.resource_mut::<News>().started = true;
         self.note_sites();
+    }
+
+    /// Стоит ли на этой стоянке раскрытое логово (§12.554).
+    fn lair_is_found(&self, camp: usize) -> bool {
+        let at = self.world.resource::<LairRules>().camps[camp];
+        self.world
+            .resource::<Lairs>()
+            .at(at)
+            .is_some_and(|l| l.known)
     }
 
     /// Отметить разведанные участки (§12.320) — часть того же наблюдателя,
@@ -5089,6 +5106,8 @@ impl Sim {
         cats: &[Entity],
         def: usize,
         spot: Option<Hex>,
+        // Мерить всех работниками: потянет ли ждущий, если поставить (§12.555).
+        as_workers: bool,
     ) -> Vec<(String, Readiness)> {
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
             return Vec::new();
@@ -5110,7 +5129,8 @@ impl Sim {
         let work = field_work(&rule, workers.len(), traits);
         let names = self.names_of(&workers);
         self.readiness_on(cats, walk, |id, c| {
-            crate::missions::stay_toll(names.iter().any(|n| n == id), rule.toll, c.idle, work)
+            let works = as_workers || names.iter().any(|n| n == id);
+            crate::missions::stay_toll(works, rule.toll, c.idle, work)
         })
     }
 
@@ -5136,7 +5156,15 @@ impl Sim {
     /// По каждому заказу — кому сперва выспаться и кто не дотянет и выспавшись
     /// (§12.514), для карточек штаба. Цель зачистки — та, куда пошёл бы отряд
     /// без выбора (`aim_of`), как у прогноза срока.
-    fn node_rests(&mut self, x: i32, y: i32) -> (Vec<Vec<String>>, Vec<Vec<FieldShort>>) {
+    ///
+    /// Третьим — ждущие рядом, кто не дотянет **работником** (§12.555): уйти они
+    /// не мешают, но ставить их вместо слабого незачем.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn node_rests(
+        &mut self,
+        x: i32,
+        y: i32,
+    ) -> (Vec<Vec<String>>, Vec<Vec<FieldShort>>, Vec<Vec<FieldShort>>) {
         let roster = self.roster_of(x, y);
         let cats: Vec<Entity> = self
             .node_crew(&roster)
@@ -5146,6 +5174,12 @@ impl Sim {
         let max = self.world.resource::<NeedRules>().max;
         let count = self.world.resource::<MissionRules>().0.len();
         let (mut sleeps, mut nevers) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        let mut weaks = Vec::with_capacity(count);
+        let short_of = |unit, short| FieldShort {
+            unit,
+            why: "tired".to_string(),
+            pct: short_pct(short, max),
+        };
         for def in 0..count {
             let spot = aim_of(
                 self.world.resource::<MissionRules>(),
@@ -5157,21 +5191,27 @@ impl Sim {
             )
             .and_then(|(_, spot)| spot);
             let (mut sleep, mut never) = (Vec::new(), Vec::new());
-            for (unit, r) in self.sortie_readiness(&cats, def, spot) {
+            for (unit, r) in self.sortie_readiness(&cats, def, spot, false) {
                 match r {
                     Readiness::Ready => {}
                     Readiness::Sleep => sleep.push(unit),
-                    Readiness::Never(short) => never.push(FieldShort {
-                        unit,
-                        why: "tired".to_string(),
-                        pct: short_pct(short, max),
-                    }),
+                    Readiness::Never(short) => never.push(short_of(unit, short)),
                 }
             }
+            let weak: Vec<FieldShort> = self
+                .sortie_readiness(&cats, def, spot, true)
+                .into_iter()
+                .filter_map(|(unit, r)| match r {
+                    Readiness::Never(short) => Some(short_of(unit, short)),
+                    _ => None,
+                })
+                .filter(|w| never.iter().all(|n| n.unit != w.unit))
+                .collect();
+            weaks.push(weak);
             sleeps.push(sleep);
             nevers.push(never);
         }
-        (sleeps, nevers)
+        (sleeps, nevers, weaks)
     }
 
     /// Шаг по гексу у отряда вылазки (`hex_pace`).
@@ -5449,7 +5489,7 @@ impl Sim {
         let powers = self.node_powers_by(x, y, None);
         let powers_next = self.node_powers_by(x, y, Some(plan));
         let active = self.abilities_active();
-        let (sleeps, nevers) = self.node_rests(x, y);
+        let (sleeps, nevers, weaks) = self.node_rests(x, y);
         let orders = self.orders_now();
         NodeSnap {
             x,
@@ -5587,6 +5627,7 @@ impl Sim {
             teaching: self.teaching_of(x, y),
             sleeps,
             nevers,
+            weaks,
         }
     }
 
@@ -6000,7 +6041,7 @@ impl Sim {
         // полной, того заявка не пустит — тем же `readiness`, что у сбора и
         // у полевого отряда.
         if self
-            .sortie_readiness(&cats, def, spot)
+            .sortie_readiness(&cats, def, spot, false)
             .iter()
             .any(|(_, r)| matches!(r, Readiness::Never(_)))
         {
@@ -6333,24 +6374,30 @@ impl Sim {
         def: usize,
         asked: Option<Hex>,
     ) -> (&'static str, i32) {
-        let (why, span, _) = self.field_gate_full(mission_e, def, asked);
+        let (why, span, ..) = self.field_gate_full(mission_e, def, asked);
         (why, span)
     }
 
     /// `field_gate` вместе с тем, кто из отряда не тянет и насколько (§12.498):
-    /// одно выражение на приказ и на строку причины в карточке.
+    /// одно выражение на приказ и на строку причины в карточке. Последними —
+    /// ждущие рядом, кто не потянет **работником** (§12.555): отряду они уйти не
+    /// мешают, но ставить их вместо слабого незачем. Срок берётся нынешний:
+    /// замена его не меняет.
     pub(crate) fn field_gate_full(
         &mut self,
         mission_e: Entity,
         def: usize,
         asked: Option<Hex>,
-    ) -> (&'static str, i32, Vec<FieldShort>) {
+    ) -> (&'static str, i32, Vec<FieldShort>, Vec<FieldShort>) {
         let (walk, total, toll, span, workers) = match self.field_gate_open(mission_e, def, asked) {
             Ok(plan) => plan,
-            Err(why) => return (why, 0, Vec::new()),
+            Err(why) => return (why, 0, Vec::new(), Vec::new()),
         };
         let (lack, shorts) = self.field_fits(mission_e, walk, total, toll, &workers);
-        (lack, span, shorts)
+        let cats = self.field_crew(mission_e);
+        let (_, mut weak) = self.fits_of(cats, walk, total, |_, _| toll);
+        weak.retain(|w| !workers.contains(&w.unit) && shorts.iter().all(|s| s.unit != w.unit));
+        (lack, span, shorts, weak)
     }
 
     /// Ворота `field_gate` до запаса хода: отказ тегом или план — сколько
@@ -6464,6 +6511,24 @@ impl Sim {
         order_spur(&rule, sites, len, self.traits_of(cats).road_cut, target)
     }
 
+    /// Где встанет отряд, посланный на гекс `to` (§12.554): у логова — рядом.
+    /// `from` пуст — идут от базы. Одно выражение на оба приказа, подсветку
+    /// досягаемого и карточку «Дойти сюда» (инвариант 14).
+    fn go_stop(&self, from: Option<(&Field, i32)>, to: Hex) -> Hex {
+        let lairs = self.world.resource::<Lairs>();
+        if lairs.at(to).is_none() {
+            return to;
+        }
+        let way = match from {
+            Some((field, pace)) => {
+                let (way, _) = field_way(pace, field, to, 0);
+                std::iter::once(way.at).chain(way.route).collect()
+            }
+            None => crate::hex::hex_line(self.world.resource::<SiteRules>().1, to),
+        };
+        crate::lairs::stand_off(lairs, &way, to)
+    }
+
     /// Приказ отряду снаружи: идти на гекс и стоять (§12.498). Заказ,
     /// к которому шли, бросается, а добыча отработанного — с собой. Адрес — отряд, как у «Отменить».
     pub fn field_go(&mut self, x: i32, y: i32, code: i32) -> bool {
@@ -6471,13 +6536,14 @@ impl Sim {
         let (Some(mission_e), Some(to)) = (self.mission_at(x, y), spot_of(code)) else {
             return false;
         };
-        if !self.field_go_gate(mission_e, to).is_empty() {
-            return false;
-        }
         let Ok(field) = self.field_of(mission_e) else {
             return false;
         };
         let pace = self.mission_pace(mission_e);
+        let to = self.go_stop(Some((&field, pace)), to);
+        if !self.field_go_gate(mission_e, to).is_empty() {
+            return false;
+        }
         self.quit_field(mission_e);
         let (mut field, _) = field_way(pace, &field, to, 0);
         field.goal = Goal::Stand;
@@ -6638,7 +6704,8 @@ impl Sim {
         let ready: Vec<Entity> = self.ready_crew(&all).iter().map(|&(e, _)| e).collect();
         // «Дойти сюда» с базы (§12.509): тот же запас, что у приказа снаружи, —
         // иначе отряд повернул бы домой, не дойдя.
-        if let Some(to) = spot_of(code) {
+        let to = spot_of(code).map(|to| self.go_stop(None, to));
+        if let Some(to) = to {
             let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
             if !self.go_plan(&cats, None, to).why.is_empty() {
                 return false;
@@ -6648,7 +6715,7 @@ impl Sim {
             return false;
         };
         let home = self.world.resource::<SiteRules>().1;
-        let route = spot_of(code).map_or_else(Vec::new, |to| field_route(home, to));
+        let route = to.map_or_else(Vec::new, |to| field_route(home, to));
         let mission_e = self
             .world
             .spawn(Mission {
@@ -6773,10 +6840,13 @@ impl Sim {
                 }
             };
             snap.field = true;
-            snap.here = field.at == to && !field.moving();
             // Путь — от точки на ребре (§12.514): тем же `field_way`, каким
             // отряд пойдёт.
             let pace = self.mission_pace(mission_e);
+            let aim = to;
+            let to = self.go_stop(Some((&field, pace)), aim);
+            snap.beside = to != aim;
+            snap.here = field.at == to && !field.moving();
             let (way, road) = field_way(pace, &field, to, 0);
             snap.route = std::iter::once(way.at).chain(way.route).collect();
             let cats: Vec<Entity> = self
@@ -6836,6 +6906,9 @@ impl Sim {
             }
             teams
         };
+        let aim = to;
+        let to = self.go_stop(None, aim);
+        snap.beside = to != aim;
         snap.route = crate::hex::hex_line(home, to);
         let mut all = self.rosters_of(&teams);
         all.extend(
@@ -6948,13 +7021,14 @@ impl Sim {
             .into_iter()
             .filter_map(|at| {
                 let cast = self.field_forecast(mission_e, field, def, Some(at))?;
-                let (why, span, short) = self.field_gate_full(mission_e, def, Some(at));
+                let (why, span, short, weak) = self.field_gate_full(mission_e, def, Some(at));
                 Some(FieldAim {
                     def,
                     spot: spot_code(at),
                     why: why.to_string(),
                     span,
                     short,
+                    weak,
                     cast,
                 })
             })
@@ -7087,12 +7161,14 @@ impl Sim {
         let mut orders = Vec::with_capacity(count);
         let mut spans = Vec::with_capacity(count);
         let mut shorts = Vec::with_capacity(count);
+        let mut weaks = Vec::with_capacity(count);
         let mut casts = Vec::with_capacity(count);
         for def in 0..count {
-            let (why, span, short) = self.field_gate_full(mission_e, def, None);
+            let (why, span, short, weak) = self.field_gate_full(mission_e, def, None);
             orders.push(why.to_string());
             spans.push(span);
             shorts.push(short);
+            weaks.push(weak);
             casts.push(
                 self.field_forecast(mission_e, &field, def, None)
                     .unwrap_or_default(),
@@ -7107,7 +7183,8 @@ impl Sim {
         for dq in -radius..=radius {
             for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
                 let to = [field.at[0] + dq, field.at[1] + dr];
-                if self.field_go_lack(&field, &cats, to, pace).is_empty() {
+                let stop = self.go_stop(Some((&field, pace)), to);
+                if self.field_go_lack(&field, &cats, stop, pace).is_empty() {
                     reach.push((to, spot_code(to)));
                 }
             }
@@ -7137,6 +7214,7 @@ impl Sim {
             orders,
             spans,
             shorts,
+            weaks,
             casts,
             aims,
             reach,
@@ -12376,6 +12454,12 @@ impl Sim {
                         at: l.at,
                         code: spot_code(l.at),
                         known: l.known,
+                        by: match l.by {
+                            None => "",
+                            Some(Found::Squad) => "squad",
+                            Some(Found::Patron) => "patron",
+                            Some(Found::Grown) => "grown",
+                        },
                         rank: if l.known { l.rank } else { 0 },
                         seen: tick.saturating_sub(l.since),
                         held: blights.at(l.at).is_some(),
@@ -13015,6 +13099,7 @@ impl Sim {
                     NewsKind::Item => "item",
                     NewsKind::Rule => "rule",
                     NewsKind::Lair => "lair",
+                    NewsKind::LairFound => "lair_found",
                 },
                 def: n.def,
                 opened: n.opened,

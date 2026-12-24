@@ -679,13 +679,13 @@ fn the_order_gate_names_who_falls_short() {
     assert!(sim.go_out(GATE, &["a", "b"], -1));
     sim.tick_until_away("a");
     let mission = sim.only_mission();
-    let (why, _, shorts) = sim.field_gate_full(mission, far, None);
+    let (why, _, shorts, _) = sim.field_gate_full(mission, far, None);
     assert_eq!(why, "");
     assert!(shorts.is_empty(), "хватает всем — строки нет");
 
     sim.set_energy("a", 1);
     sim.set_fed("b", 1);
-    let (why, _, shorts) = sim.field_gate_full(mission, far, None);
+    let (why, _, shorts, _) = sim.field_gate_full(mission, far, None);
     assert_eq!(why, "tired", "тег — первого по id, как и раньше");
     let named: Vec<(&str, &str)> = shorts
         .iter()

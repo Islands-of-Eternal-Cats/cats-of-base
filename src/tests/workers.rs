@@ -367,3 +367,60 @@ fn a_sortie_leaves_the_same_cat_home() {
     assert!(sim.in_squad("a") && sim.in_squad("c") && !sim.in_squad("b"));
     assert!(sim.stay_pick.is_empty());
 }
+
+/// Ждущий, которому хватит стоять, но не работать, уйти не мешает — и назван
+/// отдельно от того, кто мешает (§12.555). Дома и снаружи одинаково.
+#[test]
+fn the_waiting_cat_too_weak_to_work_is_named_apart() {
+    let (mut sim, m, _) = world(1);
+    sim.set_needs(100, 0, 0);
+    sim.world.resource_mut::<MissionRules>().0[m].toll = 50;
+    let (x, y) = GATE;
+    for cat in ["a", "b", "c"] {
+        assert!(sim.enlist(cat, x, y));
+    }
+    let names = |list: &[crate::snapshot::FieldShort]| -> Vec<String> {
+        list.iter().map(|s| s.unit.clone()).collect()
+    };
+    assert!(sim.sortie(vec![x, y], vec![], -1));
+    while !["a", "b", "c"].iter().all(|c| sim.is_away(c)) {
+        sim.tick();
+    }
+    sim.set_energy("a", 100);
+    sim.set_energy("b", 65);
+    sim.set_energy("c", 100);
+    let mission = sim.only_mission();
+    sim.set_workers(m, ids(&["a"]), ids(&["a", "b", "c"]));
+    let (why, _, shorts, weak) = sim.field_gate_full(mission, m, None);
+    assert_eq!((why, shorts.len()), ("", 0), "ждать ему по силам");
+    assert_eq!(names(&weak), ["b"]);
+    // Поставили — и он же теперь мешает: недостача та же.
+    let pct = weak[0].pct;
+    sim.set_workers(m, ids(&["b"]), ids(&["a", "b", "c"]));
+    let (why, _, shorts, weak) = sim.field_gate_full(mission, m, None);
+    assert_eq!((why, names(&shorts)), ("tired", ids(&["b"])));
+    assert_eq!(shorts[0].pct, pct);
+    assert!(weak.is_empty());
+}
+
+/// Дома мерят выспавшимся: не потянет работой только тот, кому мало и полной.
+#[test]
+fn at_home_a_weak_waiter_is_one_whom_sleep_does_not_help() {
+    let (mut sim, m, _) = world(1);
+    sim.set_needs(100, 0, 0);
+    let (x, y) = GATE;
+    for cat in ["a", "b"] {
+        assert!(sim.enlist(cat, x, y));
+    }
+    sim.set_workers(m, ids(&["a"]), ids(&["a", "b"]));
+    sim.world.resource_mut::<MissionRules>().0[m].toll = 50;
+    sim.set_energy("b", 1);
+    let (_, nevers, weaks) = sim.node_rests(x, y);
+    assert!(nevers[m].is_empty() && weaks[m].is_empty(), "выспится");
+    sim.world.resource_mut::<MissionRules>().0[m].toll = 200;
+    let (_, nevers, weaks) = sim.node_rests(x, y);
+    assert_eq!(nevers[m].len(), 1);
+    assert_eq!(nevers[m][0].unit, "a");
+    assert_eq!(weaks[m].len(), 1);
+    assert_eq!(weaks[m][0].unit, "b");
+}

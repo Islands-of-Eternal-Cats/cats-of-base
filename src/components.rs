@@ -3437,6 +3437,20 @@ pub(crate) struct Lair {
     pub(crate) since: u64,
     /// Раскрыто ли: только на раскрытое есть заказ. Монотонно.
     pub(crate) known: bool,
+    /// Кто раскрыл (§12.554): новость называет источник словом. Пусто — ещё
+    /// никто или стояло раскрытым с начала партии.
+    pub(crate) by: Option<Found>,
+}
+
+/// Как нашлось логово (§12.554).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Found {
+    /// Отряд подошёл на соседний гекс.
+    Squad,
+    /// Место назвал заказчик.
+    Patron,
+    /// Доросло до предельной ступени: такое не спрячешь.
+    Grown,
 }
 
 /// Логова на карте — состояние партии (§12.552). Не сущности, по доводу
@@ -3478,6 +3492,7 @@ impl Lairs {
             age: 0,
             since,
             known,
+            by: None,
         });
         self.cells.sort_by_key(|l| l.at);
     }
@@ -4151,10 +4166,12 @@ pub(crate) enum NewsKind {
     Rule,
     /// Рейдеры сели на стоянку (§12.552): палитра — стоянки `lairs:`.
     Lair,
+    /// Логово раскрыто (§12.554): палитра та же — стоянки.
+    LairFound,
 }
 
 impl NewsKind {
-    pub(crate) const ALL: [NewsKind; 8] = [
+    pub(crate) const ALL: [NewsKind; 9] = [
         NewsKind::Raid,
         NewsKind::Recruit,
         NewsKind::Topic,
@@ -4163,6 +4180,7 @@ impl NewsKind {
         NewsKind::Item,
         NewsKind::Rule,
         NewsKind::Lair,
+        NewsKind::LairFound,
     ];
 
     /// Индекс вида в `News::open` и число, которым он едет в снимок.
@@ -4176,6 +4194,7 @@ impl NewsKind {
             NewsKind::Item => 5,
             NewsKind::Rule => 6,
             NewsKind::Lair => 7,
+            NewsKind::LairFound => 8,
         }
     }
 

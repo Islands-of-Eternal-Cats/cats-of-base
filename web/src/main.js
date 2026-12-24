@@ -12918,7 +12918,7 @@ function syncCells() {
 function syncLairs() {
   const layer = raidUi?.mapCol?.querySelector(".map-lairs");
   if (!layer || !siteHexPx) return;
-  const fresh = newlyOpen("lair");
+  const fresh = new Set([...newlyOpen("lair"), ...newlyOpen("lair_found")]);
   const open = newlyOpen("raid").has(huntDef());
   const aim = goAim();
   const list = shownLairs().map((l) => ({
@@ -13217,7 +13217,7 @@ function raidGate(i, node) {
   // чинится это составом или снаряжением, поэтому названо рядом с `lackWhy`.
   const nevers = node.nevers?.[i] ?? [];
   const neverWhy = nevers.length
-    ? fieldShortText(nevers).replace("Не потянет:", "не потянут и выспавшись:")
+    ? fieldShortText(nevers, true)
     : null;
   // Предел «Пошарить рядом» общий на всех, кто туда ходит (§12.363): отряды
   // и свободные коты делят его по сумме работников (§12.522).
@@ -13452,19 +13452,40 @@ function workMove(c, id, onto) {
     : [...c.works].sort((a, b) => force(a) - force(b))[0];
   return { units: [...c.works.filter((u) => u !== swap), id], swap };
 }
+// Метка «не потянет» на портрете (§12.555): красное кольцо со значком причины —
+// из-за него не уйти, серый значок без кольца — уйти не мешает, но работать его
+// не поставить. Кто это, считает ядро (`shorts` · `weaks`), здесь только вид.
+function pipLack(id, shorts, weak = [], slept = false) {
+  const bad = shorts?.find((s) => s.unit === id);
+  const s = bad ?? weak?.find((o) => o.unit === id);
+  if (!s) return { cls: "", tip: "", mark: "" };
+  const text = shortWhy(s, slept);
+  return {
+    cls: bad ? " lack" : "",
+    tip: bad ? `не потянет: ${text}` : `работу не потянет: ${text}`,
+    mark: `<span class="pip-lack${bad ? "" : " soft"}">${statGlyph(s.why)}</span>`,
+  };
+}
 function crewRows(def, i, node, g, out) {
   const { need, most } = g;
   const c = workCrew(i, node, g);
   // Отряд снаружи (§12.508) сбора не ждёт: он уже вышел.
   const late = new Set(out ? [] : (node.unfit ?? []));
+  // Дома мерят выспавшимися (§12.514), снаружи — как есть.
+  const fm = fieldOfNode(node);
+  const plan = fm ? fieldPlan(fm, i) : null;
+  const shorts = plan ? plan.short : node.nevers?.[i];
+  const weak = plan ? plan.weak : node.weaks?.[i];
   const ents = lastSnap?.entities ?? [];
   const pip = (id) => {
     const e = ents.find((u) => u.id === id);
     const on = c.works.includes(id);
     const move = workMove(c, id);
+    const lack = pipLack(id, shorts, weak, !plan);
     const tip = [
       id,
       e?.raid_force != null ? `сила ${e.raid_force}` : "",
+      lack.tip,
       late.has(id) ? "сбор его ждёт" : "",
       c.frozen
         ? on
@@ -13484,10 +13505,11 @@ function crewRows(def, i, node, g, out) {
       .join(" · ");
     const act = c.frozen || c.crew.length < 2 ? "" : " act";
     return (
-      `<span class="pip cat${act}${late.has(id) ? " off" : ""}"` +
+      `<span class="pip cat${act}${late.has(id) ? " off" : ""}${lack.cls}"` +
       ` data-id="${esc(id)}" data-def="${i}" data-x="${node.x}" data-y="${node.y}"` +
       ` data-key="pip${i}@${esc(id)}" data-tip="${esc(tip)}">` +
       portraitHtml(e?.sprite, "pip-face") +
+      lack.mark +
       "</span>"
     );
   };
@@ -13849,12 +13871,13 @@ function fieldPlan(fm, i) {
   const spot = pickedTarget(i);
   const a = (f.aims ?? []).find((o) => o.def === i && o.spot === spot);
   return a
-    ? { cast: a.cast, why: a.why, span: a.span, short: a.short }
+    ? { cast: a.cast, why: a.why, span: a.span, short: a.short, weak: a.weak }
     : {
         cast: f.casts?.[i] ?? null,
         why: f.orders?.[i] ?? "closed",
         span: f.spans?.[i] ?? 0,
         short: f.shorts?.[i],
+        weak: f.weaks?.[i],
       };
 }
 // Навести карту на заказ — откуда бы ни пришли: участок или гекс цели.
@@ -15152,10 +15175,23 @@ function newsText(n) {
   // Рейдеры сели на стоянку (§12.552). Где именно и кто — покажет карта: имени
   // у стоянки нет, а ступень игроку ещё не известна.
   if (n.kind === "lair") return ["на карте штаба", "видели рейдеров"];
+  if (n.kind === "lair_found") return lairFoundText(n.def);
   const label = name(meta?.research, n.def);
   return n.opened
     ? ["лаборатория готова к теме", label]
     : ["тема закрылась", label];
+}
+
+// Логово раскрыто (§12.554): кто нашёл — из ядра (`LairSnap::by`), что нашли —
+// его ступень: за ней и ходили.
+function lairFoundText(camp) {
+  const l = shownLairs().find((o) => lairCamp(o) === camp);
+  const what = esc(l ? lairLabel(l) : "Логово");
+  if (l?.by === "grown") return ["рейдеры разбили", what];
+  const patron = meta?.missions?.[huntDef()]?.patron;
+  return l?.by === "patron" && patron
+    ? [`${esc(factionName(patron))} называет логово рейдеров`, what]
+    : ["обнаружено логово рейдеров", what];
 }
 
 // Куда ведёт клик. Заказ — в штаб: заказы стоят только там (§12.75), а какой
@@ -15174,7 +15210,7 @@ function openNewsTarget(kind, def) {
     // Колонка штаба режется участком (§12.243): новость ведёт на участок
     // заказа, иначе карточка, за которой пришли, спрятана.
     openRaidWindow(null, null, null, () => aimRaid(def));
-  } else if (kind === "lair") {
+  } else if (kind === "lair" || kind === "lair_found") {
     const l = shownLairs().find((o) => lairCamp(o) === def);
     openRaidWindow(null, null, null, () => l && aimLair(l));
   }
@@ -15261,6 +15297,12 @@ function renderNews(snap) {
     // заказе говорят точка на двери «Вылазки», число на участке карты и
     // группа «Только что открылись» в штабе.
     if (n.kind === "raid") return false;
+    // «Видели рейдеров» про логово, которое уже раскрыли, — вчерашнее (§12.554).
+    if (
+      n.kind === "lair" &&
+      shownLairs().some((l) => l.known && lairCamp(l) === n.def)
+    )
+      return false;
     // Ту же новость уже сказала выжимка справочника (§12.444).
     if (newsToldByWiki(n)) return false;
     // Ноль в рулсете значит «сами не гаснут» — тем же нулём, каким `day`
@@ -15990,6 +16032,7 @@ function syncNewsMarks() {
     "fresh",
     newsPending("raid").filter((n) => n.opened).length +
       newsPending("lair").length +
+      newsPending("lair_found").length +
       newsPending("rule", ruleDefsAt("raid")).length >
       0,
   );
@@ -21041,6 +21084,7 @@ function closeRaidWindow() {
   // заказа (§12.202). Правила «Склада» здесь не гасим — их игрок не видел.
   readNews("rule", ruleDefsAt("raid"));
   readNews("lair");
+  readNews("lair_found");
   raidWinOpen = false;
   raidWinAt = null;
   crewStay.clear();
@@ -21580,6 +21624,7 @@ function buildSiteGraph(holder) {
       }
       aimLair(l);
       readNews("lair", [lairCamp(l)]);
+      readNews("lair_found", [lairCamp(l)]);
       if (l.known) readNews("raid", [huntDef()]);
       renderRaidWindow();
       const el = l.known ? raidUi?.cardEls.get(String(huntDef())) : null;
@@ -22787,14 +22832,13 @@ const FIELD_SHORT = {
   hungry: (p) => `не хватит сытости на ${p} %`,
   hurt: () => "ранен",
 };
-function fieldShortText(list) {
-  if (!list?.length) return "";
-  return (
-    "Не потянет: " +
-    list
-      .map((c) => `${c.unit} — ${(FIELD_SHORT[c.why] ?? (() => c.why))(c.pct)}`)
-      .join(" · ")
-  );
+function shortWhy(c, slept = false) {
+  const text = (FIELD_SHORT[c.why] ?? (() => c.why))(c.pct);
+  return slept && c.why === "tired" ? `${text}, даже выспавшись` : text;
+}
+// Кто именно — видно и на портретах (`pipLack`), строка держит причину и долю.
+function fieldShortText(list, slept = false) {
+  return (list ?? []).map((c) => `${c.unit}: ${shortWhy(c, slept)}`).join(" · ");
 }
 
 const SORTIE_TIP =
@@ -22822,17 +22866,20 @@ function goCrewHtml(go, node) {
   const free = new Set(go.field ? [] : (lastSnap?.free ?? []));
   const pip = (id) => {
     const e = (lastSnap?.entities ?? []).find((u) => u.id === id);
+    const lack = pipLack(id, go.shorts, [], !go.field);
     const tip = [
       id,
       e?.raid_force != null ? `сила ${e.raid_force}` : "",
+      lack.tip,
       late.has(id) ? "сбор его ждёт" : "",
       free.has(id) ? "без группы: вернётся свободным" : "",
     ]
       .filter(Boolean)
       .join(" · ");
     return (
-      `<span class="pip cat${late.has(id) ? " off" : ""}" data-tip="${esc(tip)}">` +
+      `<span class="pip cat${late.has(id) ? " off" : ""}${lack.cls}" data-tip="${esc(tip)}">` +
       portraitHtml(e?.sprite, "pip-face") +
+      lack.mark +
       "</span>"
     );
   };
@@ -22860,7 +22907,9 @@ function goCardHtml(raid, node) {
     ? outside
       ? "Домой"
       : "Выйти и встать у порога"
-    : "Дойти сюда";
+    : fresh && go.beside
+      ? "Подойти и разведать"
+      : "Дойти сюда";
   if (!fresh)
     return head(title) + '<div class="cat-sub">считаем дорогу…</div></div>';
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
@@ -22894,12 +22943,14 @@ function goCardHtml(raid, node) {
       ]);
   }
   if (go.crew.length) facts.push(["идут", goCrewHtml(go, node)]);
-  const short = fieldShortText(go.shorts);
+  const short = fieldShortText(go.shorts, !go.field);
   // Дома не хватает бодрости — ляжет перед выходом (§12.514), отказом это не стало.
   if (go.sleeps?.length)
     facts.push(["сперва", `выспятся: ${go.sleeps.map(esc).join(", ")}`]);
   facts.push(...missionCostFacts({}, null, go.road_toll));
-  const sub = outside
+  const sub = go.beside
+    ? '<div class="cat-sub">встанут на соседнем гексе — оттуда видно, сколько там рейдеров</div>'
+    : outside
     ? ""
     : '<div class="cat-sub">выйдут за шлюз и пойдут к гексу — дальше заказы прямо с места</div>';
   // Чем база заплатит за уход этого состава — те же строки, что у заказа. У
@@ -22913,7 +22964,7 @@ function goCardHtml(raid, node) {
   // Кнопка — как «Отправить» у заказа (§12.513): одно слово на «отряд
   // уходит», погашенная — «Нельзя». «Домой» — другое действие и своё слово.
   const label = why ? "Нельзя" : go.home && go.field ? "Домой" : "Отправить";
-  const tip = why || (outside ? "Идти сюда и встать" : SORTIE_TIP);
+  const tip = why || (outside ? (go.beside ? "Подойти и встать рядом" : "Идти сюда и встать") : SORTIE_TIP);
   return (
     head(title) +
     sub +

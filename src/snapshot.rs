@@ -397,7 +397,8 @@ pub(crate) struct Snapshot {
 /// которому §12.93 развёл три флага автоматики по именованным полям).
 #[derive(Serialize)]
 pub(crate) struct NewsSnap {
-    /// `raid` · `recruit` · `topic` · `recipe` · `tile` · `item` · `rule` —
+    /// `raid` · `recruit` · `topic` · `recipe` · `tile` · `item` · `rule` ·
+    /// `lair` · `lair_found` —
     /// какой палитре принадлежит `def`. У `rule` палитра — сам `automation:`
     /// (§12.202): `0` сбыт · `1` производство · `2` вылазки ·
     /// `3` учёба (§12.314).
@@ -948,6 +949,8 @@ pub(crate) struct LairSnap {
     /// Ключ гекса-цели (`hex::spot_code`).
     pub(crate) code: i32,
     pub(crate) known: bool,
+    /// Кто раскрыл (§12.554): `squad` · `patron` · `grown`; пусто — никто.
+    pub(crate) by: &'static str,
     /// Ступень от 1; ноль — неизвестна.
     pub(crate) rank: i32,
     /// Сколько тиков назад рейдеры сели.
@@ -1497,6 +1500,9 @@ pub(crate) struct NodeSnap {
     /// По каждому заказу — кто не дотянет и выспавшись, с недостачей при полной
     /// бодрости (§12.514): заявку такой отряд не подаст.
     pub(crate) nevers: Vec<Vec<FieldShort>>,
+    /// Ждущие рядом, кто не дотянет и выспавшись, **если поставить работать**
+    /// (§12.555). Заявке не мешают.
+    pub(crate) weaks: Vec<Vec<FieldShort>>,
 }
 
 /// Миссия: где собирается отряд, кто в нём и сколько осталось идти.
@@ -1677,6 +1683,8 @@ pub(crate) struct FieldSnap {
     /// (`field_gap`): штаб пишет это строкой в карточке, а не только в
     /// подсказке погашенной кнопки.
     pub(crate) shorts: Vec<Vec<FieldShort>>,
+    /// Ждущие рядом, кто не потянет, если поставить работать (§12.555).
+    pub(crate) weaks: Vec<Vec<FieldShort>>,
     /// Прогноз по каждому заказу палитры **от этого гекса** (§12.508): исход
     /// по составу снаружи и срок — дорога отсюда, работа, дорога домой.
     pub(crate) casts: Vec<FieldCast>,
@@ -1697,6 +1705,7 @@ pub(crate) struct FieldAim {
     pub(crate) why: String,
     pub(crate) span: i32,
     pub(crate) short: Vec<FieldShort>,
+    pub(crate) weak: Vec<FieldShort>,
     pub(crate) cast: FieldCast,
 }
 
@@ -1739,8 +1748,10 @@ pub(crate) struct GoSnap {
     pub(crate) home: bool,
     /// Отряд уже стоит здесь.
     pub(crate) here: bool,
+    /// Встанут не на самом гексе, а перед ним: там логово (§12.554).
+    pub(crate) beside: bool,
     /// Путь по гексам, концы включительно (§12.511): от гекса отряда (дома —
-    /// от базы) до цели, той же прямой `hex_line`, какой пойдёт приказ. Вид
+    /// от базы) до остановки, той же прямой `hex_line`, какой пойдёт приказ. Вид
     /// рисует по нему пунктир ещё до отправки и прямую в JS не считает.
     pub(crate) route: Vec<[i32; 2]>,
     /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `notable` ·

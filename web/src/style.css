@@ -1620,6 +1620,39 @@ body.crew-dragging * {
 .pip.cat.off {
   opacity: 0.45;
 }
+/* Не потянет заказ (§12.555): кольцо — мешает уйти, серый значок — не мешает,
+   но работать его не поставить. Наведение кольца не гасит. */
+.pip.cat.lack,
+.pip.cat.lack:hover {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 1.5px var(--bad);
+}
+/* Кольцо шире рамки: соседи расступаются, чтобы оно не легло на них. */
+.pip.cat.lack {
+  margin: 0 2px;
+}
+/* Через `.pip`: одиночный класс перебила бы краска `.raid-facts span`. */
+.pip .pip-lack {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  color: var(--bad);
+  pointer-events: none;
+}
+.pip .pip-lack.soft {
+  color: var(--muted);
+}
+.pip-lack .stat-g {
+  width: 9px;
+  height: 9px;
+}
 /* Ряд — зона броска: во всю ширину, а не по портретам. */
 .pips[data-work] {
   display: flex;
