@@ -706,7 +706,9 @@ fn the_field_forecast_counts_the_road_from_where_the_squad_stands() {
     let mission = sim.only_mission();
 
     let field = sim.field_now().expect("снаружи");
-    let from_home = sim.field_forecast(mission, &field, far).expect("прогноз");
+    let from_home = sim
+        .field_forecast(mission, &field, far, None)
+        .expect("прогноз");
     assert_eq!(from_home.road, 4 * PACE, "с порога — четыре шага");
     assert_eq!(from_home.back, 4 * PACE);
 
@@ -716,9 +718,13 @@ fn the_field_forecast_counts_the_road_from_where_the_squad_stands() {
     let field = sim.field_now().expect("снаружи");
     assert_eq!(field.at, [2, 0], "стоит на ближнем");
 
-    let here = sim.field_forecast(mission, &field, near).expect("прогноз");
+    let here = sim
+        .field_forecast(mission, &field, near, None)
+        .expect("прогноз");
     assert_eq!(here.road, 0, "ближний — прямо здесь");
-    let next = sim.field_forecast(mission, &field, far).expect("прогноз");
+    let next = sim
+        .field_forecast(mission, &field, far, None)
+        .expect("прогноз");
     assert_eq!(next.road, 2 * PACE, "до дальнего — два шага отсюда");
     assert_eq!(next.back, 4 * PACE, "а домой от дальнего — четыре");
     assert_eq!(next.force, 2, "сила — двое снаружи");
@@ -748,7 +754,9 @@ fn the_field_forecast_names_the_failure_it_will_be() {
 
     let mission = sim.only_mission();
     let field = sim.field_now().expect("снаружи");
-    let cast = sim.field_forecast(mission, &field, hard).expect("прогноз");
+    let cast = sim
+        .field_forecast(mission, &field, hard, None)
+        .expect("прогноз");
     assert!(cast.failed, "сила 2 против 50 — провал");
     assert_eq!(cast.danger, 50);
 

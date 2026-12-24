@@ -38,6 +38,7 @@ use crate::hauling::{
 };
 use crate::hex::{Hex, spot_code, spot_of};
 use crate::jobs::{BUILD_WORK, Plan, build_spot, may_build, site_clutter, work_spot};
+use crate::lairs::lair_step_in;
 use crate::map::{BaseMap, DIRS, rect_cells};
 use crate::missions::{
     Crew, FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, crew_traits, drop_order,
@@ -53,9 +54,9 @@ use crate::needs::class_load;
 use crate::path::{Reach, find_path};
 use crate::relay::road_boost;
 use crate::ruleset::{
-    AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, MissionDef, OutskirtsDef,
-    PerkDef, RecipeDef, RecruitDef, ResearchDef, Ruleset, SLOT, SiteDef, SkillDef, StatDef,
-    TileDef,
+    AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, LairsDef, MissionDef,
+    OutskirtsDef, PerkDef, RecipeDef, RecruitDef, ResearchDef, Ruleset, SLOT, SiteDef, SkillDef,
+    StatDef, TileDef,
 };
 use crate::save::{FORMAT, SaveFile, capture, fingerprint, note, restore};
 use crate::schedule::build_schedule;
@@ -68,10 +69,10 @@ use crate::skills::{
 use crate::slots::{Owners, seats_at, slot_cells};
 use crate::snapshot::{
     AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, CellSnap, ClassSnap, CraftSnap,
-    DealSnap, EntitySnap, FieldCast, FieldShort, FieldSnap, GoSnap, GoalSnap, MapMeta, MissionSnap,
-    NearbySnap, NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap,
-    RecruitSnap, ResearchSnap, ReserveSnap, RuleSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot,
-    StackSnap, StockSnap, StructureSnap, TallySnap, TickerSnap, TopicSnap,
+    DealSnap, EntitySnap, FieldAim, FieldCast, FieldShort, FieldSnap, GoSnap, GoalSnap, LairSnap,
+    MapMeta, MissionSnap, NearbySnap, NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates,
+    RaidSnap, RecipeSnap, RecruitSnap, ResearchSnap, ReserveSnap, RuleSnap, SaleSnap, SiteSnap,
+    SkillSnap, Snapshot, StackSnap, StockSnap, StructureSnap, TallySnap, TickerSnap, TopicSnap,
 };
 use crate::timeline::{ready_for, revealed};
 
@@ -125,6 +126,7 @@ pub struct Sim {
     /// Палитра возможностей отряда (§12.260): едет виду ради слова.
     pub(crate) abilities: Vec<AbilityDef>,
     pub(crate) blights: Vec<BlightDef>,
+    pub(crate) lairs: LairsDef,
     pub(crate) recruits: Vec<RecruitDef>,
     pub(crate) research: Vec<ResearchDef>,
     pub(crate) recipes: Vec<RecipeDef>,
@@ -402,7 +404,7 @@ impl Sim {
             .resource::<MissionRules>()
             .0
             .get(def)
-            .is_some_and(|r| r.cleanses.is_some());
+            .is_some_and(|r| r.targeted());
         let mut q = self.world.query::<(Entity, &Mission)>();
         q.iter(&self.world)
             .find(|(_, m)| m.def == def && (!per_site || m.spot == spot))
@@ -435,7 +437,7 @@ impl Sim {
     /// Состав отряда здесь не проверяется: кого выбрал игрок, знает только
     /// интерфейс, и спрашивать об этом снапшот каждый кадр незачем.
     pub(crate) fn raid_gates(&mut self, def: usize) -> RaidGates {
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+        let Some(rule) = self.order_now(def) else {
             return RaidGates::default();
         };
         // Куда пойдёт этот заказ (§12.198). У зачистки список целей и есть
@@ -444,6 +446,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
         );
         RaidGates {
@@ -467,7 +470,7 @@ impl Sim {
             // Третий такой заказ — однократный (§12.260): урок, пройденный
             // успехом (журнал `Raids`), больше не существует.
             possible: (!rule.rescue || self.has_captive())
-                && (rule.cleanses.is_none() || !targets.is_empty())
+                && (!rule.targeted() || !targets.is_empty())
                 && !self.raid_is_idle(def, &rule),
             // Место заказа не заражено (§12.198). Только про заказ **со своим
             // местом**: у зачистки места нет, у неё цель, — и разводить эти два
@@ -483,6 +486,7 @@ impl Sim {
             // же `duration`, каким срок замёрзнет на уходе. Нужен там, где
             // отряда ещё нет и считать не на кого.
             span_slow: duration(&rule, rule.squad, Crew::default()),
+            road: travel(&rule, Crew::default()),
             drops: self.raid_drops(def),
             left: rule
                 .yields
@@ -522,6 +526,39 @@ impl Sim {
                 rule,
                 self.world.resource::<ItemRules>(),
             )
+    }
+
+    /// Заказ глазами цели: дорога — до её гекса (`aimed`, §12.508), а у логова
+    /// и числа — по его ступени (§12.552).
+    pub(crate) fn rule_at(&self, def: usize, spot: Option<Hex>) -> Option<MissionRule> {
+        let rule = self.world.resource::<MissionRules>().0.get(def)?;
+        let rank = self.world.resource::<Lairs>().rank_at(spot);
+        let ranked = crate::lairs::ranked(rule, self.world.resource::<LairRules>(), rank);
+        let (sites, field) = (
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<FieldRules>(),
+        );
+        Some(crate::missions::aimed(&ranked, sites, field, spot).into_owned())
+    }
+
+    /// Заказ глазами цели, которую взяла бы заявка без названной (`aim_of`).
+    fn order_now(&self, def: usize) -> Option<MissionRule> {
+        let aim = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            None,
+        );
+        self.rule_at(def, aim.and_then(|(_, spot)| spot))
+    }
+
+    /// `order_now` по всем заказам: по ним считаются прогнозы карточек.
+    fn orders_now(&self) -> Vec<MissionRule> {
+        (0..self.world.resource::<MissionRules>().0.len())
+            .filter_map(|def| self.order_now(def))
+            .collect()
     }
 
     /// Порция следующего выполнения при полной доле (§12.349, §12.546) — то же
@@ -1007,6 +1044,7 @@ impl Sim {
             // `automation:` — три записи, и число живёт рядом с воротами
             // (§12.202).
             AutoRules::COUNT,
+            self.world.resource::<LairRules>().camps.len(),
         ];
         // Базовая линия снимается молча: партия начинается с открытой первой
         // ступени, и объявлять её новостью не о чем. У загруженной партии линия
@@ -1066,6 +1104,11 @@ impl Sim {
                     // на карту ничего, и без ленты её появление невидимо
                     // целиком — довод §12.126 и §12.136 в третий раз.
                     NewsKind::Rule => self.rule_is_open(def),
+                    // Рейдеры сели на стоянку (§12.552), раскрыты они или нет.
+                    NewsKind::Lair => {
+                        let camp = self.world.resource::<LairRules>().camps[def];
+                        self.world.resource::<Lairs>().at(camp).is_some()
+                    }
                 };
                 let was = self.world.resource::<News>().was_open(kind, def);
                 // **Открывшийся рецепт объявляет себя сам** (§12.145): он
@@ -1082,7 +1125,8 @@ impl Sim {
                 // намеренно, читал бы «не откликается» упрёком. Потерю он
                 // видит до решения — в карточке заказа (`RaidSnap::drops`), —
                 // а после — строкой причины в «Найме».
-                let mut quiet = false;
+                // Уход рейдеров молчит: логово игрок снял сам (§12.552).
+                let mut quiet = kind == NewsKind::Lair && !open;
                 if kind == NewsKind::Recruit {
                     let mut met = self.world.resource_mut::<RecruitsMet>();
                     quiet = !open || met.met(def);
@@ -2817,6 +2861,36 @@ impl Sim {
             }
         }
         world.insert_resource(blights);
+        // Логова (§12.552): ступени и стоянки — правила, первое логово — состояние.
+        world.insert_resource(LairRules {
+            order: rs.missions.iter().position(|m| m.hunts).unwrap_or(0),
+            ranks: rs
+                .lairs
+                .ranks
+                .iter()
+                .map(|r| LairRank {
+                    danger: r.danger,
+                    fame: r.fame,
+                    standing: r.standing,
+                    loot: r
+                        .loot
+                        .iter()
+                        .filter_map(|(id, &n)| item_index(id).map(|i| (i, n)))
+                        .collect(),
+                })
+                .collect(),
+            camps: rs.lairs.camps.clone(),
+            max: rs.lairs.max,
+            grows: rs.lairs.grows,
+            sends: rs.lairs.sends,
+            lull: rs.lairs.lull,
+            tips: rs.lairs.tips,
+        });
+        let mut lairs = Lairs::default();
+        if let Some(first) = &rs.lairs.first {
+            lairs.settle(first.at, first.rank, 0, true);
+        }
+        world.insert_resource(lairs);
         world.insert_resource(MissionRules(
             rs.missions
                 .iter()
@@ -2848,6 +2922,7 @@ impl Sim {
                     site: site_index(&m.site),
                     cleanses: blight_index(&m.cleanses),
                     home: m.home,
+                    hunts: m.hunts,
                     tech: (!m.tech.is_empty()).then(|| m.tech.clone()),
                     once: m.once,
                     auto: m.auto,
@@ -3232,6 +3307,7 @@ impl Sim {
             sites: rs.sites,
             outskirts: rs.outskirts,
             blights: rs.blights,
+            lairs: rs.lairs,
             recruits: rs.recruits,
             research: rs.research,
             recipes: rs.recipes,
@@ -3333,6 +3409,7 @@ impl Sim {
             sites: self.sites.clone(),
             outskirts: self.outskirts.clone(),
             blights: self.blights.clone(),
+            lairs: self.lairs.clone(),
             abilities: self.abilities.clone(),
             items: self.items.clone(),
             skills: self.skills.clone(),
@@ -4788,12 +4865,10 @@ impl Sim {
 
     /// Срок каждого заказа для отряда этого узла (§12.70) — цена до нажатия.
     /// Тем же выражением, каким срок замёрзнет на уходе.
-    fn node_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
+    pub(crate) fn node_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
         let (cats, workers) = self.order_crews(x, y);
         let active = self.abilities_active();
-        let rules = self.world.resource::<MissionRules>();
-        rules
-            .0
+        self.orders_now()
             .iter()
             .zip(&workers)
             .map(|(r, w)| {
@@ -4807,15 +4882,14 @@ impl Sim {
     /// `(дорога, работа)` **уже с тропами и сбором** — теми же `travel` и
     /// `work`, из которых `duration` сложил `spans`. Вид пишет формулу срока, и
     /// сырые числа рулсета в ней не сходились бы с итогом.
-    fn node_terms(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<i32>) {
+    pub(crate) fn node_terms(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<i32>) {
         let (cats, workers) = self.order_crews(x, y);
         let all = self.traits_of(&cats);
         let active = self.abilities_active();
-        let rules = self.world.resource::<MissionRules>();
+        let orders = self.orders_now();
         (
-            rules.0.iter().map(|r| travel(r, all)).collect(),
-            rules
-                .0
+            orders.iter().map(|r| travel(r, all)).collect(),
+            orders
                 .iter()
                 .zip(&workers)
                 .map(|(r, w)| {
@@ -5077,6 +5151,7 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
+                self.world.resource::<Lairs>(),
                 def,
                 None,
             )
@@ -5126,7 +5201,9 @@ impl Sim {
         // Число лап нужно разведке (§12.113): у неё опасность растёт с составом,
         // и прогноз обязан показать этот рост до нажатия.
         let paws = cats.len();
+        let orders = self.orders_now();
         let rules = self.world.resource::<MissionRules>();
+        let lairs = self.world.resource::<Lairs>();
         let sites = self.world.resource::<SiteRules>();
         let blights = self.world.resource::<Blights>();
         let brules = self.world.resource::<BlightRules>();
@@ -5134,12 +5211,12 @@ impl Sim {
         // зачистки это самый тяжёлый гекс, у обычного заказа — его
         // собственное место. То же выражение, каким цель выберет заявка, иначе
         // прогноз считался бы по одному гексу, а отряд ушёл бы на другой.
-        rules
-            .0
+        orders
             .iter()
             .enumerate()
             .map(|(def, r)| {
-                let spot = aim_of(rules, sites, blights, def, None).and_then(|(_, spot)| spot);
+                let spot =
+                    aim_of(rules, sites, blights, lairs, def, None).and_then(|(_, spot)| spot);
                 crew_danger(
                     r,
                     spot_danger(brules, sites, blights, spot),
@@ -5237,7 +5314,7 @@ impl Sim {
         let rate = self.walk_rate();
         let mut out = Vec::new();
         for (def, rule) in rules.iter().enumerate() {
-            if rule.cleanses.is_none() {
+            if !rule.targeted() {
                 continue;
             }
             let guide = self.guide_step_of(&workers[def]);
@@ -5246,19 +5323,23 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
+                self.world.resource::<Lairs>(),
                 def,
             );
             for spot in targets {
+                let Some(rule) = self.rule_at(def, Some(spot)) else {
+                    continue;
+                };
                 let extra = spot_danger(
                     self.world.resource::<BlightRules>(),
                     self.world.resource::<SiteRules>(),
                     self.world.resource::<Blights>(),
                     Some(spot),
                 );
-                let danger = crew_danger(rule, extra, guide, cats.len());
+                let danger = crew_danger(&rule, extra, guide, cats.len());
                 let o = outcome(danger, powers[def]);
                 let aimed = crate::missions::aimed(
-                    rule,
+                    &rule,
                     self.world.resource::<SiteRules>(),
                     self.world.resource::<FieldRules>(),
                     Some(spot),
@@ -5369,6 +5450,7 @@ impl Sim {
         let powers_next = self.node_powers_by(x, y, Some(plan));
         let active = self.abilities_active();
         let (sleeps, nevers) = self.node_rests(x, y);
+        let orders = self.orders_now();
         NodeSnap {
             x,
             y,
@@ -5408,9 +5490,7 @@ impl Sim {
             fails_next,
             loots_next: {
                 let items = self.world.resource::<ItemRules>();
-                self.world
-                    .resource::<MissionRules>()
-                    .0
+                orders
                     .iter()
                     .enumerate()
                     .map(|(def, r)| {
@@ -5453,9 +5533,7 @@ impl Sim {
                 .collect(),
             loots: {
                 let items = self.world.resource::<ItemRules>();
-                self.world
-                    .resource::<MissionRules>()
-                    .0
+                orders
                     .iter()
                     .enumerate()
                     .map(|(def, r)| {
@@ -5477,9 +5555,7 @@ impl Sim {
             },
             fames: {
                 let items = self.world.resource::<ItemRules>();
-                self.world
-                    .resource::<MissionRules>()
-                    .0
+                orders
                     .iter()
                     .enumerate()
                     .map(|(def, r)| {
@@ -5758,6 +5834,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
             asked,
         );
@@ -5765,12 +5842,13 @@ impl Sim {
         // самый тяжёлый гекс **из тех, куда ещё никто не идёт** (§12.315):
         // иначе два отряда с одним правилом упирались бы в один гекс, и второй
         // не уходил бы никогда.
-        if asked.is_none() && rule.cleanses.is_some() {
+        if asked.is_none() && rule.targeted() {
             let taken = self.spots_taken(def);
             let free = targets_of(
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
+                self.world.resource::<Lairs>(),
                 def,
             )
             .into_iter()
@@ -5961,6 +6039,7 @@ impl Sim {
             brief: 0,
             site: aim,
             spot,
+            rank: 0,
             // Срок пока неизвестен: он зависит от того, сколько лап дойдёт до
             // шлюза, и замерзает в момент ухода (§12.70).
             gone: false,
@@ -6296,6 +6375,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
             asked,
         ) else {
@@ -6309,7 +6389,7 @@ impl Sim {
         {
             return Err("same");
         }
-        let open = (rule.cleanses.is_some()
+        let open = (rule.targeted()
             || crate::sites::site_is_clear(
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
@@ -6425,6 +6505,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
             asked,
         ) else {
@@ -6577,6 +6658,7 @@ impl Sim {
                 brief: 0,
                 site: None,
                 spot: None,
+                rank: 0,
                 gone: false,
                 span: 0,
                 covered: 0,
@@ -6805,15 +6887,17 @@ impl Sim {
         mission_e: Entity,
         field: &Field,
         def: usize,
+        asked: Option<Hex>,
     ) -> Option<FieldCast> {
-        let rule = self.world.resource::<MissionRules>().0.get(def)?.clone();
         let (site, spot) = aim_of(
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
-            None,
+            asked,
         )?;
+        let rule = self.rule_at(def, spot)?;
         let cats: Vec<Entity> = self
             .crew_of(mission_e)
             .into_iter()
@@ -6841,6 +6925,40 @@ impl Sim {
             failed: out.failed,
             road_toll: self.walk_rate() * (road + back),
         })
+    }
+
+    /// Приказ на каждое логово, которое можно взять, для отряда снаружи
+    /// (§12.552): ворота и прогноз — теми же выражениями, что у приказа.
+    pub(crate) fn field_aims(&mut self, mission_e: Entity, field: &Field) -> Vec<FieldAim> {
+        let def = self.world.resource::<LairRules>().order;
+        if !self
+            .world
+            .resource::<MissionRules>()
+            .0
+            .get(def)
+            .is_some_and(|r| r.hunts)
+        {
+            return Vec::new();
+        }
+        let spots = crate::lairs::open_lairs(
+            self.world.resource::<Lairs>(),
+            self.world.resource::<Blights>(),
+        );
+        spots
+            .into_iter()
+            .filter_map(|at| {
+                let cast = self.field_forecast(mission_e, field, def, Some(at))?;
+                let (why, span, short) = self.field_gate_full(mission_e, def, Some(at));
+                Some(FieldAim {
+                    def,
+                    spot: spot_code(at),
+                    why: why.to_string(),
+                    span,
+                    short,
+                    cast,
+                })
+            })
+            .collect()
     }
 
     /// Исход заказа работниками `hands` из отряда в `crew` котов — сложность,
@@ -6914,7 +7032,7 @@ impl Sim {
     pub(crate) fn field_quit(&mut self, mission_e: Entity) -> Option<crate::missions::Quit> {
         let m = self.world.get::<Mission>(mission_e)?;
         let (def, spot, field) = (m.def, m.spot, m.field.clone());
-        let rule = self.world.resource::<MissionRules>().0.get(def)?.clone();
+        let rule = self.rule_at(def, spot)?;
         if !rule.partial || !field.working() {
             return None;
         }
@@ -6976,10 +7094,11 @@ impl Sim {
             spans.push(span);
             shorts.push(short);
             casts.push(
-                self.field_forecast(mission_e, &field, def)
+                self.field_forecast(mission_e, &field, def, None)
                     .unwrap_or_default(),
             );
         }
+        let aims = self.field_aims(mission_e, &field);
         // Досягаемое — круг, который запас хода покрывает туда и обратно,
         // вдобавок к дороге домой; дальше `field_go_gate` режет точно.
         let radius = (reserve * crate::missions::STRIDE / pace).clamp(0, FIELD_REACH);
@@ -7019,6 +7138,7 @@ impl Sim {
             spans,
             shorts,
             casts,
+            aims,
             reach,
         };
         (mission_e, Some(snap), String::new())
@@ -11957,11 +12077,17 @@ impl Sim {
             let rules = self.world.resource::<MissionRules>();
             let sites = self.world.resource::<SiteRules>();
             let field_rules = self.world.resource::<FieldRules>();
+            let lair_rules = self.world.resource::<LairRules>();
+            let lairs = self.world.resource::<Lairs>();
             for (e, m) in q.iter(&self.world) {
+                // Ступень логова — та же, по какой посчитает `run_missions`.
+                let ranked = rules.0.get(m.def).map(|r| {
+                    let rank = crate::lairs::mission_rank(m, lairs);
+                    crate::lairs::ranked(r, lair_rules, Some(rank))
+                });
                 // Дорога зачистки — до её гекса (§12.508), как на уходе.
-                let aimed_rule = rules
-                    .0
-                    .get(m.def)
+                let aimed_rule = ranked
+                    .as_deref()
                     .map(|r| crate::missions::aimed(r, sites, field_rules, m.spot));
                 let rule = aimed_rule.as_deref();
                 let mine = || members.iter().filter(move |&&(owner, ..)| owner == e);
@@ -12234,6 +12360,36 @@ impl Sim {
                         .any(|(r, part)| *r == b.root && part.contains(&at)),
                 })
                 .collect()
+        };
+
+        // Логова (§12.552): о нераскрытом — только место и как давно видели.
+        let (lairs, lair_lull) = {
+            let rules = self.world.resource::<LairRules>();
+            let lairs = self.world.resource::<Lairs>();
+            let blights = self.world.resource::<Blights>();
+            let snaps: Vec<LairSnap> = lairs
+                .cells
+                .iter()
+                .map(|l| {
+                    let step = lair_step_in(rules, lairs, blights, l).filter(|_| l.known);
+                    LairSnap {
+                        at: l.at,
+                        code: spot_code(l.at),
+                        known: l.known,
+                        rank: if l.known { l.rank } else { 0 },
+                        seen: tick.saturating_sub(l.since),
+                        held: blights.at(l.at).is_some(),
+                        step: match step {
+                            None => "",
+                            Some(_) if l.rank < rules.top() => "grow",
+                            Some(_) => "send",
+                        },
+                        step_in: step.unwrap_or(0),
+                        route: crate::hex::hex_line(self.world.resource::<SiteRules>().1, l.at),
+                    }
+                })
+                .collect();
+            (snaps, lairs.lull)
         };
 
         let fame = self.world.resource::<Fame>().0;
@@ -12858,6 +13014,7 @@ impl Sim {
                     NewsKind::Tile => "tile",
                     NewsKind::Item => "item",
                     NewsKind::Rule => "rule",
+                    NewsKind::Lair => "lair",
                 },
                 def: n.def,
                 opened: n.opened,
@@ -12897,6 +13054,8 @@ impl Sim {
             sites,
             blight_area: crate::sites::blight_area(self.world.resource::<Blights>()),
             blight_cells,
+            lairs,
+            lair_lull,
             fame,
             standing,
             factions_met,

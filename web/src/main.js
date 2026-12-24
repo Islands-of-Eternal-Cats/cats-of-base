@@ -1590,6 +1590,10 @@ let blightArea = [];
 // Заражённые гексы подробно (§12.495, `blight_cells`): ступень, корень, ключ
 // цели. Всё красное на карте — цель «Выжечь очаг».
 let blightCells = [];
+// Логова рейдеров на карте штаба (§12.552) — раскрытые и метки «?» — и сколько
+// тиков затишья осталось. Всё из ядра.
+let lairs = [];
+let lairLull = 0;
 // Репутация по фракциям в порядке палитры (§12.43). Нужна не для ворот — их
 // считает ядро, — а чтобы назвать отказ словом: «нужно 30, у вас −10».
 let standing = [];
@@ -4052,6 +4056,8 @@ function renderSnapshot(snap) {
   sites = snap.sites ?? [];
   blightArea = snap.blight_area ?? [];
   blightCells = snap.blight_cells ?? [];
+  lairs = snap.lairs ?? [];
+  lairLull = snap.lair_lull ?? 0;
   missionsOut = snap.missions ?? [];
 
   updateSelectionOverlay();
@@ -6708,7 +6714,14 @@ function renderCaptivePanel() {
 // ключ `spot` из ядра), у прочих — один заказ. Тот же ключ, каким ядро
 // (`mission_on`) отклонит заявку.
 function raidKey(def, site) {
-  return meta?.missions?.[def]?.cleanses ? `${def}@${site}` : `${def}`;
+  return aimedRaid(def) ? `${def}@${site}` : `${def}`;
+}
+
+// Заказ, чью цель — гекс — выбирают на карте: зачистка очага (§12.495) или
+// логово рейдеров (§12.552). Зеркало `MissionRule::targeted`.
+function aimedRaid(def) {
+  const m = meta?.missions?.[def];
+  return !!(m?.cleanses || m?.hunts);
 }
 
 /// Сюжетный выход (`auto` у заказа, §12.435) — **сцена, а не вылазка**
@@ -6981,12 +6994,13 @@ function squadTip(node) {
 function missionGainsText(def, share, m) {
   if (!def || share <= 0) return "";
   if (def.rescue) return "выносят пленного";
-  const loot = def.reserve
+  const own = def.reserve || def.hunts;
+  const loot = own
     ? (m.loot ?? []).map(([i, n]) => [(meta.items ?? [])[i]?.id, n])
     : def.loot instanceof Map
       ? [...def.loot.entries()]
       : Object.entries(def.loot ?? {});
-  const cut = def.reserve ? lootShare(m) : share;
+  const cut = own ? lootShare(m) : share;
   const parts = loot
     .map(([id, n]) => {
       const i = (meta.items ?? []).findIndex((it) => it.id === id);
@@ -9681,10 +9695,10 @@ function ruleOfRaid(m) {
       r.units.some((id) => m.squad.includes(id)),
   );
 }
-// Расписан ли заказ чужим правилом. Зачистка не в счёт — целей у неё
+// Расписан ли заказ чужим правилом. Зачистка и логова не в счёт — целей у них
 // несколько (§12.315).
 const ruledByOther = (i, node) =>
-  !meta.missions[i]?.cleanses &&
+  !aimedRaid(i) &&
   rulesOf().some((r) => r.def === i && r !== ruleOfNode(node));
 // Имя отряда правила — как у вылазки (§12.524): первая группа и число прочих.
 function ruleName(r) {
@@ -12844,6 +12858,7 @@ function syncArea() {
   const layer = raidUi?.mapCol?.querySelector(".map-area");
   if (!layer || !siteHexPx) return;
   syncCells();
+  syncLairs();
   const key = blightArea.map((c) => c.join(",")).join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -12895,6 +12910,56 @@ function syncCells() {
       return (
         `<path class="${cls}" data-code="${c.code}" data-tip="${esc(cellWords(c))}" ` +
         `transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
+      );
+    })
+    .join("");
+}
+
+// Логова рейдеров на карте (§12.552): раскрытое — шестигранник с черепом,
+// ступенью числом и именем, нераскрытое — оранжевый «?». Клик выбирает, а не
+// отправляет. Пересобирается по ключу, как красные гексы: стоят логова сутками,
+// а сроки живут в подписи под картой.
+function syncLairs() {
+  const layer = raidUi?.mapCol?.querySelector(".map-lairs");
+  if (!layer || !siteHexPx) return;
+  const fresh = newlyOpen("lair");
+  const open = newlyOpen("raid").has(huntDef());
+  const aim = goAim();
+  const list = shownLairs().map((l) => ({
+    ...l,
+    on: aim
+      ? aim[0] === l.at[0] && aim[1] === l.at[1]
+      : mapPick < 0 && mapSpot === l.code,
+    fresh: fresh.has(lairCamp(l)) || (l.known && open),
+  }));
+  const key = list
+    .map((l) => [l.code, l.known, l.rank, l.held, l.on, l.fresh].join(":"))
+    .join(";");
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  layer.innerHTML = list
+    .map((l) => {
+      const [x, y] = siteHexPx(l.at);
+      const cls = [
+        "map-lair",
+        l.known ? "" : "unknown",
+        l.held ? "held" : "",
+        l.on ? "on" : "",
+        l.fresh ? "fresh" : "",
+      ].join(" ");
+      return (
+        `<g class="${cls}" data-code="${l.code}" style="--tint:${l.known ? SITE_TINT.lair : LAIR_TINT}"` +
+        ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})">` +
+        `<path class="map-halo" d="${siteHex(SITE_R * 1.3)}"/>` +
+        `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
+        (l.known
+          ? `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
+            siteGlyph("lair", SITE_R * 1.05) +
+            `<g class="map-count" transform="translate(${SITE_R * 0.8},${SITE_R * 0.62})">` +
+            `<circle r="9"/><text class="map-stage" y="4">${l.rank}</text></g>` +
+            siteName(lairLabel(l), SITE_R + 22)
+          : `<text class="map-lair-mark" y="7">?</text>`) +
+        "</g>"
       );
     })
     .join("");
@@ -13020,7 +13085,9 @@ function raidGate(i, node) {
   const nobody = !(gates?.possible ?? true);
   const nothingWhy = def.cleanses
     ? "нигде не горит — тушить нечего"
-    : "все дома — спасать некого";
+    : def.hunts
+      ? "логов на карте не видно"
+      : "все дома — спасать некого";
   // Заказчик с базой не разговаривает (§12.43). Отдельно от известности: «не
   // дорос» и «эти вас не жалуют» — разные новости, и вторая обратима.
   const welcome = !!gates?.welcome;
@@ -13082,7 +13149,7 @@ function raidGate(i, node) {
   // у зачистки места нет, а «есть ли что тушить» спрашивает `possible` выше.
   const reachable = gates?.reachable ?? true;
   const targets = gates?.targets ?? [];
-  const cleans = !!def.cleanses;
+  const cleans = aimedRaid(i);
   // Заросший вход закрывает все уходы (§12.497): чинится он «Расчистить
   // вход», и причина называет его — раньше, чем заражённый участок.
   const blightWhy = reachable
@@ -13352,7 +13419,8 @@ function raidGate(i, node) {
 // Пока отряд ведёт чужой заказ, портретов нет (§12.182) — остаётся вилка.
 function workCrew(i, node, g) {
   const fm = fieldOfNode(node);
-  const cast = fm ? (fm.field.casts?.[i] ?? null) : null;
+  const plan = fm ? fieldPlan(fm, i) : null;
+  const cast = plan?.cast ?? null;
   const crew = cast ? (fm.squad ?? []) : g.busy ? [] : (node.ready ?? []);
   // Работа уже идёт — состав работников заморожен до её конца.
   const live = !!cast && fm.def === i && fm.field.goal === "work";
@@ -13727,10 +13795,107 @@ function pickedTarget(def) {
   return targets.includes(at) ? at : null;
 }
 
-// Заказ на зачистку стоит на выбранном красном гексе (§12.495).
+// Заказ стоит на выбранном гексе: зачистка (§12.495) или логово (§12.552).
 function raidAtSpot(i, code) {
-  const m = (meta?.missions ?? [])[i];
-  return !!m?.cleanses && (raids[i]?.targets ?? []).includes(code);
+  return aimedRaid(i) && (raids[i]?.targets ?? []).includes(code);
+}
+
+// --- логова рейдеров на карте (§12.552) ---
+// Заказ на логова — из палитры; `-1` — в рулсете его нет.
+function huntDef() {
+  return (meta?.missions ?? []).findIndex((m) => m.hunts);
+}
+// Логова, которые уже показываем: до открытия заказа известностью карта о
+// рейдерах молчит — брать их ещё не с кем.
+function shownLairs() {
+  return raids[huntDef()]?.unlocked ? lairs : [];
+}
+function lairAt(code) {
+  return shownLairs().find((l) => l.code === code) ?? null;
+}
+function lairRank(rank) {
+  return meta?.lairs?.ranks?.[rank - 1] ?? null;
+}
+function lairLabel(l) {
+  return l.known ? (lairRank(l.rank)?.label ?? "Логово") : "Видели рейдеров";
+}
+// Стоянка логова в палитре: по ней помечена новость «видели рейдеров».
+function lairCamp(l) {
+  return (meta?.lairs?.camps ?? []).findIndex(
+    (c) => c[0] === l.at[0] && c[1] === l.at[1],
+  );
+}
+// Что логово сделает дальше — словом; шаг и срок считает ядро
+// (`LairSnap::step`, `step_in`).
+function lairStepWords(l) {
+  if (l.held) return "гекс зарос: логово замерло, пока его не выжгут";
+  if (
+    missionsOut.some(
+      (m) => m.def === huntDef() && m.spot === l.code && m.phase === "work",
+    )
+  )
+    return "отряд уже на месте — логово не растёт";
+  if (l.step === "grow") {
+    const next = lairRank(l.rank + 1)?.label;
+    return `через ${spanText(l.step_in)} ${next ? `станет: ${next}` : "вырастет"}`;
+  }
+  if (l.step === "send") return `через ${spanText(l.step_in)} вышлет новый дозор`;
+  // Часы стоят по одной из двух причин, и обе чинит разгром (§12.53).
+  return lairs.length >= (meta?.lairs?.max ?? 0)
+    ? `новых дозоров не высылает: логов на карте уже ${lairs.length}`
+    : "новых дозоров не высылает: садиться им негде";
+}
+// Затишье (§12.552): пустая от рейдеров карта иначе читалась бы как «больше их
+// не будет». Пока логова стоят, срок уже назван у лагеря.
+function lullLine() {
+  return !shownLairs().length && lairLull > 0 && raids[huntDef()]?.unlocked
+    ? `<div class="cat-sub">рейдеров не видно: затишье ещё ${spanText(lairLull)}</div>`
+    : "";
+}
+// Заказ глазами цели: у логова сложность, добыча и награда — по ступени, как в
+// `lairs::ranked`; исход и сроки по-прежнему считает ядро.
+function rankedDef(i, spot) {
+  const def = (meta.missions ?? [])[i] ?? {};
+  const l = def.hunts && spot != null ? lairAt(spot) : null;
+  const rank = l?.known ? lairRank(l.rank) : null;
+  if (!rank) return def;
+  const { danger, loot, fame, standing } = rank;
+  return { ...def, danger, loot, fame, standing };
+}
+// Прогноз отряда снаружи по этому заказу (§12.508): у логова — по выбранной на
+// карте цели (`FieldSnap::aims`), у прочих — по заказу. Форма одна.
+function fieldPlan(fm, i) {
+  const f = fm.field;
+  const spot = pickedTarget(i);
+  const a = (f.aims ?? []).find((o) => o.def === i && o.spot === spot);
+  return a
+    ? { cast: a.cast, why: a.why, span: a.span, short: a.short }
+    : {
+        cast: f.casts?.[i] ?? null,
+        why: f.orders?.[i] ?? "closed",
+        span: f.spans?.[i] ?? 0,
+        short: f.shorts?.[i],
+      };
+}
+// Навести карту на заказ — откуда бы ни пришли: участок или гекс цели.
+function aimRaid(i) {
+  const at = siteOfRaid(i);
+  const spot = at < 0 && aimedRaid(i) ? (raids[i]?.targets?.[0] ?? -1) : -1;
+  if (at < 0 && spot < 0) return;
+  mapPick = at;
+  mapSpot = spot;
+  mapHome = false;
+  mapGo = null;
+}
+// Навести карту на логово: раскрытое — цель заказа, метка «?» — гекс под
+// «Дойти сюда». Заражённое берёт на себя красный гекс.
+function aimLair(l) {
+  mapNone = false;
+  mapPick = -1;
+  mapHome = false;
+  const cell = l.known || !!cellOf(l.code);
+  mapSpot = cell ? l.code : -1;
+  mapGo = cell ? null : l.at;
 }
 
 // Заражённый гекс по ключу цели; `null` — гекс не горит.
@@ -13757,7 +13922,8 @@ function raidAtSite(i, site) {
   const m = (meta?.missions ?? [])[i];
   if (!m) return false;
   if (m.site) return siteIndexOf(m.site) === site;
-  if (m.cleanses) return (raids[i]?.targets ?? []).includes(sites[site]?.code);
+  if (aimedRaid(i))
+    return (raids[i]?.targets ?? []).includes(sites[site]?.code);
   return false;
 }
 // Сколько ещё лежит на участке (§12.546): запас открытого заказа, который здесь
@@ -13793,7 +13959,7 @@ function reserveRow(i) {
 }
 function raidPlaceless(i) {
   const m = (meta?.missions ?? [])[i];
-  return !!m && !m.site && !m.cleanses;
+  return !!m && !m.site && !aimedRaid(i);
 }
 
 // Куда на карте ведёт заказ: своё место, у зачистки — первая цель. `-1` — никуда.
@@ -13801,7 +13967,7 @@ function siteOfRaid(i) {
   const m = (meta?.missions ?? [])[i];
   if (!m) return -1;
   if (m.site) return siteIndexOf(m.site);
-  if (m.cleanses) {
+  if (aimedRaid(i)) {
     const first = (raids[i]?.targets ?? [])[0];
     return sites.findIndex((st) => st.code === first);
   }
@@ -14060,12 +14226,18 @@ function plannedTrail() {
     if (from) line[0] = from;
     return { tint, trail: smoothTrail(line) };
   }
-  if (!(mapPick >= 0)) return { tint, trail: [] };
+  const lair = mapPick < 0 ? lairAt(mapSpot) : null;
+  if (!(mapPick >= 0) && !lair) return { tint, trail: [] };
   // Отряд снаружи пойдёт от своего гекса, а этой дороги у снимка нет: молчим,
   // чем рисовать путь от базы, которым он не пойдёт.
   const homeSquad = node && !node.busy && !fieldOfNode(node);
   if (!homeSquad && !nearbyPick.size) return { tint, trail: [] };
-  return { tint, trail: siteApproaches[mapPick] ?? [] };
+  return {
+    tint,
+    trail: lair
+      ? smoothTrail(lair.route.map(siteHexPx))
+      : (siteApproaches[mapPick] ?? []),
+  };
 }
 function syncPlanPath() {
   const layer = raidUi?.mapCol?.querySelector(".map-plan");
@@ -14416,6 +14588,14 @@ function syncRaidMap() {
   // Выбор мира из прошлой партии сюда не доедет: `ready` сбрасывает `mapPick`
   // в «авто», а число за пределами палитры значило бы чужое место.
   if (mapPick >= raidUi.marks.length) mapPick = -1;
+  // Метку «?», на которую смотрит игрок, раскрыли (§12.552) — выбор становится
+  // целью заказа сам: второй клик по тому же месту был бы лишним.
+  const found = goAim()
+    ? shownLairs().find(
+        (l) => l.known && l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
+      )
+    : null;
+  if (found) aimLair(found);
   const pick = pickedSite();
   // Кто куда идёт: цель вылазки заморожена в заявке (§12.22), и по ней участок
   // метится пунктирным кольцом, а сам отряд стоит значком на пути
@@ -14610,7 +14790,7 @@ function syncRaidMap() {
               : near.left > 0
                 ? `окрестности: ещё ${plural(near.left, "заметный выход", "заметных выхода", "заметных выходов")}`
                 : "окрестности обшарены: дальше мелочь, изредка деталь"
-        }</div>`,
+        }</div>${lullLine()}`,
     );
     return;
   }
@@ -14618,6 +14798,18 @@ function syncRaidMap() {
   // Выбран пустой гекс под «Дойти сюда» (§12.509): подпись про него, а не про
   // запасной участок — иначе карта называла бы место, которое не выбрано.
   if (!atHome() && goAim()) {
+    const seen = shownLairs().find(
+      (l) => l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
+    );
+    if (seen) {
+      setHtml(
+        raidUi.note,
+        `<div class="map-h">${esc(lairLabel(seen))}</div>` +
+          `<div class="warn">${esc(spanText(seen.seen))} назад</div>` +
+          '<div class="cat-sub">сколько их, неизвестно: отряду довольно подойти на соседний гекс</div>',
+      );
+      return;
+    }
     setHtml(
       raidUi.note,
       '<div class="map-h">Гекс</div>' +
@@ -14630,6 +14822,16 @@ function syncRaidMap() {
   // зачистили корень, пока смотрели, — выбор снимается сам.
   if (mapSpot >= 0) {
     const c = cellOf(mapSpot);
+    const lair = lairAt(mapSpot);
+    if (lair) {
+      setHtml(
+        raidUi.note,
+        `<div class="map-h">${esc(lairLabel(lair))}</div>` +
+          (c ? `<div class="bad">${esc(cellWords(c))}</div>` : "") +
+          `<div class="warn">${esc(lairStepWords(lair))}</div>`,
+      );
+      return;
+    }
     if (!c) {
       mapSpot = -1;
     } else {
@@ -14653,7 +14855,8 @@ function syncRaidMap() {
   if (pick < 0) {
     setHtml(
       raidUi.note,
-      '<div class="cat-sub">выберите место на карте — участок, гекс или Базу</div>',
+      '<div class="cat-sub">выберите место на карте — участок, гекс или Базу</div>' +
+        lullLine(),
     );
     return;
   }
@@ -14961,6 +15164,9 @@ function newsText(n) {
         : ["появилось непонятное", `${label}(?)`]
       : ["ресурс пропал", label];
   }
+  // Рейдеры сели на стоянку (§12.552). Где именно и кто — покажет карта: имени
+  // у стоянки нет, а ступень игроку ещё не известна.
+  if (n.kind === "lair") return ["на карте штаба", "видели рейдеров"];
   const label = name(meta?.research, n.def);
   return n.opened
     ? ["лаборатория готова к теме", label]
@@ -14982,13 +15188,19 @@ function openNewsTarget(kind, def) {
   if (kind === "raid") {
     // Колонка штаба режется участком (§12.243): новость ведёт на участок
     // заказа, иначе карточка, за которой пришли, спрятана.
-    const at = siteOfRaid(def);
-    if (at >= 0) {
-      mapPick = at;
-      mapSpot = -1;
-    }
+    aimRaid(def);
     openRaidWindow();
-  } else if (kind === "recruit") openHireWindow();
+  } else if (kind === "lair") {
+    const l = shownLairs().find((o) => lairCamp(o) === def);
+    if (l) aimLair(l);
+    openRaidWindow();
+    if (l) {
+      // Открытие штаба сбрасывает выбор карты — наводим на логово ещё раз.
+      aimLair(l);
+      renderRaidWindow();
+    }
+  }
+  else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его
   // «(?)» и кнопка заказа (§12.131, §12.136).
   else if (kind === "recipe" || kind === "item") openStockWindow();
@@ -15799,6 +16011,7 @@ function syncNewsMarks() {
   raidDoor?.classList.toggle(
     "fresh",
     newsPending("raid").filter((n) => n.opened).length +
+      newsPending("lair").length +
       newsPending("rule", ruleDefsAt("raid")).length >
       0,
   );
@@ -16063,11 +16276,7 @@ function buildSciWindow() {
   sciWarnEl.addEventListener("click", (e) => {
     const def = sciWarnEl.dataset.raid;
     if (def === "" || !e.target.closest(".warn-link")) return;
-    const at = siteOfRaid(Number(def));
-    if (at >= 0) {
-      mapPick = at;
-      mapSpot = -1;
-    }
+    aimRaid(Number(def));
     openRaidWindow();
   });
   box.appendChild(sciWarnEl);
@@ -18324,11 +18533,31 @@ function wikiFacts(key) {
     add("Что выходит", costChips(entry.gives));
   }
   if (kind === "raid" && entry) {
-    add("Сложность", entry.danger > 0 ? String(entry.danger) : "");
+    // У логова (§12.552) сложность и добыча свои у каждой ступени.
+    const ranks = entry.hunts ? (meta?.lairs?.ranks ?? []) : [];
+    add(
+      "Сложность",
+      !ranks.length && entry.danger > 0 ? String(entry.danger) : "",
+    );
     add("Известность", entry.requires > 0 ? `от ${entry.requires}` : "");
     // Добыча под завесой (§12.131): незнакомое называется «??», как в карточке
     // заказа, — тем же `veiled`, а не вторым правилом показа.
-    add("Добыча", costChips(entry.loot, true));
+    if (!ranks.length) add("Добыча", costChips(entry.loot, true));
+    for (const r of ranks)
+      add(
+        r.label,
+        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, true)}</span>`,
+      );
+    if (ranks.length) {
+      const { grows, tips } = meta.lairs;
+      add("Растёт", grows > 0 ? `ступень за ${spanText(grows)}` : "");
+      add(
+        "Подсказка",
+        tips > 0 && entry.patron
+          ? `${esc(factionName(entry.patron))} называет место при доверии от ${tips}`
+          : "",
+      );
+    }
     add("Заказчик", entry.patron ? esc(factionName(entry.patron)) : "");
   }
   if (kind === "rule") {
@@ -20837,6 +21066,7 @@ function closeRaidWindow() {
   // Автовылазка тоже видна целиком: тумблер «↻» появился в каждой карточке
   // заказа (§12.202). Правила «Склада» здесь не гасим — их игрок не видел.
   readNews("rule", ruleDefsAt("raid"));
+  readNews("lair");
   raidWinOpen = false;
   raidWinAt = null;
   crewStay.clear();
@@ -20970,6 +21200,8 @@ const SITE_TINT = {
   sump: "#5fc9b8",
   greenhouse: "#7fcf6e",
 };
+// Метка «видели рейдеров» (§12.552): вопрос, а не угроза, — оранжевым.
+const LAIR_TINT = "#f0a13c";
 const SQUAD_TINT = ["#5fd8e6", "#e6cf5a", "#7fcf6e", "#e58ac0"];
 const squadTint = (n) => SQUAD_TINT[(Math.max(1, n) - 1) % SQUAD_TINT.length];
 // Свободные коты на карте (§12.366) — свой нейтральный цвет: в цвете первого
@@ -21071,6 +21303,8 @@ function buildSiteGraph(holder) {
   const pts = [
     home,
     ...all.flatMap((s) => [at(s), ...(s.road ?? []).map(hexXY)]),
+    // Стоянки рейдеров (§12.552) — тоже места: логово не должно сесть за краем.
+    ...(meta?.lairs?.camps ?? []).map(hexXY),
   ];
   const minX = Math.min(...pts.map((p) => p[0]));
   const minY = Math.min(...pts.map((p) => p[1]));
@@ -21222,6 +21456,8 @@ function buildSiteGraph(holder) {
     `<defs><marker id="map-spread-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
     `<path class="map-spread-head" d="M0 0 L10 5 L0 10 Z"/></marker></defs>` +
     `<g class="map-spreads"></g>` +
+    // Логова рейдеров (§12.552): над дорогами, под Базой и участками.
+    `<g class="map-lairs"></g>` +
     `<g class="map-home" transform="translate(${hx},${hy})">` +
     `<path class="map-home-halo" d="${siteHex(SITE_R * 1.75)}"/>` +
     `<path class="map-hex" d="${siteHex(SITE_R * 1.4)}"/>` +
@@ -21321,7 +21557,7 @@ function buildSiteGraph(holder) {
       if (e.button !== 0 || !sitePxHex) return;
       if (
         e.target.closest?.(
-          ".map-site, .map-cell, .map-reach-cell, .map-home, .map-trip, .map-trips g",
+          ".map-site, .map-cell, .map-lair, .map-reach-cell, .map-home, .map-trip, .map-trips g",
         )
       )
         return;
@@ -21351,6 +21587,29 @@ function buildSiteGraph(holder) {
         raidAtSpot(k, mapSpot),
       );
       const el = cure >= 0 ? raidUi?.cardEls.get(String(cure)) : null;
+      if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
+    };
+  }
+  const lairLayer = holder.querySelector(".map-lairs");
+  if (lairLayer) {
+    lairLayer.onmousedown = (e) => {
+      const code = Number(e.target.closest?.(".map-lair")?.dataset.code ?? -1);
+      const l = lairAt(code);
+      if (!l) return;
+      const aim = goAim();
+      if (
+        aim
+          ? aim[0] === l.at[0] && aim[1] === l.at[1]
+          : mapPick < 0 && mapSpot === code
+      ) {
+        clearMapPick();
+        return;
+      }
+      aimLair(l);
+      readNews("lair", [lairCamp(l)]);
+      if (l.known) readNews("raid", [huntDef()]);
+      renderRaidWindow();
+      const el = l.known ? raidUi?.cardEls.get(String(huntDef())) : null;
       if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
     };
   }
@@ -22905,8 +23164,13 @@ function syncRaidCards(raid, node) {
   // бы только «Нельзя · эту вылазку уже ведёт». Правило стоит слева, в
   // «Автомиссиях». Зачистка не в счёт — целей у неё несколько (как `leadBy`).
   const ruledElsewhere = (i) => ruledByOther(i, node);
+  // Занята цель, а не заказ (§12.552): к другому логову можно идти и сейчас.
   const going = (i) =>
-    missionsOut.some((t) => t.def === i) || ruledElsewhere(i);
+    missionsOut.some(
+      (t) =>
+        t.def === i &&
+        raidKey(i, t.spot) === raidKey(i, aimedRaid(i) ? pickedTarget(i) : -1),
+    ) || ruledElsewhere(i);
   const nothing =
     // Пустая колонка читается как поломка окна, а не как «пока нечего»
     // (§12.79): с сокрытием по известности список впервые в принципе умеет
@@ -22990,7 +23254,11 @@ function syncRaidCards(raid, node) {
     );
     // У Базы участка нет: `pickedSite` при ней отдаёт запасной участок, и
     // строка называла бы место, которое на карте не выбрано.
-    const place = base ? "База" : spot ? "гекс очага" : siteLabel(pick);
+    const place = base ? "База" : spot
+        ? lairAt(mapSpot)
+          ? lairLabel(lairAt(mapSpot))
+          : "гекс очага"
+        : siteLabel(pick);
     want.push([
       "none",
       // Карты ещё нет (§12.435): снаружи никто не был, и звать «на карту»
@@ -23189,8 +23457,9 @@ function missionLootRow(def, share, samples, counts, gather, onlyGot = false) {
   const depleting = (def.yields ?? []).length || (def.floor ?? []).length;
   const reserve = raids[(meta?.missions ?? []).indexOf(def)]?.reserve;
   const named = reserve && !onlyGot ? reserve.portion : counts;
+  // Логово идущей вылазки (§12.552) — по его ступени, её знает ядро.
   const all =
-    depleting || reserve
+    depleting || reserve || (def.hunts && onlyGot)
       ? (named ?? [])
           .filter(([, n]) => !reserve || n > 0)
           .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
@@ -23363,7 +23632,7 @@ function labDrainOf(node) {
 }
 
 function raidCard(i, node) {
-  const def = (meta.missions ?? [])[i] ?? {};
+  const def = rankedDef(i, pickedTarget(i));
   const g0 = raidGate(i, node);
   // Заказ уже ведёт другой отряд (в сборе или в поле): прогноз «по этому
   // составу» про него — неправда, молчим, как у занятого узла (§12.182).
@@ -23400,7 +23669,8 @@ function raidCard(i, node) {
   // молчала бы, как у отряда, который ведёт чужой заказ (§12.182), и звала
   // бы срок «до» по пустому составу от базы.
   const fm = fieldOfNode(node);
-  const cast = fm ? (fm.field.casts?.[i] ?? null) : null;
+  const plan = fm ? fieldPlan(fm, i) : null;
+  const cast = plan?.cast ?? null;
   const empty = !cast && g.paws === 0;
   // ⚠️ **У заказа на зачистку общего вердикта нет** (§12.198): целей несколько,
   // сложность у них разная, и одно число обещало бы исход самого запущенного
@@ -23458,8 +23728,12 @@ function raidCard(i, node) {
   const cut =
     !g.busy && !hit && !cast && g.danger !== g.base
       ? ` (было ${g.base} — ведёт ${esc(g.guide)})`
-      : hit
-        ? ` · ${cellOf(aim)?.root ? "корень" : "край"} ступени ${cellOf(aim)?.stage ?? 1}`
+      : hit && def.hunts
+        ? !g.busy && danger !== def.danger
+          ? ` (было ${def.danger} — ведёт ${esc(g.guide)})`
+          : ""
+        : hit
+          ? ` · ${cellOf(aim)?.root ? "корень" : "край"} ступени ${cellOf(aim)?.stage ?? 1}`
         : "";
   // «Станет» (§12.293): исход, когда отряд доберёт приписанное снаряжение. Ядро
   // считает его тем же `outcome` (`shares_next`, `fails_next`); молчим, если
@@ -23533,12 +23807,14 @@ function raidCard(i, node) {
   // У пустого отряда считать не на кого — там остаются числа заказа.
   const terms = !empty && node?.roads?.[i] != null;
   const work = hit ? hit.work : terms ? node.works[i] : (def.work ?? 0);
-  const roadN = hit ? hit.road : terms ? node.roads[i] : (def.travel ?? 0);
+  // Без троп — из ядра: у логова своей дороги в рулсете нет (§12.552).
+  const roadRaw = raids[i]?.road ?? def.travel ?? 0;
+  const roadN = hit ? hit.road : terms ? node.roads[i] : roadRaw;
   // Что сократило дорогу — процентами, одними скобками (§12.256, §12.278):
   // «дорога 45 (−25 % тропы, −50 % радист)». Процент троп — тот же, что в
   // шапке отряда (`node.trails`, считает ядро); у радиста — `roadCut`.
   const trailCut =
-    terms && roadN < (def.travel ?? 0) && node?.trails > 0
+    terms && roadN < roadRaw && node?.trails > 0
       ? `−${node.trails} % тропы`
       : "";
   const roadWhy = (...parts) => {
@@ -23617,7 +23893,7 @@ function raidCard(i, node) {
       : !empty && node?.road_tolls?.[i] != null
         ? node.road_tolls[i]
         : (raids[i]?.road_toll ?? 0);
-  facts.push(...missionCostFacts(def, empty ? null : share, roadToll, node?.fames?.[i]));
+  facts.push(...missionCostFacts(def, empty ? null : share, roadToll, hit ? def.fame : node?.fames?.[i]));
   rows.push(
     '<div class="raid-facts">' +
       facts.map(([k, v]) => `<i>${k}</i><span>${v}</span>`).join("") +
@@ -23627,7 +23903,7 @@ function raidCard(i, node) {
   for (const row of [
     missionLootRow(
       def,
-      cast ? cast.share : g.share,
+      share,
       !!(node?.samples_for?.[i] ?? node?.samples),
       node?.loots?.[i],
       node?.gathers?.[i],
@@ -23639,7 +23915,7 @@ function raidCard(i, node) {
       : "",
     reserveRow(i),
     missionSidesRow(def, raids[i]?.drops ?? []),
-    lootNextRow(node, i, g),
+    hit ? "" : lootNextRow(node, i, g),
   ]) {
     if (row) rows.push(row);
   }
@@ -23657,7 +23933,7 @@ function raidCard(i, node) {
   const leadBy = nodes
     .map((o, k) =>
       o !== node &&
-      ((o.auto === i && !meta.missions[i]?.cleanses) ||
+      ((o.auto === i && !aimedRaid(i)) ||
         missionsOut.some(
           (m) =>
             missionHolds(m, o.x, o.y) &&
@@ -23720,7 +23996,9 @@ function raidCard(i, node) {
   // его словом ровно так же.
   const blocked = g.cleans && g.targets.length > 0 && aim == null;
   const why = blocked
-    ? "на выбранном месте очага нет — отметьте красный гекс на карте"
+    ? def.hunts
+      ? "отметьте логово на карте"
+      : "на выбранном месте очага нет — отметьте красный гекс на карте"
     : g.title;
   const live = g.ready && !blocked;
   // У заказа, который игрок видел открытым, а заказчик закрыл (§12.246),
@@ -23774,12 +24052,12 @@ function raidCard(i, node) {
       `<div class="cat-sub">сперва выспятся: ${g.sleeps.map(esc).join(", ")}</div>`,
     );
   if (fm) {
-    const tag = fm.field.orders?.[i] ?? "closed";
+    const tag = plan.why;
     const ok = tag === "" && !blocked;
     const tip = blocked ? why : (FIELD_WHY[tag] ?? tag);
     go =
       `<button class="tool field-order${ok ? " on" : " off"}"` +
-      ` data-tip="${esc(ok ? `Идти отсюда, без захода на базу: дорога и работа · ${spanText(fm.field.spans?.[i] ?? 0)}` : tip)}"` +
+      ` data-tip="${esc(ok ? `Идти отсюда, без захода на базу: дорога и работа · ${spanText(plan.span)}` : tip)}"` +
       ` data-key="field${i}@${at}" data-def="${i}"` +
       (aim == null ? "" : ` data-site="${aim}"`) +
       ` data-x="${fm.x}" data-y="${fm.y}">` +
@@ -23790,7 +24068,7 @@ function raidCard(i, node) {
     // Кто из отряда не тянет и насколько — строкой (§12.498): отказ по запасу
     // свой у каждого заказа и чинится решением игрока (домой отоспаться,
     // спальник, паёк), а в одной подсказке «Нельзя» его не находили.
-    const short = blocked ? "" : fieldShortText(fm.field.shorts?.[i]);
+    const short = blocked ? "" : fieldShortText(plan.short);
     if (short) rows.push(`<div class="raidwin-why">${esc(short)}</div>`);
     if (ok) rows.push(abandonRow(fm));
   }
@@ -23800,7 +24078,9 @@ function raidCard(i, node) {
     // славится — вопрос к справочнику, а «стоит ли идти» отвечает сама
     // карточка числами ниже. Стоит он **перед** именем (§12.218).
     `<div class="raidwin-name">${wikiMark(`raid:${def.id ?? ""}`)}` +
-    `${esc(def.label || def.id || "Вылазка")}</div>` +
+    `${esc(def.label || def.id || "Вылазка")}` +
+    // Какое из логов — именем ступени (§12.552): заказ один, а логов несколько.
+    `${def.hunts && aim != null && lairAt(aim) ? `: ${esc(lairLabel(lairAt(aim)).toLowerCase())}` : ""}</div>` +
     rows.join("") +
     `<div class="raidwin-act">${go}${auto}</div>` +
     "</div>"

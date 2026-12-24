@@ -37,6 +37,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 use crate::hex::{HEX_DIRS, Hex, hex_distance};
+use crate::lairs::open_lairs;
 
 /// Что случится с очагом на следующем шаге счётчика (§12.198, §12.495).
 ///
@@ -362,7 +363,7 @@ pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &Missio
     if home_overgrown(sites, blights) {
         return false;
     }
-    rule.cleanses.is_some() || site_is_clear(sites, blights, rule.site)
+    rule.targeted() || site_is_clear(sites, blights, rule.site)
 }
 
 /// Гексы, куда можно пойти этим заказом на зачистку (§12.495), — от самого
@@ -373,17 +374,23 @@ pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &Missio
 /// (§12.198). Считается **одним выражением** на правило и снимок, иначе правило
 /// ушло бы не туда, куда показала карта (инвариант 14).
 ///
+/// У охоты на логова (§12.552) цели свои и порядок обратный — `open_lairs`.
+///
 /// Гекс базы (§12.497) — цель только заказа с `home` («Расчистить вход»), и
 /// только он: вход разгребает один кот, а не выжигает отряд.
 pub(crate) fn targets_of(
     rules: &MissionRules,
     sites: &SiteRules,
     blights: &Blights,
+    lairs: &Lairs,
     def: usize,
 ) -> Vec<Hex> {
     let Some(rule) = rules.0.get(def) else {
         return Vec::new();
     };
+    if rule.hunts {
+        return open_lairs(lairs, blights);
+    }
     let Some(cleanses) = rule.cleanses else {
         return Vec::new();
     };
@@ -410,14 +417,15 @@ pub(crate) fn aim_of(
     rules: &MissionRules,
     sites: &SiteRules,
     blights: &Blights,
+    lairs: &Lairs,
     def: usize,
     asked: Option<Hex>,
 ) -> Option<(Option<usize>, Option<Hex>)> {
     let rule = rules.0.get(def)?;
-    if rule.cleanses.is_none() {
+    if !rule.targeted() {
         return Some((rule.site, None));
     }
-    let targets = targets_of(rules, sites, blights, def);
+    let targets = targets_of(rules, sites, blights, lairs, def);
     let spot = match asked {
         Some(cell) if targets.contains(&cell) => cell,
         Some(_) => return None,

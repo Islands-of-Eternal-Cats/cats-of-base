@@ -4153,6 +4153,36 @@ body.rail-wide #screenbar .door-label {
   stroke: #eef6f6;
   stroke-width: 2;
 }
+/* Логова рейдеров (§12.552): фигура та же, что у участка, нераскрытое — «?». */
+.map-lair {
+  cursor: pointer;
+}
+.map-lair:hover .map-halo {
+  fill-opacity: 0.3;
+}
+.map-lair.unknown .map-hex {
+  stroke: var(--tint);
+  stroke-dasharray: 3 3;
+}
+.map-lair-mark {
+  fill: var(--tint);
+  font-size: 20px;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.map-lair.held {
+  opacity: 0.55;
+}
+.map-lair.on .map-halo {
+  fill-opacity: 0.24;
+  stroke: #eef6f6;
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+.map-lair.fresh .map-stage {
+  fill: var(--accent);
+}
 /* Куда дойдёт отряд снаружи (§12.498): клик — «иди сюда». С §12.510 гексы
    не подсвечены — карта и так видна, — загораются только под курсором.
    Гекс, где отряд стоит, обведён и не кликается. */
@@ -4753,6 +4783,10 @@ body.rail-wide #screenbar .door-label {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+/* Ступень логова (§12.552): добыча стоит сразу за сложностью, а не у края. */
+.wiki-rank .cost {
+  margin-left: 0;
 }
 .wiki-fact > span:first-child {
   color: var(--muted);

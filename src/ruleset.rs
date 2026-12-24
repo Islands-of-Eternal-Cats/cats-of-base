@@ -59,6 +59,9 @@ pub(crate) struct Ruleset {
     /// (§12.198). Пусто = мир сам ничего не порождает.
     #[serde(default)]
     pub(crate) blights: Vec<BlightDef>,
+    /// Логова рейдеров (§12.552): ступени, стоянки и сроки. Пусто = логов нет.
+    #[serde(default)]
+    pub(crate) lairs: LairsDef,
     #[serde(default)]
     pub(crate) recruits: Vec<RecruitDef>,
     #[serde(default)]
@@ -845,6 +848,11 @@ pub(crate) struct MissionDef {
     /// Зачистка входа (§12.497): цель — только гекс базы, когда он зарос.
     #[serde(default)]
     pub(crate) home: bool,
+    /// Охота на логова (§12.552): идут на раскрытое логово из `lairs:`, а
+    /// опасность, добыча, известность и доверие — по его ступени. Свои числа у
+    /// заказа — для справочника, и они те же, что у первого логова.
+    #[serde(default)]
+    pub(crate) hunts: bool,
     /// Технология, без которой заказа нет (§12.260): `id` темы. Пусто — ворот
     /// нет. Игроку показывается `label` темы, а не этот ключ.
     #[serde(default)]
@@ -1043,6 +1051,54 @@ pub(crate) struct BlightDef {
     /// Отсюда весь выбор игрока — ходить рано дёшево, поздно дорого.
     #[serde(default)]
     pub(crate) danger: i32,
+}
+
+/// Логова рейдеров на карте штаба (§12.552).
+#[derive(Debug, Deserialize, Clone, Serialize, Default)]
+pub(crate) struct LairsDef {
+    /// Ступени снизу вверх; дозоры высылает только последняя.
+    #[serde(default)]
+    pub(crate) ranks: Vec<LairRankDef>,
+    /// Возможные стоянки, гексы. Порядок решает ничью «где дольше не были».
+    #[serde(default)]
+    pub(crate) camps: Vec<Hex>,
+    /// Логово, с которым начинается партия: гекс и ступень. Раскрыто сразу.
+    #[serde(default)]
+    pub(crate) first: Option<LairSeedDef>,
+    /// Сколько логов стоит на карте разом.
+    #[serde(default)]
+    pub(crate) max: usize,
+    /// Тиков на ступень.
+    #[serde(default)]
+    pub(crate) grows: u64,
+    /// Тиков между дозорами предельной ступени.
+    #[serde(default)]
+    pub(crate) sends: u64,
+    /// Тиков затишья после разгрома предельной ступени или последнего логова.
+    #[serde(default)]
+    pub(crate) lull: u64,
+    /// Доверие заказчика, с которого он раскрывает логова сам.
+    #[serde(default)]
+    pub(crate) tips: i32,
+}
+
+/// Ступень логова (§12.552).
+#[derive(Debug, Deserialize, Clone, Serialize)]
+pub(crate) struct LairRankDef {
+    pub(crate) label: String,
+    pub(crate) danger: i32,
+    #[serde(default)]
+    pub(crate) loot: BTreeMap<String, i32>,
+    #[serde(default)]
+    pub(crate) fame: i32,
+    #[serde(default)]
+    pub(crate) standing: i32,
+}
+
+#[derive(Debug, Deserialize, Clone, Serialize)]
+pub(crate) struct LairSeedDef {
+    pub(crate) at: Hex,
+    pub(crate) rank: i32,
 }
 
 /// Кандидат на найм. Коты уникальны (§4.2), поэтому это не «юнит такого-то

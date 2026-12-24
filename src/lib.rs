@@ -62,6 +62,7 @@ mod hauling;
 mod health;
 mod hex;
 mod jobs;
+mod lairs;
 mod map;
 mod missions;
 mod movement;

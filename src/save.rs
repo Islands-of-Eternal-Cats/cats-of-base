@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 69;
+pub(crate) const FORMAT: u32 = 70;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -169,6 +169,8 @@ pub(crate) const SAVED: &[&str] = &[
     // только стартовый посев. Забыть его тише всех: загруженная партия
     // встретила бы игрока чистой картой вместо кольца пожаров.
     "Blights",
+    // Логова рейдеров (§12.552) — той же природы: рулсет знает только первое.
+    "Lairs",
     // Закладки игрока в окне «Склад» (§12.100). Не правила — сами по себе они
     // ничего не делают, — но состояние партии: игрок решил, что держать на
     // виду, и после загрузки это решение обязано быть на месте. Держать их в JS
@@ -278,6 +280,7 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
         "BlightRules",
         "правила: пересобирает `Sim::new` из рулсета — как растёт очаг, знает          контент, а где он сидит сейчас, помнит `Blights` (§12.198)",
     ),
+    ("LairRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("GoalRules", "правила: пересобирает `Sim::new` из рулсета"),
     (
         "PrologueRules",
@@ -379,6 +382,9 @@ pub(crate) struct StateDto {
     /// заражение. `default` безопасен: пусто — ничего не выжжено.
     #[serde(default)]
     pub(crate) wards: Vec<(Hex, u64)>,
+    /// Логова рейдеров, затишье и память о проходах (§12.552, `FORMAT` 70).
+    #[serde(default)]
+    pub(crate) lairs: Lairs,
     /// Правило излишка: предмет, **куда** его девать и сколько штук база
     /// придерживает (§12.87, §12.88, §12.115).
     ///
@@ -839,6 +845,9 @@ pub(crate) struct MissionDto {
     /// Гекс-цель зачистки (§12.495), заморожен в заявке.
     #[serde(default)]
     pub(crate) spot: Option<Hex>,
+    /// Ступень логова (§12.552): после победы его на карте уже нет.
+    #[serde(default)]
+    pub(crate) rank: i32,
     /// Исход, посчитанный на конце работы (§12.244): доля и провал. Состояние,
     /// а не правило: без него загруженный на дороге домой отряд посчитал бы
     /// исход второй раз — с очагом, известностью и ранами. Поднят `FORMAT`
@@ -1088,6 +1097,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     verdict: m.verdict.map(|v| (v.share, v.failed)),
                     site: m.site,
                     spot: m.spot,
+                    rank: m.rank,
                     cut: m.cut,
                     leg: m.leg,
                     toll: m.toll,
@@ -1176,6 +1186,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 .iter()
                 .map(|(&at, &w)| (at, w))
                 .collect(),
+            lairs: world.resource::<Lairs>().clone(),
             selling: world
                 .resource::<Selling>()
                 .0
@@ -1387,6 +1398,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
             .collect();
         blights.wards = s.wards.iter().copied().collect();
     }
+    *world.resource_mut::<Lairs>() = s.lairs.clone();
     world.resource_mut::<Selling>().0 = s
         .selling
         .iter()
@@ -1756,6 +1768,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 span: m.span,
                 site: m.site,
                 spot: m.spot,
+                rank: m.rank,
                 verdict: m.verdict.map(|(share, failed)| Verdict { share, failed }),
                 cut: m.cut,
                 leg: m.leg,

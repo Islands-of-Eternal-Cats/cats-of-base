@@ -520,6 +520,10 @@ pub(crate) struct Mission {
     /// и `site`; `site` у такой вылазки — участок на этом гексе, если он там
     /// есть (подача: портрет у кружка). У прочих заказов `None`.
     pub(crate) spot: Option<Hex>,
+    /// Ступень логова, к которому идёт отряд (§12.552); ноль — заказ не про
+    /// логово. До конца работы — нынешняя, дальше заморожена: логова к этому
+    /// времени уже нет, а итог обязан остаться его.
+    pub(crate) rank: i32,
     /// Исход, посчитанный **на конце работы** (§12.244): доля и провал. `None` —
     /// отряд ещё идёт туда или работает. С этого момента очаг снят, известность
     /// и репутация начислены, раны и плен уже случились, а домой отряд несёт
@@ -3199,6 +3203,9 @@ pub(crate) struct MissionRule {
     /// только у него; обычная зачистка гекс базы не берёт. Надбавки за
     /// ступень там нет (`spot_danger`): вход разгребают, а не берут боем.
     pub(crate) home: bool,
+    /// Охота на логова (§12.552): цель — раскрытое логово (`Lairs`), а сложность,
+    /// добыча и доверие у заказа — по его ступени (`lairs::ranked`).
+    pub(crate) hunts: bool,
     /// Технология, без которой заказа нет (§12.260); `None` — ворот нет.
     /// Входит в `unlocked` вместе с известностью: «дорос ли ты» у заказа один
     /// вопрос, и отвечают на него обе шкалы.
@@ -3235,6 +3242,12 @@ pub(crate) struct MissionRule {
 }
 
 impl MissionRule {
+    /// Идёт ли заказ на **выбранный гекс**, а не к своему участку: зачистка
+    /// (§12.495) или охота на логова (§12.552).
+    pub(crate) fn targeted(&self) -> bool {
+        self.cleanses.is_some() || self.hunts
+    }
+
     /// Добыча выполнения под номером `n` (с нуля) при полной доле (§12.349).
     /// У обычного заказа — `loot` всегда; у истощаемого — запись `yields`, а
     /// за концом списка — порция круга `floor`. Номер — сколько раз заказ уже
@@ -3372,6 +3385,102 @@ pub(crate) struct SiteRules(pub(crate) Vec<SiteRule>, pub(crate) Hex);
 pub(crate) struct SiteRule {
     /// Гекс участка на карте штаба, осевые координаты (§12.491).
     pub(crate) at: Hex,
+}
+
+/// Логова рейдеров: правила из `lairs:` рулсета (§12.552). Пустой ресурс =
+/// логов в мире нет.
+#[derive(Resource, Default, Clone)]
+pub(crate) struct LairRules {
+    /// Индекс заказа (`hunts`), которым логово берут.
+    pub(crate) order: usize,
+    /// Ступени снизу вверх: дозор, схрон, лагерь.
+    pub(crate) ranks: Vec<LairRank>,
+    /// Возможные стоянки, по порядку рулсета.
+    pub(crate) camps: Vec<Hex>,
+    /// Сколько логов стоит на карте разом.
+    pub(crate) max: usize,
+    /// Тиков на ступень. Ноль = не растёт (общее правило нулей).
+    pub(crate) grows: u64,
+    /// Тиков между дозорами, которые высылает предельная ступень.
+    pub(crate) sends: u64,
+    /// Затишье после разгрома предельной ступени или последнего логова.
+    pub(crate) lull: u64,
+    /// Доверие заказчика, с которого он сам раскрывает логова. Ноль — никогда.
+    pub(crate) tips: i32,
+}
+
+impl LairRules {
+    /// Предельная ступень.
+    pub(crate) fn top(&self) -> i32 {
+        self.ranks.len().max(1) as i32
+    }
+}
+
+/// Ступень логова: чем она отличает заказ.
+#[derive(Default, Clone)]
+pub(crate) struct LairRank {
+    pub(crate) danger: i32,
+    pub(crate) fame: i32,
+    pub(crate) standing: i32,
+    pub(crate) loot: Vec<(usize, i32)>,
+}
+
+/// Логово на гексе карты штаба (§12.552).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Lair {
+    pub(crate) at: Hex,
+    /// Ступень, от 1.
+    pub(crate) rank: i32,
+    /// Тиков на нынешней ступени; у предельной — с последнего дозора.
+    pub(crate) age: u64,
+    /// Тик, когда логово село: «видели рейдеров, 1 день назад».
+    pub(crate) since: u64,
+    /// Раскрыто ли: только на раскрытое есть заказ. Монотонно.
+    pub(crate) known: bool,
+}
+
+/// Логова на карте — состояние партии (§12.552). Не сущности, по доводу
+/// `Blights`: ни клетки базы, ни владельца у них нет.
+#[derive(Resource, Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Lairs {
+    /// По порядку гексов: он доходит до роста и списка целей (§11).
+    pub(crate) cells: Vec<Lair>,
+    /// Сколько тиков затишья осталось.
+    pub(crate) lull: u64,
+    /// Тик последнего прохода отряда рядом, по индексу стоянки.
+    pub(crate) visits: Vec<u64>,
+    /// Пошли ли часы: заказ хоть раз открывался.
+    pub(crate) awake: bool,
+}
+
+impl Lairs {
+    pub(crate) fn at(&self, at: Hex) -> Option<&Lair> {
+        self.cells.iter().find(|l| l.at == at)
+    }
+
+    pub(crate) fn at_mut(&mut self, at: Hex) -> Option<&mut Lair> {
+        self.cells.iter_mut().find(|l| l.at == at)
+    }
+
+    /// Ступень логова на гексе-цели.
+    pub(crate) fn rank_at(&self, spot: Option<Hex>) -> Option<i32> {
+        Some(self.at(spot?)?.rank)
+    }
+
+    /// Посадить логово на свободный гекс.
+    pub(crate) fn settle(&mut self, at: Hex, rank: i32, since: u64, known: bool) {
+        if self.at(at).is_some() {
+            return;
+        }
+        self.cells.push(Lair {
+            at,
+            rank,
+            age: 0,
+            since,
+            known,
+        });
+        self.cells.sort_by_key(|l| l.at);
+    }
 }
 
 /// Породы очагов по индексу записи `blights:` (§12.198).
@@ -4040,10 +4149,12 @@ pub(crate) enum NewsKind {
     Tile,
     Item,
     Rule,
+    /// Рейдеры сели на стоянку (§12.552): палитра — стоянки `lairs:`.
+    Lair,
 }
 
 impl NewsKind {
-    pub(crate) const ALL: [NewsKind; 7] = [
+    pub(crate) const ALL: [NewsKind; 8] = [
         NewsKind::Raid,
         NewsKind::Recruit,
         NewsKind::Topic,
@@ -4051,6 +4162,7 @@ impl NewsKind {
         NewsKind::Tile,
         NewsKind::Item,
         NewsKind::Rule,
+        NewsKind::Lair,
     ];
 
     /// Индекс вида в `News::open` и число, которым он едет в снимок.
@@ -4063,6 +4175,7 @@ impl NewsKind {
             NewsKind::Tile => 4,
             NewsKind::Item => 5,
             NewsKind::Rule => 6,
+            NewsKind::Lair => 7,
         }
     }
 

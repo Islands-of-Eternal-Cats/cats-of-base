@@ -263,6 +263,8 @@ pub(crate) struct RaidRules<'w> {
     /// Породы очагов: по ним считается надбавка за ступень (§12.198). Здесь же
     /// и по той же причине — система и без них у предела параметров.
     pub(crate) blights: Res<'w, BlightRules>,
+    /// Ступени логов (§12.552): по ним заказ берёт сложность и добычу.
+    pub(crate) lairs: Res<'w, LairRules>,
     /// Какой вылазкой база осваивает возможность отряда (§12.261).
     pub(crate) abilities: Res<'w, AbilityRules>,
     /// Карта штаба: гекс базы, на котором заросший вход надбавки не даёт
@@ -405,7 +407,7 @@ pub(crate) fn aimed<'a>(
     spot: Option<Hex>,
 ) -> std::borrow::Cow<'a, MissionRule> {
     match spot {
-        Some(spot) if rule.cleanses.is_some() && !rule.home && field.pace > 0 => {
+        Some(spot) if rule.targeted() && !rule.home && field.pace > 0 => {
             let mut aimed = rule.clone();
             aimed.travel = 2 * field_road(field.step() * STRIDE, sites.1, spot);
             std::borrow::Cow::Owned(aimed)
@@ -1795,7 +1797,8 @@ pub(crate) fn run_missions(
     // Журнал, номер выполнения (§12.349) и запасы мест (§12.546) — одним
     // параметром: система упёрлась в предел арности.
     (mut raids, mut tally, mut reserves): (ResMut<Raids>, ResMut<RaidTally>, ResMut<Reserves>),
-    mut blights: ResMut<Blights>,
+    // Обе угрозы карты — одним параметром, по той же арности.
+    (mut blights, mut lairs): (ResMut<Blights>, ResMut<Lairs>),
     mut commands: Commands,
     mut missions: Query<(Entity, &mut Mission)>,
     mut crew: CrewQuery,
@@ -1832,6 +1835,7 @@ pub(crate) fn run_missions(
         perks: perk_rules,
         health: hurts,
         blights: blight_rules,
+        lairs: lair_rules,
         abilities: ability_rules,
         sites: site_rules,
         field: field_rules,
@@ -1869,9 +1873,15 @@ pub(crate) fn run_missions(
     // пока в поле кто-то есть — пустой эфир это не работа (§12.17, §12.60).
     let mut anyone_away = false;
     for (mission_e, mut mission) in &mut missions {
+        // Логово растёт, пока отряд идёт (§12.552): заказ берём по ступени.
+        mission.rank = crate::lairs::mission_rank(&mission, &lairs);
         // У полевого отряда заказа может не быть вовсе (§12.498): он стоит,
         // идёт к гексу или домой. Обычной вылазке без заказа делать нечего.
-        let rule_of = rules.0.get(mission.def);
+        let ranked = rules
+            .0
+            .get(mission.def)
+            .map(|r| crate::lairs::ranked(r, &lair_rules, Some(mission.rank)));
+        let rule_of = ranked.as_deref();
         if rule_of.is_none() && mission.def != NO_ORDER {
             continue;
         }
@@ -1982,6 +1992,7 @@ pub(crate) fn run_missions(
                     items: &items,
                     perks: &perk_rules,
                     blights: &blights,
+                    lairs: &lairs,
                     portion: &portion,
                     home: site_rules.1,
                     boost,
@@ -2208,6 +2219,13 @@ pub(crate) fn run_missions(
                 } else {
                     blights.knock(spot);
                 }
+            }
+            // Логово (§12.552) — тем же чтением доли, что и очаг.
+            if let Some(spot) = mission.spot
+                && rule.hunts
+                && !out.failed
+            {
+                crate::lairs::strike(&lair_rules, &mut lairs, spot, out.share);
             }
             // Репутация расходится **по сделанному** — тем же выражением, что и
             // добыча с известностью (§12.43). Отсюда её главное свойство: у
@@ -2443,6 +2461,7 @@ pub(crate) struct FieldCtx<'a> {
     pub(crate) items: &'a ItemRules,
     pub(crate) perks: &'a PerkRules,
     pub(crate) blights: &'a Blights,
+    pub(crate) lairs: &'a Lairs,
     /// Порция, которую отдаёт место этому выполнению (`Reserves::portion`).
     pub(crate) portion: &'a [(usize, i32)],
     pub(crate) home: Hex,
@@ -2745,6 +2764,9 @@ pub(crate) fn field_step(
         // если так велено, иначе стоит на гексе.
         if field.goal == Goal::Work && !field.moving() {
             let live = rule.is_some_and(|r| match (r.cleanses, mission.spot) {
+                (_, Some(spot)) if r.hunts => {
+                    crate::lairs::lair_is_open(ctx.lairs, ctx.blights, spot)
+                }
                 (Some(kind), Some(spot)) => ctx.blights.at(spot).is_some_and(|b| b.def == kind),
                 _ => true,
             });

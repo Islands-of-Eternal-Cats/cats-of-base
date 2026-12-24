@@ -456,11 +456,22 @@ fn the_shipped_ruleset_forces_a_side() {
 /// Людей с §12.141 дают **обе** стороны — поровну, и это стережёт
 /// `hires_the_same_number_on_either_side`, — а разводит их **темп**: Синдикат
 /// платит рано (Гвоздь на известности 20, Заклёпка на 90), Полиция поздно и
-/// качеством (Йод на 75, Антенна на 110), но держит ещё и «Логово». Здесь
+/// качеством (Йод на 75, Антенна на 110). Здесь
 /// проверяется ближний конец этой шкалы: за работу Полиции заплачено ходоком
 /// Синдиката.
 #[test]
 fn the_shipped_ruleset_opens_one_door_by_closing_another() {
+    // Сколько кандидатов с полом доверия у `faction` базе сейчас доверяют.
+    fn trusted_by(sim: &Sim, faction: usize) -> usize {
+        let standing = sim.world.resource::<Standing>();
+        let rules = sim.world.resource::<RecruitRules>();
+        rules
+            .0
+            .iter()
+            .filter(|r| r.needs.iter().any(|&(f, _)| f == faction) && standing.covers(&r.needs))
+            .count()
+    }
+
     // Две «Свалки» — нейтральный старт: обе стороны ещё на нуле.
     fn base() -> Sim {
         let mut sim = shipped();
@@ -494,14 +505,16 @@ fn the_shipped_ruleset_opens_one_door_by_closing_another() {
         -40,
         "ровно настолько же недовольна Полиция"
     );
+    // «Логово» с §12.552 доверием не закрыто: Полиция подсказывает место, а не
+    // пускает к нему. Закрываются её люди.
     assert!(
-        !theirs.raid_gates(3).welcome,
-        "«Логово» закрылось: Полиция с базой больше не разговаривает",
+        theirs.raid_gates(3).welcome,
+        "рейдеров бьют при любой репутации"
     );
-    theirs.set_fame(60); // известности на «Логово» хватит и без этого — проверяем доверие
-    assert!(
-        !theirs.launch(3, squad(&["excellent", "sp2"])),
-        "и заявку ядро отклоняет, хотя известности довольно",
+    assert_eq!(
+        trusted_by(&theirs, 0),
+        0,
+        "а своих ходоков Полиция больше не пришлёт"
     );
 
     // Ветка Полиции: два «Сопровождения каравана» — то же усилие, другая сторона.
@@ -515,7 +528,7 @@ fn the_shipped_ruleset_opens_one_door_by_closing_another() {
     }
     assert_eq!(ours.standing(0), 40, "теперь наоборот");
     assert_eq!(ours.standing(1), -40);
-    assert!(ours.raid_gates(3).welcome, "«Логово» открылось");
+    assert!(trusted_by(&ours, 0) > 0, "Полиция шлёт своих людей");
     assert!(
         !ours.hire(0),
         "а «Гвоздя» Синдикат больше не пришлёт — за работу заплачено ходоком",

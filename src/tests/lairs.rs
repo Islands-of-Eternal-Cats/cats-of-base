@@ -1,0 +1,575 @@
+//! Логова рейдеров на карте штаба (§12.552).
+//!
+//! Гоняем полную цепочку: растит, рассаживает и раскрывает логова `grow_lairs`,
+//! берёт — `run_missions`, а заявку и прогноз считает фасад. Карта заводится
+//! явно (`set_lairs`): у схемы `sim_from` её нет.
+
+use super::*;
+use crate::hex::{hex_distance, spot_code};
+use crate::lairs::{lair_step_in, next_camp, open_lairs};
+use crate::missions::Outcome;
+use crate::ruleset::Ruleset;
+
+const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
+const GATE: (i32, i32) = (3, 1);
+const CAMPS: [Hex; 4] = [[3, 0], [-3, 0], [0, 3], [0, -3]];
+/// Срок ступени и высылки, затишье.
+const GROWS: u64 = 100;
+const LULL: u64 = 250;
+
+fn cats(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+/// Мир с двумя слотами, четырьмя стоянками и ступенями сложностью 1, 2 и 8.
+/// Логов на карте ещё нет: сажает их сам тест.
+fn lair_world() -> (Sim, usize) {
+    let mut sim = sim_from(&["#######", "#a.b.c#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(GATE.0, GATE.1, 1);
+    sim.force_tile(GATE.0 + 1, GATE.1 + 1, 1);
+    sim.world.resource_mut::<FieldRules>().pace = 5;
+    let m = sim.set_mission(1, 10, &[(0, 6)]);
+    sim.set_squad_range(m, 1, 3);
+    sim.set_mission_work(m, 30);
+    if let Some(rule) = sim.world.resource_mut::<MissionRules>().0.get_mut(m) {
+        rule.hunts = true;
+    }
+    let rank = |danger, n, fame, standing| LairRank {
+        danger,
+        fame,
+        standing,
+        loot: vec![(0, n)],
+    };
+    sim.world.insert_resource(LairRules {
+        order: m,
+        ranks: vec![rank(1, 2, 5, 5), rank(2, 6, 10, 10), rank(8, 9, 20, 20)],
+        camps: CAMPS.to_vec(),
+        max: 3,
+        grows: GROWS,
+        sends: GROWS,
+        lull: LULL,
+        tips: 0,
+    });
+    (sim, m)
+}
+
+impl Sim {
+    /// Посадить логово руками.
+    fn put_lair(&mut self, at: Hex, rank: i32, known: bool) {
+        self.world
+            .resource_mut::<Lairs>()
+            .settle(at, rank, 0, known);
+    }
+
+    fn lair(&self, at: Hex) -> Option<Lair> {
+        self.world.resource::<Lairs>().at(at).cloned()
+    }
+
+    fn lairs_now(&self) -> Vec<(Hex, i32)> {
+        let lairs = self.world.resource::<Lairs>();
+        lairs.cells.iter().map(|l| (l.at, l.rank)).collect()
+    }
+
+    fn lair_rules(&mut self) -> Mut<'_, LairRules> {
+        self.world.resource_mut::<LairRules>()
+    }
+
+    fn lull(&self) -> u64 {
+        self.world.resource::<Lairs>().lull
+    }
+
+    /// Тикать, пока отряд не отработает, — вернуть замороженный исход.
+    fn tick_to_verdict(&mut self) -> Outcome {
+        for _ in 0..500 {
+            self.tick();
+            let mut q = self.world.query::<&Mission>();
+            if let Some(v) = q.iter(&self.world).find_map(|m| m.verdict) {
+                return Outcome {
+                    share: v.share,
+                    failed: v.failed,
+                    ..outcome_zero()
+                };
+            }
+        }
+        panic!("отряд так и не отработал");
+    }
+}
+
+fn outcome_zero() -> Outcome {
+    crate::missions::outcome(0, 0)
+}
+
+// --- рост ------------------------------------------------------------------
+
+#[test]
+fn a_lair_climbs_its_ranks_and_stops_at_the_camp() {
+    let (mut sim, _) = lair_world();
+    sim.lair_rules().sends = 0;
+    sim.put_lair(CAMPS[0], 1, true);
+    sim.tick_n(GROWS as usize - 1);
+    assert_eq!(sim.lairs_now(), [(CAMPS[0], 1)], "срок ещё не вышел");
+    sim.tick();
+    assert_eq!(sim.lairs_now(), [(CAMPS[0], 2)]);
+    sim.tick_n(GROWS as usize * 5);
+    assert_eq!(sim.lairs_now(), [(CAMPS[0], 3)], "выше лагеря не растёт");
+}
+
+/// Часы пускает открывшийся заказ: до него логово стоит как стояло.
+#[test]
+fn a_lair_waits_for_its_order_to_open() {
+    let (mut sim, m) = lair_world();
+    sim.set_mission_fame(m, 0, 60);
+    sim.put_lair(CAMPS[0], 2, true);
+    sim.tick_n(GROWS as usize * 3);
+    assert_eq!(
+        sim.lairs_now(),
+        [(CAMPS[0], 2)],
+        "заказ закрыт — часы стоят"
+    );
+
+    sim.set_fame(60);
+    sim.tick_n(GROWS as usize);
+    assert_eq!(sim.lairs_now(), [(CAMPS[0], 3)], "открылся — пошли");
+}
+
+/// Дозоры высылает только лагерь, по одному за срок и не больше предела.
+#[test]
+fn only_a_camp_sends_new_lairs_and_only_up_to_the_limit() {
+    let (mut sim, _) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    sim.tick_n(GROWS as usize - 1);
+    assert_eq!(sim.lairs_now().len(), 1);
+    sim.tick();
+    assert_eq!(sim.lairs_now().len(), 2, "первый дозор");
+    let scout = sim.lair(CAMPS[1]).expect("на первой свободной стоянке");
+    assert_eq!((scout.rank, scout.known), (1, false), "дозор и не раскрыт");
+
+    for _ in 0..GROWS * 10 {
+        sim.tick();
+        assert!(sim.lairs_now().len() <= 3, "предел держится каждый тик");
+    }
+    assert_eq!(sim.lairs_now().len(), 3);
+}
+
+/// Дозор садится там, где отрядов дольше всего не было.
+#[test]
+fn a_new_lair_picks_the_camp_left_alone_the_longest() {
+    let (mut sim, _) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    // Отряд постоял у второй и третьей стоянок — четвёртой не видел никто.
+    sim.world.resource_mut::<Lairs>().visits = vec![0, 40, 30, 0];
+    assert_eq!(
+        next_camp(
+            sim.world.resource::<LairRules>(),
+            sim.world.resource::<Lairs>(),
+            sim.world.resource::<Blights>(),
+        ),
+        Some(CAMPS[3])
+    );
+    sim.tick_n(GROWS as usize);
+    assert!(sim.lair(CAMPS[3]).is_some(), "сел у забытой");
+}
+
+/// Заражённая стоянка не годится, а накрытое логово замирает: не растёт и не
+/// берётся.
+#[test]
+fn a_blight_freezes_a_lair_and_spoils_a_camp() {
+    let (mut sim, m) = lair_world();
+    let kind = sim.set_blight_kind(0, 3, false, 0);
+    sim.put_lair(CAMPS[0], 1, true);
+    sim.put_lair(CAMPS[1], 3, true);
+    for at in [CAMPS[0], CAMPS[2]] {
+        sim.world.resource_mut::<Blights>().seed(at, kind);
+    }
+    sim.tick_n(GROWS as usize);
+    assert_eq!(sim.lair(CAMPS[0]).map(|l| l.rank), Some(1), "замерло");
+    assert!(sim.lair(CAMPS[2]).is_none(), "в заражение не садятся");
+    assert!(sim.lair(CAMPS[3]).is_some(), "сел на чистую");
+    assert_eq!(
+        sim.raid_gates(m).targets,
+        [spot_code(CAMPS[1])],
+        "накрытое логово не цель"
+    );
+    assert!(!sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+}
+
+// --- разведка --------------------------------------------------------------
+
+/// На нераскрытое логово заказа нет; прошедший рядом отряд его открывает.
+#[test]
+fn a_squad_passing_by_reveals_a_lair() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.tick();
+    assert!(!sim.raid_gates(m).possible, "под «?» заказа нет");
+    assert!(!sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+
+    // Встали за два гекса — ещё не видно, за один — видно.
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code([1, 0])));
+    sim.tick_n(60);
+    assert!(
+        !sim.lair(CAMPS[0]).expect("стоит").known,
+        "два гекса — далеко"
+    );
+    let e = sim.only_mission();
+    let (x, y) = sim.world.get::<Mission>(e).expect("вылазка").key();
+    assert!(sim.field_go(x, y, spot_code([2, 0])));
+    sim.tick_n(20);
+    assert!(sim.lair(CAMPS[0]).expect("стоит").known);
+    assert!(sim.raid_gates(m).possible);
+    // Разведавший может взять с ходу.
+    assert!(sim.field_order(x, y, m, spot_code(CAMPS[0])));
+    sim.tick_n(120);
+    assert!(sim.lair(CAMPS[0]).is_none(), "взял и стоит снаружи дальше");
+}
+
+/// Доверие заказчика раскрывает логова само.
+#[test]
+fn a_trusting_patron_names_the_place() {
+    let (mut sim, m) = lair_world();
+    let police = sim.set_faction(100);
+    sim.set_mission_factions(m, Some(police), None, 0);
+    sim.lair_rules().tips = 30;
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.set_standing(police, 29);
+    sim.tick();
+    assert!(!sim.lair(CAMPS[0]).expect("стоит").known);
+    sim.set_standing(police, 30);
+    sim.tick();
+    assert!(sim.lair(CAMPS[0]).expect("стоит").known);
+    // Раскрытое остаётся раскрытым.
+    sim.set_standing(police, -50);
+    sim.tick();
+    assert!(sim.lair(CAMPS[0]).expect("стоит").known);
+}
+
+#[test]
+fn a_grown_camp_cannot_hide() {
+    let (mut sim, _) = lair_world();
+    sim.put_lair(CAMPS[0], 2, false);
+    sim.tick_n(GROWS as usize - 1);
+    assert!(!sim.lair(CAMPS[0]).expect("стоит").known);
+    sim.tick();
+    assert!(sim.lair(CAMPS[0]).expect("стоит").known);
+}
+
+/// Севшие рейдеры — новость, первое логово и разгром — нет.
+#[test]
+fn a_settled_lair_is_news_and_a_beaten_one_is_not() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    let lairs = |sim: &Sim| -> Vec<(usize, bool)> {
+        let news = sim.news();
+        news.iter()
+            .filter(|n| n.0 == NewsKind::Lair)
+            .map(|n| (n.1, n.2))
+            .collect()
+    };
+    sim.tick();
+    assert!(lairs(&sim).is_empty(), "первое стояло с начала");
+    sim.tick_n(GROWS as usize);
+    assert_eq!(lairs(&sim), [(1, true)]);
+
+    sim.lair_rules().ranks[2].danger = 1;
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    sim.tick_to_verdict();
+    sim.tick();
+    assert!(sim.lair(CAMPS[0]).is_none());
+    assert!(lairs(&sim).iter().all(|&(_, opened)| opened));
+}
+
+// --- заказ -----------------------------------------------------------------
+
+/// Полная доля снимает логово, а платят по его ступени.
+#[test]
+fn a_full_success_takes_the_lair_and_pays_by_rank() {
+    let (mut sim, m) = lair_world();
+    let police = sim.set_faction(100);
+    sim.set_mission_factions(m, Some(police), None, 0);
+    sim.put_lair(CAMPS[0], 2, true);
+    sim.put_lair(CAMPS[1], 1, true);
+    assert!(sim.launch_spot(m, cats(&["a", "b"]), CAMPS[0]));
+    assert_eq!(sim.tick_to_verdict().share, 100);
+    assert!(sim.lair(CAMPS[0]).is_none());
+    assert!(sim.lair(CAMPS[1]).is_some(), "соседнее стоит");
+    assert_eq!((sim.fame(), sim.standing(police)), (10, 10), "схрон");
+    assert_eq!(sim.lull(), 0, "сняли не лагерь — затишья нет");
+
+    sim.tick_n(100);
+    assert_eq!(sim.item_total(0), 6, "добыча схрона, а не заказа");
+}
+
+/// Неполная доля сбивает ступень, провал не меняет ничего.
+#[test]
+fn a_partial_success_knocks_a_rank_off_and_a_failure_does_not() {
+    for (danger, left) in [(2, 2), (20, 3)] {
+        let (mut sim, m) = lair_world();
+        sim.lair_rules().ranks[2].danger = danger;
+        sim.put_lair(CAMPS[0], 3, true);
+        // Второе логово держит карту непустой, третье — предел: дозоров не будет.
+        sim.put_lair(CAMPS[1], 1, true);
+        sim.put_lair(CAMPS[2], 1, true);
+        assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+        let out = sim.tick_to_verdict();
+        assert!(out.share < 100);
+        assert_eq!(out.failed, left == 3, "сложность {danger}");
+        assert_eq!(sim.lair(CAMPS[0]).map(|l| l.rank), Some(left));
+    }
+}
+
+/// Дозор неполной долей не снять: ниже первой ступени сбивать нечего.
+#[test]
+fn a_partial_success_never_removes_the_lowest_rank() {
+    let (mut sim, m) = lair_world();
+    sim.lair_rules().ranks[0].danger = 2;
+    sim.put_lair(CAMPS[0], 1, true);
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    assert!(sim.tick_to_verdict().share < 100);
+    assert_eq!(sim.lair(CAMPS[0]).map(|l| l.rank), Some(1));
+}
+
+/// Пока на логове работают, оно не растёт: прогноз не протухает в руках.
+#[test]
+fn a_lair_under_attack_does_not_grow() {
+    let (mut sim, m) = lair_world();
+    sim.set_mission_work(m, GROWS as i32 * 4);
+    sim.put_lair(CAMPS[0], 1, true);
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    let mut worked = 0;
+    for _ in 0..GROWS * 3 {
+        sim.tick();
+        let working = sim.field_now().is_some_and(|f| f.working());
+        worked += u64::from(working);
+    }
+    assert!(worked > GROWS, "работали дольше срока ступени: {worked}");
+    assert_eq!(sim.lair(CAMPS[0]).map(|l| l.rank), Some(1));
+}
+
+/// Два отряда — в разные логова, в одно вдвоём не ходят.
+#[test]
+fn two_squads_take_two_lairs_but_never_one() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 1, true);
+    sim.put_lair(CAMPS[1], 1, true);
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    assert!(!sim.launch_spot(m, cats(&["b"]), CAMPS[0]), "уже идут");
+    assert!(sim.launch_spot(m, cats(&["b"]), CAMPS[1]));
+    assert_eq!(sim.raid_count(), 2);
+}
+
+/// Прогноз цели — по её ступени, и он же исход (инвариант 14). Без названной
+/// цели берут слабейшее.
+#[test]
+fn every_lair_has_its_own_forecast() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    sim.put_lair(CAMPS[1], 1, true);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert_eq!(sim.raid_spot(m), Some(CAMPS[1]), "слабейшее первым");
+    let aims = sim.node_aims(GATE.0, GATE.1);
+    let of = |at: Hex| {
+        let a = aims.iter().find(|a| a.spot == spot_code(at));
+        let a = a.expect("прогноз цели");
+        let r = sim.rule_at(m, Some(at)).expect("заказ");
+        (a.danger, a.share, r.loot.clone(), r.fame, r.standing)
+    };
+    assert_eq!(of(CAMPS[0]), (8, 0, vec![(0, 9)], 20, 20));
+    assert_eq!(of(CAMPS[1]), (1, 100, vec![(0, 2)], 5, 5));
+    assert_eq!(
+        sim.node_dangers(GATE.0, GATE.1)[m],
+        1,
+        "карточка — о ней же"
+    );
+    // Дорога карточки — до гекса логова: три шага по пять тиков, туда и назад.
+    assert_eq!(sim.node_terms(GATE.0, GATE.1).0[m], 30);
+    assert_eq!(sim.node_spans(GATE.0, GATE.1)[m], 60);
+    let gates = sim.raid_gates(m);
+    assert_eq!(
+        (gates.road, gates.span_slow),
+        (30, 60),
+        "и до выбора состава"
+    );
+}
+
+/// Отряд снаружи видит прогноз каждого логова своим: ворота и числа приказа — по
+/// названной цели, а не по слабейшей.
+#[test]
+fn a_squad_outside_forecasts_the_lair_it_is_sent_to() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    sim.put_lair(CAMPS[1], 1, true);
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code([1, 0])));
+    sim.tick_n(60);
+    let mission = sim.only_mission();
+    let field = sim
+        .world
+        .get::<Mission>(mission)
+        .expect("вылазка")
+        .field
+        .clone();
+    let aims = sim.field_aims(mission, &field);
+    let of = |at: Hex| {
+        let a = aims.iter().find(|a| a.spot == spot_code(at)).expect("цель");
+        (a.def, a.cast.danger, a.cast.share, a.cast.failed)
+    };
+    assert_eq!(aims.len(), 2);
+    assert_eq!(of(CAMPS[0]), (m, 8, 0, true));
+    assert_eq!(of(CAMPS[1]), (m, 1, 100, false));
+}
+
+// --- затишье ---------------------------------------------------------------
+
+/// Разгром лагеря — затишье, хотя другие логова ещё стоят.
+#[test]
+fn a_beaten_camp_buys_quiet() {
+    let (mut sim, m) = lair_world();
+    sim.lair_rules().ranks[2].danger = 1;
+    sim.lair_rules().grows = 0;
+    sim.put_lair(CAMPS[0], 3, true);
+    sim.put_lair(CAMPS[1], 3, true);
+    sim.world.resource_mut::<Lairs>().lull = LULL;
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    sim.tick_to_verdict();
+    assert!(sim.lull() + 1 >= LULL, "счёт пошёл заново: {}", sim.lull());
+    sim.tick_n(LULL as usize - 5);
+    assert_eq!(
+        sim.lairs_now(),
+        [(CAMPS[1], 3)],
+        "затишье держит и второй лагерь"
+    );
+    sim.tick_n(10);
+    assert_eq!(sim.lairs_now().len(), 2, "вышло — выслал");
+}
+
+/// Карта не пустеет навсегда: после последнего логова и затишья приходит дозор.
+#[test]
+fn raiders_come_back_after_the_last_lair() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 1, true);
+    assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
+    sim.tick_to_verdict();
+    assert!(sim.lairs_now().is_empty());
+    sim.tick_n(LULL as usize - 5);
+    assert!(sim.lairs_now().is_empty(), "затишье");
+    sim.tick_n(10);
+    let now = sim.lairs_now();
+    assert_eq!(now.len(), 1);
+    assert_ne!(now[0].0, CAMPS[0], "не туда, где только что были коты");
+}
+
+// --- сохранение и боевой рулсет ----------------------------------------------
+
+/// Логова, затишье и память о проходах переживают загрузку, и мир после неё
+/// идёт тем же ходом.
+#[test]
+fn lairs_survive_a_save() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    live.without_timeline();
+    live.set_fame(60);
+    {
+        let mut lairs = live.world.resource_mut::<Lairs>();
+        lairs.settle([-4, 2], 3, 0, true);
+        lairs.at_mut([-4, 2]).expect("сел").age = 7100;
+        lairs.visits = vec![5, 0, 9, 0, 0, 0, 0];
+    }
+    live.tick_n(20);
+    let json = live.save().expect("снимок");
+    let mut loaded = Sim::load_from(CORE, &json).expect("загрузка");
+    loaded.open_rules();
+    assert_eq!(
+        loaded.world.resource::<Lairs>(),
+        live.world.resource::<Lairs>()
+    );
+    live.tick_n(150);
+    loaded.tick_n(150);
+    assert_eq!(live.lairs_now().len(), 3, "дозор уже выслан");
+    assert_eq!(
+        loaded.world.resource::<Lairs>(),
+        live.world.resource::<Lairs>()
+    );
+}
+
+/// Партия начинается схроном: он раскрыт, но заказ и часы ждут известности.
+#[test]
+fn the_shipped_ruleset_starts_with_one_known_lair() {
+    let mut sim = opened(Sim::new(CORE).expect("рулсет"));
+    let hunt = sim.world.resource::<LairRules>().order;
+    assert_eq!(sim.missions[hunt].id, "lair");
+    assert_eq!(sim.lairs_now(), [([4, -2], 2)]);
+    sim.tick_n(5);
+    assert!(!sim.raid_gates(hunt).unlocked);
+    assert!(!sim.world.resource::<Lairs>().awake);
+    sim.set_fame(60);
+    sim.tick();
+    assert!(sim.raid_is_open(hunt));
+    assert!(sim.world.resource::<Lairs>().awake);
+    let (rules, lairs) = (
+        sim.world.resource::<LairRules>(),
+        sim.world.resource::<Lairs>(),
+    );
+    let blights = sim.world.resource::<Blights>();
+    assert_eq!(
+        lair_step_in(rules, lairs, blights, &lairs.cells[0]),
+        Some(rules.grows - 1)
+    );
+    assert_eq!(open_lairs(lairs, blights), [[4, -2]]);
+}
+
+/// Стоянки не ложатся на участки, дорогу и базу, а первое логово — стоянка.
+#[test]
+fn the_shipped_ruleset_keeps_camps_off_the_sites() {
+    let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
+    let camps = &rs.lairs.camps;
+    assert!((6..=8).contains(&camps.len()));
+    let first = rs.lairs.first.as_ref().expect("первое логово");
+    assert!(camps.contains(&first.at));
+    for (i, &camp) in camps.iter().enumerate() {
+        assert!(!camps[..i].contains(&camp), "{camp:?} дважды");
+        assert!(
+            hex_distance(camp, rs.outskirts.home) >= 3,
+            "{camp:?} у базы"
+        );
+        for site in &rs.sites {
+            for &cell in std::iter::once(&site.at).chain(&site.road) {
+                assert!(
+                    hex_distance(camp, cell) >= 2,
+                    "стоянка {camp:?} вплотную к «{}»",
+                    site.label
+                );
+            }
+        }
+    }
+}
+
+/// Ступени идут вверх всем сразу: ждать обязано быть и опаснее, и выгоднее.
+/// Числа самого заказа — для справочника, и они те же, что у первого логова.
+#[test]
+fn the_shipped_ruleset_pays_more_for_a_fatter_lair() {
+    let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
+    let ranks = &rs.lairs.ranks;
+    assert_eq!(ranks.len(), 3);
+    for pair in ranks.windows(2) {
+        let (low, high) = (&pair[0], &pair[1]);
+        assert!(high.danger > low.danger);
+        assert!(high.fame > low.fame && high.standing > low.standing);
+        for (item, n) in &low.loot {
+            assert!(high.loot[item] > *n, "«{item}» не растёт");
+        }
+    }
+    let ids: Vec<&str> = rs.items.iter().map(|i| i.id.as_str()).collect();
+    assert!(
+        ranks
+            .iter()
+            .flat_map(|r| r.loot.keys())
+            .all(|id| ids.contains(&id.as_str())),
+        "добыча называет предметы, которые есть"
+    );
+    let hunt = rs.missions.iter().find(|m| m.hunts).expect("заказ");
+    let first = rs.lairs.first.as_ref().expect("первое логово").rank as usize - 1;
+    let rank = &ranks[first];
+    assert_eq!(
+        (hunt.danger, hunt.fame, hunt.standing, &hunt.loot),
+        (rank.danger, rank.fame, rank.standing, &rank.loot)
+    );
+}

@@ -6,8 +6,8 @@
 use serde::Serialize;
 
 use crate::ruleset::{
-    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, MissionDef, OutskirtsDef, PerkDef,
-    RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, LairsDef, MissionDef, OutskirtsDef,
+    PerkDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
 };
 
 #[derive(Serialize)]
@@ -35,6 +35,8 @@ pub(crate) struct MapMeta {
     /// База на карте и масштаб карты (§12.292): откуда вид ведёт путь отряда.
     pub(crate) outskirts: OutskirtsDef,
     pub(crate) blights: Vec<BlightDef>,
+    /// Логова (§12.552): имена ступеней и сроки — подача для карты.
+    pub(crate) lairs: LairsDef,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
     /// (`lacks` у узла, `abilities` у кота), слово — отсюда.
     pub(crate) abilities: Vec<AbilityDef>,
@@ -238,6 +240,10 @@ pub(crate) struct Snapshot {
     pub(crate) blight_area: Vec<[i32; 2]>,
     /// Заражённые гексы подробно (§12.495): ступень, корень, ключ цели.
     pub(crate) blight_cells: Vec<CellSnap>,
+    /// Логова рейдеров на карте (§12.552), раскрытые и нет.
+    pub(crate) lairs: Vec<LairSnap>,
+    /// Сколько тиков затишья осталось: рейдеры никого не высылают.
+    pub(crate) lair_lull: u64,
     /// Известность базы: копится от вылазок, открывает вылазки и кандидатов.
     pub(crate) fame: i32,
     /// Репутация по фракциям, в порядке палитры из `map_meta` (§12.43). В
@@ -799,6 +805,9 @@ pub(crate) struct RaidSnap {
     /// игрок читает как обещание. Считает тот же `duration`, что и уход
     /// (инвариант 14).
     pub(crate) span_slow: i32,
+    /// Дорога туда и обратно без троп — до гекса цели, если она у заказа своя
+    /// (§12.552): у пустого отряда.
+    pub(crate) road: i32,
     /// Кандидаты (индексы `recruits:`), чей найм закроет полный успех заказа
     /// (§12.272): цена выбора стороны, видимая до нажатия. Считает `raid_drops`.
     pub(crate) drops: Vec<usize>,
@@ -928,6 +937,29 @@ pub(crate) struct SiteSnap {
     /// Выжженная земля (§12.323): сколько тиков ещё гекс участка не принимает
     /// заражение. Ноль — не выжжен.
     pub(crate) ward: u64,
+}
+
+/// Логово рейдеров на карте (§12.552). Нераскрытое — метка «видели рейдеров»:
+/// ступени и срока у неё нет намеренно, иначе вид рассказал бы то, что игроку
+/// ещё предстоит разведать.
+#[derive(Serialize)]
+pub(crate) struct LairSnap {
+    pub(crate) at: [i32; 2],
+    /// Ключ гекса-цели (`hex::spot_code`).
+    pub(crate) code: i32,
+    pub(crate) known: bool,
+    /// Ступень от 1; ноль — неизвестна.
+    pub(crate) rank: i32,
+    /// Сколько тиков назад рейдеры сели.
+    pub(crate) seen: u64,
+    /// Логово накрыл очаг: не растёт и не берётся.
+    pub(crate) held: bool,
+    /// Следующий шаг: `grow` — вырастет, `send` — вышлет дозор; пусто — часы
+    /// стоят или неизвестно.
+    pub(crate) step: &'static str,
+    pub(crate) step_in: u64,
+    /// Путь от базы по гексам — тот же, каким пойдёт отряд (`hex_line`).
+    pub(crate) route: Vec<[i32; 2]>,
 }
 
 /// Заражённый гекс карты штаба (§12.495): всё красное на карте — цель
@@ -1648,9 +1680,24 @@ pub(crate) struct FieldSnap {
     /// Прогноз по каждому заказу палитры **от этого гекса** (§12.508): исход
     /// по составу снаружи и срок — дорога отсюда, работа, дорога домой.
     pub(crate) casts: Vec<FieldCast>,
+    /// То же по каждому логову, которое можно взять (§12.552): ступени у них
+    /// разные, и прогноз слабейшего выдал бы лагерь за дозор.
+    pub(crate) aims: Vec<FieldAim>,
     /// Гексы, куда приказ «иди сюда» пройдёт (`field_go_gate`): гекс и его
     /// ключ (`spot_code`) — вид формулу ключа не повторяет.
     pub(crate) reach: Vec<([i32; 2], i32)>,
+}
+
+/// Приказ отряду снаружи на **названное** логово (§12.552): ворота, срок звена,
+/// кто не тянет и прогноз — те же, что в `FieldSnap` по заказу без цели.
+#[derive(Serialize, Clone)]
+pub(crate) struct FieldAim {
+    pub(crate) def: usize,
+    pub(crate) spot: i32,
+    pub(crate) why: String,
+    pub(crate) span: i32,
+    pub(crate) short: Vec<FieldShort>,
+    pub(crate) cast: FieldCast,
 }
 
 /// Прогноз полевого приказа по одному заказу (§12.508): всё посчитано ядром

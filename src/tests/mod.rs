@@ -23,6 +23,7 @@ mod hauling;
 mod health;
 mod items;
 mod jobs;
+mod lairs;
 mod layers;
 mod missions;
 mod muster;
@@ -209,6 +210,9 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(FieldRules::default());
     world.insert_resource(BlightRules::default());
     world.insert_resource(Blights::default());
+    // Логов тоже нет (§12.552) — их заводит `set_lairs`.
+    world.insert_resource(LairRules::default());
+    world.insert_resource(Lairs::default());
     world.insert_resource(Fame::default());
     // Фракций в схеме нет, как нет вылазок, навыков и голода: репутация — это
     // контент рулсета, и тесты чужих механик о ней не знают (§12.43). Заводит
@@ -313,6 +317,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         // Карты у схемы нет (§12.292): ни базы на ней, ни масштаба.
         outskirts: Default::default(),
         blights: Vec::new(),
+        lairs: Default::default(),
         recruits: Vec::new(),
         research: Vec::new(),
         recipes: Vec::new(),
@@ -2926,6 +2931,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
             None,
         )
@@ -2938,6 +2944,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
             def,
             None,
         )
@@ -3030,7 +3037,7 @@ impl Sim {
             .filter_map(|(def, rule)| {
                 let count = rule.loot.iter().find(|&&(i, _)| i == item)?.1;
                 let span = self.mission_span_of(def, rule.squad_max.max(1));
-                (span > 0).then(|| count as f64 / span as f64)
+                (span > 0).then_some(count as f64 / span as f64)
             })
             .fold(0.0, f64::max)
     }

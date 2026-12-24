@@ -13,6 +13,7 @@ use crate::goals::check_goals;
 use crate::hauling::{assign_hauls, assign_tidy, mark_loose_scrap, settle_stacks, work_hauls};
 use crate::health::{assign_heal, assign_treat, heal};
 use crate::jobs::{assign_jobs, prune_structures, work_jobs};
+use crate::lairs::grow_lairs;
 use crate::missions::{gather_squad, regrow_reserves, run_missions};
 use crate::movement::{escape_voids, move_units, note_clutter, retry_orders, spread_units};
 use crate::needs::{assign_nap, assign_rest, collapse_exhausted, doze, sleep, tire};
@@ -219,7 +220,8 @@ pub(crate) fn build_schedule() -> Schedule {
         study,
         run_missions,
         run_timeline,
-        grow_blights,
+        // Обе угрозы карты — парой: кортеж упёрся в предел арности.
+        (grow_blights, grow_lairs).chain(),
         regrow_reserves,
         run_trade,
     )
