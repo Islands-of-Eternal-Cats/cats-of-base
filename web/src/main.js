@@ -9832,9 +9832,8 @@ function command(global, add) {
     else updateSelectionOverlay();
     return;
   }
-  // Повторный клик по осмотренной клетке, когда котов не выбрано, снимает
-  // выделение, как Escape (§12.430): приказывать некому, и второй клик иначе
-  // не делал бы ничего.
+  // Повторный клик, которому нечего приказать, снимает выделение, как Escape
+  // (§12.430, §12.537): иначе он не делал бы ничего.
   if (cellDeselects()) {
     clearSelection();
     return;
@@ -9858,8 +9857,6 @@ function command(global, add) {
       worker.postMessage({ type: "move", id, x: t.tx, y: t.ty });
       orders.delete(id);
     }
-  } else if (hand) {
-    // Отказ назван в панели, клик ничего не отдаёт.
   } else if (cellReleases()) {
     selectedUnits = [];
   } else if (isWalkable(t.tx, t.ty)) {
@@ -9997,11 +9994,19 @@ function cellReleases() {
   return unitAt(selectedCell.x, selectedCell.y) === selectedUnits[0];
 }
 
-// Снимет выделение — если котов не выбрано и на клетке кота нет (§12.430);
-// с котом на клетке второй клик снова выбирает его (см. `command`).
+// Снимет выделение — если приказывать некому или нечего. Котов не выбрано и на
+// клетке кота нет (§12.430; с котом на клетке второй клик снова выбирает его,
+// см. `command`) — либо выбраны, но клетка им не отвечает (§12.537): скала, на
+// которую не встать, или отказ, уже названный в панели. Ответ ядра про эту
+// клетку ещё не пришёл — не решаем: полка и завал тоже непроходимы, а приказ
+// у них есть.
 function cellDeselects() {
-  if (!selectedCell || selectedUnits.length) return false;
-  return !unitAt(selectedCell.x, selectedCell.y);
+  if (!selectedCell) return false;
+  const { x, y } = selectedCell;
+  if (!selectedUnits.length) return !unitAt(x, y);
+  if (lastHand?.key !== handAimKey()) return false;
+  const hand = handOnCell();
+  return hand ? !!HAND_REFUSALS[hand] : !isWalkable(x, y);
 }
 
 // Взведена — если по клетке есть кого отправить и есть куда идти.
