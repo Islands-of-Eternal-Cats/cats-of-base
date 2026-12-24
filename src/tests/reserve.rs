@@ -105,6 +105,31 @@ fn the_shipped_junkyard_closes_with_only_samples_left() {
     assert_eq!(gates.reserve.expect("запас").share, 0);
 }
 
+/// Вычищенный ангар теряет и образцы (§12.550), пропадает из списка и
+/// возвращается с новой ходкой — ровно одной, образцы тоже новые.
+#[test]
+fn the_shipped_hangar_hides_until_it_regrows() {
+    let mut sim = opened(Sim::new(CORE).expect("рулсет"));
+    sim.without_timeline();
+    let def = sim.mission_index("hangar").expect("ангар");
+    let items = sim.world.resource::<ItemRules>();
+    let bare: Vec<_> = sim
+        .reserve_left(def)
+        .into_iter()
+        .filter(|l| items.collected(l.0).is_none())
+        .collect();
+    assert!(sim.raid_gates(def).possible);
+    sim.world.resource_mut::<Reserves>().take(def, &bare);
+    assert!(!sim.raid_gates(def).possible);
+    sim.tick();
+    assert!(sim.reserve_left(def).iter().all(|l| l.1 == 0), "и образцы");
+    let next = sim.raid_gates(def).reserve.expect("запас").next;
+    sim.tick_n(next as usize);
+    let rule = sim.world.resource::<MissionRules>().0[def].clone();
+    assert_eq!(sim.reserve_left(def), rule.loot);
+    assert!(sim.raid_gates(def).possible);
+}
+
 /// Место с `regrows` пустеет, но не исчезает, и набирается по ходке до предела.
 #[test]
 fn a_regrowing_place_fills_back_to_its_limit() {
@@ -112,13 +137,15 @@ fn a_regrowing_place_fills_back_to_its_limit() {
     until_home(&mut sim);
     assert_eq!(sim.reserve_left(near), vec![(0, 0)]);
     let gates = sim.raid_gates(near);
-    assert!(gates.possible, "заказ остаётся");
+    assert!(!gates.possible, "брать нечего — заказа не видно");
+    assert!(!sim.launch(near, cats(&["a", "b"])), "и не принимают");
     let next = gates.reserve.expect("запас").next;
     assert!(next > 0 && next <= 100, "дорога домой уже в счёт: {next}");
     sim.tick_n(next as usize - 1);
     assert_eq!(sim.reserve_left(near), vec![(0, 0)]);
     sim.tick();
     assert_eq!(sim.reserve_left(near), vec![(0, 20)]);
+    assert!(sim.raid_gates(near).possible, "набралось — вернулся");
     sim.tick_n(500);
     assert_eq!(
         sim.reserve_left(near),

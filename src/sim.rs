@@ -461,7 +461,7 @@ impl Sim {
             // успехом (журнал `Raids`), больше не существует.
             possible: (!rule.rescue || self.has_captive())
                 && (rule.cleanses.is_none() || !targets.is_empty())
-                && !self.raid_is_over(def, &rule),
+                && !self.raid_is_idle(def, &rule),
             // Место заказа не заражено (§12.198). Только про заказ **со своим
             // местом**: у зачистки места нет, у неё цель, — и разводить эти два
             // вопроса пришлось ровно потому, что прячется один, а второй обязан
@@ -495,11 +495,22 @@ impl Sim {
     }
 
     /// Заказа больше нет и не будет: однократный выполнен (§12.260) или место
-    /// вычищено до дна (§12.546). Одно выражение на заявку, полевой приказ,
-    /// автоправило и снимок.
+    /// вычищено до дна (§12.546). Спрашивают его автоправило и `raid_is_idle`.
     pub(crate) fn raid_is_over(&self, def: usize, rule: &MissionRule) -> bool {
         (rule.once && self.world.resource::<Raids>().0.contains(&def))
             || self.world.resource::<Reserves>().spent(
+                def,
+                rule,
+                self.world.resource::<ItemRules>(),
+            )
+    }
+
+    /// Идти сейчас не за чем: заказа больше нет или место ещё не набралось
+    /// (§12.550). Одно выражение на снимок, заявку и полевой приказ; правило
+    /// автовылазки спрашивает `raid_is_over` — пустое место оно пережидает.
+    fn raid_is_idle(&self, def: usize, rule: &MissionRule) -> bool {
+        self.raid_is_over(def, rule)
+            || self.world.resource::<Reserves>().empty(
                 def,
                 rule,
                 self.world.resource::<ItemRules>(),
@@ -5814,7 +5825,7 @@ impl Sim {
         }
         // Однократный заказ после успеха больше не существует (§12.260), как и
         // вычищенное место (§12.546).
-        if self.raid_is_over(def, &rule) {
+        if self.raid_is_idle(def, &rule) {
             return false;
         }
         // Вторые ворота: заказчик должен с базой разговаривать (§12.43).
@@ -6303,7 +6314,7 @@ impl Sim {
                 self.world.resource::<BaseMap>(),
                 self.world.resource::<Raids>(),
             )
-            && !self.raid_is_over(def, &rule)
+            && !self.raid_is_idle(def, &rule)
             && self.world.resource::<Standing>().covers(&rule.needs)
             && !(rule.rescue && !self.has_captive());
         if !open {

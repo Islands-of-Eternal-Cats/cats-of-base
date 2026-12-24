@@ -13780,10 +13780,10 @@ function reserveRow(i) {
   const chips = left.length
     ? costChips(new Map(left.map(([k, n]) => [items[k]?.id, n])), true)
     : "";
-  // Образцы без прибора — не «пусто» (§12.549): лежат, но взять их нечем.
+  // Пустое место заказом не стоит вовсе (§12.550).
   const row = chips
     ? `<div class="raidwin-loot">на месте ещё ${chips}</div>`
-    : `<div class="cat-sub">на месте ${r.left.some(([, n]) => n > 0) ? "только то, что без прибора не собрать" : "пусто"}</div>`;
+    : "";
   return (
     row +
     (r.next > 0
@@ -14697,7 +14697,7 @@ function syncRaidMap() {
         rest.share > 0
           ? `ещё лежит ${rest.share} %`
           : rest.next > 0
-            ? "вычищено, понемногу набирается"
+            ? `вычищено, снова будет что брать через ${spanText(rest.next)}`
             : "вычищено до дна"
       }</div>`,
     );

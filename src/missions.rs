@@ -1175,9 +1175,13 @@ impl Quit {
 /// разошлась бы с прогнозом, по которому его послали (инвариант 14).
 pub(crate) fn regrow_reserves(
     rules: Res<MissionRules>,
+    items: Res<ItemRules>,
     mut reserves: ResMut<Reserves>,
     missions: Query<&Mission>,
 ) {
+    for (def, rule) in rules.0.iter().enumerate() {
+        reserves.sweep(def, rule, &items);
+    }
     for (&def, place) in &mut reserves.0 {
         let Some(rule) = rules.0.get(def).filter(|r| r.regrows > 0) else {
             continue;

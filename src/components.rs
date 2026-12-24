@@ -4275,11 +4275,27 @@ impl Reserves {
         (sum(&self.left(def, rule)), sum(&rule.loot) * rule.reserve)
     }
 
+    /// Брать на месте нечего (§12.550): заказ не показывают и не принимают,
+    /// пока не наберётся новая ходка, — а не наберётся, так и вовсе.
+    pub(crate) fn empty(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> bool {
+        rule.reserve > 0 && self.lying(def, rule, items).0 == 0
+    }
+
+    /// Вычищенное место теряет и образцы (§12.550): они уходят вместе с
+    /// завалом, а новая ходка приносит новые.
+    pub(crate) fn sweep(&mut self, def: usize, rule: &MissionRule, items: &ItemRules) {
+        if !self.empty(def, rule, items) {
+            return;
+        }
+        let rest = self.left(def, rule);
+        self.take(def, &rest);
+    }
+
     /// Место вычищено и само не наберётся: заказа больше нет. Последнюю штуку
     /// уносит только законченная работа с полной долей — неполная округляется
     /// вниз, — поэтому исчезнувший заказ всегда есть в журнале `Raids`.
     pub(crate) fn spent(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> bool {
-        rule.reserve > 0 && rule.regrows == 0 && self.lying(def, rule, items).0 == 0
+        rule.regrows == 0 && self.empty(def, rule, items)
     }
 
     /// Списать унесённое. Зовётся и с пустым списком: место тронуто.
