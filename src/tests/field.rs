@@ -12,7 +12,7 @@ use crate::missions::{Crew, STRIDE};
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 
 const PACE: i32 = 5;
-const GATE: (i32, i32) = (3, 1);
+pub(super) const GATE: (i32, i32) = (3, 1);
 
 /// Мир со шлюзом, шагом по гексу и двумя участками с заказами: ближний на
 /// гексе `(2, 0)` даёт пять штук лома, дальний на `(4, 0)` — три.
@@ -30,7 +30,7 @@ fn field_world() -> (Sim, usize, usize) {
     (sim, near, far)
 }
 
-fn cats(ids: &[&str]) -> Vec<String> {
+pub(super) fn cats(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
@@ -40,7 +40,7 @@ impl Sim {
     }
 
     /// Полевое состояние единственной вылазки; `None` — её нет или она обычная.
-    fn field_now(&mut self) -> Option<Field> {
+    pub(super) fn field_now(&mut self) -> Option<Field> {
         let mut q = self.world.query::<&Mission>();
         q.iter(&self.world)
             .find(|m| m.gone)
@@ -48,7 +48,7 @@ impl Sim {
     }
 
     /// Единственная вылазка мира.
-    fn only_mission(&mut self) -> Entity {
+    pub(super) fn only_mission(&mut self) -> Entity {
         let mut q = self.world.query_filtered::<Entity, With<Mission>>();
         q.single(&self.world).expect("одна вылазка")
     }
@@ -245,7 +245,7 @@ fn a_raid_on_its_way_home_takes_the_next_order() {
 
 /// Мир, где вылазка с базы отработала на ближнем `done` тиков из двадцати
 /// (`work` 40 на двоих), а добыча там — двадцать штук лома.
-fn working_raid(partial: bool, done: usize) -> (Sim, usize, usize) {
+pub(super) fn working_raid(partial: bool, done: usize) -> (Sim, usize, usize) {
     let (mut sim, _, far) = field_world();
     let near = sim.set_mission(2, 10, &[(0, 20)]);
     let site = sim.set_site("Свалка", (1, 0));
@@ -294,7 +294,7 @@ fn a_working_raid_refuses_its_own_order() {
     assert!(!sim.field_order(GATE.0, GATE.1, near, -1));
     let field = sim.field_now().expect("снаружи");
     assert_eq!(field.work, 10, "работа цела");
-    assert!(field.carried.is_empty());
+    assert_eq!(field.carried, vec![(0, 10)], "собранное при отряде");
 }
 
 /// Заказ с `partial` отдаёт брошенной работой добычу по отработанному — всеми
@@ -344,10 +344,12 @@ fn a_tired_squad_keeps_the_work_done() {
 /// Провальную работу бросают с пустыми лапами: доля исхода у неё нулевая.
 #[test]
 fn an_abandoned_failure_pays_nothing() {
-    let (mut sim, near, _) = working_raid(true, 10);
+    let (mut sim, near, _) = working_raid(true, 0);
     sim.world.resource_mut::<MissionRules>().0[near].danger = 100;
+    sim.tick_n(10);
     let mission = sim.only_mission();
     assert_eq!(sim.field_kept(mission), vec![]);
+    assert!(sim.field_now().expect("снаружи").carried.is_empty());
 }
 
 /// По частям в боевом рулсете разбирают Свалку и ангар; у обоих есть работа на

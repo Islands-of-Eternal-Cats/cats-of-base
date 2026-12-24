@@ -70,8 +70,8 @@ use crate::snapshot::{
     AimSnap, AutoGateName, BaseMapDto, BinSnap, BlueprintSnap, CellSnap, ClassSnap, CraftSnap,
     DealSnap, EntitySnap, FieldCast, FieldShort, FieldSnap, GoSnap, GoalSnap, MapMeta, MissionSnap,
     NearbySnap, NeedSnap, NewsSnap, NodeSnap, NoteSnap, PriceSnap, RaidGates, RaidSnap, RecipeSnap,
-    RecruitSnap, ResearchSnap, RuleSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot, StackSnap,
-    StockSnap, StructureSnap, TallySnap, TickerSnap, TopicSnap,
+    RecruitSnap, ResearchSnap, ReserveSnap, RuleSnap, SaleSnap, SiteSnap, SkillSnap, Snapshot,
+    StackSnap, StockSnap, StructureSnap, TallySnap, TickerSnap, TopicSnap,
 };
 use crate::timeline::{ready_for, revealed};
 
@@ -461,7 +461,7 @@ impl Sim {
             // успехом (журнал `Raids`), больше не существует.
             possible: (!rule.rescue || self.has_captive())
                 && (rule.cleanses.is_none() || !targets.is_empty())
-                && !(rule.once && self.world.resource::<Raids>().0.contains(&def)),
+                && !self.raid_is_over(def, &rule),
             // Место заказа не заражено (§12.198). Только про заказ **со своим
             // местом**: у зачистки места нет, у неё цель, — и разводить эти два
             // вопроса пришлось ровно потому, что прячется один, а второй обязан
@@ -490,7 +490,62 @@ impl Sim {
             },
             room: self.nearby_room(def),
             road_toll: self.walk_rate() * travel(&rule, Crew::default()),
+            reserve: self.reserve_snap(def, &rule),
         }
+    }
+
+    /// Заказа больше нет и не будет: однократный выполнен (§12.260) или место
+    /// вычищено до дна (§12.546). Одно выражение на заявку, полевой приказ,
+    /// автоправило и снимок.
+    pub(crate) fn raid_is_over(&self, def: usize, rule: &MissionRule) -> bool {
+        (rule.once && self.world.resource::<Raids>().0.contains(&def))
+            || self.world.resource::<Reserves>().spent(
+                def,
+                rule,
+                self.world.resource::<ItemRules>(),
+            )
+    }
+
+    /// Порция следующего выполнения при полной доле (§12.349, §12.546) — то же
+    /// `Reserves::portion`, что и в `run_missions`.
+    pub(crate) fn raid_portion(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
+        let turn = self.world.resource::<RaidTally>().of(def);
+        self.world
+            .resource::<Reserves>()
+            .portion(def, rule, turn, &[])
+    }
+
+    /// Порция идущей вылазки — та, с которой отряд начинал: остаток места
+    /// вместе с уже собранным (§12.548).
+    fn mission_portion(&self, m: &Mission, rule: &MissionRule) -> Vec<(usize, i32)> {
+        let turn = self.world.resource::<RaidTally>().of(m.def);
+        self.world
+            .resource::<Reserves>()
+            .portion(m.def, rule, turn, &m.got)
+    }
+
+    /// Запас места для карточки и карты (§12.546).
+    fn reserve_snap(&self, def: usize, rule: &MissionRule) -> Option<ReserveSnap> {
+        if rule.reserve <= 0 {
+            return None;
+        }
+        let reserves = self.world.resource::<Reserves>();
+        let left = reserves.left(def, rule);
+        let (now, whole) = reserves.lying(def, rule, self.world.resource::<ItemRules>());
+        let topped = rule
+            .loot
+            .iter()
+            .all(|l| left.contains(&(l.0, l.1 * rule.reserve)));
+        let age = reserves.0.get(&def).map_or(0, |r| r.age);
+        Some(ReserveSnap {
+            portion: self.raid_portion(def, rule),
+            share: (now * 100 / whole.max(1)).max(i32::from(now > 0)),
+            next: match !topped {
+                true => rule.regrows.saturating_sub(age),
+                false => 0,
+            },
+            left,
+        })
     }
 
     /// Базовая ставка ходьбы за тик дороги (§12.507): без «Выносливости» и
@@ -608,10 +663,10 @@ impl Sim {
                 })
             })
             .collect();
-        let samples = rule
-            .loot_for(self.world.resource::<RaidTally>().of(def))
+        let samples = self
+            .raid_portion(def, &rule)
             .iter()
-            .any(|&(i, _)| items.collected(i).is_some());
+            .any(|&(i, n)| n > 0 && items.collected(i).is_some());
         let picked = crate::missions::pick_workers(&rule, samples, limit, hands);
         cats.iter()
             .copied()
@@ -2660,6 +2715,7 @@ impl Sim {
         world.insert_resource(PrologueEnd::default());
         world.insert_resource(Raids::default());
         world.insert_resource(RaidTally::default());
+        world.insert_resource(Reserves::default());
         world.insert_resource(Crafted::default());
         world.insert_resource(Earned::default());
         // Фракции — такая же палитра, как предметы и параметры: в правилах от
@@ -2782,6 +2838,8 @@ impl Sim {
                         .flatten(),
                     alone: (!m.alone.is_empty()).then(|| m.alone.clone()),
                     partial: m.partial,
+                    reserve: m.reserve,
+                    regrows: m.regrows,
                     nearby: m.nearby,
                     after: (!m.after.is_empty())
                         .then(|| rs.tiles.iter().position(|t| t.id == m.after))
@@ -5341,10 +5399,10 @@ impl Sim {
                         let crew = next_traits[def].fielded(r.abilities, active);
                         // Добыча **следующего** выполнения (§12.349): у
                         // истощаемого заказа она убывает — тем же
-                        // `loot_for`, что положит возвращение.
-                        r.loot_for(self.world.resource::<RaidTally>().of(def))
-                            .iter()
-                            .map(|&(i, n)| {
+                        // `Reserves::portion`, что положит возвращение.
+                        self.raid_portion(def, r)
+                            .into_iter()
+                            .map(|(i, n)| {
                                 (
                                     i,
                                     crate::missions::loot_count(items, crew, i, n, r.squad_max),
@@ -5386,16 +5444,29 @@ impl Sim {
                         let crew = order_traits[def].fielded(r.abilities, active);
                         // Добыча **следующего** выполнения (§12.349): у
                         // истощаемого заказа она убывает — тем же
-                        // `loot_for`, что положит возвращение.
-                        r.loot_for(self.world.resource::<RaidTally>().of(def))
-                            .iter()
-                            .map(|&(i, n)| {
+                        // `Reserves::portion`, что положит возвращение.
+                        self.raid_portion(def, r)
+                            .into_iter()
+                            .map(|(i, n)| {
                                 (
                                     i,
                                     crate::missions::loot_count(items, crew, i, n, r.squad_max),
                                 )
                             })
                             .collect()
+                    })
+                    .collect()
+            },
+            fames: {
+                let items = self.world.resource::<ItemRules>();
+                self.world
+                    .resource::<MissionRules>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .map(|(def, r)| {
+                        let crew = order_traits[def].fielded(r.abilities, active);
+                        crate::missions::order_fame(items, crew, r, &self.raid_portion(def, r))
                     })
                     .collect()
             },
@@ -5481,7 +5552,7 @@ impl Sim {
                 crew,
                 running,
                 out_left,
-                loot: rule.loot_for(tally).to_vec(),
+                loot: self.raid_portion(def, rule),
                 spans: (1..=rule.squad_max.max(1))
                     .map(|paws| duration(rule, paws, Crew::default()))
                     .collect(),
@@ -5741,8 +5812,9 @@ impl Sim {
         ) {
             return false;
         }
-        // Однократный заказ после успеха больше не существует (§12.260).
-        if rule.once && self.world.resource::<Raids>().0.contains(&def) {
+        // Однократный заказ после успеха больше не существует (§12.260), как и
+        // вычищенное место (§12.546).
+        if self.raid_is_over(def, &rule) {
             return false;
         }
         // Вторые ворота: заказчик должен с базой разговаривать (§12.43).
@@ -5889,6 +5961,8 @@ impl Sim {
             workers,
             drained: 0,
             harmed: 0,
+            fame: 0,
+            got: Vec::new(),
             due: 0,
             rest: Vec::new(),
             field: Field::default(),
@@ -6229,7 +6303,7 @@ impl Sim {
                 self.world.resource::<BaseMap>(),
                 self.world.resource::<Raids>(),
             )
-            && !(rule.once && self.world.resource::<Raids>().0.contains(&def))
+            && !self.raid_is_over(def, &rule)
             && self.world.resource::<Standing>().covers(&rule.needs)
             && !(rule.rescue && !self.has_captive());
         if !open {
@@ -6306,11 +6380,8 @@ impl Sim {
             return false;
         };
         let pace = self.mission_pace(mission_e);
-        let kept = self.field_kept(mission_e);
+        self.quit_field(mission_e);
         let (mut field, _) = field_way(pace, &field, to, 0);
-        for (item, n) in kept {
-            field.carry(item, n);
-        }
         field.goal = Goal::Stand;
         field.turned = false;
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
@@ -6344,9 +6415,7 @@ impl Sim {
         let Ok(mut field) = self.field_of(mission_e) else {
             return false;
         };
-        for (item, n) in self.field_kept(mission_e) {
-            field.carry(item, n);
-        }
+        self.quit_field(mission_e);
         // Приказ снаружи назад не ведёт: отработал — жди следующего.
         field.back = false;
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
@@ -6409,9 +6478,7 @@ impl Sim {
         if field.goal == Goal::Home {
             return true;
         }
-        for (item, n) in self.field_kept(mission_e) {
-            field.carry(item, n);
-        }
+        self.quit_field(mission_e);
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
             turn_home(&mut field, &mut m, home, pace);
             m.field = field;
@@ -6508,6 +6575,8 @@ impl Sim {
                 workers: Vec::new(),
                 drained: 0,
                 harmed: 0,
+                fame: 0,
+                got: Vec::new(),
                 due: 0,
                 rest: Vec::new(),
                 field: Field {
@@ -6768,18 +6837,48 @@ impl Sim {
         (danger, force, outcome(danger, force))
     }
 
-    /// Что отряд унесёт, брось он работу сейчас (§12.545) — `worked_loot` по
-    /// тем, кто работает. Пусто — не работает или заказ доли не даёт.
+    /// Бросить начатую работу по приказу игрока (§12.545, §12.546): репутация
+    /// — одним `Quit::settle`, что и у автоповорота; собранное уже в рюкзаках
+    /// (§12.548). Не работали или заказ доли не даёт — ничего.
+    fn quit_field(&mut self, mission_e: Entity) {
+        let Some(quit) = self.field_quit(mission_e) else {
+            return;
+        };
+        let factions = self.world.resource::<FactionRules>().clone();
+        let Some(rule) = self
+            .world
+            .resource::<MissionRules>()
+            .0
+            .get(quit.def)
+            .cloned()
+        else {
+            return;
+        };
+        self.world
+            .resource_scope(|world, mut reserves: Mut<Reserves>| {
+                let mut standing = world.resource_mut::<Standing>();
+                quit.settle(&rule, &mut reserves, &mut standing, &factions);
+            });
+    }
+
+    /// Что отряд уже собрал на нынешнем заказе (§12.548).
+    #[cfg(test)]
     pub(crate) fn field_kept(&mut self, mission_e: Entity) -> Vec<(usize, i32)> {
-        let Some(m) = self.world.get::<Mission>(mission_e) else {
-            return Vec::new();
-        };
+        self.world
+            .get::<Mission>(mission_e)
+            .expect("вылазка")
+            .got
+            .clone()
+    }
+
+    /// Чем кончится отзыв с работы прямо сейчас — `quit_work` по тем, кто
+    /// работает. `None` — не работает или заказ доли не даёт.
+    pub(crate) fn field_quit(&mut self, mission_e: Entity) -> Option<crate::missions::Quit> {
+        let m = self.world.get::<Mission>(mission_e)?;
         let (def, spot, field) = (m.def, m.spot, m.field.clone());
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
-            return Vec::new();
-        };
+        let rule = self.world.resource::<MissionRules>().0.get(def)?.clone();
         if !rule.partial || !field.working() {
-            return Vec::new();
+            return None;
         }
         let cats: Vec<Entity> = self
             .crew_of(mission_e)
@@ -6796,13 +6895,8 @@ impl Sim {
             })
             .collect();
         let (.., out) = self.field_outcome(&rule, spot, &hands, cats.len());
-        let turn = self.world.resource::<RaidTally>().of(def);
-        let items = self.world.resource::<ItemRules>();
-        self.world
-            .get::<Mission>(mission_e)
-            .map_or_else(Vec::new, |m| {
-                crate::missions::worked_loot(items, m, &field, &rule, turn, out)
-            })
+        let m = self.world.get::<Mission>(mission_e)?;
+        crate::missions::quit_work(m, &field, &rule, out, true)
     }
 
     /// Полевой отряд в снимке (§12.498): состояние, запас хода, ворота по
@@ -6861,6 +6955,11 @@ impl Sim {
                 }
             }
         }
+        let quit = self.field_quit(mission_e).unwrap_or_default();
+        let kept = self
+            .world
+            .get::<Mission>(mission_e)
+            .map_or_else(Vec::new, |m| m.got.clone());
         let snap = FieldSnap {
             live,
             at: field.at,
@@ -6871,7 +6970,9 @@ impl Sim {
             goal: field.goal.tag().to_string(),
             work,
             carried: field.carried.clone(),
-            kept: self.field_kept(mission_e),
+            kept,
+            quit_patron: quit.patron,
+            quit_against: quit.against,
             turned: field.turned,
             camp: field.camp,
             reserve,
@@ -7543,10 +7644,9 @@ impl Sim {
         let tables = self.node_cells_of();
         let keys = self.squad_keys();
         let spent: Vec<bool> = {
-            let raids = self.world.resource::<Raids>();
             let rules = &self.world.resource::<MissionRules>().0;
-            let done = |(def, r): (usize, &MissionRule)| r.once && raids.0.contains(&def);
-            rules.iter().enumerate().map(done).collect()
+            let over = |(def, r)| self.raid_is_over(def, r);
+            rules.iter().enumerate().map(over).collect()
         };
         let seated: Vec<bool> = {
             let rules = &self.world.resource::<MissionRules>().0;
@@ -7668,6 +7768,26 @@ impl Sim {
             .collect()
     }
 
+    /// Нечего нести отряду правила (§12.546). Место, которое набирается само,
+    /// ждут до целой ходки — иначе отряд ходил бы за крохами каждый круг; то,
+    /// что не наберётся, добирают, пока этот отряд уносит хоть штуку. Одно
+    /// выражение на `run_auto_raids` и снимок.
+    fn raid_is_dry(&self, node: &NodeSnap) -> bool {
+        let def = node.auto as usize;
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def) else {
+            return false;
+        };
+        if rule.reserve <= 0 {
+            return false;
+        }
+        if rule.regrows > 0 {
+            return self.raid_portion(def, rule) != rule.loot;
+        }
+        node.loots
+            .get(def)
+            .is_none_or(|l| l.iter().all(|&(_, n)| n == 0))
+    }
+
     /// Есть ли отряду правила где собраться: свой стол, а рядом с базой он и
     /// не нужен (§12.541). Одно выражение на заявку, правило и снимок.
     fn rule_seated(&self, rule: &AutoSquad) -> bool {
@@ -7689,15 +7809,19 @@ impl Sim {
         let plan = self.outfit_plan();
         self.rules_in_order()
             .into_iter()
-            .map(|r| RuleSnap {
-                node: self.rule_node(&r, &plan),
-                seated: self.rule_seated(&r),
-                id: r.id,
-                def: r.def,
-                teams: r.teams,
-                units: r.units,
-                home: r.home,
-                table: r.table.is_some(),
+            .map(|r| {
+                let node = self.rule_node(&r, &plan);
+                RuleSnap {
+                    dry: self.raid_is_dry(&node),
+                    node,
+                    seated: self.rule_seated(&r),
+                    id: r.id,
+                    def: r.def,
+                    teams: r.teams,
+                    units: r.units,
+                    home: r.home,
+                    table: r.table.is_some(),
+                }
             })
             .collect()
     }
@@ -7788,6 +7912,10 @@ impl Sim {
             // Порог — полная доля, а не «не провал»: частичная добыча без
             // присмотра — тихая утечка каждый круг, и соглашаются на неё руками.
             if node.auto_fail || node.auto_share < 100 {
+                continue;
+            }
+            // Место пусто (§12.546): правило ждёт, а не гоняет отряд впустую.
+            if self.raid_is_dry(&node) {
                 continue;
             }
             // Участок не назван (§12.198): обычный заказ идёт к себе домой, а
@@ -11963,19 +12091,27 @@ impl Sim {
                     trails: traits.road_cut,
                     samples: traits.work_toll,
                     gather: rule.map_or(100, |r| crate::missions::gather(traits, r.squad_max)),
+                    // Отработали — место уже убыло, и итог это выплаченное.
+                    fame: rule.map_or(0, |r| match m.verdict {
+                        Some(_) => m.fame,
+                        None => {
+                            let items = self.world.resource::<ItemRules>();
+                            let portion = self.mission_portion(m, r);
+                            crate::missions::order_fame(items, traits, r, &portion) * out.share
+                                / 100
+                        }
+                    }),
+                    fame_paid: m.fame,
                     loot: rule.map_or_else(Vec::new, |r| {
                         let items = self.world.resource::<ItemRules>();
-                        // Номер этого выполнения (§12.349): на конце работы
-                        // счёт уже вырос, значит своё — на единицу меньше.
-                        let done = self.world.resource::<RaidTally>().of(m.def);
-                        let n = if m.verdict.is_some() {
-                            done.saturating_sub(1)
-                        } else {
-                            done
-                        };
-                        r.loot_for(n)
-                            .iter()
-                            .map(|&(i, n)| {
+                        // Отработали — порция уже взята с места (§12.546), и
+                        // добыча это сама ноша: доля в ней сосчитана.
+                        if m.verdict.is_some() {
+                            return m.field.carried.clone();
+                        }
+                        self.mission_portion(m, r)
+                            .into_iter()
+                            .map(|(i, n)| {
                                 (
                                     i,
                                     crate::missions::loot_count(items, traits, i, n, r.squad_max),
@@ -12075,9 +12211,10 @@ impl Sim {
         // то же событие, и второго флага заводить не на чем.
         let factions_met: Vec<bool> = {
             let done = self.world.resource::<Raids>();
+            let begun = self.world.resource::<Reserves>();
             let rules = self.world.resource::<MissionRules>();
             (0..self.factions.len())
-                .map(|f| faction_is_met(rules, done, f))
+                .map(|f| faction_is_met(rules, done, begun, f))
                 .collect()
         };
         let money = self.world.resource::<Money>().0;

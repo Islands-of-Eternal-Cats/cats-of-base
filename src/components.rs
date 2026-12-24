@@ -567,6 +567,13 @@ pub(crate) struct Mission {
     /// копятся за тики работы на месте по прогнозу исхода, а конец работы
     /// сводит их к тому, что насчитал сам исход, — вверх или вниз.
     pub(crate) harmed: i32,
+    /// Сколько известности эта работа уже принесла (§12.547): заказ по кускам
+    /// платит ею по ходу дела, и конец работы доплачивает только остаток.
+    pub(crate) fame: i32,
+    /// Что эта работа уже положила в рюкзаки (§12.548): заказ по кускам
+    /// собирают по ходу дела. Вместе с остатком места это порция, с которой
+    /// отряд начинал, — по ней и считается продолжение.
+    pub(crate) got: Vec<(usize, i32)>,
     /// Прогноз срока, пока отряд собирается (§12.370): тем же `duration`, каким
     /// срок замёрзнет на уходе, по нынешнему составу. По нему `assign_eat`
     /// решает, хватит ли коту сытости на вылазку. Пересчитывается каждый тик
@@ -3208,6 +3215,10 @@ pub(crate) struct MissionRule {
     pub(crate) alone: Option<String>,
     /// Брошенная работа отдаёт добычу по отработанному (§12.545).
     pub(crate) partial: bool,
+    /// Запас места в полных ходках (§12.546); ноль — не считается.
+    pub(crate) reserve: i32,
+    /// Тиков на возвращение одной ходки в запас (§12.546); ноль — никогда.
+    pub(crate) regrows: u32,
     /// Заказ без отряда (§12.349): ходят только свободные коты, без стола и
     /// слота; отряду и правилу автовылазки он не назначается.
     pub(crate) nearby: bool,
@@ -3537,7 +3548,7 @@ pub(crate) struct Fame(pub(crate) i32);
 
 /// Фракции из рулсета по индексу записи. Пустой ресурс = фракций в мире нет:
 /// так живут тесты чужих механик, как живут они без вылазок и без голода.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct FactionRules(pub(crate) Vec<FactionRule>);
 
 impl FactionRules {
@@ -4192,6 +4203,95 @@ impl RaidTally {
             self.0.resize(def + 1, 0);
         }
         self.0[def] += 1;
+    }
+}
+
+/// Что уже вынесли с мест, которые разбирают по кускам (§12.546), — по индексу
+/// `missions:`. Хранится **взятое**, а не остаток: сколько лежало сначала,
+/// говорит рулсет.
+///
+/// Запись заводит первая же работа на месте и больше не снимается — по ней
+/// фракция считается знакомой и за брошенный заказ (`faction_is_met`).
+#[derive(Resource, Default, Clone)]
+pub(crate) struct Reserves(pub(crate) BTreeMap<usize, Reserve>);
+
+/// Одно место: сколько чего вынесли и сколько тиков набирается следующая ходка.
+#[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Reserve {
+    pub(crate) taken: Vec<(usize, i32)>,
+    pub(crate) age: u32,
+}
+
+impl Reserves {
+    /// Сколько штук каждого предмета ещё лежит. Пусто — запас не считается.
+    pub(crate) fn left(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
+        if rule.reserve <= 0 {
+            return Vec::new();
+        }
+        let taken = self.0.get(&def);
+        rule.loot
+            .iter()
+            .map(|&(item, n)| {
+                let gone = taken
+                    .and_then(|r| r.taken.iter().find(|t| t.0 == item))
+                    .map_or(0, |t| t.1);
+                (item, (n * rule.reserve - gone).max(0))
+            })
+            .collect()
+    }
+
+    /// Порция выполнения под номером `turn` при полной доле: `loot_for`, но не
+    /// больше того, что ещё лежит. **Одно выражение** на конец работы,
+    /// ход работы и прогноз (инвариант 14).
+    ///
+    /// `got` — что из этой порции отряд на месте уже собрал (§12.548); у ещё не
+    /// начатой вылазки пусто.
+    pub(crate) fn portion(
+        &self,
+        def: usize,
+        rule: &MissionRule,
+        turn: usize,
+        got: &[(usize, i32)],
+    ) -> Vec<(usize, i32)> {
+        let mut out = rule.loot_for(turn).to_vec();
+        for (item, left) in self.left(def, rule) {
+            let mine = got.iter().find(|g| g.0 == item).map_or(0, |g| g.1);
+            for p in out.iter_mut().filter(|p| p.0 == item) {
+                p.1 = p.1.min(left + mine);
+            }
+        }
+        out
+    }
+
+    /// Сколько ещё лежит и сколько лежало сначала, в штуках, — **того, что
+    /// берут лапами** (§12.549). Образцы без прибора не собрать, и место, где
+    /// остались они одни, для базы пусто. Кроме образцов ничего и не лежало —
+    /// считаем их.
+    pub(crate) fn lying(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> (i32, i32) {
+        let bare = rule.loot.iter().any(|l| items.collected(l.0).is_none());
+        let counts = |item: usize| !bare || items.collected(item).is_none();
+        let sum =
+            |all: &[(usize, i32)]| -> i32 { all.iter().filter(|l| counts(l.0)).map(|l| l.1).sum() };
+        (sum(&self.left(def, rule)), sum(&rule.loot) * rule.reserve)
+    }
+
+    /// Место вычищено и само не наберётся: заказа больше нет. Последнюю штуку
+    /// уносит только законченная работа с полной долей — неполная округляется
+    /// вниз, — поэтому исчезнувший заказ всегда есть в журнале `Raids`.
+    pub(crate) fn spent(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> bool {
+        rule.reserve > 0 && rule.regrows == 0 && self.lying(def, rule, items).0 == 0
+    }
+
+    /// Списать унесённое. Зовётся и с пустым списком: место тронуто.
+    pub(crate) fn take(&mut self, def: usize, loot: &[(usize, i32)]) {
+        let place = self.0.entry(def).or_default();
+        for &(item, n) in loot {
+            match place.taken.iter_mut().find(|t| t.0 == item) {
+                Some(t) => t.1 += n,
+                None => place.taken.push((item, n)),
+            }
+        }
+        place.taken.sort_unstable();
     }
 }
 

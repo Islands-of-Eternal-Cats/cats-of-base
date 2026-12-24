@@ -1010,18 +1010,9 @@ pub(crate) fn loot_count(
     }
 }
 
-/// Добыча вылазки в штуках: доля исхода `share` от порции `turn` и часть
-/// сделанной работы `done` (сделано, всего). Приборы — замороженные приказом.
-/// Одно выражение на конец работы и на брошенную работу (§12.545).
-fn mission_loot(
-    items: &ItemRules,
-    mission: &Mission,
-    rule: &MissionRule,
-    turn: usize,
-    share: i32,
-    done: (i32, i32),
-) -> Vec<(usize, i32)> {
-    let traits = Crew {
+/// Приборы отряда, какими их заморозил приказ.
+fn frozen(mission: &Mission) -> Crew {
+    Crew {
         road_cut: 0,
         work_toll: mission.toll,
         abilities: mission.abilities,
@@ -1029,8 +1020,44 @@ fn mission_loot(
         collectors: mission.gather,
         paws: 100,
         sweep: false,
+    }
+}
+
+/// Известность заказа при полной доле (§12.547): у места с запасом платят за
+/// разобранное — той частью, какую порция составляет от полной ходки.
+///
+/// Обе стороны дроби — глазами **этого** отряда (`loot_count`): без прибора
+/// полная ходка стоит полной известности, а место, где остались одни образцы,
+/// — ничего. Одно выражение на начисление и на прогноз (инвариант 14).
+pub(crate) fn order_fame(
+    items: &ItemRules,
+    crew: Crew,
+    rule: &MissionRule,
+    portion: &[(usize, i32)],
+) -> i32 {
+    if rule.reserve <= 0 {
+        return rule.fame;
+    }
+    let count = |loot: &[(usize, i32)]| -> i32 {
+        loot.iter()
+            .map(|&(item, n)| loot_count(items, crew, item, n, rule.squad_max))
+            .sum()
     };
-    rule.loot_for(turn)
+    rule.fame * count(portion) / count(&rule.loot).max(1)
+}
+
+/// Добыча вылазки в штуках: доля исхода `share` от порции `portion`
+/// (`Reserves::portion`, §12.546) и часть сделанной работы `done` (сделано, всего). Приборы — замороженные приказом.
+/// Одно выражение на конец работы и на брошенную работу (§12.545).
+fn mission_loot(
+    items: &ItemRules,
+    mission: &Mission,
+    portion: &[(usize, i32)],
+    share: i32,
+    done: (i32, i32),
+) -> Vec<(usize, i32)> {
+    let traits = frozen(mission);
+    portion
         .iter()
         .map(|&(item, count)| {
             let whole = loot_count(items, traits, item, count, 0) * share / 100;
@@ -1040,22 +1067,138 @@ fn mission_loot(
         .collect()
 }
 
-/// Что отряд унесёт, брось он работу прямо сейчас (§12.545): у заказа с
-/// `partial` — добыча по отработанному, у прочих ничего. Одно выражение на
-/// приказ игрока, на автоповорот и на подсказку в штабе (инвариант 14).
-pub(crate) fn worked_loot(
+/// Собранное к этому тику работы (§12.548): прибавка к тому, что отряд уже взял
+/// на этом заказе (`Mission::got`). Сюда же ляжет предел рюкзаков, когда он
+/// появится: не влезло — осталось на месте.
+fn collect(
     items: &ItemRules,
+    mission: &mut Mission,
+    portion: &[(usize, i32)],
+    share: i32,
+    done: (i32, i32),
+) -> Vec<(usize, i32)> {
+    let mut fresh = Vec::new();
+    for (item, n) in mission_loot(items, mission, portion, share, done) {
+        let more = match mission.got.iter_mut().find(|g| g.0 == item) {
+            Some(had) => {
+                let more = (n - had.1).max(0);
+                had.1 += more;
+                more
+            }
+            None => {
+                mission.got.push((item, n));
+                n
+            }
+        };
+        if more > 0 {
+            fresh.push((item, more));
+        }
+    }
+    mission.got.sort_unstable();
+    fresh
+}
+
+/// Что принёс тик работы заказа по кускам (§12.547, §12.548).
+#[derive(Default)]
+pub(crate) struct Earned {
+    fame: i32,
+    loot: Vec<(usize, i32)>,
+}
+
+/// Чем кончается брошенная работа (§12.545, §12.546): куда сдвинется репутация.
+/// Добыча уже в рюкзаках, известность уже начислена (§12.547, §12.548).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct Quit {
+    pub(crate) def: usize,
+    /// Сдвиг у заказчика: плюс за сделанное или, если отряд отозвал игрок, —
+    /// штраф за несделанное.
+    pub(crate) patron: i32,
+    /// Сдвиг у пострадавшего: разобранное разобрано, кто бы ни отозвал отряд.
+    pub(crate) against: i32,
+}
+
+/// Брось отряд работу прямо сейчас — что будет (§12.545, §12.546). `None` — не
+/// работает или заказ доли не даёт. Репутация заказчика — так же, если отряд повернул сам, а
+/// отозванный игроком (`recalled`) платит за несделанную часть. Одно выражение
+/// на приказ игрока, на автоповорот и на подсказку в штабе (инвариант 14).
+pub(crate) fn quit_work(
     mission: &Mission,
     field: &Field,
     rule: &MissionRule,
-    turn: usize,
     out: Outcome,
-) -> Vec<(usize, i32)> {
-    if !rule.partial || !field.working() || out.failed {
-        return Vec::new();
+    recalled: bool,
+) -> Option<Quit> {
+    if !rule.partial || !field.working() {
+        return None;
     }
-    let done = (field.work_span - field.work, field.work_span);
-    mission_loot(items, mission, rule, turn, out.share, done)
+    let span = field.work_span.max(1);
+    let done = field.work_span - field.work;
+    let share = if out.failed { 0 } else { out.share };
+    let part = |whole: i32| whole * share / 100 * done / span;
+    // Штраф округляем вверх: отозвать за тик до конца — всё ещё отозвать.
+    let undone = (rule.standing * field.work + span - 1) / span;
+    Some(Quit {
+        def: mission.def,
+        patron: match (rule.patron, recalled) {
+            (None, _) => 0,
+            (_, true) => -undone,
+            (_, false) => part(rule.standing),
+        },
+        against: rule.against.map_or(0, |_| -part(rule.standing)),
+    })
+}
+
+impl Quit {
+    /// Исполнить: ноша — отряду, взятое — из запаса, шкалы — на место. Одно
+    /// место на приказ игрока (`Sim::quit_field`) и на автоповорот.
+    pub(crate) fn settle(
+        &self,
+        rule: &MissionRule,
+        reserves: &mut Reserves,
+        standing: &mut Standing,
+        factions: &FactionRules,
+    ) {
+        // Место тронуто: по записи фракция считается знакомой.
+        reserves.take(self.def, &[]);
+        for (side, by) in [(rule.patron, self.patron), (rule.against, self.against)] {
+            if let Some(f) = side {
+                standing.add(f, by, factions.span_of(f));
+            }
+        }
+    }
+}
+
+/// Набрать разобранные места заново (§12.546): раз в `regrows` тиков запас
+/// прирастает одной полной ходкой, до прежнего предела.
+///
+/// Пока на месте отряд, который ещё не отработал, счёт стоит: иначе добыча
+/// разошлась бы с прогнозом, по которому его послали (инвариант 14).
+pub(crate) fn regrow_reserves(
+    rules: Res<MissionRules>,
+    mut reserves: ResMut<Reserves>,
+    missions: Query<&Mission>,
+) {
+    for (&def, place) in &mut reserves.0 {
+        let Some(rule) = rules.0.get(def).filter(|r| r.regrows > 0) else {
+            continue;
+        };
+        if place.taken.iter().all(|t| t.1 == 0) {
+            place.age = 0;
+            continue;
+        }
+        if missions.iter().any(|m| m.def == def && m.verdict.is_none()) {
+            continue;
+        }
+        place.age += 1;
+        if place.age < rule.regrows {
+            continue;
+        }
+        place.age = 0;
+        for t in &mut place.taken {
+            let load = rule.loot.iter().find(|l| l.0 == t.0).map_or(0, |l| l.1);
+            t.1 = (t.1 - load).max(0);
+        }
+    }
 }
 
 /// Доля запаса образцов в процентах, которую соберёт отряд (§12.264, §12.267).
@@ -1569,7 +1712,8 @@ pub(crate) fn gather_squad(
 }
 
 /// Знакома ли база с фракцией (§12.214): взяла ли она хоть раз доведённый до
-/// конца заказ, где эта сторона названа заказчиком или пострадавшим.
+/// конца заказ, где эта сторона названа заказчиком или пострадавшим, — или
+/// брошенный посреди работы (§12.546): репутацию он двигает тоже.
 ///
 /// **Одно выражение на снимок и на тесты** (инвариант 14): второй его экземпляр
 /// однажды покажет в шапке сторону, о которой игра ещё молчит, — или спрячет ту,
@@ -1579,8 +1723,13 @@ pub(crate) fn gather_squad(
 /// вернуться в ноль, а знакомство закрываться не умеет (тот же довод, что у
 /// `Seen`, §12.131). Журнал пишется ровно там, где двигается репутация (§12.43),
 /// значит это одно и то же событие — и нового сохраняемого флага не нужно.
-pub(crate) fn faction_is_met(rules: &MissionRules, done: &Raids, faction: usize) -> bool {
-    done.0.iter().any(|&def| {
+pub(crate) fn faction_is_met(
+    rules: &MissionRules,
+    done: &Raids,
+    begun: &Reserves,
+    faction: usize,
+) -> bool {
+    done.0.iter().chain(begun.0.keys()).any(|&def| {
         rules
             .0
             .get(def)
@@ -1639,9 +1788,9 @@ pub(crate) fn run_missions(
     factions: Res<FactionRules>,
     mut fame: ResMut<Fame>,
     mut standing: ResMut<Standing>,
-    // Журнал и номер выполнения (§12.349) — одним параметром: система упёрлась
-    // в предел арности.
-    (mut raids, mut tally): (ResMut<Raids>, ResMut<RaidTally>),
+    // Журнал, номер выполнения (§12.349) и запасы мест (§12.546) — одним
+    // параметром: система упёрлась в предел арности.
+    (mut raids, mut tally, mut reserves): (ResMut<Raids>, ResMut<RaidTally>, ResMut<Reserves>),
     mut blights: ResMut<Blights>,
     mut commands: Commands,
     mut missions: Query<(Entity, &mut Mission)>,
@@ -1813,6 +1962,12 @@ pub(crate) fn run_missions(
                     .map(|(_, g)| g)
                     .sum(),
             );
+            let portion = rule_of.map_or_else(Vec::new, |rule| {
+                reserves.portion(mission.def, rule, tally.of(mission.def), &mission.got)
+            });
+            let mut quit = None;
+            let mut earned = Earned::default();
+            let def = mission.def;
             let step = field_step(
                 FieldCtx {
                     rules: &field_rules,
@@ -1823,7 +1978,7 @@ pub(crate) fn run_missions(
                     items: &items,
                     perks: &perk_rules,
                     blights: &blights,
-                    turn: tally.of(mission.def),
+                    portion: &portion,
                     home: site_rules.1,
                     boost,
                 },
@@ -1834,7 +1989,16 @@ pub(crate) fn run_missions(
                 &cats,
                 &hands,
                 &mut crew,
+                &mut quit,
+                &mut earned,
             );
+            fame.0 += earned.fame;
+            if !earned.loot.is_empty() {
+                reserves.take(def, &earned.loot);
+            }
+            if let (Some(quit), Some(rule)) = (quit, rule_of) {
+                quit.settle(rule, &mut reserves, &mut standing, &factions);
+            }
             match step {
                 FieldStep::Go(field) => {
                     mission.field = field;
@@ -1996,7 +2160,10 @@ pub(crate) fn run_missions(
             // сделанному, а не по задуманному. Провал не приносит ничего — но и
             // не отнимает: ворота, которые закрываются, читаются как поломка
             // (§12.24).
-            fame.0 += rule.fame * out.share / 100;
+            // Заказ по кускам почти всё уже выплатил по ходу работы (§12.547).
+            let whole = order_fame(&items, frozen(&mission), rule, &portion) * out.share / 100;
+            fame.0 += (whole - mission.fame).max(0);
+            mission.fame = mission.fame.max(whole);
             // Журнал совершённого (§12.58). Пишется **здесь и только здесь**:
             // это единственный момент, когда вылазка засчитана, — как деньги за
             // продажу считает только `work_hauls`. Провал в журнал не идёт:
@@ -2060,12 +2227,16 @@ pub(crate) fn run_missions(
             // (§12.530): «выполни и вернись» ведёт домой, и заказ остаётся за
             // отрядом до возвращения (§12.59); приказ снаружи отпускает заказ,
             // и отряд ждёт следующего на месте.
-            // Номер этого выполнения (§12.349): счёт уже вырос выше, значит
-            // своё — на единицу меньше. Провал его не двигает, но и не несёт.
-            let n = tally.of(mission.def).saturating_sub(1);
+            // Порция посчитана до того, как счёт выполнений вырос (§12.349), и
+            // унесённое списывается с запаса места (§12.546).
             let mut field = std::mem::take(&mut mission.field);
-            for (item, got) in mission_loot(&items, &mission, rule, n, out.share, (1, 1)) {
-                field.carry(item, got);
+            // Заказ по кускам всё уже собрал по ходу работы (§12.548).
+            let got = collect(&items, &mut mission, &portion, out.share, (1, 1));
+            if rule.reserve > 0 {
+                reserves.take(mission.def, &got);
+            }
+            for (item, n) in got {
+                field.carry(item, n);
             }
             field.rescued |= rule.rescue && !out.failed;
             if field.back {
@@ -2268,8 +2439,8 @@ pub(crate) struct FieldCtx<'a> {
     pub(crate) items: &'a ItemRules,
     pub(crate) perks: &'a PerkRules,
     pub(crate) blights: &'a Blights,
-    /// Номер выполнения заказа — какую порцию добычи отдаёт место (§12.349).
-    pub(crate) turn: usize,
+    /// Порция, которую отдаёт место этому выполнению (`Reserves::portion`).
+    pub(crate) portion: &'a [(usize, i32)],
     pub(crate) home: Hex,
     /// Насколько связь ускоряет дорогу сейчас (`relay::road_boost`, §12.277):
     /// дежурный у рации режет тики пути полевому отряду так же, как вылазке
@@ -2279,7 +2450,8 @@ pub(crate) struct FieldCtx<'a> {
 
 /// Повернуть полевой отряд домой (§12.498): заказ, к которому шли или на
 /// котором работали, бросается — исхода у него не будет, плата за отработанное
-/// уже взята, а добычу по нему (`worked_loot`, §12.545) кладёт зовущий. Одно место на приказ игрока и на автоповорот.
+/// уже взята, а итог брошенного (`quit_work`, §12.545) кладёт зовущий. Одно место
+/// на приказ игрока и на автоповорот.
 /// Путь домой — от точки, где отряд стоит (`field_way`, §12.514): посреди
 /// шага он не прыгает в центр гекса, а идёт назад пройденную часть или
 /// дошагивает, что короче.
@@ -2349,6 +2521,8 @@ pub(crate) fn take_order(
     mission.span = there + mission.field.work_span + way_back(len, target, spur, sites.1);
     mission.drained = 0;
     mission.harmed = 0;
+    mission.fame = 0;
+    mission.got.clear();
 }
 
 /// Снять с отряда заказ (§12.498): `def` отпускается, чтобы заказ снова был
@@ -2365,6 +2539,8 @@ pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
     mission.span = 0;
     mission.drained = 0;
     mission.harmed = 0;
+    mission.fame = 0;
+    mission.got.clear();
 }
 
 /// Взять с отряда плату заказа к этому тику работы (§12.369, §12.507): `toll`
@@ -2425,6 +2601,9 @@ pub(crate) fn field_step(
     // Кто работает на заказе (§12.522); без заказа — все.
     hands: &[Entity],
     crew: &mut CrewQuery,
+    // Брошенная от усталости работа (§12.546): исполняет зовущий, у него шкалы.
+    quit: &mut Option<Quit>,
+    earned: &mut Earned,
 ) -> FieldStep {
     // Шаг по гексу со срезом троп (§12.514): «Знание троп» знает кот отряда,
     // и по тропам идёт весь отряд — снаружи так же, как с базы (`travel`).
@@ -2502,6 +2681,22 @@ pub(crate) fn field_step(
         field.work = (field.work - 1).max(0);
         if let (Some(rule), Some(out)) = (rule, out) {
             pay_work(&ctx, &field, mission, rule, out, hands, crew);
+            // Известность заказа по кускам растёт с работой (§12.547).
+            if rule.partial {
+                let whole =
+                    order_fame(ctx.items, frozen(mission), rule, ctx.portion) * out.share / 100;
+                let done = field.work_span - field.work;
+                let now = mission.fame.max(whole * done / field.work_span.max(1));
+                // Наружу — прибавкой: автоповорот ниже снимет заказ вместе со счётом.
+                earned.fame = now - mission.fame;
+                mission.fame = now;
+                // И добыча: собранное — сразу в рюкзаки (§12.548).
+                let done = (done, field.work_span);
+                earned.loot = collect(ctx.items, mission, ctx.portion, out.share, done);
+                for &(item, n) in &earned.loot {
+                    field.carry(item, n);
+                }
+            }
         }
         if field.work == 0 {
             return FieldStep::Settle(field);
@@ -2601,9 +2796,7 @@ pub(crate) fn field_step(
             // Отработанное — с собой и тут (§12.545): заказ бросает не игрок,
             // а запас, но место то же.
             if let (Some(rule), Some(out)) = (rule, out) {
-                for (item, n) in worked_loot(ctx.items, mission, &field, rule, ctx.turn, out) {
-                    field.carry(item, n);
-                }
+                *quit = quit_work(mission, &field, rule, out, false);
             }
             turn_home(&mut field, mission, ctx.home, pace);
             field.turned = true;

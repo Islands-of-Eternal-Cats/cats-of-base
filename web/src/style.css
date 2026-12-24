@@ -4250,6 +4250,18 @@ body.rail-wide #screenbar .door-label {
   text-anchor: middle;
   pointer-events: none;
 }
+/* Остаток места, которое разбирают по кускам (§12.546). */
+.map-stock {
+  pointer-events: none;
+}
+.map-stock-back {
+  fill: rgba(8, 14, 16, 0.85);
+  stroke: var(--tint);
+  stroke-width: 0.75;
+}
+.map-stock-left {
+  fill: var(--tint);
+}
 .map-name {
   fill: var(--text);
   font-size: 12px;

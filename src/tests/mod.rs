@@ -39,6 +39,7 @@ mod record;
 mod relay;
 mod repeat;
 mod research;
+mod reserve;
 mod roles;
 mod sampling;
 mod save;
@@ -226,6 +227,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(GoalHolds::default());
     world.insert_resource(Raids::default());
     world.insert_resource(RaidTally::default());
+    world.insert_resource(Reserves::default());
     world.insert_resource(Crafted::default());
     world.insert_resource(Earned::default());
     world.insert_resource(ItemRules::default());
@@ -1865,6 +1867,7 @@ impl Sim {
         crate::missions::faction_is_met(
             self.world.resource::<MissionRules>(),
             self.world.resource::<Raids>(),
+            self.world.resource::<Reserves>(),
             faction,
         )
     }
@@ -3053,6 +3056,19 @@ impl Sim {
         if let Some(rule) = rules.0.get_mut(mission) {
             rule.work = work;
         }
+    }
+
+    /// Запас места в полных ходках и срок возвращения одной (§12.546).
+    fn set_reserve(&mut self, mission: usize, loads: i32, regrows: u32) {
+        let rule = &mut self.world.resource_mut::<MissionRules>().0[mission];
+        rule.reserve = loads;
+        rule.regrows = regrows;
+    }
+
+    /// Сколько штук каждого предмета ещё лежит на месте.
+    fn reserve_left(&self, mission: usize) -> Vec<(usize, i32)> {
+        let rule = &self.world.resource::<MissionRules>().0[mission];
+        self.world.resource::<Reserves>().left(mission, rule)
     }
 
     /// Брошенная работа отдаёт добычу по отработанному (§12.545).

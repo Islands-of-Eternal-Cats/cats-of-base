@@ -6975,23 +6975,34 @@ function squadTip(node) {
 /// отряда она уже стоит вердиктом, и второй раз просить игрока умножать в уме
 /// незачем. Незнакомую вещь зовём «??» — тем же `itemName`, что и карточка
 /// заказа (§12.131).
-function missionGainsText(def, share) {
+///
+/// Место с запасом (§12.546) отдаёт не полную порцию, а сколько лежит: её
+/// называет сама вылазка (`MissionSnap::loot`), и на дороге домой это уже ноша.
+function missionGainsText(def, share, m) {
   if (!def || share <= 0) return "";
   if (def.rescue) return "выносят пленного";
-  const loot =
-    def.loot instanceof Map
+  const loot = def.reserve
+    ? (m.loot ?? []).map(([i, n]) => [(meta.items ?? [])[i]?.id, n])
+    : def.loot instanceof Map
       ? [...def.loot.entries()]
       : Object.entries(def.loot ?? {});
+  const cut = def.reserve ? lootShare(m) : share;
   const parts = loot
     .map(([id, n]) => {
       const i = (meta.items ?? []).findIndex((it) => it.id === id);
-      const got = Math.floor((n * share) / 100);
+      const got = Math.floor((n * cut) / 100);
       return i >= 0 && got > 0 ? `${itemName(i)} \u00d7${got}` : "";
     })
     .filter(Boolean);
-  const fame = Math.floor(((def.fame ?? 0) * share) / 100);
-  if (fame > 0) parts.push(`известность +${fame}`);
+  // Известность с долей исхода и остатком места — из ядра (§12.547).
+  if (m.fame > 0) parts.push(`известность +${m.fame}`);
   return parts.join(" · ");
+}
+
+/// Какой долей резать `MissionSnap::loot`: отработавший отряд несёт готовое —
+/// доля в нём уже сосчитана ядром (§12.546).
+function lootShare(m) {
+  return m.phase === "back" ? 100 : m.share;
 }
 
 /// Всё, что не поместилось в строку, — одной подсказкой (§12.167, §12.125).
@@ -7014,7 +7025,7 @@ function missionTip(m, def) {
   // прогнозом, тем же выражением, каким их посчитает ядро на возвращении
   // (`loot * share / 100`, инвариант 14). Сырые числа рулсета обещали бы полный
   // успех отряду, у которого прогноз 60 %.
-  const gains = missionGainsText(def, m.share);
+  const gains = missionGainsText(def, m.share, m);
   if (gains) out.push(`награда: ${gains}`);
   // Цена провала — долей от полной шкалы и **тем же выражением**, каким её
   // называет штаб (`missionCostFacts`): сырое число из рулсета игрок не с чем
@@ -13749,6 +13760,37 @@ function raidAtSite(i, site) {
   if (m.cleanses) return (raids[i]?.targets ?? []).includes(sites[site]?.code);
   return false;
 }
+// Сколько ещё лежит на участке (§12.546): запас открытого заказа, который здесь
+// стоит. `null` — считать нечего или заказ игроку ещё не показан.
+function siteReserve(site) {
+  const k = (meta?.missions ?? []).findIndex(
+    (m, i) => m.reserve > 0 && raidAtSite(i, site),
+  );
+  return k >= 0 && raids[k]?.unlocked ? raids[k].reserve : null;
+}
+// Остаток места строкой карточки: что лежит и когда прибавится. Образцы, о
+// которых база не знает, не называем (§12.131).
+function reserveRow(i) {
+  const r = raids[i]?.reserve;
+  if (!r) return "";
+  const items = meta?.items ?? [];
+  const left = r.left.filter(
+    ([k, n]) => n > 0 && (!items[k]?.collected || stock[k]?.seen),
+  );
+  const chips = left.length
+    ? costChips(new Map(left.map(([k, n]) => [items[k]?.id, n])), true)
+    : "";
+  // Образцы без прибора — не «пусто» (§12.549): лежат, но взять их нечем.
+  const row = chips
+    ? `<div class="raidwin-loot">на месте ещё ${chips}</div>`
+    : `<div class="cat-sub">на месте ${r.left.some(([, n]) => n > 0) ? "только то, что без прибора не собрать" : "пусто"}</div>`;
+  return (
+    row +
+    (r.next > 0
+      ? `<div class="cat-sub">наберётся ещё ходка через ${spanText(r.next)}</div>`
+      : "")
+  );
+}
 function raidPlaceless(i) {
   const m = (meta?.missions ?? [])[i];
   return !!m && !m.site && !m.cleanses;
@@ -14137,7 +14179,7 @@ function tripStackSvg(m) {
   // раньше `scrap`) рисовала бы колбу у отряда без пробоотборника. Доля — та же
   // округлённая вниз арифметика, что на возвращении.
   const carried = (m.loot ?? []).find(
-    ([, n]) => Math.floor((n * Math.min(100, m.share)) / 100) > 0,
+    ([, n]) => Math.floor((n * Math.min(100, lootShare(m))) / 100) > 0,
   );
   // Полевой отряд несёт ношу с собой, куда бы ни шёл: она едет из ядра.
   const item = m.field?.live
@@ -14485,6 +14527,17 @@ function syncRaidMap() {
     // Ступень числом прямо в кружке: «насколько поздно» — это и есть цена
     // промедления, и читать её игрок должен не наводя мышь (§12.53). У
     // чистого участка на том же месте — счёт заказов.
+    // Остаток места (§12.546) — полоской под шестигранником; вычищенное до дна
+    // её теряет вместе с заказом, а словом о нём говорит подпись карты.
+    const bar = g.querySelector(".map-stock");
+    const rest = siteReserve(i);
+    const barLeft = rest && st.met && (rest.share > 0 || rest.next > 0);
+    bar.style.display = barLeft ? "" : "none";
+    if (barLeft) {
+      const w = String((STOCK_W * rest.share) / 100);
+      const fill = bar.querySelector(".map-stock-left");
+      if (fill.getAttribute("width") !== w) fill.setAttribute("width", w);
+    }
     const stage = g.querySelector(".map-stage");
     const shown = lit ? String(st.stage) : n;
     if (stage.textContent !== shown) {
@@ -14636,6 +14689,18 @@ function syncRaidMap() {
       );
     }
   }
+  // Сколько ещё лежит (§12.546).
+  const rest = siteReserve(i);
+  if (rest)
+    lines.push(
+      `<div>${
+        rest.share > 0
+          ? `ещё лежит ${rest.share} %`
+          : rest.next > 0
+            ? "вычищено, понемногу набирается"
+            : "вычищено до дна"
+      }</div>`,
+    );
   // Строкой на стадию (§12.366): все, кто идёт сюда, поимённо.
   const trip = going.get(i) ?? [];
   for (const phase of [...new Set(trip.map((t) => t.phase))]) {
@@ -20992,6 +21057,8 @@ function siteGlyph(id, size) {
     : "";
 }
 
+// Ширина полоски остатка под участком (§12.546).
+const STOCK_W = 34;
 function buildSiteGraph(holder) {
   const all = meta?.sites ?? [];
   if (!holder || !all.length) return [];
@@ -21175,6 +21242,10 @@ function buildSiteGraph(holder) {
           `<g class="map-count" transform="translate(${SITE_R * 0.8},${SITE_R * 0.62})" style="display:none">` +
           `<circle r="9"/><text class="map-stage" y="4"></text></g>` +
           siteName(s.label || s.id, SITE_R + 22) +
+          // Остаток места, которое разбирают по кускам (§12.546).
+          `<g class="map-stock" transform="translate(${-STOCK_W / 2},${SITE_R + 3})" style="display:none">` +
+          `<rect class="map-stock-back" width="${STOCK_W}" height="4" rx="2"/>` +
+          `<rect class="map-stock-left" width="${STOCK_W}" height="4" rx="2"/></g>` +
           // Неразведанный участок (§12.320) — знак вопроса вместо глифа и имени.
           `<text class="map-fog-mark" y="6">?</text>` +
           `<g class="map-claim" transform="translate(${SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none"></g>` +
@@ -22618,21 +22689,51 @@ function carriedChips(carried) {
 }
 
 // Снять отряд с работы можно в любой тик (§12.545), и цена обязана быть видна
-// до нажатия: что он унесёт за отработанное, считает ядро (`FieldSnap::kept`).
+// до нажатия: что он уже собрал на заказе, говорит ядро (`FieldSnap::kept`).
 // Пусто — не работают. `same` — заказ, который отряд и делает: бросать нечего.
-function abandonRow(m) {
+// `trip` — строка самой вылазки: там это прогресс, а не цена чужой кнопки.
+function abandonRow(m, trip = false) {
   if (m?.phase !== "work" || !m.field) return "";
   const kept = carriedChips(m.field.kept);
-  if (kept)
-    return `<div class="raidwin-loot">бросят сейчас — унесут ${kept}</div>`;
   const partial = (meta?.missions ?? [])[m.def]?.partial;
+  const moves = quitMoves(m);
+  // Собранное и заработанное к этому тику (§12.547, §12.548): известность уже
+  // начислена, добыча уже в рюкзаках.
+  if (trip && partial)
+    return (
+      `<div class="raidwin-loot">собрали ${kept || "пока ничего"}` +
+      (m.fame > 0 ? ` · ★ ${m.fame_paid} из ${m.fame}` : "") +
+      "</div>" +
+      (moves && `<div class="cat-sub">отзовёте сейчас:</div>${moves}`)
+    );
+  if (kept)
+    return (
+      `<div class="raidwin-loot">бросят сейчас — унесут ${kept}</div>` + moves
+    );
   return (
     '<div class="cat-sub">бросят сейчас — ' +
-    `${partial ? "пока ничего не унесут" : "за этот заказ ничего не получат"}</div>`
+    `${partial ? "пока ничего не унесут" : "за этот заказ ничего не получат"}</div>` +
+    moves
   );
 }
-const HOME_TIP =
-  "Бросить начатое и вернуться на базу. Известность и репутацию даёт только законченный заказ";
+// Что отзыв сделает со шкалами (§12.546): заказчик спишет репутацию за
+// несделанное, пострадавший запомнит разобранное. Числа из ядра (`Quit`);
+// известность начислена по ходу работы, отзыв её не двигает (§12.547).
+function quitMoves(m) {
+  const def = (meta?.missions ?? [])[m.def] ?? {};
+  const f = m.field;
+  const signed = (n) => (n > 0 ? `+${n}` : `−${-n}`);
+  const parts = [];
+  for (const [side, n] of [
+    [def.patron, f.quit_patron],
+    [def.against, f.quit_against],
+  ])
+    if (side && n) parts.push(`${esc(factionName(side))} ${signed(n)}`);
+  if (!parts.length) return "";
+  const bad = f.quit_patron < 0;
+  return `<div class="${bad ? "raidwin-why" : "cat-sub"}">${parts.join(" · ")}</div>`;
+}
+const HOME_TIP = "Бросить начатое и вернуться на базу";
 
 // Строка полевого отряда слева (§12.498): что делают, запас хода, ноша и
 // «Домой». Запас и дорогу домой считает ядро (`field_reserve`, `field_road`).
@@ -22678,10 +22779,11 @@ function fieldTripHtml(m) {
   const info =
     `<div class="raidwin-verdict"><span>${words.join("")}</span>` +
     `<i>до базы ${spanText(f.home)}${reserve}</i></div>` +
-    (f.carried?.length
+    // Собранное здесь же назовёт `abandonRow`; ношей зовём то, что сверх него.
+    (f.carried?.length && String(f.carried) !== String(f.kept)
       ? `<div class="raidwin-loot">несут ${carriedChips(f.carried)}</div>`
       : "") +
-    abandonRow(m) +
+    abandonRow(m, true) +
     linkRow(m);
   const act =
     f.goal !== "home"
@@ -22706,7 +22808,7 @@ function tripHtml(m, node, rule) {
         ? `<div class="raidwin-verdict"><span class="warn">доля ${m.share} %</span>` +
           `<i>сила ${m.strength} против сложности ${m.danger}</i></div>`
         : "") +
-      missionLootRow(def, m.share, !!m.samples, m.loot, m.gather, true);
+      missionLootRow(def, lootShare(m), !!m.samples, m.loot, m.gather, true);
   // Перенаправить можно и того, кто вернётся сам (§12.531): без слова полоса
   // вылазки читалась бы как «ждите возвращения».
   const orders = takesOrders(m)
@@ -22715,7 +22817,7 @@ function tripHtml(m, node, rule) {
         ? ""
         : ` · запас хода ${spanText(m.field.reserve)}`) +
       "</div>" +
-      abandonRow(m)
+      abandonRow(m, true)
     : "";
   const link = orders + linkRow(m);
   const act = [];
@@ -22954,7 +23056,7 @@ function syncRaidCards(raid, node) {
 // вылазке рисуем **наверху один раз**, а её карточку в списке ниже прячем, —
 // значит эти строки обязаны быть в обеих, и вторым экземпляром текста они быть
 // не должны.
-function missionCostFacts(def, share, road = 0) {
+function missionCostFacts(def, share, road = 0, fame = def.fame) {
   const facts = [];
   // Бодрость и здоровье укрупнены вдесятеро ради ступени «Выносливости»
   // (§12.70), и сырые «−12000» не значат для игрока ничего. Долей от полной
@@ -22991,7 +23093,14 @@ function missionCostFacts(def, share, road = 0) {
       : "",
   ].filter(Boolean);
   if (cost.length) facts.push(["цена", cost.join(" · ")]);
-  if (def.fame) facts.push(["награда", `известность +${def.fame}`]);
+  // У места с запасом — по тому, сколько там ещё лежит (§12.547).
+  if (def.fame)
+    facts.push([
+      "награда",
+      fame > 0
+        ? `известность +${fame}${def.partial ? " по ходу работы" : ""}`
+        : "известности остатки уже не дадут",
+    ]);
   return facts;
 }
 
@@ -23036,12 +23145,19 @@ function missionLootRow(def, share, samples, counts, gather, onlyGot = false) {
   }
   // Убывающая добыча (§12.349): `loot` у заказа пуст, порцию этого выхода
   // называет ядро (`loot_for`) — числами `counts`.
+  // Место с запасом (§12.546) — полная порция следующего выхода из ядра; у
+  // идущей вылазки она уже своя (`counts`).
   const depleting = (def.yields ?? []).length || (def.floor ?? []).length;
-  const all = depleting
-    ? (counts ?? []).map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
-    : def.loot instanceof Map
-      ? [...def.loot.entries()]
-      : Object.entries(def.loot ?? {});
+  const reserve = raids[(meta?.missions ?? []).indexOf(def)]?.reserve;
+  const named = reserve && !onlyGot ? reserve.portion : counts;
+  const all =
+    depleting || reserve
+      ? (named ?? [])
+          .filter(([, n]) => !reserve || n > 0)
+          .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
+      : def.loot instanceof Map
+        ? [...def.loot.entries()]
+        : Object.entries(def.loot ?? {});
   const collected = (id) =>
     (meta?.items ?? []).some((it) => it.id === id && it.collected);
   // Сколько штук принесёт **этот** отряд, считает ядро (§12.264): образцы
@@ -23462,7 +23578,7 @@ function raidCard(i, node) {
       : !empty && node?.road_tolls?.[i] != null
         ? node.road_tolls[i]
         : (raids[i]?.road_toll ?? 0);
-  facts.push(...missionCostFacts(def, empty ? null : share, roadToll));
+  facts.push(...missionCostFacts(def, empty ? null : share, roadToll, node?.fames?.[i]));
   rows.push(
     '<div class="raid-facts">' +
       facts.map(([k, v]) => `<i>${k}</i><span>${v}</span>`).join("") +
@@ -23479,8 +23595,10 @@ function raidCard(i, node) {
     ),
     // Свойство заказа (§12.545): его разбирают по кускам.
     def.partial
-      ? '<div class="cat-sub">можно бросить на полпути: добыча по отработанному</div>'
+      ? '<div class="cat-sub">можно бросить на полпути: добыча по отработанному' +
+        `${def.patron ? ", но отзыв стоит репутации у заказчика" : ""}</div>`
       : "",
+    reserveRow(i),
     missionSidesRow(def, raids[i]?.drops ?? []),
     lootNextRow(node, i, g),
   ]) {
@@ -23748,6 +23866,15 @@ function ruleState(rule) {
     !naked &&
     !lesson &&
     (node.auto_fail || node.auto_share < 100);
+  // Нести нечего (§12.546): последней, как в `run_auto_raids`.
+  const dry =
+    holding &&
+    !tableless &&
+    !gathering &&
+    !naked &&
+    !lesson &&
+    !weak &&
+    rule.dry;
   const state = nogate
     ? "выйти некуда"
     : blocked
@@ -23764,7 +23891,9 @@ function ruleState(rule) {
                 ? node.auto_fail
                   ? "прогноз: провал"
                   : `прогноз: ${node.auto_share} %`
-                : "автовылазка";
+                : dry
+                  ? "брать нечего"
+                  : "автовылазка";
   const hold = nogate
     ? nogate
     : tableless
@@ -23792,7 +23921,13 @@ function ruleState(rule) {
                 }. Возьмите ещё кота, оденьте отряд или подучите «Вылазки» — ` +
                 `и правило пойдёт само. Отправить как есть можно вручную, ` +
                 `сняв правило (×)`
-              : "";
+              : dry
+                ? raids[rule.def]?.reserve?.next > 0
+                  ? "Место разобрано. Правило ждёт, пока там наберётся целая " +
+                    "ходка. Сходить за остатком можно вручную, сняв правило (×)"
+                  : "Всё, что этот отряд умеет унести, с места уже вынесли. " +
+                    "За образцами нужен прибор сбора"
+                : "";
   // Слово — причина простоя, а не обычное состояние: его стоит показать
   // и у отряда в списке.
   const stuck = !!nogate || blocked || (!!hold && !node.busy);

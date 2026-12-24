@@ -27,7 +27,7 @@
 //! Списки — единственное место, где перечислено «что вообще есть в мире»;
 //! обновлять их вместе с `components.rs`, а не вместо.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy_ecs::prelude::*;
 use bevy_ecs::resource::IsResource;
@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 66;
+pub(crate) const FORMAT: u32 = 69;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -217,6 +217,8 @@ pub(crate) const SAVED: &[&str] = &[
     // Сколько раз выполнен каждый заказ (§12.349): по нему истощаются
     // окрестности, и без него загруженная партия снова нашла бы их полными.
     "RaidTally",
+    // Сколько вынесли с мест, которые разбирают по кускам (§12.546).
+    "Reserves",
     "Crafted",
     "Earned",
     // Лента новостей (§12.120). В снимке она ради **базовой линии**: без неё
@@ -454,6 +456,9 @@ pub(crate) struct StateDto {
     /// Номера выполнений по заказам (§12.349). `FORMAT` 51.
     #[serde(default)]
     pub(crate) raid_tally: Vec<u32>,
+    /// Взятое с мест с запасом (§12.546). `FORMAT` 67.
+    #[serde(default)]
+    pub(crate) reserves: BTreeMap<usize, Reserve>,
     #[serde(default)]
     pub(crate) crafted: Vec<usize>,
     #[serde(default)]
@@ -875,6 +880,12 @@ pub(crate) struct MissionDto {
     pub(crate) drained: i32,
     #[serde(default)]
     pub(crate) harmed: i32,
+    /// Уже начисленная за работу известность (§12.547). `FORMAT` 68.
+    #[serde(default)]
+    pub(crate) fame: i32,
+    /// Уже собранное на заказе (§12.548). `FORMAT` 69.
+    #[serde(default)]
+    pub(crate) got: Vec<(usize, i32)>,
     /// Отряд снаружи (§12.498); с `FORMAT` 66 — у каждой вылазки (§12.530).
     #[serde(default)]
     pub(crate) field: FieldDto,
@@ -1088,6 +1099,8 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     workers: m.workers.clone(),
                     drained: m.drained,
                     harmed: m.harmed,
+                    fame: m.fame,
+                    got: m.got.clone(),
                     field: FieldDto {
                         at: m.field.at,
                         route: m.field.route.clone(),
@@ -1201,6 +1214,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
             goal_holds: world.resource::<GoalHolds>().0.clone(),
             raids: world.resource::<Raids>().0.clone(),
             raid_tally: world.resource::<RaidTally>().0.clone(),
+            reserves: world.resource::<Reserves>().0.clone(),
             crafted: world.resource::<Crafted>().0.clone(),
             earned: world.resource::<Earned>().0,
             news_open: world.resource::<News>().open.clone(),
@@ -1447,6 +1461,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
     world.resource_mut::<GoalHolds>().0 = s.goal_holds.clone();
     world.resource_mut::<Raids>().0 = s.raids.clone();
     world.resource_mut::<RaidTally>().0 = s.raid_tally.clone();
+    world.resource_mut::<Reserves>().0 = s.reserves.clone();
     world.resource_mut::<Crafted>().0 = s.crafted.clone();
     world.resource_mut::<Earned>().0 = s.earned;
     {
@@ -1753,6 +1768,8 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 workers: m.workers.clone(),
                 drained: m.drained,
                 harmed: m.harmed,
+                fame: m.fame,
+                got: m.got.clone(),
                 // Прогноз сбора (§12.370) пересчитает следующий тик.
                 due: 0,
                 rest: Vec::new(),

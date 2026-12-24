@@ -13,7 +13,7 @@ use crate::goals::check_goals;
 use crate::hauling::{assign_hauls, assign_tidy, mark_loose_scrap, settle_stacks, work_hauls};
 use crate::health::{assign_heal, assign_treat, heal};
 use crate::jobs::{assign_jobs, prune_structures, work_jobs};
-use crate::missions::{gather_squad, run_missions};
+use crate::missions::{gather_squad, regrow_reserves, run_missions};
 use crate::movement::{escape_voids, move_units, note_clutter, retry_orders, spread_units};
 use crate::needs::{assign_nap, assign_rest, collapse_exhausted, doze, sleep, tire};
 use crate::relay::assign_relay;
@@ -109,7 +109,10 @@ fn advance_time(mut time: ResMut<SimTime>) {
 /// самое, но читался бы как «карта растит вчерашнее», а сеятель стоял бы
 /// позже растильщика.
 ///
-/// Стоит она **после** `run_missions` намеренно: вернувшийся отряд снимает
+/// `regrow_reserves` — рядом: запас разобранных мест набирается тем же ходом
+/// времени (§12.546), и отряд, отработавший в этот тик, счёт уже отпустил.
+///
+/// `grow_blights` стоит **после** `run_missions` намеренно: вернувшийся отряд снимает
 /// очаг, а не гасит его на полшага. Иначе вылазка, дошедшая ровно в тик
 /// расползания, ловила бы очаг уже с потомством — то есть цена промедления
 /// зависела бы от того, на какой тик пришлось возвращение, а не от решения
@@ -217,6 +220,7 @@ pub(crate) fn build_schedule() -> Schedule {
         run_missions,
         run_timeline,
         grow_blights,
+        regrow_reserves,
         run_trade,
     )
         .chain();
