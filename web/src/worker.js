@@ -40,6 +40,10 @@ const READ_ONLY = new Set([
 ]);
 
 let sim = null;
+// Идёт ли настоящая партия (§12.535). Мир, поднятый при загрузке страницы, —
+// заглушка за главным меню: в слот автосейва он не пишется никогда, иначе
+// затирает партию, которую игрок ещё не успел продолжить.
+let live = false;
 let speed = 1; // 0 (пауза) | 1 | 5 | 10
 let acc = 0;
 let last = 0;
@@ -133,7 +137,7 @@ function loop() {
   // Проверка снаружи ветки скорости — иначе на паузе она не выполнялась бы
   // никогда, а размеченное игроком терялось бы целиком.
   if (
-    sim &&
+    live &&
     dirty &&
     (sinceSave >= AUTOSAVE_EVERY || now - lastSaveAt >= AUTOSAVE_EVERY_MS)
   ) {
@@ -429,6 +433,7 @@ onmessage = (e) => {
   } else if (m.type === "save" && sim) {
     // Один запрос, два адресата: `toSlot` — это уход со вкладки (пишем в
     // хранилище), без него — кнопка «Сохранить в файл».
+    if (m.toSlot && !live) return; // за меню заглушка (§12.535)
     if (m.toSlot) {
       sinceSave = 0;
       lastSaveAt = performance.now();
@@ -441,17 +446,20 @@ onmessage = (e) => {
     // молча загруженная чужая партия была бы тихо другим миром.
     try {
       sim = Sim.load(yamlText, m.json);
+      live = true;
       announce();
     } catch (err) {
       postMessage({
         type: "loadFailed",
         message: String((err && err.message) || err),
+        slot: !!m.slot,
       });
     }
   } else if (m.type === "newGame" && yamlText) {
     // Режим партии (§12.465): `challenge` — испытание со сроком, иначе
     // свободная игра. Ставится до первого тика и дальше не меняется.
     sim = Sim.new_game(yamlText, m.mode === "challenge");
+    live = true;
     // Обжитая база (§12.501): пролог проходит автопилот ядра, порциями — между
     // ними главный поток рисует полоску. Тиков воркера в это время нет: цикл
     // синхронный, и таймер тика встанет в очередь за ним.

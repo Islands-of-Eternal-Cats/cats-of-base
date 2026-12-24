@@ -1741,6 +1741,9 @@ const worker = new Worker(new URL("./worker.js", import.meta.url), {
 // Сохранение партии (§12.45). Слот один: снимок описывает мир целиком, а
 // выбирать между слотами пока нечем — ни смерти, ни отката в игре нет.
 const SAVE_KEY = "sp.save.v1";
+/// Автосейв, который не подошёл к текущей версии игры (§12.535): продолжить его
+/// здесь нельзя, но он подойдёт к прежней сборке — меню отдаёт его файлом.
+const SAVE_OLD_KEY = "sp.save.old";
 // Главное меню встаёт ровно один раз за загрузку страницы (§12.465): `ready`
 // приходит и после загрузки снимка, и после новой партии. Автосейв больше не
 // поднимается молча — его продолжает пункт «Продолжить».
@@ -1887,9 +1890,9 @@ worker.onmessage = (e) => {
   } else if (m.type === "traced") {
     download(`sp-trace-${stamp()}.txt`, m.text);
   } else if (m.type === "loadFailed") {
-    // Снимок не подошёл к текущим правилам. Держать его дальше незачем: он
-    // не подойдёт и завтра, а базовая партия уже идёт.
-    localStorage.removeItem(SAVE_KEY);
+    // Снимок не подошёл к текущим правилам. Автосейв откладываем, а не
+    // стираем (§12.535); отказ **файла** слот не трогает вовсе.
+    if (m.slot) shelveSave();
     // Не загрузилось из меню — меню возвращается: за ним мира у игрока нет.
     worldAsked = false;
     showError(`Сохранение не загрузилось: ${m.message}.`);
@@ -1906,6 +1909,20 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden")
     worker.postMessage({ type: "save", toSlot: true });
 });
+
+/// Отложить неподошедший автосейв под свой ключ (§12.535). Сперва снимаем
+/// старый: двум снимкам разом может не хватить места в хранилище. Не
+/// поместился и так — возвращаем на прежнее место, терять его нельзя.
+function shelveSave() {
+  const json = localStorage.getItem(SAVE_KEY);
+  if (json === null) return;
+  localStorage.removeItem(SAVE_KEY);
+  try {
+    localStorage.setItem(SAVE_OLD_KEY, json);
+  } catch {
+    localStorage.setItem(SAVE_KEY, json);
+  }
+}
 
 function stamp() {
   return new Date().toISOString().slice(0, 19).replaceAll(":", "-");
@@ -9065,6 +9082,14 @@ function showMainMenu() {
     start +
     `<div class="menu-sep"></div>` +
     item("load", "Загрузить файл", "снимок партии с диска", false) +
+    (localStorage.getItem(SAVE_OLD_KEY) !== null
+      ? item(
+          "old",
+          "Скачать прежнюю партию",
+          "автосохранение от другой версии игры: здесь оно не загрузится",
+          false,
+        )
+      : "") +
     `</div>`;
   menuEl.hidden = false;
 }
@@ -9076,9 +9101,15 @@ menuEl.addEventListener("click", (e) => {
     hideMainMenu();
   } else if (act === "continue") {
     const saved = localStorage.getItem(SAVE_KEY);
+    if (saved === null) {
+      // Слот опустел, пока меню стояло (соседняя вкладка): за меню заглушка,
+      // и пускать в неё игрока нельзя (§12.535).
+      showMainMenu();
+      return;
+    }
     hideMainMenu();
     worldAsked = true;
-    if (saved) worker.postMessage({ type: "load", json: saved });
+    worker.postMessage({ type: "load", json: saved, slot: true });
   } else if (act === "free" || act === "challenge") {
     menuModePick = act;
     showMainMenu();
@@ -9096,6 +9127,9 @@ menuEl.addEventListener("click", (e) => {
     startGame(mode);
   } else if (act === "load") {
     pickSaveFile();
+  } else if (act === "old") {
+    const old = localStorage.getItem(SAVE_OLD_KEY);
+    if (old !== null) download(`sp-save-old-${stamp()}.json`, old);
   } else if (act === "prologue") {
     setPrologueSkipped(!prologueSkipped());
     showMainMenu();
