@@ -7744,7 +7744,6 @@ function dealStateText(d) {
 /// снапшотом целиком, и нативную подсказку браузер в ней не показывает **ни
 /// разу** (§12.125).
 function dealTip(d, buying) {
-  if (!d) return "Продаём по правилу — ждём излишка";
   const lines = [];
   for (const [item, it] of [...d.items].sort((a, b) => a[0] - b[0])) {
     const part = buying
@@ -7765,32 +7764,14 @@ function dealTip(d, buying) {
   return lines.join("\n");
 }
 
-/// Фракции, которым продаём по правилу автопродажи (§12.87).
-///
-/// ⚠️ **Такая фракция стоит в карточке всегда** — и в тот тик, когда излишка
-/// нет и сделки с ней не идёт. Правило поставил игрок, оно работает само и
-/// снимается только им же: пропадающая строка читалась бы как «правило
-/// отменилось» ровно тогда, когда оно просто ждёт товара. Разовая сделка с
-/// фракцией без правила, наоборот, уходит вместе с собой — держать её нечему.
-///
-/// Правил у покупки не бывает вовсе, и список там — ровно то, что едет.
-function saleRuleFactions(buying) {
-  const who = new Set();
-  if (buying) return who;
-  // `faction: null` — это разбор, а не продажа (§12.115): в панели сделок ему
-  // делать нечего.
-  for (const s of sales) if (s.faction != null) who.add(s.faction);
-  return who;
-}
-
-/// Строки карточки: те, с кем сделка идёт сейчас, плюс те, кому продаём по
-/// правилу. Порядок — по индексу палитры, а не по порядку встречи: иначе
-/// строки переставлялись бы от того, какую сделку закрыли раньше.
+/// Строки карточки: только те, с кем сделка идёт сейчас (§12.544) — правило
+/// автопродажи без сделки строки не даёт, оно видно в окне «Ресурсы». Порядок —
+/// по индексу палитры, а не по порядку встречи: иначе строки переставлялись бы
+/// от того, какую сделку закрыли раньше.
 function factionRows(g) {
-  const all = new Set([...g.byFaction.keys(), ...saleRuleFactions(g.buying)]);
-  return [...all]
-    .sort((a, b) => a - b)
-    .map((faction) => ({ faction, deal: g.byFaction.get(faction) ?? null }));
+  return [...g.byFaction]
+    .sort((a, b) => a[0] - b[0])
+    .map(([faction, deal]) => ({ faction, deal }));
 }
 
 function dealGroups(deals) {
@@ -8066,13 +8047,7 @@ function renderTradePanel(list) {
   const groups = dealGroups(deals).sort(
     (a, b) => Number(a.buying) - Number(b.buying),
   );
-  // Карточка продаж стоит и **без единой сделки**, если задано хоть одно
-  // правило: фракция, которой продаём по порогу, обязана быть видна всё время
-  // (§12.87), а панель, пропадающая на время, пока излишка нет, — это то же
-  // мелькание, из-за которого §12.169 переписала строку отряда.
-  if (!groups.some((g) => !g.buying) && saleRuleFactions(false).size) {
-    groups.unshift({ buying: false, byFaction: new Map() });
-  }
+  // Сделок нет — нет и панели, даже если правило автопродажи стоит (§12.544).
   if (!groups.length || !meta) {
     dealEl.hidden = true;
     return;
@@ -8106,9 +8081,7 @@ function renderTradePanel(list) {
       // растило карточку на строку под каждой фракцией. Слагаемые по порядку
       // работы (свезённое, потом набираемое), и второе пишется, только когда
       // оно есть, — «×22+0» это ноль, названный ради симметрии.
-      const many = d
-        ? ` · ×${d.shipped}${d.filling ? `+${d.filling}` : ""}`
-        : "";
+      const many = ` · ×${d.shipped}${d.filling ? `+${d.filling}` : ""}`;
       // Доход стоит **в той же строке, справа**, а не подписью под полоской:
       // своей строкой он растил карточку на три яруса под каждой фракцией, а
       // числу, которое читают взглядом, нужен край, а не соседство со счётом.
@@ -8119,21 +8092,11 @@ function renderTradePanel(list) {
       // Пишется он всегда, в том числе у целиком отгруженной пачки: деньги
       // приходят разом по истечении срока (§12.68), и до тех пор не заплачено
       // ничего.
-      const money = d && !g.buying ? `<b>${d.money}¤</b>` : "";
+      const money = !g.buying ? `<b>${d.money}¤</b>` : "";
       rows.push(
         `<div class="cat-row cat-sub" data-tip="${esc(dealTip(d, g.buying))}">` +
           `<span>${who}${many}</span>${money}</div>`,
       );
-      if (!d) {
-        // ⚠️ **Полоска рисуется и у фракции, с которой сделки сейчас нет** —
-        // пустой. Строки соседних фракций иначе разной высоты, и появившаяся
-        // сделка сдвигает всё, что под ней, ровно тем дёрганьем, из-за которого
-        // §12.172 оставила полоску и у отряда дома. Пустая шкала тут не врёт:
-        // свезено и правда ничего, а «ждёт излишка» словом не пишется — правило
-        // и есть весь ответ, и читают его в окне «Склад», где его и задавали.
-        rows.push('<div class="bar"><i style="width:0%"></i></div>');
-        continue;
-      }
       if (g.buying) {
         // Покупке нечего показывать, кроме того, что она едет: контейнер
         // набивает продавец, а не коты, и делать с этим нечего. Полоска у неё
@@ -13922,10 +13885,10 @@ function syncRaidTrips() {
     const live = m.manned && (m.phase === "travel" || back);
     if (radio.style.display !== (live ? "" : "none"))
       radio.style.display = live ? "" : "none";
-    const tags = tripTags(m);
-    g.style.setProperty("--squad", tags[0]?.tint ?? FREE_TINT);
+    const tag = tripTag(m);
+    g.style.setProperty("--squad", tag.tint);
     const mark = g.querySelector(".map-trip-mark");
-    const html = tripStackSvg(m, tags);
+    const html = tripStackSvg(m);
     if (mark._html !== html) {
       mark._html = html;
       mark.innerHTML = html;
@@ -13943,7 +13906,7 @@ function syncRaidTrips() {
     const show = there || !(fieldTrail || m.way > 0) ? "none" : "";
     if (mark.style.display !== show) mark.style.display = show;
     const what = (meta?.missions ?? [])[m.def]?.label ?? "";
-    const who = tags.map((t) => t.who).join(" · ");
+    const who = tag.full;
     liveTitle(
       mark,
       fieldTrail
@@ -14145,11 +14108,11 @@ function faceSvg(id, r, cls = "") {
 
 // Стопка портретов отряда в дороге (§12.397): проводник первым, за ним ещё
 // двое внахлёст, остальные — «+N». Без покачивания шагом: стопка едет по
-// пути ровно, а место считает ядро. Номер отряда — плашкой в углу: он нужен,
-// когда в поле несколько отрядов. На обратной дороге сбоку едет глиф добычи —
+// пути ровно, а место считает ядро. Плашки у стопки нет (§12.543): сколько
+// котов, видно по лицам и «+N», а чей путь — по цвету. На обратной дороге сбоку едет глиф добычи —
 // «в лапах», а не над головой (§12.109), и только если её несут.
 const STACK_R = 11;
-function tripStackSvg(m, tags) {
+function tripStackSvg(m) {
   const ids = [...(m.squad ?? [])].sort(
     (a, b) => (b === m.guide) - (a === m.guide),
   );
@@ -14169,7 +14132,6 @@ function tripStackSvg(m, tags) {
       ? `<g transform="translate(${(x0 + shown.length * step).toFixed(1)},0)"><circle class="face-ring" r="${STACK_R + 2}"/><text class="face-more" y="4">+${more}</text></g>`
       : "";
   const right = x0 + (n - 1) * step + STACK_R;
-  const badge = `<g transform="translate(${(right + 2).toFixed(1)},${-STACK_R - 3}) scale(0.75)">${tagsSvg(tags)}</g>`;
   // Первое, что отряд **правда несёт**: образец без прибора сбора ядро везёт
   // строкой с нулём (`loot_count`), и первая строка набора (по имени, `sample`
   // раньше `scrap`) рисовала бы колбу у отряда без пробоотборника. Доля — та же
@@ -14188,7 +14150,7 @@ function tripStackSvg(m, tags) {
     it && ITEM_GLYPHS[it.id]
       ? `<use class="trip-loot" href="#g-item-${it.id}" x="${(right + 3).toFixed(1)}" y="-3" width="15" height="15" style="color:${it.color};fill:currentColor"/>`
       : "";
-  return `<g class="trip-stack">${faces}${plus}${loot}</g>${badge}`;
+  return `<g class="trip-stack">${faces}${plus}${loot}</g>`;
 }
 
 // Радиус портрета в круге и радиусы круга и дуги работы (§12.396, §12.397).
@@ -14248,7 +14210,7 @@ function syncOrbits() {
       .map((m, k) => {
         const r = ARC_AT[spot.kind] - k * 4;
         const len = 2 * Math.PI * r;
-        const tint = tripTags(m)[0]?.tint ?? FREE_TINT;
+        const tint = tripTag(m).tint;
         const done = (len * Math.max(0, Math.min(1000, m.work ?? 0))) / 1000;
         return (
           `<circle class="orbit-track" r="${r}"/>` +
@@ -14282,7 +14244,7 @@ function syncOrbits() {
       g.querySelector(".face")?.classList.toggle("hurt", wounded.has(id));
       // Ждущий рядом (§12.522): тусклый и без покачивания — он не работает.
       g.classList.toggle("waits", !(m.workers ?? []).includes(id));
-      g.style.setProperty("--squad", tripTags(m)[0]?.tint ?? FREE_TINT);
+      g.style.setProperty("--squad", tripTag(m).tint);
       // Несколько котов расходятся по кругу равными долями: задержка анимации
       // отрицательная, то есть каждый стартует уже со своего места.
       const delay = `${(-k * NEAR_PERIOD) / list.length}s`;
@@ -14375,7 +14337,7 @@ function syncFlashes() {
     ring.setAttribute("cx", at[0].toFixed(1));
     ring.setAttribute("cy", at[1].toFixed(1));
     ring.setAttribute("r", String(SITE_R));
-    ring.style.setProperty("--squad", tripTags(m)[0]?.tint ?? FREE_TINT);
+    ring.style.setProperty("--squad", tripTag(m).tint);
     ring.addEventListener("animationend", () => ring.remove());
     layer.appendChild(ring);
   }
@@ -14420,17 +14382,15 @@ function syncRaidMap() {
   // отряд на дороге домой — неправда, которую игрок видит по срокам. А
   // возвращающийся на карте не метится вовсе: участок он уже покинул, и
   // «где отряд» отвечает карточка идущей вылазки, а не кружок.
-  // Плашка на каждый отряд и на свободных (§12.366): на участок идут и
-  // несколько вылазок разом, и общая вылазка нескольких отрядов.
+  // Плашка на отряд, сколько бы групп в нём ни было (§12.543): на участок
+  // идут и несколько вылазок разом.
   const going = new Map();
   missionsOut.forEach((m) => {
     // На работе отряд стоит у участка кругом портретов (§12.397), и плашка
     // «назначен» рядом с ним говорила бы второй раз то же самое.
     if (m.site >= 0 && m.phase !== "back" && m.phase !== "work") {
       if (!going.has(m.site)) going.set(m.site, []);
-      going
-        .get(m.site)
-        .push(...tripTags(m).map((t) => ({ ...t, phase: m.phase })));
+      going.get(m.site).push({ ...tripTag(m), phase: m.phase });
     }
   });
 
@@ -14443,12 +14403,7 @@ function syncRaidMap() {
     const site = siteIndexOf(meta.missions[r.def]?.site);
     if (site == null || site < 0) continue;
     if (!ruled.has(site)) ruled.set(site, []);
-    // Номер ведущей группы; у отряда без групп номера нет — стоит один знак.
-    const lead = r.teams[0];
-    const n = lead
-      ? nodes.findIndex((o) => o.x === lead[0] && o.y === lead[1]) + 1
-      : 0;
-    ruled.get(site).push({ n, def: r.def, name: ruleName(r) });
+    ruled.get(site).push({ def: r.def, name: ruleName(r) });
   }
 
   // Сколько заказов на участке — числом **в центре кружка** (§12.245): колонка
@@ -14480,28 +14435,21 @@ function syncRaidMap() {
     g.classList.toggle("on", i === pick && !atHome() && mapSpot < 0);
     g.classList.toggle("hot", lit);
     g.classList.toggle("mine", going.has(i));
-    // Участок занят отрядом — номером отряда на плашке у кружка (§12.292),
+    // Участок занят отрядом — плашкой у кружка (§12.292, §12.543),
     // с самой заявки, а не с ухода: занят он уже тогда, и второй отряд туда не
-    // пойдёт (двух вылазок по одному заказу не бывает). Плашка той же формы,
-    // что значок отряда на пути, — круг в центре остаётся счётом заказов.
+    // пойдёт (двух вылазок по одному заказу не бывает).
     const claim = g.querySelector(".map-claim");
     const tags = going.get(i) ?? [];
     claim.style.display = tags.length ? "" : "none";
-    // Ряд растёт влево от угла кружка: последняя плашка стоит там, где стояла
-    // единственная, и не наезжает на соседний участок справа.
     const chtml = tagsSvg(tags);
     if (claim._html !== chtml) {
       claim._html = chtml;
       claim.innerHTML = chtml;
-      claim.setAttribute(
-        "transform",
-        `translate(${SITE_R * 0.95 - ((tags.length - 1) * 20) / 2},${-SITE_R * 0.95})`,
-      );
     }
     liveTitle(
       claim,
       tags.length
-        ? `${tags.map((t) => t.who).join(" · ")} — назначены сюда`
+        ? `${tags.map((t) => t.full).join(" · ")} — назначены сюда`
         : "",
     );
     // Правило автовылазки — полой плашкой в другом углу (§12.294): «назначен»
@@ -14509,19 +14457,8 @@ function syncRaidMap() {
     // (§12.77) плашка тусклая: правило помнится, но отряд по нему не уходит.
     const rule = g.querySelector(".map-rule");
     const rs = ruled.get(i) ?? [];
-    const rtext = rs.length ? `↻${rs
-          .map((r) => r.n)
-          .filter(Boolean)
-          .join(",")}` : "";
-    rule.style.display = rtext ? "" : "none";
-    const rt = rule.querySelector("text");
-    if (rt.textContent !== rtext) {
-      rt.textContent = rtext;
-      const w = 10 + 7 * rtext.length;
-      const box = rule.querySelector("rect");
-      box.setAttribute("width", String(w));
-      box.setAttribute("x", String(-w / 2));
-    }
+    // Чьё правило, говорит подсказка: номера группы в игре больше нет (§12.543).
+    rule.style.display = rs.length ? "" : "none";
     liveTitle(
       rule,
       rs
@@ -20974,46 +20911,36 @@ const squadTint = (n) => SQUAD_TINT[(Math.max(1, n) - 1) % SQUAD_TINT.length];
 // отряда их плашка читалась «Отрядом 1».
 const FREE_TINT = "#b8c0cc";
 
-// Плашки вылазки на карте (§12.366): по одной на каждый отряд — ведущий, за
-// ним взятые с собой (§12.364), — и одна на свободных котов числом (§12.349,
-// §12.365). Свободные — те из состава, кто не приписан ни к одному из её столов.
-function tripTags(m) {
+// Отряд на карте (§12.543): имя — то же, что в списке слева (`raidHead`), цвет —
+// ведущей группы, у отряда без групп нейтральный. Из каких групп он собран,
+// карта не говорит: группа — заготовка, а идёт один отряд (§12.524).
+function tripTag(m) {
+  const k = m.solo ? -1 : nodes.findIndex((o) => o.x === m.x && o.y === m.y);
   const squad = m.squad ?? [];
-  if (m.solo)
-    return [
-      { tag: String(squad.length), tint: FREE_TINT, who: squad.join(", ") },
-    ];
-  const tags = [];
-  const enlisted = new Set();
-  for (const [x, y] of [[m.x, m.y], ...(m.joined ?? [])]) {
-    const k = nodes.findIndex((o) => o.x === x && o.y === y);
-    if (k < 0) continue;
-    for (const id of nodes[k].crew ?? []) enlisted.add(id);
-    tags.push({
-      tag: String(k + 1),
-      tint: squadTint(k + 1),
-      who: nodes[k].name,
-    });
-  }
-  const extra = squad.filter((id) => !enlisted.has(id));
-  if (extra.length)
-    tags.push({
-      tag: String(extra.length),
-      tint: FREE_TINT,
-      who: extra.join(", "),
-    });
-  return tags;
+  const { name } = raidHead(m);
+  const cats = squad.join(", ");
+  return {
+    n: squad.length,
+    tint: k >= 0 ? squadTint(k + 1) : FREE_TINT,
+    who: name,
+    full: name === cats ? name : `${name} (${cats})`,
+  };
 }
 
-// Ряд плашек (§12.366), по центру точки и вплотную: шаг 20 при ширине 18.
+// Плашки у цели (§12.543): по одной на отряд, глиф кота и сколько их. Глиф
+// обязателен: рядом стоит счёт заказов, и голое число читалось бы вторым таким.
+// Несколько отрядов растут вверх: вбок они накрыли бы плашку правила.
 function tagsSvg(tags) {
   return tags
-    .map(
-      (t, i) =>
-        `<g class="squad-tag" transform="translate(${(i - (tags.length - 1) / 2) * 20},0)"` +
-        ` style="--squad:${t.tint}"><rect x="-9" y="-9" width="18" height="18" rx="4"/>` +
-        `<text y="4">${esc(t.tag)}</text></g>`,
-    )
+    .map((t, i) => {
+      const w = 24 + 7 * String(t.n).length;
+      return (
+        `<g class="squad-tag" transform="translate(0,${-i * 20})" style="--squad:${t.tint}">` +
+        `<rect x="${-w / 2}" y="-9" width="${w}" height="18" rx="4"/>` +
+        `<use href="#g-door-dossier" x="${-w / 2 + 4}" y="-7" width="14" height="14"/>` +
+        `<text x="${w / 2 - 5}" y="4">${t.n}</text></g>`
+      );
+    })
     .join("");
 }
 
@@ -21252,7 +21179,7 @@ function buildSiteGraph(holder) {
           `<text class="map-fog-mark" y="6">?</text>` +
           `<g class="map-claim" transform="translate(${SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none"></g>` +
           `<g class="map-rule rule-tag" transform="translate(${-SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none">` +
-          `<rect y="-9" height="18" rx="4"/><text y="4"></text></g>` +
+          `<rect x="-9" y="-9" width="18" height="18" rx="4"/><text y="4">↻</text></g>` +
           "</g>",
       )
       .join("") +

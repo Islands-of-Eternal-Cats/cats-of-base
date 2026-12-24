@@ -4348,7 +4348,11 @@ body.rail-wide #screenbar .door-label {
   fill: var(--panel);
   font-size: 11px;
   font-weight: 700;
-  text-anchor: middle;
+  text-anchor: end;
+  pointer-events: none;
+}
+.squad-tag use {
+  fill: var(--panel);
   pointer-events: none;
 }
 /* Правило автовылазки на участке (§12.294): полая плашка — повторяющееся
