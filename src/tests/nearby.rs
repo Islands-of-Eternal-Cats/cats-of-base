@@ -434,3 +434,94 @@ fn the_shipped_ruleset_says_parts_come_sometimes() {
         "деталь иногда: {mix:?}"
     );
 }
+
+/// Группа шарит без стола (§12.541): его нет на базе вовсе, а она выходит
+/// прямо к шлюзу, возвращается и остаётся группой.
+#[test]
+fn a_group_scavenges_without_a_table() {
+    let (mut sim, def) = yard();
+    let far = sim.set_mission(1, 50, &[]);
+    assert!(!sim.new_squad_of(vec!["a".into(), "b".into()]).is_empty());
+    let (x, y) = sim.enlisted_at("a").expect("группа заведена");
+    assert_eq!(sim.gate_count(), 0, "стола нет");
+    assert!(!sim.launch_node(far, x, y, -1), "дальний заказ просит стол");
+    assert!(sim.launch_node(def, x, y, -1), "рядом — нет");
+    assert!(!sim.launch_node(def, x, y, -1), "второй раз группа занята");
+    let left = (0..100).any(|_| {
+        sim.tick_n(1);
+        sim.is_away("a") && sim.is_away("b")
+    });
+    assert!(left, "вышли оба");
+    assert!(finishes(&mut sim, def, 300), "и вернулись");
+    assert_eq!(sim.enlisted_at("b"), Some((x, y)), "группа цела");
+}
+
+/// Группа у порога стола не занимает: другой отряд садится за единственный.
+#[test]
+fn a_scavenging_group_leaves_the_table_free() {
+    let (mut sim, def) = yard();
+    sim.set_muster(4, true);
+    sim.force_tile(5, 1, 4);
+    let raid = sim.set_mission(1, 50, &[]);
+    assert!(sim.enlist("a", 5, 1));
+    assert!(sim.launch_node(def, 5, 1, -1));
+    assert!(
+        sim.launch_nodes(raid, vec![], vec!["b".into()], -1),
+        "стол свободен"
+    );
+    assert_eq!(sim.raid_count(), 2);
+}
+
+/// Группу без стола отзывают по её адресу, а отзыв свободных её не трогает.
+#[test]
+fn a_tableless_group_is_recalled_by_its_own_key() {
+    let (mut sim, def) = crowd();
+    assert!(sim.enlist("a", 2, 1) && sim.enlist("b", 6, 1));
+    assert!(sim.launch_nodes(def, vec![2, 1, 6, 1], vec![], -1));
+    assert!(sim.scavenge(def, vec!["c".into()], -1));
+    assert!(sim.cancel_mission(def), "отозваны свободные");
+    assert!(sim.in_squad("a") && sim.in_squad("b") && !sim.in_squad("c"));
+    assert!(sim.cancel_mission_at(6, 1), "отзыв со второй группы");
+    assert!(!sim.in_squad("a") && !sim.in_squad("b"));
+}
+
+/// Спящего группа ждёт и без стола (§12.191): отличие только в столе.
+#[test]
+fn a_tableless_group_waits_for_its_sleeper() {
+    let (mut sim, def) = yard();
+    sim.set_needs(100, 30, 1);
+    sim.set_energy("a", 100);
+    sim.set_energy("b", 0);
+    assert!(!sim.new_squad_of(vec!["a".into(), "b".into()]).is_empty());
+    let (x, y) = sim.enlisted_at("a").expect("группа");
+    sim.tick_n(1);
+    assert!(sim.launch_node(def, x, y, -1));
+    sim.tick_n(15);
+    assert!(sim.is_resting("b") && !sim.is_away("a"), "ждёт спящего");
+}
+
+/// Автоповтор рядом с базой стола не держит и без него не стоит (§12.541) —
+/// у группы и у свободных котов; отзыв снимает правило у обоих.
+#[test]
+fn a_nearby_rule_holds_no_table() {
+    for grouped in [true, false] {
+        let (mut sim, def) = yard();
+        let (cells, units) = if grouped {
+            assert!(!sim.new_squad_of(vec!["a".into()]).is_empty());
+            let (x, y) = sim.enlisted_at("a").expect("группа");
+            (vec![x, y], vec![])
+        } else {
+            (vec![], vec!["a".to_string()])
+        };
+        assert!(sim.set_auto_squad(def, cells.clone(), units.clone()));
+        sim.tick_n(1);
+        assert!(sim.in_squad("a") && !sim.is_away("a"), "ещё на базе");
+        assert!(sim.cancel_mission(def));
+        let rules = |s: &Sim| s.world.resource::<AutoRaids>().0.clone();
+        assert!(rules(&sim).is_empty(), "отзыв снял правило: {grouped}");
+        assert!(sim.set_auto_squad(def, cells, units));
+        assert!(finishes(&mut sim, def, 300), "сходили сами: {grouped}");
+        assert!(finishes(&mut sim, def, 300), "и ещё раз: {grouped}");
+        assert_eq!(rules(&sim)[0].table, None);
+    }
+}
