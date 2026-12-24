@@ -644,7 +644,6 @@ onPanelClick(raidWinEl, ".squad-edit", (b) => {
     crewEdit = null;
   } else {
     crewEdit = `${x},${y}`;
-    mapHome = atHome();
     raidHome = false;
     raidWinAt = { x, y };
     nearbyPick.clear();
@@ -948,8 +947,6 @@ function pickSquad(x, y) {
   const key = `${x},${y}`;
   const lead = raidHome ? null : raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
   const leadHere = lead && lead.x === x && lead.y === y;
-  // Выбранная База переживает смену отряда (§12.355).
-  mapHome = atHome();
   crewEdit = null;
   // Отряд, который слушает приказы (§12.498, §12.531), повторным кликом
   // снимается, как отряд дома: его выбирают командовать, и снятый выбор — это
@@ -1830,8 +1827,7 @@ worker.onmessage = (e) => {
     // ...и выбранный на карте участок: палитра участков у нового мира своя, и
     // индекс от прошлого указал бы на чужое место (§12.198). Сами узлы графа
     // пересоберутся вместе с каркасом штаба.
-    mapPick = -1;
-    mapSpot = -1;
+    dropMapPick();
     buildToolbar();
     cam = null; // карта нового мира своя — вписываем заново (§12.321)
     layout();
@@ -13662,17 +13658,9 @@ function lootNextRow(node, i, g) {
 // остаются в колонке, клик прокручивает к нужному. Фильтр прятал бы закрытые
 // заказы, а §12.79 держит их видимыми ровно потому, что это цель, к которой
 // игрок идёт.
-// Выбранный участок; **`-1` значит «выбирает игра»**, а не «не выбрано».
-//
-// Разница принципиальная (§12.199). Цель зачистки нужна игроку под рукой в тот
-// самый миг, когда где-то загорелось, — а загорается оно, пока он смотрит в
-// другую сторону. Пока игрок карту не трогал, выбор **следует за самым
-// запущенным очагом** (тем же порядком, каким ядро выбирает цель правилу
-// автовылазки). Первый же клик по кружку записывает число, и дальше карта
-// слушается игрока, даже если он отметил чистый участок: решение принял он.
-//
-// Латать это флагом «выбирал ли руками» не пришлось ровно потому, что «авто» —
-// это отдельное состояние выбора, а не его отсутствие.
+// Выбранный участок; `-1` — не выбран. Ставит его только игрок (§12.553): сама
+// карта не подставляет ни горящий участок, ни первый по палитре — подставленная
+// «Свалка» читалась выбором, которого никто не делал.
 let mapPick = -1;
 // Выбранный на карте красный гекс без участка (§12.495) — ключом `code` из
 // ядра (`CellSnap::code`). `-1` — не выбран: тогда целью служит выбранный
@@ -13722,19 +13710,11 @@ let siteHome = null;
 // Гекс карты штаба → точка полотна (§12.491). Ставит `buildSiteGraph`.
 let siteHexPx = null;
 
-// Какой участок выбран прямо сейчас: названный игроком или, пока он не называл,
-// самый запущенный очаг. Одно выражение на карту, на кнопку заказа и на
-// прокрутку — иначе кружок подсветится один, а отряд уйдёт на другой.
+// Какой участок выбран прямо сейчас; `-1` — никакого (§12.553). Одно выражение на
+// карту, на кнопку заказа и на прокрутку — иначе кружок подсветится один, а
+// отряд уйдёт на другой.
 function pickedSite() {
-  if (mapPick >= 0) return mapPick;
-  // Выбор снят повторным кликом (§12.512): запасной участок не подставляем —
-  // на карте не выбрано ничего. Так же и под «Дойти сюда» (§12.509): выбран
-  // пустой гекс, а не участок.
-  if (mapNone || goAim()) return -1;
-  const worst = (sites ?? [])
-    .map((st, i) => [st.blight == null ? -1 : st.stage, i])
-    .sort((a, b) => b[0] - a[0])[0];
-  return worst && worst[0] > 0 ? worst[1] : 0;
+  return mapPick;
 }
 
 // Какая карточка отвечает за этот участок. У горящего это **зачистка**: там
@@ -13879,6 +13859,11 @@ function fieldPlan(fm, i) {
 }
 // Навести карту на заказ — откуда бы ни пришли: участок или гекс цели.
 function aimRaid(i) {
+  // «Пошарить рядом» стоит у Базы, участка у него нет (§12.349).
+  if (meta?.missions?.[i]?.nearby) {
+    mapHome = true;
+    return;
+  }
   const at = siteOfRaid(i);
   const spot = at < 0 && aimedRaid(i) ? (raids[i]?.targets?.[0] ?? -1) : -1;
   if (at < 0 && spot < 0) return;
@@ -13890,7 +13875,6 @@ function aimRaid(i) {
 // Навести карту на логово: раскрытое — цель заказа, метка «?» — гекс под
 // «Дойти сюда». Заражённое берёт на себя красный гекс.
 function aimLair(l) {
-  mapNone = false;
   mapPick = -1;
   mapHome = false;
   const cell = l.known || !!cellOf(l.code);
@@ -14142,12 +14126,14 @@ function fieldPoint(f, trail) {
 
 // Снять выбор на карте штаба (§12.512): ни участка, ни гекса, ни Базы.
 function clearMapPick() {
-  mapNone = true;
+  dropMapPick();
+  renderRaidWindow();
+}
+function dropMapPick() {
   mapPick = -1;
   mapSpot = -1;
   mapHome = false;
   mapGo = null;
-  renderRaidWindow();
 }
 
 // Выбрать гекс под «Дойти сюда» (§12.509): осмотр, мимо `sendAction`.
@@ -14586,7 +14572,7 @@ function syncRaidMap() {
     return;
   }
   // Выбор мира из прошлой партии сюда не доедет: `ready` сбрасывает `mapPick`
-  // в «авто», а число за пределами палитры значило бы чужое место.
+  // в «не выбран», а число за пределами палитры значило бы чужое место.
   if (mapPick >= raidUi.marks.length) mapPick = -1;
   // Метку «?», на которую смотрит игрок, раскрыли (§12.552) — выбор становится
   // целью заказа сам: второй клик по тому же месту был бы лишним.
@@ -14795,8 +14781,7 @@ function syncRaidMap() {
     return;
   }
 
-  // Выбран пустой гекс под «Дойти сюда» (§12.509): подпись про него, а не про
-  // запасной участок — иначе карта называла бы место, которое не выбрано.
+  // Выбран пустой гекс под «Дойти сюда» (§12.509): подпись про него.
   if (!atHome() && goAim()) {
     const seen = shownLairs().find(
       (l) => l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
@@ -15188,17 +15173,10 @@ function openNewsTarget(kind, def) {
   if (kind === "raid") {
     // Колонка штаба режется участком (§12.243): новость ведёт на участок
     // заказа, иначе карточка, за которой пришли, спрятана.
-    aimRaid(def);
-    openRaidWindow();
+    openRaidWindow(null, null, null, () => aimRaid(def));
   } else if (kind === "lair") {
     const l = shownLairs().find((o) => lairCamp(o) === def);
-    if (l) aimLair(l);
-    openRaidWindow();
-    if (l) {
-      // Открытие штаба сбрасывает выбор карты — наводим на логово ещё раз.
-      aimLair(l);
-      renderRaidWindow();
-    }
+    openRaidWindow(null, null, null, () => l && aimLair(l));
   }
   else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его
@@ -16276,8 +16254,7 @@ function buildSciWindow() {
   sciWarnEl.addEventListener("click", (e) => {
     const def = sciWarnEl.dataset.raid;
     if (def === "" || !e.target.closest(".warn-link")) return;
-    aimRaid(Number(def));
-    openRaidWindow();
+    openRaidWindow(null, null, null, () => aimRaid(Number(def)));
   });
   box.appendChild(sciWarnEl);
   box.appendChild(cols);
@@ -20703,9 +20680,16 @@ function orderWareRows() {
   orderChildren(list, want);
 }
 
-function openRaidWindow(x, y, pick = null) {
+// `aim` наводит карту на то, ради чего пришли (новость, ссылка на заказ).
+function openRaidWindow(x, y, pick = null, aim = null) {
   closeOtherWindows("raid");
   raidWinOpen = true;
+  // Штаб открывается без выбора на карте (§12.553): участок с прошлого визита
+  // читался бы подставленным. Место называет только тот, кто привёл сюда:
+  // «Пошарить рядом» — Базу, новость — свой заказ.
+  dropMapPick();
+  if (pick != null) mapHome = true;
+  aim?.();
   // Кот на базе один и свободен — он и выбран (§12.373): выбирать не из кого,
   // и лишний клик перед первой же вылазкой был бы чистой формальностью.
   const solo = soloFreeCat();
@@ -20722,12 +20706,6 @@ function openRaidWindow(x, y, pick = null) {
   // Кого клик по шлюзу привёл к «Пошарить рядом» (§12.349): они уже отмечены,
   // и окно открывается сразу на окрестностях.
   nearbyPick = new Set(pick ?? []);
-  if (pick != null) {
-    mapPick = -1;
-    mapSpot = -1;
-  }
-  mapHome = false;
-  mapNone = false;
   syncNearbyPick();
   raidHome = pick != null;
   // Адресата дверь тулбара не называет: узел выбирает вид — первый свободный,
@@ -20908,18 +20886,14 @@ function crewEditing(x, y) {
 }
 // На карте выбрана База (§12.355). Отдельно от `raidHome` («отряд не выбран»):
 // раньше одно значило другое, и выбор отряда молча уводил карту с Базы.
+// С §12.553 и без отряда База сама не встаёт: её, как участок, выбирает игрок.
 let mapHome = false;
-// Выбор на карте снят повторным кликом (§12.512): тогда и без отряда База не
-// встаёт выбранной сама — на карте не выбрано ничего, пока игрок не кликнет.
-let mapNone = false;
 // База на карте — одно выражение на подсветку, подпись и колонку заказов.
 function atHome() {
   // Пустой гекс «Дойти сюда» (§12.509) — не База, даже без выбранного отряда.
   const home = meta?.outskirts?.home ?? [0, 0];
   const away = mapGo && (mapGo[0] !== home[0] || mapGo[1] !== home[1]);
-  return (
-    mapPick < 0 && mapSpot < 0 && !away && ((raidHome && !mapNone) || mapHome)
-  );
+  return mapPick < 0 && mapSpot < 0 && !away && mapHome;
 }
 
 // Вылазка без отрядов (§12.523) в форме узла: отряда у неё нет, а выбрать её
@@ -21511,7 +21485,6 @@ function buildSiteGraph(holder) {
         clearMapPick();
         return;
       }
-      mapNone = false;
       mapHome = true;
       mapPick = -1;
       mapSpot = -1;
@@ -23252,8 +23225,7 @@ function syncRaidCards(raid, node) {
     const busyHere = (meta.missions ?? []).some(
       (_, i) => going(i) && here(i) && !hiddenRaid(i),
     );
-    // У Базы участка нет: `pickedSite` при ней отдаёт запасной участок, и
-    // строка называла бы место, которое на карте не выбрано.
+    // У Базы участка нет — называем её саму.
     const place = base ? "База" : spot
         ? lairAt(mapSpot)
           ? lairLabel(lairAt(mapSpot))
