@@ -13686,8 +13686,9 @@ let siteHexPx = null;
 function pickedSite() {
   if (mapPick >= 0) return mapPick;
   // Выбор снят повторным кликом (§12.512): запасной участок не подставляем —
-  // на карте не выбрано ничего.
-  if (mapNone) return -1;
+  // на карте не выбрано ничего. Так же и под «Дойти сюда» (§12.509): выбран
+  // пустой гекс, а не участок.
+  if (mapNone || goAim()) return -1;
   const worst = (sites ?? [])
     .map((st, i) => [st.blight == null ? -1 : st.stage, i])
     .sort((a, b) => b[0] - a[0])[0];
