@@ -1,0 +1,1156 @@
+/* Штаб «Вылазки» (§12.556): карта во весь экран, поверх неё список котов слева,
+   карточка выбранного места справа и мини-карта в углу. Размеры и цвета — из
+   макета `mockup/hq-fullscreen-map.html`. */
+.hq {
+  --ink: #e6e8ee;
+  --dim: #a0a6b5;
+  --edge: #2c3140;
+  --gold: #e2c46a;
+  --ok: #93d18a;
+  --red: #e08a80;
+  --ice: #8fd6de;
+  position: relative;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#raidwin.screen > .hq {
+  display: block;
+  padding: 0;
+  background: #0b1013;
+}
+.raidwin-map {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.raidwin-map.drag,
+.raidwin-map.drag * {
+  cursor: grabbing !important;
+}
+.map-holder {
+  position: absolute;
+  inset: 0;
+}
+.raidwin-col,
+.site-cam {
+  position: absolute;
+  z-index: 3;
+  background: rgba(17, 20, 28, 0.93);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.raidwin-col {
+  top: 16px;
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.raidwin-crew {
+  left: 16px;
+  width: 384px;
+  padding: 8px;
+}
+.raidwin-jobs {
+  right: 16px;
+  width: 320px;
+  padding: 18px;
+  /* Карточка кончается над мини-картой: иначе та накрывает кнопку. */
+  max-height: calc(100% - 180px);
+}
+/* Кнопка видна и тогда, когда карточка прокручивается. */
+.raidwin-jobs .card-act {
+  position: sticky;
+  bottom: -18px;
+  padding-bottom: 18px;
+  margin-bottom: -18px;
+  background: #12151d;
+}
+.raidwin-jobs:not([hidden]) {
+  animation: card-in 0.2s ease-out;
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .raidwin-jobs:not([hidden]),
+  .hq .map-plan-path {
+    animation: none !important;
+  }
+}
+@media (max-width: 1100px) {
+  .raidwin-crew {
+    width: 360px;
+  }
+  .raidwin-jobs {
+    width: 290px;
+  }
+}
+.hq button {
+  font-family: inherit;
+}
+
+/* --- свёрнутый список: полоска с силой отрядов и групп (§12.557) ------------ */
+.hq-rail {
+  position: absolute;
+  z-index: 3;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 56px;
+  max-height: calc(100% - 32px);
+  padding: 8px;
+  overflow-y: auto;
+  background: rgba(17, 20, 28, 0.93);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.rail-btn {
+  flex: none;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.rail-btn:hover {
+  background: #262b38;
+}
+.rail-btn.unfold {
+  color: var(--dim);
+  font-size: 18px;
+  font-weight: 400;
+}
+.rail-btn.on {
+  border-color: var(--gold);
+  background: #201f1d;
+}
+.rail-btn.open {
+  background: #2b3142;
+}
+.rail-btn.out {
+  color: var(--t);
+}
+.raidwin-crew.beside {
+  left: 80px;
+}
+.hq-rail[hidden],
+.hq [hidden] {
+  display: none !important;
+}
+.list-fold {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  font-size: 18px;
+  cursor: pointer;
+}
+.list-fold:hover {
+  background: #2b3142;
+  color: var(--ink);
+}
+
+/* --- камера ---------------------------------------------------------------- */
+.site-cam {
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px;
+}
+.cam-mini {
+  display: block;
+  width: 170px;
+  height: 118px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.cam-box {
+  position: relative;
+}
+.cam-btn.mini-fold {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  background: rgba(17, 20, 28, 0.85);
+  color: var(--dim);
+}
+.mini-off .cam-box,
+.hq:not(.mini-off) .cam-btn[data-cam="show"] {
+  display: none;
+}
+/* Столбик кнопок без мини-карты выше неё самой. */
+.mini-off .raidwin-jobs {
+  max-height: calc(100% - 202px);
+}
+.map-trip-mark,
+.near-orbit {
+  cursor: pointer;
+}
+.hq .map-field {
+  stroke: none;
+}
+.cam-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cam-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #1e2330;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+.cam-btn:hover {
+  background: #2b3142;
+}
+.cam-btn.off {
+  opacity: 0.35;
+  cursor: default;
+}
+/* Подписи не мельче обычного и на дальнем виде (`--nm` пишет камера); имена
+   пустых мест там спрятаны, вторая строка видна только вблизи. */
+.map-label {
+  transform: scale(var(--nm, 1));
+  transition: opacity 0.15s;
+}
+.map-svg.far .map-site.idle:not(.on):not(:hover) .map-label {
+  opacity: 0;
+}
+.map-about {
+  display: none;
+  fill: var(--dim, #a0a6b5);
+  font-size: 13px;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.map-svg.near .map-about {
+  display: inline;
+}
+.map-svg.near .map-plate.two {
+  x: var(--x2);
+  width: var(--w2);
+  height: 37px;
+}
+/* Значки мест: цвет — что тут сейчас (дело, очаг, База, пусто), а не что это за
+   место; выбранное — золотое. */
+.hq .map-plate {
+  fill: rgba(10, 14, 18, 0.85);
+}
+.hq .map-name {
+  fill: var(--ink);
+  font-size: 13px;
+}
+.hq .map-hex {
+  fill: #141a22;
+}
+.hq .map-site {
+  --tint: #f0a45d;
+}
+.hq .map-site.hot {
+  --tint: #f07c70;
+}
+.hq .map-site.idle,
+.hq .map-site.fog {
+  --tint: #a0a6b5;
+}
+.hq .map-site .map-ring,
+.hq .map-site.hot .map-ring {
+  fill: transparent;
+  stroke: var(--tint);
+  stroke-dasharray: none;
+  opacity: 1;
+}
+.hq .map-site.idle .map-ring,
+.hq .map-site.fog .map-ring {
+  stroke: #38404f;
+}
+.hq .map-site.idle .map-glyph {
+  opacity: 1;
+}
+.hq .map-fog-mark {
+  fill: var(--dim);
+}
+.hq .map-home .map-hex {
+  stroke: var(--ice);
+  stroke-width: 2;
+}
+.hq .map-home .map-glyph {
+  fill: var(--ice);
+}
+.hq .map-site.on,
+.hq .map-lair.on {
+  --tint: var(--gold) !important;
+}
+.hq .map-site.on .map-ring,
+.hq .map-home.on .map-hex,
+.hq .map-lair.on .map-hex {
+  stroke: var(--gold);
+}
+.hq .map-home.on .map-glyph {
+  fill: var(--gold);
+}
+.hq .map-home.on .map-name,
+.hq .map-site.on .map-name {
+  fill: var(--gold);
+}
+.map-site .map-ring,
+.map-site .map-hex,
+.map-site .map-glyph,
+.map-home .map-hex {
+  transition: scale 0.15s;
+}
+.map-site:not(.fog):is(:hover, .on) :is(.map-ring, .map-hex),
+.map-home:is(:hover, .on) .map-hex {
+  scale: 1.12;
+}
+.hq .map-gridline {
+  stroke-width: var(--px, 1px);
+  stroke: rgba(150, 190, 200, 0.035);
+}
+.hq .map-svg.near .map-gridline {
+  stroke: rgba(150, 190, 200, 0.09);
+}
+.hq .map-road {
+  stroke: rgba(240, 164, 93, 0.55);
+  stroke-width: calc(3 * var(--px, 1px));
+}
+.hq .map-trip-path {
+  stroke-width: calc(2 * var(--px, 1px));
+  stroke-dasharray: calc(5 * var(--px, 1px)) calc(5 * var(--px, 1px));
+}
+/* Очаг: заштрихованные гексы с красной кромкой. */
+.hq .map-hatch-line {
+  stroke: #f07c70;
+  stroke-width: 1.5;
+  stroke-opacity: 0.4;
+}
+.hq .map-area {
+  fill: rgba(240, 124, 112, 0.13);
+}
+.hq .map-cell {
+  fill: url(#map-hatch);
+  stroke: rgba(240, 124, 112, 0.65);
+  stroke-width: 1.5;
+}
+.hq .map-cell:hover,
+.hq .map-cell.on {
+  fill: rgba(240, 124, 112, 0.3);
+}
+.hq .map-cell.on {
+  stroke: var(--gold);
+}
+.hq .home-report {
+  position: absolute;
+  inset: 0 0 0 420px;
+}
+
+/* --- список котов ---------------------------------------------------------- */
+.raidwin-tables {
+  display: flex;
+  align-items: center;
+  padding: 0 4px 8px 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.list-fold,
+.squad-new {
+  margin-left: auto;
+}
+.squad-new:not([hidden]) + .list-fold {
+  margin-left: 4px;
+}
+.squad-new {
+  height: 30px;
+  max-width: 220px;
+  padding: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #2b3142;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.squad-new.off {
+  background: none;
+  border-color: var(--edge);
+  color: var(--dim);
+  cursor: default;
+}
+.crew-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 9px 8px 3px;
+  border-top: 1px solid var(--edge);
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.crew-head:first-child,
+.crew-head.squad-crew {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.crew-head.squad-crew {
+  padding-top: 4px;
+}
+.crew-miss {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px 0;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.crew-miss[data-ab="relay"] {
+  color: var(--red);
+}
+.crew-miss:hover {
+  background: #38405a;
+}
+.squad-box {
+  margin-top: 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.squad-box:first-child {
+  margin-top: 0;
+}
+.squad-box + .crew-head {
+  margin-top: 8px;
+}
+.squad-box:hover {
+  background: #1c202b;
+}
+.squad-box.on {
+  border-color: var(--gold);
+  background: #201f1d;
+}
+.squad-box.out {
+  border-color: color-mix(in srgb, var(--t) 45%, transparent);
+}
+.squad-box.out.on {
+  border-color: var(--gold);
+}
+.squad-head {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+.squad-sel.tool {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 10px;
+  padding: 7px 4px 7px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.squad-sel.ruled {
+  cursor: default;
+}
+.squad-sel.away.ruled {
+  cursor: pointer;
+}
+.squad-force {
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.squad-box.out .squad-force {
+  grid-row: 1 / span 3;
+  color: var(--t);
+}
+.squad-force b {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.squad-force b.next {
+  color: var(--dim);
+  font-size: 13px;
+}
+.squad-title,
+.squad-where,
+.squad-line {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.squad-title {
+  min-height: 21px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.squad-title small {
+  margin-left: 8px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+.squad-where {
+  color: var(--dim);
+  font-size: 13px;
+}
+.squad-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 20px;
+}
+.squad-line:empty {
+  display: none;
+}
+.squad-line .stat-row {
+  gap: 10px !important;
+}
+.squad-line .stat {
+  color: var(--ink);
+  font-weight: 600;
+}
+.squad-line .stat.bad {
+  color: var(--red);
+}
+.squad-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.squad-tools .tool {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  font-size: 16px;
+}
+.squad-tools .tool:hover {
+  background: #2b3142;
+  color: var(--ink);
+}
+.squad-tools .squad-edit.on {
+  color: var(--gold);
+}
+.squad-tools .tool.off {
+  opacity: 0.35;
+}
+.squad-tools .squad-del.armed {
+  width: auto;
+  padding: 0 6px;
+  color: var(--red);
+  font-size: 13px;
+}
+.squad-head .squad-input {
+  width: 150px;
+  height: 26px;
+  padding: 0 7px;
+  border-color: var(--gold);
+  border-radius: 5px;
+  background: #0e1118;
+  color: var(--ink);
+  font-size: 15px;
+}
+/* Полоса правила над группами, что ходят сами. */
+.crew-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-left: 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.crew-rule-name {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.crew-rule-name .bad {
+  color: var(--red);
+}
+.crew-rule .tool {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+}
+.crew-list {
+  gap: 0;
+  margin: 0;
+  border-radius: 8px;
+}
+.crew-list[data-drop="free"]:empty {
+  min-height: 44px;
+}
+.crew-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding-right: 10px;
+  border-radius: 6px;
+}
+.crew-row.src {
+  opacity: 0.35;
+}
+.crew-row:hover {
+  background: #262b38;
+}
+.crew-row .crew-pick.tool {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0 4px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  opacity: 1;
+}
+.hq .crew-guide {
+  margin: 0;
+  color: var(--gold);
+}
+.hq .crew-guide.soon {
+  color: #8b93a6;
+  opacity: 1;
+}
+.hq .crew-guide .stat-g {
+  width: 14px;
+  height: 14px;
+}
+.portrait.crew-face {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: none;
+  opacity: 0.65;
+}
+.crew-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.crew-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.crew-id > b {
+  font-weight: 500;
+}
+.crew-note,
+.crew-at {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 13px;
+  font-style: normal;
+}
+.crew-note.bad {
+  color: var(--red);
+}
+/* Идёт на вылазку: взятая группа и отмеченный свободный. */
+.crew-row > .nearby-pick.on .crew-id > b,
+.crew-row > .crew-pick.going .crew-id > b {
+  font-weight: 700;
+}
+.crew-row > .nearby-pick.on .crew-face,
+.crew-row > .crew-pick.going .crew-face {
+  opacity: 1;
+}
+.crew-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid #566079;
+  border-radius: 5px;
+  background: none;
+  color: #1a1710;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.crew-box.on {
+  border-color: var(--gold);
+  background: var(--gold);
+}
+.crew-box.none {
+  visibility: hidden;
+}
+.crew-ghost {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 6px;
+  border: 1px solid #566079;
+  border-radius: 8px;
+  background: #0a0d13;
+  color: #e6e8ee;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.crew-ghost .portrait {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: none;
+}
+.crew-ghost small {
+  display: block;
+  color: #a0a6b5;
+  font-size: 13px;
+}
+.crew-ghost.ok {
+  border-color: #8fd6de;
+}
+.crew-ghost.ok small {
+  color: #8fd6de;
+}
+.crew-ghost.no small {
+  color: #e08a80;
+}
+.hq .crew-field {
+  display: block;
+  max-width: none;
+  overflow: visible;
+  color: var(--dim);
+  font-size: 14px;
+}
+.hq .crew-field b,
+.hq .crew-field .stat.on,
+.hq .crew-field .stat.ab.own {
+  color: var(--ink);
+  font-weight: 600;
+}
+.hq .squad-line .crew-field .stat {
+  color: var(--ink);
+  font-weight: 600;
+}
+.hq .crew-field .stat-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.hq .crew-field .stat-ic {
+  gap: 3px;
+}
+.hq .crew-field .bad {
+  color: var(--red);
+}
+.hq .crew-field .stat-g {
+  width: 14px;
+  height: 14px;
+}
+/* Рация и колба: у специалиста видны всегда, у прочих — когда спросили. */
+.stat.ab {
+  display: none !important;
+  margin: -3px -5px;
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+.stat.ab.show,
+.see-relay .stat.ab-relay,
+.see-science .stat.ab-science {
+  display: inline-flex !important;
+}
+.stat.ab:hover {
+  background: #38405a;
+}
+.see-relay .stat.ab-relay:not(.own),
+.see-science .stat.ab-science:not(.own),
+.pin-relay [data-ab="relay"].own,
+.pin-science [data-ab="science"].own,
+.pin-relay .crew-miss[data-ab="relay"],
+.pin-science .crew-miss[data-ab="science"] {
+  color: var(--ice);
+}
+.hq .crew-kit {
+  margin: 0;
+  gap: 3px;
+}
+/* Роль и вещи — один ряд слотов. */
+.crew-row > .role-slot {
+  margin-right: -6px;
+}
+.hq .crew-slot {
+  width: 25px;
+  height: 25px;
+  border-radius: 5px;
+  border-color: #4a5266;
+  background: #1e2330;
+}
+.hq .crew-slot.empty {
+  border: 1px dashed #3a4153;
+  background: none;
+  color: #5d667c;
+  opacity: 1;
+}
+.hq .crew-slot.want {
+  border: 1px dashed var(--gold);
+}
+.hq .crew-slot.short {
+  border-color: var(--red);
+}
+.hq .crew-slot.role-slot.short {
+  color: var(--red);
+}
+.hq .crew-slot:not(.off):not(.lock):hover {
+  border-color: var(--gold);
+}
+.hq .crew-slot svg,
+.hq .crew-slot .chip {
+  width: 15px;
+  height: 15px;
+}
+.crew-edit.tool {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid #566079;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* --- карточка -------------------------------------------------------------- */
+.card-x {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  font-size: 18px;
+  cursor: pointer;
+}
+.card-x:hover {
+  background: #2b3142;
+  color: var(--ink);
+}
+.card-where {
+  padding-right: 28px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.raidwin-card + .raidwin-card {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.raidwin-card h2 {
+  margin: 2px 0 14px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.raidwin-card h2 .wiki-mark {
+  all: unset;
+  cursor: help;
+}
+.hq .map-plan-path {
+  stroke: var(--gold);
+  stroke-width: calc(3 * var(--px, 1px));
+  stroke-dasharray: calc(8 * var(--px, 1px)) calc(7 * var(--px, 1px));
+  animation: map-plan-crawl 0.67s linear infinite;
+}
+@keyframes map-plan-crawl {
+  to {
+    stroke-dashoffset: calc(-15 * var(--px, 1px));
+  }
+}
+.card-verdict {
+  color: var(--ok);
+  font-size: 22px;
+  font-weight: 700;
+}
+.card-verdict.bad {
+  color: var(--red);
+}
+.card-sub {
+  color: var(--dim);
+  font-size: 13px;
+}
+.card-cap {
+  margin: 10px 0 4px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.card-warn {
+  margin-top: 8px;
+  color: var(--red);
+  font-size: 13px;
+}
+.card-facts {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 7px 10px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.card-facts dt {
+  color: var(--dim);
+}
+.card-facts dt .stat-g {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.card-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.card-facts dd small {
+  display: block;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+.card-facts dd i {
+  color: var(--dim);
+  font-style: normal;
+  font-weight: 400;
+}
+.card-facts dd .bad {
+  color: var(--red);
+}
+.hq .card-facts .cost {
+  display: inline-flex;
+  vertical-align: bottom;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font-size: 14px;
+}
+.hq .card-facts .cost svg {
+  width: 18px;
+  height: 18px;
+}
+.loot-rare {
+  margin-left: 10px;
+  opacity: 0.55;
+}
+.card-act {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+.card-go {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gold);
+  color: #1a1710;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+.card-go:hover {
+  background: #efd37c;
+}
+.card-go.quiet {
+  background: #2b3142;
+  color: var(--ink);
+}
+.card-go.quiet:hover {
+  background: #38405a;
+}
+.card-go.off {
+  background: #262a36;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: default;
+}
+.card-act .raid-icon.tool {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  font-size: 18px;
+}
+
+/* Портреты: рамка — работает, бледный — ждёт рядом (§12.522). */
+.pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 52px;
+  border-radius: 7px;
+}
+.pips.drop-ok {
+  outline: 2px solid var(--ice);
+  background: #1b2a33;
+}
+.pip {
+  width: 52px;
+  text-align: center;
+}
+.pip.act {
+  cursor: pointer;
+}
+.pip-ring {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+}
+.portrait.pip-face {
+  display: block;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--gold, #e2c46a);
+}
+.pip.wait .pip-face {
+  border-color: #566079;
+  opacity: 0.55;
+}
+.pip.off .pip-face {
+  opacity: 0.55;
+}
+.pip.act:hover .pip-face {
+  border-color: var(--ink);
+}
+.pip-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.pip.wait .pip-name {
+  color: var(--dim);
+}
+/* Не потянет заказ (§12.555): красное — мешает уйти, серый значок — нет. */
+.pip.lack .pip-face {
+  border-color: var(--red, #e08a80);
+}
+.pip-lack {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #11141c;
+  color: var(--red, #e08a80);
+  pointer-events: none;
+}
+.pip-lack.soft {
+  color: var(--dim);
+}
+.pip-lack .stat-g {
+  width: 11px;
+  height: 11px;
+}
+
+/* --- перетаскивание -------------------------------------------------------- */
+.raidwin-crew [data-drop].drop-ok {
+  outline: 2px solid var(--ice);
+  outline-offset: -2px;
+  background: #1b2a33;
+}
+.raidwin-crew [data-drop].drop-bad {
+  outline: 2px dashed var(--red);
+  outline-offset: -2px;
+}
+
+/* Предупреждение в списке специализаций. */
+.slot-warn {
+  max-width: 240px;
+  padding: 4px 8px;
+  color: #e08a80;
+  font-size: 13px;
+}

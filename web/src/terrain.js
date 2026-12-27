@@ -1,11 +1,11 @@
-// Подача карты штаба (§12.305, §12.310): местность под участками и пятно заражения вокруг
-// очага. Только картинка — ни клетки, ни скорости, ни маршруты от неё не зависят,
-// поэтому случайность здесь законна, а сид постоянный: окрестности базы не должны
+// Подача карты штаба (§12.305, §12.310): местность под участками. Только
+// картинка — ни клетки, ни скорости, ни маршруты от неё не зависят, поэтому
+// случайность здесь законна, а сид постоянный: окрестности базы не должны
 // меняться от того, что игрок закрыл и открыл окно.
 
 const SEED = 9173;
-// Текстура мельче поля: карта размыта не видна, а печь её вдвое дешевле.
-const SCALE = 0.7;
+// Точек текстуры на единицу полотна: вблизи русла не должны мылиться.
+const SCALE = 1.4;
 
 // Детерминированный генератор (mulberry32): пятно и вода каждый раз те же.
 function rng(seed) {
@@ -19,158 +19,70 @@ function rng(seed) {
   };
 }
 
-function makeNoise(seed, octaves = 4) {
-  const rand = rng(seed);
-  const table = Float32Array.from({ length: 65536 }, rand);
+// Шум из четырёх октав; рельеф, лес и реки — три его среза в разных местах.
+function makeNoise(seed) {
+  const table = Float32Array.from({ length: 65536 }, rng(seed));
   const at = (x, y) => table[((x & 255) << 8) | (y & 255)];
-  const smooth = (t) => t * t * (3 - 2 * t);
   const value = (x, y) => {
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-    const fx = smooth(x - ix);
-    const fy = smooth(y - iy);
-    const top = at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx;
-    const low = at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx;
-    return top * (1 - fy) + low * fy;
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    let f = x - i;
+    let g = y - j;
+    f = f * f * (3 - 2 * f);
+    g = g * g * (3 - 2 * g);
+    return (
+      (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) +
+      (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g
+    );
   };
-  return (x, y) => {
-    let sum = 0;
-    let amp = 0.5;
-    let f = 1;
-    for (let o = 0; o < octaves; o++) {
-      sum += value(x * f, y * f) * amp;
-      amp *= 0.5;
-      f *= 2;
-    }
-    return sum / (1 - 0.5 ** octaves);
-  };
+  return (x, y) =>
+    (value(x, y) * 8 +
+      value(x * 2, y * 2) * 4 +
+      value(x * 4, y * 4) * 2 +
+      value(x * 8, y * 8)) /
+    15;
 }
 
-// Опорные цвета земли: тёмные и холодные, чтобы значки и подписи стояли поверх
-// (§12.310). Низина, лес и нагорье смешиваются плавно: ступени читались пятнами.
-const LOWLAND = [9, 15, 18];
-const MEADOW = [15, 24, 27];
-const FOREST = [9, 21, 20];
-const UPLAND = [27, 33, 36];
-const WATER = [70, 120, 140];
-const BANDS = 14;
-
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
-const ramp = (a, b, t) => {
-  const k = clamp01((t - a) / (b - a));
-  return k * k * (3 - 2 * k);
-};
 
-// Рельеф, лес и водная сеть по шуму; сетку масштаба рисует сама карта (§12.301).
-// Шум на миллион пикселей стоит сотни миллисекунд, поэтому текстура печётся один
+// Местность карты штаба — та, что в макете (§12.556): низины и нагорья, пятна
+// леса, голубые русла. Сетку масштаба рисует сама карта (§12.301).
+// Шум на миллионы пикселей стоит сотни миллисекунд, поэтому текстура печётся один
 // раз, а в SVG едет `<image>`: фильтр `feTurbulence` пересчитывался бы на каждом
 // кадре, где едет значок отряда.
 const baked = new Map();
 
-export function terrainTexture(w, h) {
-  const key = `${w}x${h}`;
+// `at` — откуда печь: местность за краем поля (§12.557) продолжает ту же, своей
+// картинкой и грубее — она лежит под панелями.
+export function terrainTexture(w, h, at = [0, 0], scale = SCALE) {
+  const key = `${w}x${h}@${at}x${scale}`;
   if (baked.has(key)) return baked.get(key);
-  const cw = Math.ceil(w * SCALE);
-  const ch = Math.ceil(h * SCALE);
   const canvas = document.createElement("canvas");
-  canvas.width = cw;
-  canvas.height = ch;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext("2d");
   const noise = makeNoise(SEED);
-  // Русла — по гладкому шуму: мелкие октавы рвали их в зубчатые штрихи.
-  const soft = makeNoise(SEED, 2);
-  const heights = new Float32Array(cw * ch);
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      const u = x / SCALE / 170;
-      const v = y / SCALE / 170;
-      // Сдвиг координат шумом гнёт горизонтали: без него они читаются пятнами.
-      const warp = noise(u + 7.3, v + 2.1) * 1.2;
-      heights[y * cw + x] = noise(u + warp, v - warp);
-    }
-  }
-  const band = (n) => Math.floor(clamp01((n - 0.22) / 0.56) * BANDS);
-  const img = ctx.createImageData(cw, ch);
-  const c = [0, 0, 0];
-  const mix = (to, k) => {
-    for (let n = 0; n < 3; n++) c[n] += (to[n] - c[n]) * k;
-  };
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      const i = y * cw + x;
-      const height = heights[i];
-      const u = x / SCALE;
-      const v = y / SCALE;
-      c[0] = LOWLAND[0];
-      c[1] = LOWLAND[1];
-      c[2] = LOWLAND[2];
-      mix(MEADOW, ramp(0.3, 0.55, height));
-      mix(FOREST, ramp(0.5, 0.62, soft(u / 62 + 31.7, v / 62 + 11.3)) * 0.9);
-      mix(UPLAND, ramp(0.6, 0.76, height));
-
-      // Вода — гребень шума: линия, где он пересекает середину, сама виляет и
-      // ветвится. Второй шум рвёт её на притоки, иначе сеть замыкается в кольца.
-      const flow = soft(
-        u / 190 + 41.3 + height * 0.5,
-        v / 190 + 17.9 - height * 0.5,
-      );
-      const reach = ramp(0.3, 0.42, soft(u / 300 + 3.7, v / 300 + 59.1));
-      const off = Math.abs(flow - 0.5);
-      mix(WATER, (1 - ramp(0.0, 0.02, off)) * 0.06 * reach); // свечение берега
-      mix(WATER, (1 - ramp(0.002, 0.005, off)) * 0.28 * reach); // само русло
-
-      const right = heights[y * cw + Math.min(x + 1, cw - 1)];
-      const down = heights[Math.min(y + 1, ch - 1) * cw + x];
-      const b = band(height);
-      const lift = band(right) !== b || band(down) !== b ? 4 : 0;
-      const grain = (soft(u / 5 + 90.1, v / 5 + 70.3) - 0.5) * 6;
-      const o = i * 4;
-      img.data[o] = c[0] + lift + grain;
-      img.data[o + 1] = c[1] + lift + grain;
-      img.data[o + 2] = c[2] + lift + grain;
+  const img = ctx.createImageData(canvas.width, canvas.height);
+  for (let y = 0, o = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++, o += 4) {
+      const u = x / scale + at[0];
+      const v = y / scale + at[1];
+      const height = noise(u / 190 + 7, v / 190 + 3);
+      const wood = noise(u / 120 + 60, v / 120 + 40) > 0.55 ? 1 : 0;
+      const flow = Math.abs(noise(u / 330 + 90, v / 330 + 20) - 0.5);
+      const river = Math.max(0, 1 - flow / 0.006);
+      const band = Math.floor(height * 16) % 2 ? 1.5 : 0;
+      const t = clamp01((height - 0.3) / 0.4);
+      img.data[o] = 14 + t * 22 - wood * 4 + river * 40 + band;
+      img.data[o + 1] = 22 + t * 22 + wood * 5 + river * 68 + band;
+      img.data[o + 2] = 26 + t * 20 - wood * 3 + river * 78 + band;
       img.data[o + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  ctx.scale(SCALE, SCALE);
-
-  // Виньетка уводит край: участки стоят с запасом, и смотреть туда незачем.
-  const glow = ctx.createRadialGradient(
-    w / 2,
-    h / 2,
-    Math.min(w, h) * 0.35,
-    w / 2,
-    h / 2,
-    Math.max(w, h) * 0.72,
-  );
-  glow.addColorStop(0, "rgba(6, 12, 14, 0)");
-  glow.addColorStop(1, "rgba(6, 12, 14, 0.65)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
 
   // JPEG: зернистый PNG такого размера весит мегабайты, а альфа здесь не нужна.
-  const url = canvas.toDataURL("image/jpeg", 0.88);
+  const url = canvas.toDataURL("image/jpeg", 0.92);
   baked.set(key, url);
   return url;
-}
-
-// Контур пятна заражения: неровный круг, у каждого участка свой и постоянный.
-// Размер — только подача ступени, а не радиус чего-либо в мире.
-export function blightBlob(site, radius) {
-  const rand = rng(SEED + site * 101);
-  const n = 18;
-  const pts = Array.from({ length: n }, (_, k) => {
-    const a = (k / n) * Math.PI * 2;
-    const r = radius * (0.84 + rand() * 0.28);
-    return [Math.cos(a) * r, Math.sin(a) * r];
-  });
-  // Сглаживаем через середины сторон: квадратичная кривая на каждую вершину.
-  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  const start = mid(pts[n - 1], pts[0]);
-  let d = `M${start[0].toFixed(1)} ${start[1].toFixed(1)}`;
-  pts.forEach((p, k) => {
-    const e = mid(p, pts[(k + 1) % n]);
-    d += `Q${p[0].toFixed(1)} ${p[1].toFixed(1)} ${e[0].toFixed(1)} ${e[1].toFixed(1)}`;
-  });
-  return `${d}Z`;
 }

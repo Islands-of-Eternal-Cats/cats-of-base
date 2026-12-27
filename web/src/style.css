@@ -829,375 +829,6 @@ main#stage.mode-cursor #mode-banner {
   gap: 4px;
   margin: 6px 0 8px;
 }
-/* Подпись группы в штабе: «Идут · 2», «В отряде, но не пойдут · 1». Первая
-   идёт вплотную к шапке отряда, остальные отбиваются сверху — иначе три
-   списка подряд читаются как один. */
-.crew-head {
-  margin-top: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 10px;
-}
-/* Шапка отряда в общем списке штаба (§12.349): клик выбирает, кто идёт. */
-/* Шапка на всю ширину (§12.356), шеврон свёртки — маленький, в правом верхнем
-   углу поверх неё: соседним узлом, потому что кнопка в кнопке недопустима. */
-.squad-head {
-  position: relative;
-  display: flex;
-  margin-top: 12px;
-}
-.squad-head:first-child {
-  margin-top: 0;
-}
-.squad-sel {
-  flex: 1;
-  min-width: 0;
-  height: 56px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-content: center;
-  align-items: center;
-  gap: 3px 12px;
-  font-weight: 600;
-  text-align: left;
-}
-/* Шапка отряда (§12.356) — раскладкой прежнего блока сводки: столбик силы
-   слева на обе строки, справа имя и под ним значки. Высота постоянная:
-   ничего не переносится. */
-.squad-title,
-.squad-line {
-  grid-column: 2;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Место под шеврон свёртки и карандаш правки (§12.359) — в строке имени:
-   строке значков ширина нужнее. Отступ — ниже, у `.squad-edit`. */
-.squad-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400;
-  font-size: 12px;
-}
-.squad-line .squad-stats .stat-row {
-  flex-wrap: nowrap;
-  gap: 8px;
-}
-/* Ни значок, ни подпись силы не ломаются посередине: «−50» без «%» на
-   следующей строке читалось мусором. */
-.squad-line .stat,
-.squad-line .stat-pair,
-.squad-force,
-/* У отряда в деле сила серая, как всё в его приглушённой шапке. */
-.squad-sel.away .squad-force b {
-  color: inherit;
-}
-.squad-force i {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.squad-line .stat-ic {
-  gap: 3px;
-}
-.squad-line .quiet {
-  color: var(--muted);
-  font-style: normal;
-}
-.squad-force {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 52px;
-  line-height: 1.1;
-}
-.squad-force b {
-  color: var(--accent);
-  font-size: 24px;
-  font-variant-numeric: tabular-nums;
-}
-.squad-force i {
-  color: var(--muted);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 400;
-}
-.squad-force b.next {
-  margin-left: 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-/* Стрелка свёртки состава (§12.353) — слева от имени, как у раскрывающихся
-   разделов тулбара. */
-.squad-tools {
-  position: absolute;
-  z-index: 1;
-  right: 6px;
-  top: 7px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.squad-fold {
-  width: 18px;
-  height: 18px;
-  min-width: 0;
-  padding: 0;
-  justify-content: center;
-  align-items: center;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
-.squad-fold:hover {
-  color: var(--text, #e6e8ee);
-  border-color: var(--line);
-}
-.squad-fold svg {
-  transition: transform 0.12s;
-}
-.squad-fold.open svg {
-  transform: rotate(90deg);
-}
-.squad-sel.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-/* Отряд на автомиссии (§12.438) не выбирается: его водит правило. Шапка
-   читается как обычно (сила, состав), но не нажимается — без подсветки. */
-.squad-sel.ruled {
-  cursor: default;
-}
-.squad-sel.ruled:hover {
-  border-color: var(--line);
-}
-/* Карандаш правки состава (§12.359) — левее стрелки свёртки. В режиме он
-   становится словом «Готово» в акценте, а шапка — двойной рамкой: режим
-   обязан быть виден сразу, иначе он то же скрытое состояние, что и было. */
-.squad-edit {
-  height: 18px;
-  min-width: 18px;
-  padding: 0 3px;
-  justify-content: center;
-  align-items: center;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.squad-edit:not(.off):hover {
-  color: var(--text, #e6e8ee);
-  border-color: var(--line);
-}
-.squad-edit.on {
-  padding: 0 7px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #1b1f2a;
-}
-.squad-edit.on:hover {
-  color: #1b1f2a;
-  border-color: var(--accent);
-}
-.squad-edit.off {
-  opacity: 0.35;
-  cursor: default;
-}
-.squad-title {
-  padding-right: 60px;
-}
-.squad-head.editing .squad-title {
-  padding-right: 104px;
-}
-.squad-head.editing .squad-sel {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-/* «+» и «−» в строке кота (§12.359): только в режиме правки, справа, по
-   размеру слота снаряжения. */
-.crew-edit {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  justify-content: center;
-  align-items: center;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1;
-}
-.crew-add:not(.off) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.crew-out:not(.off) {
-  border-color: var(--bad);
-  color: var(--bad);
-}
-.crew-edit.off {
-  opacity: 0.35;
-  cursor: default;
-}
-/* Отряд в деле выбирают, чтобы посмотреть его вылазку, — без жёлтого:
-   акцент выбора звал бы отправлять, а отправлять тут некого. */
-/* Отряд в деле приглушён, как строка ушедшего кота (`.tool.off`): его
-   смотрят, а не отправляют. Выбирается он по-прежнему. */
-.squad-sel.away {
-  opacity: 0.45;
-}
-.squad-sel.on.away {
-  color: inherit;
-  border-color: var(--line);
-}
-/* Отряд, который слушает приказы (§12.498, §12.531), — исключение: стоит он
-   снаружи, идёт на заказ или домой, выбирают его, чтобы командовать. Яркий,
-   как отряд дома, а выбранный — акцентом. */
-.squad-sel.away.field {
-  opacity: 1;
-}
-.squad-sel.on.away.field {
-  opacity: 1;
-  color: var(--accent);
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.squad-sel.on.away.field .squad-force b {
-  color: var(--accent);
-}
-/* Кто в отряде — с отступом под шапкой (§12.353): иначе состав читался
-   отдельным списком, а шапка следующего отряда — ещё одной строкой. */
-.squad-crew {
-  margin-left: 14px;
-}
-/* Раздел списка штаба: «Свободны» · «На вылазках». */
-.crew-head.crew-section {
-  margin-top: 18px;
-  font-size: 12px;
-  color: var(--accent, #e0c060);
-}
-/* Заказ, стадия и срок над шапкой отряда в деле — вплотную к ней. */
-.crew-head.crew-mission + .squad-head {
-  margin-top: 4px;
-}
-/* Полоса идущей вылазки (§12.389): прогноз и добыча слева, «Отменить» и
-   значки правила справа. Высота держится под кнопку — на уходе она пропадает,
-   и полоса не должна сжиматься под соседями. */
-.crew-trip {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-height: 24px;
-  margin: 2px 0 4px;
-}
-/* Круг правила у отряда дома (§12.400): подпись и ⏸/▶ × одной строкой,
-   подпись — в стиле шапки группы. */
-.crew-trip.crew-rule {
-  align-items: center;
-  margin-top: 10px;
-}
-.crew-trip-what.crew-rule-name {
-  display: flex;
-  gap: 6px;
-  margin: 0;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 10px;
-  white-space: nowrap;
-}
-.crew-rule-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.crew-rule-name .bad {
-  flex: none;
-}
-.crew-trip + .squad-head {
-  margin-top: 4px;
-}
-.crew-trip-what {
-  flex: 1;
-  min-width: 0;
-}
-.crew-trip-what .raidwin-verdict,
-.crew-trip-what .raidwin-loot,
-.crew-trip-what .raidwin-gather {
-  margin-top: 0;
-}
-/* Добыча переносится по фишкам, а не уезжает под кнопки: у дальних заказов
-   её пять-шесть видов и строка образцов ниже. Вердикт — целыми кусками. */
-.crew-trip-what .raidwin-verdict > * {
-  white-space: nowrap;
-}
-/* «до базы … · запас хода …» длиннее колонки — переносится по словам, иначе
-   уходит под «Домой». */
-.crew-trip-what .raidwin-verdict > i {
-  white-space: normal;
-}
-.crew-trip-what .raidwin-verdict,
-.crew-trip-what .raidwin-loot,
-.crew-trip-what .raidwin-gather {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-.crew-trip-act {
-  display: flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: 4px;
-  flex: none;
-}
-/* Кнопки полосы — одного роста: «Отменить» и значки правила (их общий
-   `.raid-icon` рассчитан на карточку заказа и тут вдвое выше строки). */
-.crew-trip-act .tool {
-  height: 24px;
-  min-width: 24px;
-  width: auto;
-  padding: 0 8px;
-  justify-content: center;
-  font-size: 12px;
-  line-height: 1;
-}
-.crew-head:first-child {
-  margin-top: 0;
-}
-.crew-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-/* Карточка кота — сама строка, а не кнопка в ней (§12.335): слоты и рация
-   стоят внутри рамки, справа. Вложить их в кнопку `.crew-pick` нельзя —
-   кнопка в кнопке недопустима, и разбор HTML закрыл бы внешнюю на первой же
-   внутренней. Поэтому рамку, фон и её состояния носит строка, а `.crew-pick`
-   остаётся прозрачной мишенью «зачислить / исключить» на всю левую часть. */
-.raidwin-crew .crew-row {
-  padding-right: 6px;
-  background: #1b1f2a;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-}
-.raidwin-crew .crew-row:has(> .crew-pick:not(.off):hover) {
-  border-color: #3b4560;
-}
-/* Рамки «в составе» нет (§12.353): кот стоит под шапкой своего отряда, и
-   жёлтым каждой строки отряд говорил о себе второй раз — а цветом в списке
-   говорят только причины (`idle`). */
-/* Но отмеченный свободный кот (§12.349) рамку держит (§12.355): под шапку он
-   не переезжает, и рамка — единственное, что говорит «пойдёт без отряда». */
-.raidwin-crew .crew-row:has(> .nearby-pick.on) {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-/* Строка в карточке заказа: состав уводит последних дежурных (§12.472). */
-.raidwin-radio {
-  color: var(--warn);
-}
 /* Перетаскивание котов (§12.392): призрак под курсором и зоны броска. */
 .crew-ghost {
   position: fixed;
@@ -1205,19 +836,6 @@ main#stage.mode-cursor #mode-banner {
   top: 0;
   z-index: 1000;
   pointer-events: none;
-  opacity: 0.92;
-}
-.crew-ghost .crew-row {
-  border-color: var(--accent);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-.crew-ghost-why {
-  position: absolute;
-  left: 8px;
-  bottom: -18px;
-  font-size: 11px;
-  color: var(--bad);
-  white-space: nowrap;
 }
 body.crew-dragging,
 body.crew-dragging * {
@@ -1233,99 +851,6 @@ body.crew-dragging * {
   outline: 2px dashed var(--bad);
   outline-offset: 2px;
   border-radius: 7px;
-}
-/* Пустое «Без отряда» на время жеста — место, куда бросить. */
-.raidwin-crew .crew-list[data-drop="free"]:empty {
-  min-height: 44px;
-  border: 1px dashed var(--line);
-  border-radius: 7px;
-}
-/* Остаётся дома на эту вылазку (§12.524): строка на месте, но бледная. */
-.raidwin-crew .crew-row:has(> .crew-pick.stay) {
-  border-style: dashed;
-}
-.crew-row .crew-pick.stay {
-  opacity: 0.5;
-}
-.raidwin-crew .crew-row:has(> .crew-pick.idle) {
-  border-color: var(--bad);
-  box-shadow: inset 0 0 0 1px var(--bad);
-}
-.raidwin-crew .crew-row .crew-pick,
-.raidwin-crew .crew-row .crew-pick.on,
-.raidwin-crew .crew-row .crew-pick.idle {
-  align-self: stretch;
-  background: none;
-  border-color: transparent;
-  box-shadow: none;
-}
-/* Имя, поле и занятие — в столбик, а не в строку: колонка штаба всё равно уже
-   окна, и в строку они сжимали друг друга до многоточия разом. Имя важнее —
-   оно и первое. */
-/* Строка кота в штабе: портрет слева, текст колонкой справа (§12.109). До него
-   отряд набирался из трёх строк вида `excellent / sp2 / sp3`, и решение о том,
-   кого брать в поле, принималось по идентификаторам. */
-.crew-row .crew-pick {
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-direction: row;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  font-size: 12px;
-}
-.crew-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.crew-id {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* «· Отряд 2» у чужого кота: приписка к имени, а не часть имени. Серым — потому
-   что группа уже сказала главное («в других отрядах»), а номер отвечает на
-   уточняющее «в каком именно». */
-.crew-at {
-  color: var(--muted);
-  font-style: normal;
-}
-/* Зачислен, но сейчас не пойдёт (спит, ранен). Рамка красная, а не погашенная:
-   кот из отряда не выпал, и снимать его не нужно — он пойдёт, когда встанет.
-   Это ответ на «почему сила отряда 0, когда в отряде трое». */
-.crew-row .crew-pick.idle {
-  border-color: var(--bad);
-  box-shadow: inset 0 0 0 1px var(--bad);
-}
-.crew-note {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-style: normal;
-  font-size: 11px;
-  white-space: nowrap;
-}
-/* Причина отказа, а не приписка «чем занят»: те же слова, но серым они читаются
-   как фон, а нужны ответом. */
-.crew-note.bad {
-  color: var(--bad);
-}
-/* Занятие, которое на «кого взять» не отвечает («дремлет», «несёт Лом»),
-   бледнее серого (§12.336): строка стоит всегда ради ровной высоты карточки,
-   но читаться наравне с «ждёт отряд» не должна. */
-.crew-note.quiet {
-  opacity: 0.6;
-}
-/* Занят наукой или мастерской: пойдёт, но бросит работу. Не отказ, а цена
-   решения — поэтому «ожидание», а не красный. */
-.crew-note.toil {
-  color: var(--warn);
 }
 /* Слоты снаряжения в строке кота (§12.293): с §12.335 — рядом, в строку,
    внутри карточки, между текстом и рацией. Колонкой из двух они задавали
@@ -1559,125 +1084,6 @@ body.crew-dragging * {
 }
 #craft[hidden] {
   display: none;
-}
-
-/* Факты заказа в штабе (§12.109): «о чём» слева, «что» справа. Шесть фактов,
-   склеенных через `·`, читались одним длинным предложением — формула срока,
-   вилка состава, две цены и награда стояли в ряд без признака, где кончается
-   одна мысль. Сетка их разводит, не отняв ни слова.
-
-   Первая колонка по содержимому, вторая — всё остальное: подписи короткие и
-   разной длины («срок», «награда»), а фиксированная ширина под самую длинную
-   отодвинула бы формулу срока, ради которой карточка и читается. */
-.raid-facts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  margin-top: 4px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--muted);
-}
-.raid-facts i {
-  font-style: normal;
-  text-align: right;
-  opacity: 0.75;
-}
-.raid-facts span {
-  color: var(--text);
-}
-
-/* Состав заказа: «работают» и «ждут рядом» (§12.464, §12.522). */
-.pips {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-wrap: wrap;
-}
-.pips em {
-  font-style: normal;
-  color: var(--muted);
-  margin-left: 4px;
-}
-.pip {
-  position: relative;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-.pip.cat {
-  border: 1px solid var(--line);
-  background: #0b0d12;
-}
-.portrait.pip-face {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  display: block;
-}
-.pip.cat.off {
-  opacity: 0.45;
-}
-/* Не потянет заказ (§12.555): кольцо — мешает уйти, серый значок — не мешает,
-   но работать его не поставить. Наведение кольца не гасит. */
-.pip.cat.lack,
-.pip.cat.lack:hover {
-  border-color: var(--bad);
-  box-shadow: 0 0 0 1.5px var(--bad);
-}
-/* Кольцо шире рамки: соседи расступаются, чтобы оно не легло на них. */
-.pip.cat.lack {
-  margin: 0 2px;
-}
-/* Через `.pip`: одиночный класс перебила бы краска `.raid-facts span`. */
-.pip .pip-lack {
-  position: absolute;
-  right: -5px;
-  bottom: -4px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--panel);
-  color: var(--bad);
-  pointer-events: none;
-}
-.pip .pip-lack.soft {
-  color: var(--muted);
-}
-.pip-lack .stat-g {
-  width: 9px;
-  height: 9px;
-}
-/* Ряд — зона броска: во всю ширину, а не по портретам. */
-.pips[data-work] {
-  display: flex;
-}
-.pip.act {
-  cursor: pointer;
-}
-.pip.act:hover {
-  border-color: var(--accent);
-}
-.pips.drop-ok {
-  outline: 2px dashed var(--accent);
-  outline-offset: 2px;
-  border-radius: 7px;
-}
-.crew-ghost > .pip {
-  display: block;
-}
-.pip.need {
-  border: 1.5px solid var(--text);
-  opacity: 0.7;
-}
-.pip.may {
-  border: 1.5px dashed var(--muted);
-  opacity: 0.6;
 }
 
 /* Портрет (§12.109). Круглый и с рамкой — он стоит среди прямоугольных панелей
@@ -2396,17 +1802,6 @@ body.crew-dragging * {
   text-decoration: line-through;
 }
 
-/* Заказ и «ходить сюда самому» — одно решение, разово или всякий раз (§12.67),
-   поэтому одна строка: кнопка заказа тянется, тумблер прижат справа. */
-.raid-line {
-  display: flex;
-  gap: 4px;
-  align-items: stretch;
-}
-.raid-line .raid-go {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 .raid-auto {
   flex: 0 0 auto;
   padding: 0 8px;
@@ -2427,40 +1822,6 @@ body.crew-dragging * {
   text-align: center;
   font-size: 13px;
 }
-/* Правило видно всегда — и когда отряд уже ушёл по нему: иначе снять его во
-   время вылазки нечем, а следующая уходит «сама». */
-.raid-rule {
-  display: flex;
-  /* Кнопок в строке больше нет: «Пауза» и «Снять» уехали значками в карточку
-     самого заказа, к которому правило и относится. Строка осталась ответом на
-     «что сейчас с правилом» словом. */
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--accent);
-}
-.raid-rule .raid-auto {
-  font-size: 11px;
-  padding: 2px 8px;
-}
-/* Правило живо, а заказ закрылся (§12.78): это не «выключено» и не «идёт» —
-   это тревога, и цвет у неё тот же, что у остальных отказов. Кнопку не
-   трогаем: «Снять» остаётся доступна. */
-.raid-rule.blocked > span {
-  color: var(--bad);
-  opacity: 1;
-}
-/* Правило живо и заказ открыт, а отряд стоит (§12.116). Это не отказ и не
-   выключено — это ожидание, и цвет у него предупреждающий, а не тревожный:
-   недобор чинится вписыванием кота в отряд, сбор — просто временем. Красным
-   тут врали бы обе новости. */
-.raid-rule.holding > span {
-  color: var(--warn);
-  opacity: 1;
-}
-
 /* Штаб вылазок (§12.71): состав и заказы рядом, в одном модальном окне.
    Тулбар шириной 190px не мог показать ни добычу целиком, ни цену решения, а
    состав правился в панели рации — то есть в другом месте экрана, чем прогноз,
@@ -2627,12 +1988,6 @@ body.rail-wide #screenbar .door-label {
 .screen .win-close {
   display: none;
 }
-/* Верхний ряд штаба держит только «Закрыть» (§12.359): имя отряда живёт в его
-   карточке, а на экране кнопка спрятана — ряд пуст и места не занимает. */
-.screen .raidwin-bare {
-  display: none;
-}
-
 .raidwin-box {
   display: flex;
   flex-direction: column;
@@ -2662,261 +2017,6 @@ body.rail-wide #screenbar .door-label {
 }
 .raidwin-close {
   flex: 0 0 auto;
-}
-.raidwin-tabs {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
-}
-.raidwin-tabs .raidwin-tab {
-  padding: 4px 10px;
-  font-size: 12px;
-}
-.raidwin-tabs .raidwin-tab.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* Три колонки (§12.199), и крайние уже: список котов — это имена, карта — это
-   кружки, а карточка заказа — пять строк цифр и все слова, которыми §12.80
-   держит цену на виду. Скроллятся порознь: длинный ростер не должен угонять
-   заказы за нижний край. */
-/* `flex: 1 1 auto` вместе с `min-height: 0` обязательны оба: без первого тело
-   растёт по содержимому и вылезает за коробку целиком, без второго флекс-элемент
-   не даёт себя сжать ниже содержимого — и в обоих случаях прокручиваться нечему,
-   хотя полоса при этом видна. */
-.raidwin-body {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 16px;
-  margin-top: 12px;
-  min-height: 0;
-  overflow: hidden;
-}
-.raidwin-col {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  /* Докрутив колонку до края, не уводим колесом страницу под окном. */
-  overscroll-behavior: contain;
-}
-.raidwin-crew {
-  flex: 0 0 300px;
-  border-right: 1px solid var(--line);
-  padding-right: 14px;
-}
-/* Карта — средняя колонка (§12.199). Ширина фиксированная, как у состава: граф
-   не тянется по содержимому, а колонка заказов обязана оставаться самой широкой
-   — в ней живут все слова, ради которых §12.80 держит цену на виду. Своей
-   прокрутки у неё нет: граф вписывается целиком, а подпись под ним короткая. */
-.raidwin-map {
-  flex: 0 0 340px;
-  border-right: 1px solid var(--line);
-  padding-right: 14px;
-  overflow-y: hidden;
-}
-.raidwin-jobs {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* Узкому экрану три колонки не по силам: карта уходит совсем, а не сжимается в
-   нечитаемую кашу. ⚠️ Цена этого — не только картинка: вместе с кружками
-   пропадает **выбор цели**, и зачистка уходит на самый запущенный очаг (тот,
-   что выбирает «авто», §12.199). Ответ «где горит» остаётся словами в причине
-   отказа под заказом (§12.53). Понадобится карта и здесь — ей нужен свой ярус
-   над колонками, а не четверть ширины между ними. */
-@media (max-width: 1100px) {
-  .raidwin-map {
-    display: none;
-  }
-}
-/* На экране (§12.301) колонки меняются ролями: карта забирает всё, что
-   остаётся между составом и заказами, — ради неё штаб и стал экраном, — а
-   заказы получают фиксированную ширину, которой хватает на слова §12.80.
-   Карте здесь нужен не «ярус над колонками», о котором говорит отказ выше, а
-   просто место: его и дал полный экран. Уходит она теперь на 900 px. */
-.screen .raidwin-crew {
-  flex: 0 0 340px;
-}
-.screen .raidwin-map {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.screen .raidwin-jobs {
-  flex: 0 0 min(520px, 36vw);
-}
-.screen .map-holder {
-  flex: 1 1 auto;
-}
-.screen .map-svg {
-  height: 100%;
-  max-height: none;
-}
-@media (max-width: 900px) {
-  .screen .raidwin-map {
-    display: none;
-  }
-}
-.raidwin-h {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-}
-
-/* Сила отряда — крупным числом: это то, что меняется от щелчка по коту, и
-   заметить перемену игрок должен не вчитываясь. */
-.raidwin-sum {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.raidwin-force {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.1;
-}
-.raidwin-force b {
-  color: var(--accent);
-  font-size: 24px;
-  font-variant-numeric: tabular-nums;
-}
-.raidwin-force span {
-  color: var(--muted);
-  font-size: 10px;
-}
-.raidwin-sumtext {
-  min-width: 0;
-  font-size: 12px;
-}
-
-/* Карточка заказа. Закрытая приглушена, но читается: лестница ответственности
-   — это то, к чему игрок идёт, и невидимая цель не тянет (§4.4). */
-.raidwin-card {
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.raidwin-card.off {
-  opacity: 0.72;
-}
-.raidwin-name {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-.raidwin-verdict {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
-}
-.raidwin-verdict i {
-  color: var(--muted);
-  font-style: normal;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.raidwin-verdict .good {
-  color: #86c06a;
-}
-.raidwin-verdict .warn {
-  color: var(--accent);
-}
-.raidwin-verdict .bad {
-  color: var(--bad);
-}
-/* Неготовый кот в шапке отряда — красным, и в строке «ведёт …» тоже (§12.189).
-   Перечень ниже это уже умел (`.cat-sub .bad`), а проводник в нём не стоит
-   вовсе (§12.187): без своего правила единственный неготовый кот отряда,
-   который как раз ведёт, не был бы помечен нигде в шапке. */
-.raidwin-sumtext .bad {
-  color: var(--bad);
-}
-.raidwin-loot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  margin-top: 2px;
-}
-/* У идущей вылазки собранное стоит в той же строке добычи вторым набором
-   фишек (§12.399): `margin-left: auto` у обоих делил бы свободное место
-   пополам, и второй набор встал бы посреди строки. */
-.raidwin-loot .cost + .cost {
-  margin-left: 0;
-  padding-left: 0;
-}
-/* Круг пола словами (§12.406): «обычно ▤ 1 иногда ⚙ 1» — одной группой
-   справа, как фишки обычной добычи. */
-.raidwin-loot .loot-mix {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.raidwin-loot .loot-mix .cost {
-  margin-left: 0;
-  padding-left: 0;
-}
-/* Образцы, которые принесёт отряд (§12.264), — своей строкой и акцентом:
-   ради них с прибором и ходят, и в общей добыче фишка терялась. */
-.raidwin-gather {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  margin-top: 2px;
-  color: #7fd6a0;
-  font-weight: 600;
-}
-.raidwin-gather i,
-.raidwin-loot > i {
-  color: var(--muted);
-  font-style: normal;
-  font-weight: 400;
-  font-size: 11px;
-}
-.raidwin-loot i {
-  color: var(--muted);
-  font-style: normal;
-  font-size: 11px;
-}
-/* Причина отказа — строкой в карточке, а не нативной подсказкой: по
-   `disabled`-кнопке браузер событий мыши не шлёт, и `title` на ней не
-   показывается никогда. Ровно там, где объяснение нужнее всего, его не было. */
-.raidwin-why {
-  margin-top: 4px;
-  color: var(--bad);
-  font-size: 11px;
-}
-.raidwin-act {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-.raidwin-act .nearby-go {
-  flex: 1 1 auto;
-  justify-content: center;
-}
-.raidwin-act .raid-go,
-.raidwin-act .go-go,
-.raidwin-act .field-order {
-  flex: 1 1 auto;
-  justify-content: center;
-}
-.raidwin-busy {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
 }
 /* Заказ, закрытый воротами, в тулбаре остаётся живой кнопкой — она ведёт в
    штаб, где причина написана словом (§12.71). Гасим её видом, а не
@@ -2953,14 +2053,6 @@ body.rail-wide #screenbar .door-label {
   text-decoration: none;
 }
 
-/* В штабе строка характеристик переносится, а не обрезается многоточием: она и
-   есть ответ на «кого взять», и «Реакция 1/2 · Вы…» отвечает ровно наполовину
-   (§12.71). Другого места у списка и нет — §12.80 убрала его из панели рации. */
-.raidwin-crew .crew-field {
-  white-space: normal;
-  overflow: visible;
-}
-
 /* Реакция в строке кота видна всегда, но выделена — только когда работает
    (§12.71): подсвеченное число значит «вот из-за чего вычет», обычное — «есть,
    но в дело не идёт». Без самого числа «сложность не изменит» читалось как
@@ -2977,16 +2069,6 @@ body.rail-wide #screenbar .door-label {
   align-items: center;
   gap: 2px;
   cursor: help;
-}
-/* Суммарные свойства отряда в сводке штаба (§12.340): те же значки, что в
-   строке кота, только чуть крупнее — это итог, а не слагаемое. */
-.raidwin-sumtext .squad-stats {
-  font-size: 13px;
-  margin-top: 2px;
-}
-.raidwin-sumtext .squad-stats .stat-g {
-  width: 15px;
-  height: 15px;
 }
 /* Значки строки — рядом через отступ, без «·» между ними (§12.334). */
 .crew-field .stat-row {
@@ -3029,24 +2111,6 @@ body.rail-wide #screenbar .door-label {
 .crew-field .cut {
   color: #86c06a;
   font-weight: 600;
-}
-/* «Станет» (§12.293): прогноз, когда отряд наденет приписанное, — рядом с
-   нынешним, тоном ожидания. */
-.raidwin-force b.next {
-  color: var(--warn);
-  font-size: 15px;
-}
-.raid-next {
-  color: var(--warn);
-}
-.raid-next svg {
-  width: 14px;
-  height: 14px;
-  vertical-align: -2px;
-}
-/* «Наденет: …» (§12.293): приписано, кот ещё не сходил — ожидание, не отказ. */
-.crew-field .toil {
-  color: var(--warn);
 }
 /* Цена рядом с выигрышем (§12.256): сбор образцов удлиняет работу, и число
    красное — зелёным оно читалось бы как польза. */
@@ -4056,25 +3120,10 @@ body.rail-wide #screenbar .door-label {
 /* Карта внешнего мира (§12.198) — витрина соседства, а не пульт.
    Кнопок отправки здесь нет намеренно: решение живёт в штабе, где рядом состав
    и прогноз (§12.75). */
-.map-holder {
-  display: flex;
-  flex: 0 1 auto;
-  justify-content: center;
-  min-height: 0;
-  padding: 2px 0 8px;
-}
 .map-svg {
+  display: block;
   width: 100%;
-  max-height: 42vh;
-  border-radius: 6px;
-}
-/* Пятно заражения (§12.305): штриховка цветом очага, край чуть плотнее. */
-.map-blight {
-  fill: url(#map-hatch);
-  stroke: var(--bad);
-  stroke-width: 1.5;
-  stroke-opacity: 0.65;
-  pointer-events: none;
+  height: 100%;
 }
 /* Куда расползётся очаг (§12.437): стрелка и призрак будущего пятна —
    пунктиром, потому что очага там ещё нет. Пульс говорит «скоро». */
@@ -4138,23 +3187,11 @@ body.rail-wide #screenbar .door-label {
   fill: #0c1517;
   stroke: var(--line);
 }
-/* Кольца дальности вокруг базы (§12.310) — та же мера, что клетки. */
-.map-range {
-  fill: none;
-  stroke: rgba(130, 215, 225, 0.13);
-  stroke-width: 1;
-  pointer-events: none;
-}
 .map-gridline {
   fill: none;
   /* Светлая: под сеткой рельеф (§12.305). Едва видна: главное мерило теперь кольца (§12.310). */
   stroke: rgba(190, 225, 225, 0.05);
   stroke-width: 1;
-}
-.map-scale {
-  fill: var(--muted);
-  font-size: 11px;
-  pointer-events: none;
 }
 /* Ребро — это «куда очаг может пойти», а не дорога: дорогу мерят от базы
    (§12.292), а ребро связывает соседей (§12.198). Поэтому линия тонкая и
@@ -4190,9 +3227,6 @@ body.rail-wide #screenbar .door-label {
 .map-lair {
   cursor: pointer;
 }
-.map-lair:hover .map-halo {
-  fill-opacity: 0.3;
-}
 .map-lair.unknown .map-hex {
   stroke: var(--tint);
   stroke-dasharray: 3 3;
@@ -4206,15 +3240,6 @@ body.rail-wide #screenbar .door-label {
 }
 .map-lair.held {
   opacity: 0.55;
-}
-.map-lair.on .map-halo {
-  fill-opacity: 0.24;
-  stroke: #eef6f6;
-  stroke-opacity: 1;
-  stroke-width: 2;
-}
-.map-lair.fresh .map-stage {
-  fill: var(--accent);
 }
 /* Куда дойдёт отряд снаружи (§12.498): клик — «иди сюда». С §12.510 гексы
    не подсвечены — карта и так видна, — загораются только под курсором.
@@ -4265,15 +3290,6 @@ body.rail-wide #screenbar .door-label {
   stroke: var(--tint);
   stroke-width: 2;
 }
-/* Ореол заливкой, а не фильтром: `drop-shadow` пересчитывался бы с каждым кадром,
-   где едет значок отряда (тот же довод, что у `feTurbulence`, §12.305). */
-.map-halo {
-  fill: var(--tint);
-  fill-opacity: 0.14;
-  stroke: var(--tint);
-  stroke-opacity: 0.25;
-  stroke-width: 1;
-}
 .map-glyph {
   fill: var(--tint, #cfe3e0);
   pointer-events: none;
@@ -4281,49 +3297,6 @@ body.rail-wide #screenbar .door-label {
 .map-plate {
   fill: rgba(6, 11, 13, 0.82);
   pointer-events: none;
-}
-/* Счёт заказов и ступень очага — кружком в углу (§12.310): центр занял глиф места. */
-.map-count circle {
-  fill: #101c20;
-  stroke: var(--tint);
-  stroke-width: 1.5;
-}
-.map-site.hot .map-count circle {
-  fill: var(--bad);
-  stroke: var(--bad);
-}
-/* Заражённый участок красится заливкой, а густота её — доля ступени к пределу
-   (см. `syncRaidMap`): ступеней у породы бывает сколько угодно, и словаря
-   цветов под них не завести. */
-.map-site.hot .map-ring {
-  fill: var(--bad);
-  stroke: var(--bad);
-}
-/* Выбор — светлой рамкой по ореолу: цвет кольца занят типом места (§12.310). */
-.map-site.on .map-halo {
-  fill-opacity: 0.24;
-  stroke: #eef6f6;
-  stroke-opacity: 1;
-  stroke-width: 2;
-}
-.map-stage {
-  fill: var(--text);
-  font-size: 11px;
-  font-weight: 700;
-  text-anchor: middle;
-  pointer-events: none;
-}
-/* Остаток места, которое разбирают по кускам (§12.546). */
-.map-stock {
-  pointer-events: none;
-}
-.map-stock-back {
-  fill: rgba(8, 14, 16, 0.85);
-  stroke: var(--tint);
-  stroke-width: 0.75;
-}
-.map-stock-left {
-  fill: var(--tint);
 }
 .map-name {
   fill: var(--text);
@@ -4338,21 +3311,9 @@ body.rail-wide #screenbar .door-label {
   stroke: #82d7e1;
   stroke-width: 2.5;
 }
-.map-home-halo {
-  fill: rgba(130, 215, 225, 0.1);
-  stroke: rgba(130, 215, 225, 0.35);
-  stroke-width: 1;
-  /* Ореол — окрестности (§12.349): бледнеет с каждым заметным выходом,
-     долю даёт ядро (`NearbySnap::left`). */
-  opacity: var(--near, 1);
-}
 /* База — вход в окрестности (§12.349): кликается, выбранная светится. */
 .map-home.pick {
   cursor: pointer;
-}
-.map-home.on .map-home-halo {
-  fill: rgba(130, 215, 225, 0.28);
-  stroke: rgba(130, 215, 225, 0.8);
 }
 /* База до осмотра входа (§12.422) — силуэт «?», как неразведанный участок
    (§12.320), но кликается: осмотр и есть её заказ. Проявляется вспышкой. */
@@ -4360,16 +3321,11 @@ body.rail-wide #screenbar .door-label {
   display: inline;
 }
 .map-home.fog .map-glyph,
-.map-home.fog .map-name,
-.map-home.fog .map-plate {
+.map-home.fog .map-label {
   display: none;
 }
 .map-home.fog .map-hex {
   stroke: var(--muted);
-  stroke-dasharray: 3 4;
-}
-.map-home.fog .map-home-halo {
-  fill: none;
   stroke-dasharray: 3 4;
 }
 .map-home-flash {
@@ -4448,13 +3404,6 @@ body.rail-wide #screenbar .door-label {
   font-weight: 700;
   text-anchor: middle;
 }
-/* Участок без дела (§12.319) — тусклым: прозрачностью, а не `filter`, по
-   доводу `.map-halo`. Выбранный держит рамку выбора в полную силу. */
-.map-site.idle .map-ring,
-.map-site.idle .map-glyph,
-.map-site.idle:not(.on) .map-halo {
-  opacity: 0.35;
-}
 .map-site.idle .map-name {
   fill: var(--muted);
 }
@@ -4475,10 +3424,8 @@ body.rail-wide #screenbar .door-label {
 .map-site.fog .map-fog-mark {
   display: inline;
 }
-.map-site.fog .map-halo,
 .map-site.fog .map-glyph,
-.map-site.fog .map-name,
-.map-site.fog .map-plate {
+.map-site.fog .map-label {
   display: none;
 }
 .map-site.fog .map-ring {
@@ -4488,25 +3435,6 @@ body.rail-wide #screenbar .door-label {
 }
 .map-site.mine .map-ring {
   stroke-dasharray: 4 3;
-}
-/* Непрочитанный заказ на участке красит число в кружке акцентом (§12.245) —
-   та же метка, что точка на дверях реестров, только на самом счёте. */
-.map-site.fresh .map-stage {
-  fill: var(--accent);
-}
-.map-note {
-  display: flex;
-  flex-direction: column;
-  /* Высота постоянная — под самый длинный случай: имя участка, очаг, его
-     следующая ступень и «сюда идёт Отряд N» (`syncRaidMap`). Карта берёт
-     остаток колонки, и подпись, растущая по строкам, ужимала бы её на каждом
-     выборе участка (§12.301): карта обязана стоять одного размера. */
-  flex: 0 0 auto;
-  height: 96px;
-  overflow: hidden;
-  gap: 3px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
 }
 .map-h {
   color: var(--accent);
@@ -4950,24 +3878,8 @@ body.rail-wide #screenbar .door-label {
   opacity: 0.6;
 }
 
-/* Имя отряда в шапке штаба (§12.300): подпись-дверь в правку, как `.keep-val`. */
-/* Правка имени отряда (§12.300, §12.359): карандаш у имени в карточке
-   отряда (только в правке состава), поле — поверх имени, соседом кнопки-шапки
-   в `.squad-head`. */
-.squad-rename {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  padding: 2px;
-  border-radius: 3px;
-  color: var(--muted);
-  cursor: text;
-  vertical-align: middle;
-}
-.squad-rename:hover {
-  color: var(--accent);
-  background: rgba(255, 255, 255, 0.06);
-}
+/* Правка имени отряда (§12.300, §12.359): поле — поверх имени, соседом
+   кнопки-шапки в `.squad-head`. */
 .squad-head.renaming .squad-title {
   visibility: hidden;
 }
@@ -5152,7 +4064,6 @@ body.rail-wide #screenbar .door-label {
   justify-content: center;
   gap: 10px;
   flex: 1 1 auto;
-  min-height: 260px;
   text-align: center;
 }
 .home-report-h {
@@ -5190,47 +4101,6 @@ body.rail-wide #screenbar .door-label {
     box-shadow: 0 0 0 10px rgba(224, 192, 96, 0);
     background: transparent;
   }
-}
-
-/* Столы и отряды в штабе (§12.469): счёт столов слева, «+ Отряд» справа. */
-.raidwin-tables {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.raidwin-tables .squad-new {
-  font-size: 12px;
-  padding: 3px 10px;
-}
-/* «+ Отряд» горит, когда есть кого собрать или влить (§12.504). */
-.raidwin-tables .squad-new.lit {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.squad-head .squad-del {
-  height: 18px;
-  min-width: 18px;
-  padding: 0 3px;
-  justify-content: center;
-  align-items: center;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-  font-size: 11px;
-}
-.squad-head .squad-del:hover {
-  color: var(--text, #e6e8ee);
-  border-color: var(--line);
-}
-/* Взведённый крестик (§12.471) — словом и красным: второй клик удаляет. */
-.squad-head .squad-del.armed {
-  padding: 0 7px;
-  border-color: var(--bad, #e06c6c);
-  color: var(--bad, #e06c6c);
 }
 
 /* Окно «Найм», группа «Не хватает платы» (§12.473): недостача словом перед
