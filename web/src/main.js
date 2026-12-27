@@ -489,6 +489,12 @@ const cancelCraftAt = (node) =>
     y: Number(node.dataset.y),
   });
 onPanelClick(cellEl, ".craft-cancel", cancelCraftAt);
+// «×» панели клетки снимает выбор с клетки; выбранные коты остаются.
+onPanelClick(cellEl, ".cat-x", () => {
+  selectedCell = null;
+  updateSelectionOverlay();
+  cellEl.hidden = true;
+});
 // «Снять с учёбы» (§12.147) — третья кнопка панели клетки после «на склад» и
 // «Отменить», и по тому же правилу: она стоит у той клетки, о которой говорит.
 // Ключ — сам кот: за партами одного домена их бывает несколько.
@@ -496,6 +502,13 @@ onPanelClick(cellEl, ".craft-cancel", cancelCraftAt);
 // `sendAction`, выделение не трогаем (§12.57). Делегированием — панель живёт
 // один кадр (§12.84).
 onPanelClick(catEl, ".cat-file", (node) => openDossier(node.dataset.id));
+// «×» панели кота отпускает всех выбранных: оставь прочих — и на место закрытой
+// панели тут же встала бы панель соседа. Клетку не трогает — у неё панель своя.
+onPanelClick(catEl, ".cat-x", () => {
+  selectedUnits = [];
+  updateSelectionOverlay();
+  catEl.hidden = true;
+});
 onPanelClick(cellEl, ".study-off", (node) =>
   sendAction({ type: "unteach", id: node.dataset.id }),
 );
@@ -5667,7 +5680,8 @@ function renderCatPanel(entities) {
       (crew
         ? ` · <span class="raid-open raid-link" data-x="${e.crew_x}" data-y="${e.crew_y}">${esc(crew)}</span>`
         : "") +
-      "</div></div>",
+      "</div>" +
+      '<button class="cat-x" data-key="cat-x" aria-label="Закрыть">×</button></div>',
   ];
   if (selectedUnits.length > 1) {
     parts.push(
@@ -5870,8 +5884,9 @@ function renderCellPanel(snap) {
     // ⚠️ **Стоит он перед именем, а не после** (§12.218): значок один и тот же
     // на все шесть мест, и в конце строки его место плавало — за именем, за
     // ценой, за координатами, — то есть глазами его каждый раз искали заново.
-    `<div class="cat-name">${def ? wikiMark(`tile:${def.id}`) : ""}` +
-      `${esc(name)} <span class="cell-at">${x}, ${y}</span></div>`,
+    `<div class="cat-head"><div class="cat-name">${def ? wikiMark(`tile:${def.id}`) : ""}` +
+      `${esc(name)} <span class="cell-at">${x}, ${y}</span></div>` +
+      '<button class="cat-x" data-key="cell-x" aria-label="Закрыть">×</button></div>',
   ];
 
   // Что случится по второму клику — до всего остального: приказ двухшаговый, и
