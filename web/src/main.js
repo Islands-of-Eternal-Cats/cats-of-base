@@ -1219,6 +1219,25 @@ function settleRosterView() {
     setRosterView(null);
 }
 // Выбрать отряд в деле — с карты, из списка или из полоски; повторно — снять.
+// Выбранный отряд кончил работу на выбранном месте или бросил её — место
+// отпускаем (§12.562): держал его заказ, а отряд уже в пути. Кликнул игрок в
+// это место снова — выбор его, и здесь он не снимается.
+let placeHeld = null;
+function settleTripPlace(raid) {
+  const m =
+    raid ??
+    (rosterView?.k === "trip"
+      ? missionsOut.find((o) => tripFold(o) === rosterView.key)
+      : null);
+  const held =
+    m && pickedPlace() && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
+  if (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`) {
+    dropMapPick();
+    setRosterView({ k: "trip", key: tripFold(m) });
+    viewPlace = placeKey();
+  }
+  placeHeld = held;
+}
 function pickTrip(m) {
   if (sceneRaid(m)) return;
   const key = tripFold(m);
@@ -22355,6 +22374,7 @@ function renderRaidWindow() {
     ? missionsOut.find((m) => missionHolds(m, sel.x, sel.y))
     : null;
 
+  settleTripPlace(raid);
   settleRosterView();
   syncCrewRows(sel);
   // Правка состава — сразу и поле имени (§12.556).
