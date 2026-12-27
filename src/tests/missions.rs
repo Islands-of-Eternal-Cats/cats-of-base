@@ -912,6 +912,36 @@ fn the_same_mission_is_not_taken_twice() {
     assert_eq!(sim.raid_count(), 1, "хотя узел свободен");
 }
 
+/// Идёт ли кто-то по заказу домой, отработав (§12.563).
+fn returning(sim: &mut Sim, def: usize) -> bool {
+    let mut q = sim.world.query::<&Mission>();
+    q.iter(&sim.world).any(|m| m.def == def && m.done())
+}
+
+/// Отработавший отряд заказа не держит (§12.563): второй выходит, пока первый
+/// ещё несёт добычу, и довозят оба.
+#[test]
+fn a_finished_order_is_free_before_the_squad_is_back() {
+    let mut sim = sim_with_nodes(2);
+    let m = sim.set_mission(1, 30, &[(0, 5)]);
+    assert!(sim.launch(m, squad(&["a"])));
+    while !returning(&mut sim, m) {
+        assert!(!sim.launch(m, squad(&["b"])), "до конца работы заказ занят");
+        sim.tick_n(1);
+    }
+    assert!(sim.is_away("a"), "первый ещё в дороге");
+    assert!(sim.launch(m, squad(&["b"])), "а заказ уже свободен");
+    assert_eq!(sim.raid_count(), 2);
+
+    assert!(sim.cancel_mission(m), "отзыв находит того, кто не ушёл");
+    assert!(!sim.in_squad("b") && sim.in_squad("a"));
+    assert!(sim.launch(m, squad(&["b"])));
+
+    sim.tick_n(120);
+    assert_eq!(sim.raid_count(), 0, "вернулись оба");
+    assert_eq!(sim.scrap_total(), 10, "и добыча у каждого своя");
+}
+
 /// Отмена адресуется заказом и трогает **только свою** вылазку. До §12.59
 /// отменять было нечего выбирать: миссия была одна.
 #[test]

@@ -149,7 +149,7 @@ impl Sim {
         let Some(def) = self.world.resource::<PrologueRules>().0 else {
             return false;
         };
-        if self.world.resource::<Raids>().0.contains(&def) || self.mission_on(def, None).is_some() {
+        if self.world.resource::<Raids>().0.contains(&def) || self.mission_of(def).is_some() {
             return false;
         }
         let max = self.world.resource::<MissionRules>().0[def].squad_max;

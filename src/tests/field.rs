@@ -59,7 +59,7 @@ impl Sim {
     }
 
     /// Тикать, пока отряд не уйдёт за шлюз.
-    fn tick_until_away(&mut self, unit: &str) {
+    pub(super) fn tick_until_away(&mut self, unit: &str) {
         for _ in 0..200 {
             if self.is_away(unit) {
                 return;
@@ -295,6 +295,23 @@ fn a_working_raid_refuses_its_own_order() {
     let field = sim.field_now().expect("снаружи");
     assert_eq!(field.work, 10, "работа цела");
     assert_eq!(field.carried, vec![(0, 10)], "собранное при отряде");
+}
+
+/// Заказ рядом с базой берут только с базы (§12.559): отряд снаружи его не
+/// берёт ни приказом, ни прогнозом.
+#[test]
+fn a_field_squad_never_takes_an_order_near_the_base() {
+    let (mut sim, near, far) = working_raid(true, 10);
+    sim.set_nearby(far);
+    let mission = sim.only_mission();
+    assert_eq!(sim.field_gate(mission, far, None).0, "base");
+    assert!(!sim.field_order(GATE.0, GATE.1, far, -1));
+    let mut q = sim.world.query::<&Mission>();
+    assert_eq!(
+        q.single(&sim.world).expect("одна").def,
+        near,
+        "заказ прежний"
+    );
 }
 
 /// Заказ с `partial` отдаёт брошенной работой добычу по отработанному — всеми

@@ -381,33 +381,16 @@ impl Sim {
         raids + held
     }
 
-    /// Вылазка по этому заказу, если она уже идёт: двух одинаковых не бывает
-    /// (§12.59). По нему же её и отменяют, потому что порядок обхода сущностей
+    /// Вылазка по этому заказу, если она уже идёт, — и та, что несёт добычу
+    /// домой: ещё не отработавшая первой, такая одна (§12.59, §12.563). По нему
+    /// же её и отменяют, потому что порядок обхода сущностей
     /// ECS недетерминирован (§11). У заказа мастерской ключ с §12.96 другой —
     /// клетка (`order_at`): заказов на один рецепт бывает несколько.
-    fn mission_of(&mut self, def: usize) -> Option<Entity> {
+    pub(crate) fn mission_of(&mut self, def: usize) -> Option<Entity> {
         let mut q = self.world.query::<(Entity, &Mission)>();
         q.iter(&self.world)
-            .find(|(_, m)| m.def == def)
-            .map(|(e, _)| e)
-    }
-
-    /// Вылазка, которая **занимает** этот заказ в этом месте (§12.315). У
-    /// обычного заказа место одно, и ответ тот же, что у `mission_of`. У
-    /// зачистки целей столько, сколько горящих гексов (§12.198, §12.495), и
-    /// ключ у неё — пара (заказ, гекс): два отряда в один гекс не идут, в
-    /// разные — идут. Ключ «только заказ» держал бы второй отряд дома, пока
-    /// первый жжёт другой гекс, хотя тушить есть что и есть кому.
-    pub(crate) fn mission_on(&mut self, def: usize, spot: Option<Hex>) -> Option<Entity> {
-        let per_site = self
-            .world
-            .resource::<MissionRules>()
-            .0
-            .get(def)
-            .is_some_and(|r| r.targeted());
-        let mut q = self.world.query::<(Entity, &Mission)>();
-        q.iter(&self.world)
-            .find(|(_, m)| m.def == def && (!per_site || m.spot == spot))
+            .filter(|(_, m)| m.def == def)
+            .min_by_key(|(_, m)| (m.done(), m.gone, m.node))
             .map(|(e, _)| e)
     }
 
@@ -415,13 +398,20 @@ impl Sim {
     fn spots_taken(&mut self, def: usize) -> Vec<Hex> {
         let mut q = self.world.query::<&Mission>();
         q.iter(&self.world)
-            .filter(|m| m.def == def)
+            .filter(|m| m.def == def && !m.done())
             .filter_map(|m| m.spot)
             .collect()
     }
 
     /// Есть ли кого спасать: хоть один кот остался в плену (§12.40).
+    ///
+    /// Кого уже ведут домой, спасать не надо (§12.563): свободны пленные станут
+    /// только на базе, а заказ спасатели отпустили сразу.
     fn has_captive(&mut self) -> bool {
+        let mut q = self.world.query::<&Mission>();
+        if q.iter(&self.world).any(|m| m.field.rescued) {
+            return false;
+        }
         let mut q = self.world.query_filtered::<Entity, With<Captive>>();
         q.iter(&self.world).next().is_some()
     }
@@ -501,6 +491,7 @@ impl Sim {
             },
             room: self.nearby_room(def),
             road_toll: self.walk_rate() * travel(&rule, Crew::default()),
+            shared: self.raid_is_shared(def, &rule, None),
             reserve: self.reserve_snap(def, &rule),
         }
     }
@@ -563,16 +554,93 @@ impl Sim {
 
     /// Порция следующего выполнения при полной доле (§12.349, §12.546) — то же
     /// `Reserves::portion`, что и в `run_missions`.
+    ///
+    /// Что обещано отрядам, которые место уже разбирают, сюда не входит
+    /// (§12.564).
     pub(crate) fn raid_portion(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
         let turn = self.world.resource::<RaidTally>().of(def);
-        self.world
-            .resource::<Reserves>()
-            .portion(def, rule, turn, &[])
+        let mut portion = rule.loot_for(turn).to_vec();
+        if rule.reserve > 0 {
+            for (item, left) in self.raid_claims(def, rule, None).rest {
+                for p in portion.iter_mut().filter(|p| p.0 == item) {
+                    p.1 = p.1.min(left);
+                }
+            }
+        }
+        portion
+    }
+
+    /// Кому сколько обещано на месте с запасом (§12.564); `but` — ключ вылазки,
+    /// которую не считать.
+    fn raid_claims(
+        &self,
+        def: usize,
+        rule: &MissionRule,
+        but: Option<(i32, i32)>,
+    ) -> crate::missions::Claims {
+        let mut q = self.world.try_query::<&Mission>();
+        let missions: Vec<&Mission> = q
+            .as_mut()
+            .map(|q| q.iter(&self.world).collect())
+            .unwrap_or_default();
+        crate::missions::claims(
+            def,
+            rule,
+            self.world.resource::<RaidTally>().of(def),
+            self.world.resource::<Reserves>(),
+            self.world.resource::<ItemRules>(),
+            self.world.resource::<FieldRules>().step(),
+            self.world.resource::<SiteRules>().1,
+            missions
+                .into_iter()
+                .filter(|m| but.is_none_or(|k| m.key() != k)),
+        )
+    }
+
+    /// Можно ли разбирать место вместе с теми, кто там уже есть (§12.564): у
+    /// него есть запас, и после них что-то останется. Одно выражение на заявку,
+    /// полевой приказ и снимок.
+    fn raid_is_shared(&self, def: usize, rule: &MissionRule, me: Option<(i32, i32)>) -> bool {
+        rule.reserve > 0
+            && Reserves::worth(
+                &self.raid_claims(def, rule, me).rest,
+                rule,
+                self.world.resource::<ItemRules>(),
+            )
+    }
+
+    /// Занят ли заказ другим отрядом (§12.59); `me` — вылазка, которая
+    /// спрашивает. У зачистки и логова ключ — пара (заказ, гекс): в один гекс
+    /// двое не идут, в разные — идут (§12.315, §12.495).
+    ///
+    /// Отработавший отряд заказа не держит (§12.563), а место с запасом
+    /// разбирают вместе, пока на нём есть что обещать следующему (§12.564).
+    fn order_taken(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        spot: Option<Hex>,
+        me: Option<Entity>,
+    ) -> bool {
+        let per_site = rule.targeted();
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        let held = q.iter(&self.world).any(|(e, m)| {
+            Some(e) != me && m.def == def && !m.done() && (!per_site || m.spot == spot)
+        });
+        let key = me
+            .and_then(|e| self.world.get::<Mission>(e))
+            .map(Mission::key);
+        held && !self.raid_is_shared(def, rule, key)
     }
 
     /// Порция идущей вылазки — та, с которой отряд начинал: остаток места
     /// вместе с уже собранным (§12.548).
     fn mission_portion(&self, m: &Mission, rule: &MissionRule) -> Vec<(usize, i32)> {
+        if rule.reserve > 0
+            && let Some(mine) = self.raid_claims(m.def, rule, None).of(m.key())
+        {
+            return mine.clone();
+        }
         let turn = self.world.resource::<RaidTally>().of(m.def);
         self.world
             .resource::<Reserves>()
@@ -635,7 +703,7 @@ impl Sim {
             .filter(|(s, id)| {
                 self.world
                     .get::<Mission>(s.0)
-                    .is_some_and(|m| m.def == def && m.works(&id.0))
+                    .is_some_and(|m| m.def == def && !m.done() && m.works(&id.0))
             })
             .count();
         Some(most.saturating_sub(taken))
@@ -5935,7 +6003,7 @@ impl Sim {
         match self.nearby_room(def) {
             Some(0) => return false,
             Some(_) => {}
-            None if self.mission_on(def, spot).is_some() => return false,
+            None if self.order_taken(def, &rule, spot, None) => return false,
             None => {}
         }
         // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
@@ -6360,9 +6428,9 @@ impl Sim {
     /// Ворота приказа «иди и выполни заказ» (§12.498) и срок звена — дорога
     /// до места плюс работа. Пусто — можно; иначе тег: `home` · `same`
     /// (этот заказ отряд сейчас и делает: приказ начал бы работу заново) ·
-    /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `closed`
-    /// (ворота заказа: известность, репутация, технология, место) · `big` ·
-    /// `taken` · `lacks` · `hurt` · `tired` · `hungry`.
+    /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
+    /// рядом с базой берут только с базы, §12.559) · `closed` (ворота заказа:
+    /// известность, репутация, технология, место) · `taken` · `lacks` · `hurt` · `tired` · `hungry`.
     ///
     /// Ворота заказа — те же, что у заявки с базы (`launch_at`), кроме
     /// заросшего входа: отряд уже снаружи. Запас — «дойти, сделать, вернуться
@@ -6418,6 +6486,9 @@ impl Sim {
         if rule.home || rule.auto || rule.alone.is_some() {
             return Err("story");
         }
+        if rule.nearby {
+            return Err("base");
+        }
         let Some((site, spot)) = aim_of(
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
@@ -6459,16 +6530,9 @@ impl Sim {
             .into_iter()
             .map(|(e, _)| e)
             .collect();
-        // Мест на «Пошарить рядом» не осталось (§12.363); отряд больше предела
+        // Двух вылазок по одному заказу не бывает (§12.59). Отряд больше предела
         // отказом не бывает: лишние ждут рядом (§12.522).
-        if self.nearby_room(def) == Some(0) {
-            return Err("big");
-        }
-        // Двух вылазок по одному заказу не бывает (§12.59), кроме «Пошарить
-        // рядом» (§12.363): там предел по котам, он проверен выше.
-        if self.nearby_room(def).is_none()
-            && self.mission_on(def, spot).is_some_and(|e| e != mission_e)
-        {
+        if self.order_taken(def, &rule, spot, Some(mission_e)) {
             return Err("taken");
         }
         let pace = self.hex_pace(&cats);
@@ -8189,7 +8253,7 @@ impl Sim {
                 .collect()
         };
         for def in defs {
-            if self.mission_on(def, None).is_some() {
+            if self.mission_of(def).is_some() {
                 continue;
             }
             // Специалиста автоматика не уводит (§12.480): его роль на базе —

@@ -442,3 +442,114 @@ fn the_shipped_ruleset_outlives_its_junkyard() {
         );
     }
 }
+
+// --- вместе на одном месте (§12.564) ----------------------------------------
+
+/// Место на `loads` ходок по двадцать, два стола и четверо котов.
+fn shared_quarry(loads: i32) -> (Sim, usize) {
+    let mut sim = sim_from(&["#######", "#ab.cd#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(1, 2, 1);
+    sim.force_tile(2, 2, 1);
+    let near = sim.set_mission(2, 10, &[(0, 20)]);
+    sim.set_mission_work(near, 40);
+    sim.set_partial(near);
+    sim.set_reserve(near, loads, 0);
+    (sim, near)
+}
+
+/// Что обещано следующему отряду.
+fn next_share(sim: &Sim, def: usize) -> i32 {
+    let rule = sim.world.resource::<MissionRules>().0[def].clone();
+    sim.raid_portion(def, &rule)[0].1
+}
+
+fn mission_of_cat(sim: &mut Sim, id: &str) -> Entity {
+    let mut q = sim.world.query::<(&UnitId, &Squad)>();
+    q.iter(&sim.world)
+        .find(|(u, _)| u.0 == id)
+        .expect("в отряде")
+        .1
+        .0
+}
+
+/// Двое разбирают место разом: первому — полная ходка, второму — остаток, как и
+/// обещал прогноз, а вместе — ровно то, что лежало. Третьему обещать нечего.
+#[test]
+fn two_squads_work_one_place_and_share_what_is_left() {
+    let (mut sim, near) = shared_quarry(2);
+    sim.world.resource_mut::<Reserves>().take(near, &[(0, 10)]);
+    assert_eq!(next_share(&sim, near), 20);
+    assert!(sim.launch(near, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    assert_eq!(next_share(&sim, near), 10, "обещанное первым вычтено");
+    assert!(sim.raid_gates(near).shared);
+    assert!(sim.launch(near, cats(&["c", "d"])), "второй — туда же");
+    assert!(!sim.raid_gates(near).shared, "третьему нечего");
+
+    let mut together = false;
+    for _ in 0..300 {
+        sim.tick();
+        let mut q = sim.world.query::<&Mission>();
+        let busy = q.iter(&sim.world).filter(|m| m.field.working()).count();
+        together |= busy == 2;
+        let packed: i32 = q
+            .iter(&sim.world)
+            .flat_map(|m| &m.field.carried)
+            .map(|c| c.1)
+            .sum();
+        let left = sim.reserve_left(near)[0].1;
+        assert_eq!(left + packed + sim.item_total(0), 30, "ничего лишнего");
+    }
+    assert!(together, "работали разом");
+    assert_eq!(sim.raid_count(), 0);
+    assert_eq!(sim.item_total(0), 30);
+    assert_eq!(sim.tally_of(near), 2);
+}
+
+/// Отозвали одного — второй работает дальше, и доля ушедшего достаётся ему.
+#[test]
+fn a_recalled_squad_leaves_its_share_to_the_other() {
+    let (mut sim, near) = shared_quarry(2);
+    sim.world.resource_mut::<Reserves>().take(near, &[(0, 15)]);
+    assert!(sim.launch(near, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    assert!(sim.launch(near, cats(&["c", "d"])), "второму обещано пять");
+    let first = mission_of_cat(&mut sim, "a");
+    for _ in 0..100 {
+        sim.tick();
+        let m = sim.world.get::<Mission>(first).expect("в пути");
+        if m.field.working() && m.field.work <= m.field.work_span / 2 {
+            break;
+        }
+    }
+    let (x, y) = sim.world.get::<Mission>(first).expect("работает").key();
+    assert!(sim.field_home(x, y), "первого отозвали");
+    until_home(&mut sim);
+    assert_eq!(
+        sim.item_total(0) + sim.reserve_left(near)[0].1,
+        25,
+        "ничего не потеряли и не напечатали"
+    );
+    assert!(sim.item_total(0) > 20, "второй забрал больше своих пяти");
+}
+
+/// Без запаса — по-прежнему по одному.
+#[test]
+fn a_place_without_a_reserve_is_not_shared() {
+    let (mut sim, near) = shared_quarry(2);
+    sim.set_reserve(near, 0, 0);
+    assert!(sim.launch(near, cats(&["a", "b"])));
+    assert!(!sim.raid_gates(near).shared);
+    assert!(!sim.launch(near, cats(&["c", "d"])));
+}
+
+/// Боевой рулсет: вместе разбирают ровно Свалку и ангар.
+#[test]
+fn the_shipped_ruleset_shares_only_places_with_a_reserve() {
+    let sim = Sim::new(CORE).expect("рулсет");
+    let rules = &sim.world.resource::<MissionRules>().0;
+    let stocked = rules.iter().filter(|r| r.reserve > 0);
+    assert!(stocked.clone().all(|r| r.partial && r.needs_table()));
+    assert_eq!(stocked.count(), 2);
+}

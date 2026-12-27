@@ -664,10 +664,6 @@ onPanelClick(raidWinEl, ".squad-edit", (b) => {
     nearbyPick.clear();
     squadJoin.clear();
     syncNearbyPick();
-    // Свёрнутый состав правят развёрнутым: «−» стоит на строках.
-    if (rosterView) viewFolds.set(`${x},${y}`, false);
-    if (squadFolds.delete(`${x},${y}`))
-      localStorage.setItem("sp-squad-fold", JSON.stringify([...squadFolds]));
   }
   if (slotPick?.slot === "radio") slotPick = null;
   renderRaidWindow();
@@ -986,9 +982,11 @@ onPanelClick(raidWinEl, ".squad-sel", (b) => {
   }
   pickSquad(x, y);
 });
-// Навести карту на место вылазки: её гекс, участок или База.
+// Навести карту на место вылазки: её гекс, участок или База. Идут домой — места
+// у них нет: оттуда уже ушли (§12.562).
 function aimTrip(m) {
   dropMapPick();
+  if (m.phase === "back") return;
   if (m.field?.live && m.field.goal !== "work") return;
   if (m.site >= 0) mapPick = m.site;
   else if (m.spot >= 0) mapSpot = m.spot;
@@ -997,6 +995,8 @@ function aimTrip(m) {
 // Идёт ли вылазка на выбранное место.
 function tripPicked(m) {
   if (sceneRaid(m) || (m.field?.live && m.field.goal !== "work")) return false;
+  // Отработали и ушли: на месте их нет, а заказ свободен (§12.563).
+  if (raidDone(m)) return false;
   if (mapSpot >= 0) return m.spot === mapSpot;
   if (mapPick >= 0) return m.site === mapPick;
   return atHome() && !!meta?.missions?.[m.def]?.nearby;
@@ -1134,24 +1134,28 @@ const squadFolds = new Set(
 );
 // Отряд в деле свёрнут, пока его не раскрыли (§12.556): его состав не меняют.
 const isFolded = (key) => squadFolds.has(key) !== key.startsWith("out:");
-// Что показывает список (§12.557): `null` — всё, как оставил игрок; `home` —
-// раскрыт дом; `trip` — один отряд, выбранный на карте; `group` — одна группа из
-// полоски. Раскрытое руками при этом не трогаем: сняли выбор — список прежний.
+// Свернул или раскрыл игрок — больше некому (§12.561).
+function setFold(key, folded) {
+  if (folded !== key.startsWith("out:")) squadFolds.add(key);
+  else squadFolds.delete(key);
+  localStorage.setItem("sp-squad-fold", JSON.stringify([...squadFolds]));
+}
+// На что смотрит список (§12.557): `null` — ни на что; `home` — База; `trip` —
+// выбранный отряд в деле: он подсвечен, а рассказывает о нём карточка справа
+// (§12.562); `group` — группа, открытая из полоски.
 let rosterView = null; // { k, key }
-const viewFolds = new Map();
 let viewPlace = "";
 // Где выбранный отряд — карте, чтобы вывести его из-под панели.
 let tripReveal = null;
 function setRosterView(v) {
   rosterView = v;
-  viewFolds.clear();
 }
 function rosterFolded(key) {
-  if (!rosterView) return isFolded(key);
-  return (
-    viewFolds.get(key) ??
-    (rosterView.k === "home" ? key.startsWith("out:") : key !== rosterView.key)
-  );
+  // Состав правят развёрнутым: «−» стоит на строках.
+  if (crewEdit === key) return false;
+  // Одна на экране (список в полоске) — раскрыта: стрелки у неё нет.
+  if (rosterView?.k === "group" && rosterView.key === key) return false;
+  return isFolded(key);
 }
 // Адрес отряда в деле — он же ключ его свёртки: по ведущей группе, а без групп
 // по составу (§12.542).
@@ -1188,19 +1192,22 @@ function homeGroups() {
 const listOff = () =>
   localStorage.getItem("sp-hq-list") === "0" && !mapUnmet() && !homeReport;
 // Что из списка стоит на экране: `null` — весь. Правка и перетаскивание требуют
-// всех, кто дома.
+// всех, кто дома; отряд в деле списка не открывает (§12.562).
 function rosterOnly() {
   if (!listOff()) return null;
-  return crewEdit || crewDrag?.on ? { k: "home" } : (rosterView ?? { k: "none" });
+  if (crewEdit || crewDrag?.on) return { k: "home" };
+  return rosterView && rosterView.k !== "trip" ? rosterView : { k: "none" };
 }
-// Вид списка идёт за выбором на карте: База — раскрыт дом, другое место отпускает
-// отряд, снятый выбор возвращает прежнее.
+// Вид списка идёт за выбором на карте: База — весь дом, другое место отпускает
+// отряд, снятый выбор возвращает прежнее. Выбран отряд снаружи — База ему такое
+// же место, как прочие: спрашивают «пойдут домой?», а не «кто дома».
 function settleRosterView() {
   const place = placeKey();
   if (place !== viewPlace) {
     viewPlace = place;
     const none = mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo;
-    if (atHome()) setRosterView({ k: "home" });
+    const at = !raidHome && raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
+    if (atHome() && !fieldOfNode(at)) setRosterView({ k: "home" });
     else if (rosterView?.k === "trip" || (none && rosterView?.k === "home"))
       setRosterView(null);
   }
@@ -1288,14 +1295,10 @@ onPanelClick(raidWinEl, ".rail-btn", (b) => {
 });
 onPanelClick(raidWinEl, ".squad-fold", (b) => {
   const key = b.dataset.fold;
-  if (rosterView) {
-    viewFolds.set(key, !rosterFolded(key));
-    renderRaidWindow();
-    return;
-  }
-  if (squadFolds.has(key)) squadFolds.delete(key);
-  else squadFolds.add(key);
-  localStorage.setItem("sp-squad-fold", JSON.stringify([...squadFolds]));
+  const folded = rosterFolded(key);
+  // Свернули то, что правят, — правка окончена.
+  if (crewEdit === key) crewEdit = null;
+  setFold(key, !folded);
   renderRaidWindow();
 });
 // Свободный кот (§12.349, §12.359): клик всегда отмечает его идти без
@@ -6994,6 +6997,10 @@ function aimedRaid(def) {
 /// приложить. Ядро ведёт его обычной миссией, а вид прячет из панели
 /// «Вылазки» и из штаба: игрок смотрит, как кот выходит, на карте, а
 /// вернувшись, кот докладывает (§12.436).
+// Место с запасом, где хватит и ещё одному отряду (§12.564). Считает ядро.
+const raidShared = (i) => !!raids[i]?.shared;
+// Отработали и идут домой: заказ уже свободен (§12.563). Считает ядро.
+const raidDone = (m) => m.work >= 1000;
 function sceneRaid(m) {
   return !!meta?.missions?.[m?.def]?.auto;
 }
@@ -7003,7 +7010,10 @@ function renderMissionPanel(list) {
   // Идущие вылазки — по заказу, а не по счёту: кнопка гасится именно у своей
   // (§12.59). У зачистки ключ — заказ и очаг (§12.315): в разные очаги идут
   // разные отряды, и занят только тот, куда уже пошли.
-  running = new Set(raidsOut.map((m) => raidKey(m.def, m.spot)));
+  // Отработавшие заказа не держат (§12.563).
+  running = new Set(
+    raidsOut.filter((m) => !raidDone(m)).map((m) => raidKey(m.def, m.spot)),
+  );
   // Ноль гаражей — ноль отрядов, и панели нет вовсе: это «выйти некуда»,
   // и говорит об этом дверь «Вылазки» (§12.166), а не пустая панель.
   // «Пошарить рядом» (§12.349) стоит в панели той же строкой, что вылазка
@@ -9956,6 +9966,7 @@ function ruleOfRaid(m) {
 // несколько (§12.315).
 const ruledByOther = (i, node) =>
   !aimedRaid(i) &&
+  !raidShared(i) &&
   rulesOf().some((r) => r.def === i && r !== ruleOfNode(node));
 // Имя отряда правила — как у вылазки (§12.524): первая группа и число прочих.
 function ruleName(r) {
@@ -13425,14 +13436,18 @@ function raidGate(i, node) {
   const otherSquad =
     def.nearby && !node.nearby
       ? missionsOut.find(
-          (m) => m.def === i && !m.solo && !missionHolds(m, node.x, node.y),
+          (m) =>
+            m.def === i &&
+            !raidDone(m) &&
+            !m.solo &&
+            !missionHolds(m, node.x, node.y),
         )
       : null;
   // У зачистки занят только выбранный на карте очаг (§12.315).
   const taken =
     room != null
       ? room === 0 || !!otherSquad
-      : running.has(raidKey(i, pickedTarget(i))) || ruled;
+      : (running.has(raidKey(i, pickedTarget(i))) && !raidShared(i)) || ruled;
   // Ворота места (§12.198): участок заказа заражён — или у зачистки не осталось
   // ни одного очага. Считает их ядро (`RaidSnap::reachable`), здесь только
   // называем словом: у обычного заказа это «где горит, туда не ходят», у
@@ -14514,6 +14529,114 @@ function dropMapPick() {
   mapGo = null;
 }
 
+// На гексе есть задания — выбираем их, а не «Дойти сюда» (§12.558): значок
+// места меньше гекса, и клик мимо значка открывал другую карточку. «?» логова
+// — не задание: к нему идут на разведку.
+//
+// Что за задания на гексе: участок, гекс цели или База; `null` — заданий нет.
+// Одно выражение на клик и на слой досягаемых гексов (`syncReach`).
+function tasksAt([q, r]) {
+  const at = (h) => !!h && h[0] === q && h[1] === r;
+  const some = (here) =>
+    (meta?.missions ?? []).some((_, i) => shownRaid(i) && here(i));
+  const site = (meta?.sites ?? []).findIndex((s) => at(s.at));
+  if (site >= 0 && some((i) => raidAtSite(i, site))) return { site };
+  const code = (
+    blightCells.find((c) => at(c.at)) ??
+    shownLairs().find((l) => l.known && at(l.at))
+  )?.code;
+  if (code !== undefined && some((i) => raidAtSpot(i, code))) return { code };
+  if (at(meta?.outskirts?.home) && some((i) => meta.missions[i].nearby))
+    return { home: true };
+  return null;
+}
+// Выбрать задания гекса. `false` — выбирать нечего; Базу выбирает `aimGo`.
+function aimTasks(hex) {
+  const { site, code } = tasksAt(hex) ?? {};
+  if (site !== undefined) {
+    pickSite(site);
+    return true;
+  }
+  if (code === undefined) return false;
+  if (mapSpot === code) {
+    clearMapPick();
+    return true;
+  }
+  mapPick = -1;
+  mapSpot = code;
+  mapHome = false;
+  mapGo = null;
+  renderRaidWindow();
+  return true;
+}
+
+// Shift + клик по карте — отправить сразу (§12.560): место выбирается обычным
+// кликом, а карточка нажимает свою же кнопку. Второй дороги в поле нет, и отказы
+// те же. Решать есть что — карточка остаётся: заданий несколько, идти нельзя,
+// прогноз неполный или есть предупреждение.
+let rushTill = 0;
+function rushMap() {
+  dropMapPick();
+  rushTill = performance.now() + 2000;
+}
+function settleRush() {
+  if (!rushTill) return;
+  const late = performance.now() > rushTill;
+  const keys = [...raidUi.cardEls.keys()];
+  const orders = keys.filter((k) => /^\d+$/.test(k));
+  const el = raidUi.cardEls.get(orders[0] ?? "go");
+  const go = el?.querySelector("button.card-go");
+  // Прогноз «Дойти сюда» ядро считает к следующему снимку.
+  if (el && !go && !orders.length && !late) return;
+  rushTill = 0;
+  if (orders.length > 1 || !go?.classList.contains("on")) return;
+  if (el.querySelector(".card-verdict.bad, .card-warn")) return;
+  for (const type of ["mousedown", "mouseup"])
+    go.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+}
+// Что сделает Shift у места — подсказкой, пока есть кому идти.
+function rushTip(here) {
+  const node = cardNode;
+  const out = fieldOfNode(node);
+  const size = node?.nearby ? nearbyPick.size : (node?.crew?.length ?? 0);
+  if (!node || (!out && (node.busy || !size))) return "";
+  const open = (meta?.missions ?? [])
+    .map((_, i) => i)
+    .filter(
+      (i) =>
+        here(i) &&
+        !hiddenRaid(i) &&
+        !untrustedRaid(i) &&
+        !ruledByOther(i, node) &&
+        (raidShared(i) ||
+          !missionsOut.some((m) => m.def === i && !raidDone(m))),
+    );
+  return open.length === 1 ? `Shift — сразу: ${missionLabel(open[0])}` : "";
+}
+
+// Выбрать участок: клик по значку или по его гексу с заданиями.
+function pickSite(i) {
+  // Повторный клик по выбранному участку снимает выбор (§12.512).
+  if (mapPick === i && mapSpot < 0 && !mapHome) {
+    clearMapPick();
+    return;
+  }
+  // Выбор отряда и отметки свободных котов участок не трогает (§12.488):
+  // смотреть карту — осмотр, а не отказ от состава.
+  mapPick = i;
+  mapSpot = -1;
+  mapHome = false;
+  mapGo = null;
+  readNews(
+    "raid",
+    (meta?.missions ?? [])
+      .map((_, k) => k)
+      .filter((k) => shownRaid(k) && raidAtSite(k, i)),
+  );
+  renderRaidWindow();
+  scrollToSiteCard(i);
+}
+
 // Выбрать гекс под «Дойти сюда» (§12.509): осмотр, мимо `sendAction`.
 function aimGo(hex) {
   const home = meta?.outskirts?.home ?? [0, 0];
@@ -14522,6 +14645,7 @@ function aimGo(hex) {
     clearMapPick();
     return;
   }
+  if (aimTasks(hex)) return;
   mapGo = hex;
   mapPick = -1;
   mapSpot = -1;
@@ -14617,7 +14741,9 @@ function syncReach() {
   if (!layer || !siteHexPx) return;
   const node = !raidHome && raidWinAt ? pickAt(raidWinAt.x, raidWinAt.y) : null;
   const fm = fieldOfNode(node);
-  const list = fm?.field?.reach ?? [];
+  // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
+  // ухода по Shift — клик достаётся полю и выбирает задания.
+  const list = (fm?.field?.reach ?? []).filter(([at]) => !tasksAt(at));
   const key = fm
     ? `${fm.x},${fm.y}|${fm.field.code}|${list.map(([, c]) => c).join(",")}`
     : "";
@@ -14988,8 +15114,17 @@ function syncRaidMap() {
   // (`siteLine`, §12.556): на самом значке чисел нет.
   const fresh = newlyOpen("raid");
   const defs = (meta?.missions ?? []).map((_, k) => k);
+  const homeMark = raidUi.mapCol.querySelector(".map-home");
+  if (homeMark)
+    liveTitle(
+      homeMark,
+      fieldOfNode(cardNode)
+        ? "Shift — сразу домой"
+        : rushTip((k) => meta.missions[k].nearby),
+    );
   raidUi.marks.forEach((g, i) => {
     const st = sites[i] ?? {};
+    liveTitle(g, st.met === false ? "" : rushTip((k) => raidAtSite(k, i)));
     const lit = st.blight != null;
     // Туман (§12.320): участок, о котором база ещё ничего не знает, стоит
     // силуэтом — место и рёбра есть, имени, знака и дороги нет. Разведку
@@ -21774,25 +21909,14 @@ function buildSiteGraph(holder) {
   // Клик по красному гексу — выбор цели зачистки (§12.495), как клик по
   // кружку: осмотр, а не отправка. Слушатель один на слой: узлы гексов
   // пересобираются по набору (`syncCells`).
-  // Клик по досягаемому гексу — приказ отряду снаружи «иди сюда и встань»
-  // (§12.498). Это команда, а не осмотр: ворота считает ядро, слой рисует
-  // только то, что оно пропустит.
+  // Досягаемые гексы отряда снаружи (§12.498): клик выбирает гекс, слой рисует
+  // только то, что пропустит ядро.
   const reachLayer = holder.querySelector(".map-reach");
   if (reachLayer) {
     reachLayer.onmousedown = (e) => {
       const cell = e.target.closest?.(".map-reach-cell");
       if (!cell) return;
-      // Клик выбирает, а решает карточка «Дойти сюда» с прогнозом (§12.509);
-      // Shift — сразу «иди сюда», как до §12.509.
-      if (e.shiftKey && !cell.classList.contains("here")) {
-        sendAction({
-          type: "fieldGo",
-          x: Number(reachLayer.dataset.x),
-          y: Number(reachLayer.dataset.y),
-          site: Number(cell.dataset.code),
-        });
-        return;
-      }
+      // Клик выбирает, а решает карточка «Дойти сюда» с прогнозом (§12.509).
       e.stopPropagation();
       aimGo([Number(cell.dataset.q), Number(cell.dataset.r)]);
     };
@@ -21802,6 +21926,15 @@ function buildSiteGraph(holder) {
   // красные гексы, База, досягаемое) ловят клик сами и сюда его не пускают.
   const svg = holder.querySelector(".map-svg");
   if (svg) {
+    // Shift — раньше слоёв: выбирают место они сами. Портреты — выбор отряда.
+    svg.addEventListener(
+      "mousedown",
+      (e) => {
+        if (e.shiftKey && e.siteTap && !e.target.closest?.("[data-trip]"))
+          rushMap();
+      },
+      true,
+    );
     svg.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || !sitePxHex) return;
       if (
@@ -21892,25 +22025,7 @@ function buildSiteGraph(holder) {
       // Неразведанный участок не выбирается (§12.320): колонке нечего о нём
       // сказать, а подпись под картой назвала бы его по имени.
       if (g.classList.contains("fog")) return;
-      // Повторный клик по выбранному участку снимает выбор (§12.512).
-      if (mapPick === i && mapSpot < 0 && !mapHome) {
-        clearMapPick();
-        return;
-      }
-      // Выбор отряда и отметки свободных котов участок не трогает (§12.488):
-      // смотреть карту — осмотр, а не отказ от состава.
-      mapPick = i;
-      mapSpot = -1;
-      mapHome = false;
-      mapGo = null;
-      readNews(
-        "raid",
-        (meta?.missions ?? [])
-          .map((_, k) => k)
-          .filter((k) => shownRaid(k) && raidAtSite(k, i)),
-      );
-      renderRaidWindow();
-      scrollToSiteCard(i);
+      pickSite(i);
     };
   });
   return marks;
@@ -22321,6 +22436,7 @@ function renderRaidWindow() {
     renameDue = null;
     startSquadRename(r.x, r.y);
   }
+  settleRush();
 }
 
 // Что сделает «+ Отряд» сейчас (§12.504): `new` — отряд из отмеченных
@@ -22433,7 +22549,8 @@ function tripPhase(m) {
   return m.away ? (TRIP_PHASE[m.phase] ?? "") : gatherWord(m);
 }
 function tripPlace(m) {
-  if (m.field?.live && m.field.goal !== "work") return "";
+  if (m.phase === "back" || (m.field?.live && m.field.goal !== "work"))
+    return "";
   if (m.site >= 0) return siteLabel(m.site);
   if (m.spot >= 0) {
     const l = lairAt(m.spot);
@@ -23222,7 +23339,7 @@ const FIELD_WHY = {
   auto: "группа на автоправиле — снимите правило",
   story: "этот заказ отряду снаружи не взять",
   closed: "заказ сейчас закрыт",
-  big: "мест на заказе нет — дождитесь, пока вернутся",
+  base: "за этим ходят только с базы",
   few: "на этом заказе должно работать больше котов",
   taken: "этот заказ уже ведёт другой отряд",
   lacks: "отряду нечем делать этот заказ",
@@ -23249,7 +23366,7 @@ function fieldShortText(list, slept = false) {
 }
 
 const SORTIE_TIP =
-  "Без заказа: отряд стоит снаружи, пока не прикажут или не кончится запас";
+  "Без заказа: отряд стоит снаружи, пока не прикажут или не кончится запас. Shift + щелчок по гексу — сразу";
 
 // Отказы «Дойти сюда» словом (§12.509): теги `Sim::go_snap`; запас — общие
 // `FIELD_WHY` («дойти, сделать и вернуться» тут без «сделать»).
@@ -23385,7 +23502,10 @@ function quitWarn(m) {
 function tripCard(m) {
   const def = rankedDef(m.def, m.spot);
   const live = m.field?.live && m.field.goal !== "work";
-  const sub = `<div class="card-sub">${esc(raidHead(m).name)}: ${esc(tripPhase(m))}</div>`;
+  // У отряда снаружи заголовок — он сам: заказа нет, а «Без заказа» отвечало на
+  // вопрос, которого никто не задавал.
+  const who = raidHead(m).name;
+  const sub = `<div class="card-sub">${esc(live ? capital(tripPhase(m)) : `${who}: ${tripPhase(m)}`)}</div>`;
   const works = m.workers?.length ? m.workers : m.squad;
   const waits = m.squad.filter((id) => !works.includes(id));
   const faces = (ids, cls) =>
@@ -23442,7 +23562,7 @@ function tripCard(m) {
     : m.field && (m.phase === "travel" || m.phase === "work");
   const rule = ruleOfRaid(m);
   return (
-    `<h2>${esc(live ? "Без заказа" : def.label || def.id || "")}</h2>` +
+    `<h2>${esc(live ? who : def.label || def.id || "")}</h2>` +
     (live ? "" : verdictHtml(m.failed, m.rescue && !m.failed ? 100 : m.share)) +
     sub +
     (m.field?.turned && m.field.goal === "home"
@@ -23520,9 +23640,17 @@ function syncRaidCards(raid, node) {
     missionsOut.some(
       (t) =>
         t.def === i &&
+        !raidDone(t) &&
         raidKey(i, t.spot) === raidKey(i, aimedRaid(i) ? pickedTarget(i) : -1),
-    ) || ruledByOther(i, node);
+    );
   const place = pickedPlace();
+  // Отряд, выбранный без места: идёт домой или стоит снаружи. У автоповтора и
+  // ушедших без стола `raid` пуст — их помнит выбор в списке.
+  const chosen =
+    raid ??
+    (rosterView?.k === "trip"
+      ? missionsOut.find((m) => tripFold(m) === rosterView.key)
+      : null);
   const base = atHome();
   const spot = !base && mapSpot >= 0;
   const pick = !base && !spot && !goAim() ? pickedSite() : -1;
@@ -23530,34 +23658,60 @@ function syncRaidCards(raid, node) {
   const held = (lastSnap?.entities ?? []).some(
     (e) => e.captive && e.held_at === pick,
   );
+  // Отряду снаружи заказов у Базы нет (§12.559): туда он возвращается, а рядом
+  // шарят те, кто выходит с базы. Ворота — в ядре (`field_gate`, тег `base`).
   const here = (i) =>
     meta.missions[i]?.nearby
-      ? base
+      ? base && !raid?.field
       : raidPlaceless(i)
         ? base || (pick >= 0 && held)
         : spot
           ? raidAtSpot(i, mapSpot)
           : pick >= 0 && raidAtSite(i, pick);
   const want = [];
-  const trips = place
-    ? missionsOut.filter(tripPicked)
-    : raid && !sceneRaid(raid)
-      ? [raid]
-      : [];
+  // На месте с запасом работают вместе (§12.564): отряду, которого там нет,
+  // стоит заказ, а кто уже там, видно на карте. Выбран один из них — его
+  // карточка, и только она.
+  const onSpot = place ? missionsOut.filter(tripPicked) : [];
+  const mine = onSpot.includes(chosen);
+  const someone =
+    !!raid || (node?.nearby ? nearbyPick.size > 0 : !!node?.crew?.length);
+  const joins = (i) => someone && !mine && raidShared(i);
+  const fresh = newlyOpen("raid");
+  const open = !place
+    ? []
+    : (meta.missions ?? [])
+        .map((_, i) => i)
+        .filter(
+          (i) =>
+            here(i) &&
+            !hiddenRaid(i) &&
+            !untrustedRaid(i) &&
+            !ruledByOther(i, node) &&
+            (!going(i) || joins(i)),
+        )
+        .sort((a, b) => fresh.has(b) - fresh.has(a) || a - b);
+  const trips = mine
+    ? [chosen]
+    : place
+      ? onSpot.filter((m) => !open.includes(m.def))
+      : chosen && !sceneRaid(chosen)
+        ? [chosen]
+        : [];
   for (const m of trips)
     want.push([`trip${m.def}@${m.x},${m.y},${m.squad[0] ?? ""}`, tripCard(m)]);
   if (place) {
-    const fresh = newlyOpen("raid");
-    const open = (meta.missions ?? [])
-      .map((_, i) => i)
-      .filter((i) => !hiddenRaid(i) && !untrustedRaid(i) && !going(i) && here(i))
-      .sort((a, b) => fresh.has(b) - fresh.has(a) || a - b);
     for (const i of open) {
       want.push([String(i), raidCard(i, node)]);
       raidSeenDefs.add(i);
     }
-    // Под заказом те же коты второй раз портретами не стоят.
-    const go = goCardHtml(raid, node, open.length > 0);
+    // Есть задания — «Дойти сюда» не стоит (§12.558); отряду снаружи у Базы
+    // остаётся «Домой». Под заказом те же коты портретами второй раз не стоят.
+    const tasks = meta.missions.some((_, i) => shownRaid(i) && here(i));
+    const go =
+      tasks && !(base && raid?.field)
+        ? null
+        : goCardHtml(raid, node, open.length > 0);
     if (go) want.push(["go", go]);
     if (!want.length)
       want.push([

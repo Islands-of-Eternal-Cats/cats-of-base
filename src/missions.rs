@@ -1170,6 +1170,70 @@ impl Quit {
     }
 }
 
+/// Кому сколько обещано на месте с запасом (§12.564).
+pub(crate) struct Claims {
+    /// Порция каждого, кто ещё не отработал, — по ключу вылазки (`Mission::key`).
+    pub(crate) shares: Vec<((i32, i32), Vec<(usize, i32)>)>,
+    /// Что останется следующему.
+    pub(crate) rest: Vec<(usize, i32)>,
+}
+
+impl Claims {
+    pub(crate) fn of(&self, key: (i32, i32)) -> Option<&Vec<(usize, i32)>> {
+        self.shares.iter().find(|s| s.0 == key).map(|s| &s.1)
+    }
+}
+
+/// Поделить остаток места между отрядами, которые его разбирают (§12.564).
+/// **Одно выражение на ход работы, прогноз и ворота** (инвариант 14).
+///
+/// Раньше взял заказ — раньше и обещано: очередь по тому, сколько отряд уже в
+/// деле, при равенстве — по ключу. Собранное своё не отнимают ни у кого, поэтому
+/// обещанное первым следующий не уменьшает, а вместе они не берут больше, чем
+/// лежит.
+pub(crate) fn claims<'a>(
+    def: usize,
+    rule: &MissionRule,
+    turn: usize,
+    reserves: &Reserves,
+    items: &ItemRules,
+    pace: i32,
+    home: Hex,
+    missions: impl Iterator<Item = &'a Mission>,
+) -> Claims {
+    let mut queue: Vec<(i32, (i32, i32), &Mission)> = missions
+        .filter(|m| m.def == def && !m.done())
+        .map(|m| {
+            let since = match m.gone {
+                true => m.span - trip_left(m, hex_len(pace, m.cut), home),
+                false => i32::MIN,
+            };
+            (since, m.key(), m)
+        })
+        .collect();
+    queue.sort_unstable_by_key(|&(since, key, _)| (std::cmp::Reverse(since), key));
+    let mut rest = reserves.left(def, rule);
+    let mut shares = Vec::new();
+    for (_, key, m) in queue {
+        let mut portion = rule.loot_for(turn).to_vec();
+        for (item, left) in &mut rest {
+            let got = m.got.iter().find(|g| g.0 == *item).map_or(0, |g| g.1);
+            for p in portion.iter_mut().filter(|p| p.0 == *item) {
+                p.1 = p.1.min(*left + got);
+                // Без прибора образцы не унести — они достанутся следующему.
+                // До ухода приборы не посчитаны: держим всё.
+                let takes = match m.gone {
+                    true => loot_count(items, frozen(m), *item, p.1, rule.squad_max),
+                    false => p.1,
+                };
+                *left -= (takes - got).clamp(0, *left);
+            }
+        }
+        shares.push((key, portion));
+    }
+    Claims { shares, rest }
+}
+
 /// Набрать разобранные места заново (§12.546): раз в `regrows` тиков запас
 /// прирастает одной полной ходкой, до прежнего предела.
 ///
@@ -1872,6 +1936,28 @@ pub(crate) fn run_missions(
     // Есть ли кому платить опытом: домен «Связь» растёт от дежурства, но только
     // пока в поле кто-то есть — пустой эфир это не работа (§12.17, §12.60).
     let mut anyone_away = false;
+    // Кому сколько обещано там, где место разбирают вместе (§12.564): до цикла,
+    // чтобы порядок обхода вылазок ничего не решал (§11).
+    let shared: Vec<(usize, Claims)> = {
+        let mut defs: Vec<usize> = missions
+            .iter()
+            .filter(|(_, m)| !m.done() && rules.0.get(m.def).is_some_and(|r| r.reserve > 0))
+            .map(|(_, m)| m.def)
+            .collect();
+        defs.sort_unstable();
+        defs.dedup();
+        defs.into_iter()
+            .map(|def| {
+                let all = missions.iter().map(|(_, m)| m);
+                let (pace, home) = (field_rules.step(), site_rules.1);
+                let turn = tally.of(def);
+                (
+                    def,
+                    claims(def, &rules.0[def], turn, &reserves, &items, pace, home, all),
+                )
+            })
+            .collect()
+    };
     for (mission_e, mut mission) in &mut missions {
         // Логово растёт, пока отряд идёт (§12.552): заказ берём по ступени.
         mission.rank = crate::lairs::mission_rank(&mission, &lairs);
@@ -1977,7 +2063,13 @@ pub(crate) fn run_missions(
                     .sum(),
             );
             let portion = rule_of.map_or_else(Vec::new, |rule| {
-                reserves.portion(mission.def, rule, tally.of(mission.def), &mission.got)
+                let mine = shared.iter().find(|s| s.0 == mission.def);
+                match mine.and_then(|s| s.1.of(mission.key())) {
+                    Some(portion) => portion.clone(),
+                    None => {
+                        reserves.portion(mission.def, rule, tally.of(mission.def), &mission.got)
+                    }
+                }
             });
             let mut quit = None;
             let mut earned = Earned::default();

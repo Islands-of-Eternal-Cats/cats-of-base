@@ -4033,7 +4033,8 @@ body.rail-wide #screenbar .door-label {
   transform-origin: center;
   animation: map-flash 0.9s ease-out forwards;
 }
-.map-svg.paused * {
+/* Вспышка доигрывает и на паузе: замершая читалась подсветкой места (§12.562). */
+.map-svg.paused :not(.map-flash) {
   animation-play-state: paused !important;
 }
 @keyframes near-orbit {

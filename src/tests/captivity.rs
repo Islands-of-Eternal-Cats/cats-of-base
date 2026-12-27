@@ -294,6 +294,35 @@ fn a_successful_rescue_brings_him_home() {
     assert_eq!(sim.pos_of("a"), (1, 1), "и выполнен: кот снова в мире");
 }
 
+/// Спасённого ведут домой — спасать уже некого (§12.563): отработавший заказ
+/// свободен, но вторых спасателей за тем же котом не шлют.
+#[test]
+fn nobody_is_rescued_twice() {
+    let (mut sim, doomed, rescue) = world_with_a_doomed_raid();
+    let rescue_far = sim.set_rescue_mission(1, 30, 0);
+    sim.launch(doomed, squad(&["a", "b"]));
+    sim.tick_n(30);
+    assert!(sim.is_captive("a"));
+
+    assert!(sim.launch(rescue_far, squad(&["c"])));
+    let mut led = false;
+    for _ in 0..60 {
+        sim.tick_n(1);
+        let on_way = {
+            let mut q = sim.world.query::<&Mission>();
+            q.iter(&sim.world).any(|m| m.field.rescued)
+        };
+        if on_way {
+            led = true;
+            assert!(sim.is_captive("a"), "домой ещё не довели");
+            assert!(!sim.raid_gates(rescue).possible);
+            assert!(!sim.raid_gates(rescue_far).possible);
+        }
+    }
+    assert!(led, "обратная дорога была");
+    assert!(!sim.is_captive("a"), "и довели");
+}
+
 /// Частичный успех возвращает так же: доля считается в добыче, а кот либо дома,
 /// либо нет — половины кота не бывает.
 #[test]

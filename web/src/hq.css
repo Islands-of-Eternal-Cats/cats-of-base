@@ -1066,6 +1066,9 @@
   min-height: 52px;
   border-radius: 7px;
 }
+.card-sub + .pips {
+  margin-top: 6px;
+}
 .pips.drop-ok {
   outline: 2px solid var(--ice);
   background: #1b2a33;

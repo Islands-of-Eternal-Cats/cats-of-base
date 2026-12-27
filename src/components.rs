@@ -707,6 +707,12 @@ impl FieldRules {
 }
 
 impl Mission {
+    /// Отработал ли отряд заказ (§12.563): исход посчитан, и место свободно для
+    /// других, хотя сам отряд ещё в дороге.
+    pub(crate) fn done(&self) -> bool {
+        self.verdict.is_some()
+    }
+
     /// Работает ли этот кот отряда на заказе (§12.522) — или ждёт рядом.
     pub(crate) fn works(&self, id: &str) -> bool {
         self.workers.is_empty() || self.workers.iter().any(|w| w == id)
@@ -4405,6 +4411,14 @@ impl Reserves {
         let sum =
             |all: &[(usize, i32)]| -> i32 { all.iter().filter(|l| counts(l.0)).map(|l| l.1).sum() };
         (sum(&self.left(def, rule)), sum(&rule.loot) * rule.reserve)
+    }
+
+    /// Есть ли в остатке то, за чем стоит идти (§12.564): одни образцы — ещё не
+    /// дело, как и в `lying`.
+    pub(crate) fn worth(rest: &[(usize, i32)], rule: &MissionRule, items: &ItemRules) -> bool {
+        let bare = rule.loot.iter().any(|l| items.collected(l.0).is_none());
+        rest.iter()
+            .any(|&(item, n)| n > 0 && (!bare || items.collected(item).is_none()))
     }
 
     /// Брать на месте нечего (§12.550): заказ не показывают и не принимают,
