@@ -40,8 +40,15 @@ export function challengeGoal(snap) {
   return (snap.goals ?? []).find((g) => g.before > 0) ?? null;
 }
 
-/// Цель испытания по палитре — для подписи пункта меню, когда мира ещё нет.
+/// ⚠️ **Испытание временно убрано из меню** (§12.575): 100 репутации у обеих
+/// сторон за месяц не набрать. Ядро и рулсет не тронуты — начатое испытание
+/// доигрывается с отсчётом и итогом. Вернуть — `HIDE_CHALLENGE = false`.
+const HIDE_CHALLENGE = true;
+
+/// Цель испытания по палитре — для пункта меню, когда мира ещё нет. `null` —
+/// испытания в меню нет.
 export function challengeDef() {
+  if (HIDE_CHALLENGE) return null;
   return (meta?.goals ?? []).find((g) => g.before > 0) ?? null;
 }
 
