@@ -254,7 +254,7 @@ cargo test whole_room_is_erased_completely -- --nocapture
 - **`web/src/panels/`** — панели на карте (§12.570): `cat` (`#cat`) · `cell` (`#cell`, что здесь и кнопки) · `cellparts`
   (карточки клетки: лаборатория, станок, ящик, сделка) · `desk` (парта и кафедра) · `raids` («Вылазки», «В плену») ·
   `work` («Наука», «Заказы») · `deals` · `tickers` · `watch` · `note` · `goals` · `finale` (`#finale`: финал и ачивка) ·
-  `toasts` · `news` (стопка тикеров). Узел панели живёт в её модуле, слушатели — в его `init…()`, зовёт их `main.js` на
+  `toasts` · `news` (стопка тикеров) · `header` (шапка: `renderClock`, `renderStock`, §12.574). Узел панели живёт в её модуле, слушатели — в его `init…()`, зовёт их `main.js` на
   прежнем месте. Правило круговых импортов то же, что у `hq/`. Куда ведёт клик по новости (`openNewsTarget`), решает
   `toolbar/doors.js`: дорога упирается в палитру. Рядом `web/src/hand.js` — что сделает клик по выбранной клетке, словом
   (`HAND_WORDS`, `handOnCell`): общий у панели клетки, курсора и ввода.
@@ -275,10 +275,11 @@ cargo test whole_room_is_erased_completely -- --nocapture
   не читают ничего. Слушатели — в `init…()`, порядок задаёт `main.js`.
 - **`web/src/game/`** — партия (§12.573): `menu` (главное меню, `startGame`, `gameLive`, `worldAsked`, выбор файла) · `challenge`
   (`syncCountdown`, `noteChallenge`, `showChallengeEnd`, `closeFinale`) · `prologue` (`noteAutoOutings`, `prologueSkipped`,
-  `DEBUG`, `showSettling`, `showSettledRecap`) · `save` (`SAVE_KEY`, `shelveSave`, `download`). Правило загрузки — как у
-  `toolbar/`. Слушатели — в `initMenu()` и `initChallenge()`.
-- **`web/src/main.js`** — сборка вида: воркер, снимок по панелям и карте (`renderSnapshot`), шапка. Логики нет, только команды и отрисовка снапшота.
-  Файл разбирают на модули по частям (§12.566): звуки событий, календарь и пауза за окнами пока здесь. Где
+  `DEBUG`, `showSettling`, `showSettledRecap`) · `save` (`SAVE_KEY`, `shelveSave`, `download`) · `sounds` (звуки событий,
+  клик интерфейса) · `pause` (`syncModalPause`). Правило загрузки — как у
+  `toolbar/`. Слушатели — в `initMenu()`, `initChallenge()`, `initSounds()`.
+- **`web/src/main.js`** — сборка вида: воркер, снимок по панелям и карте (`renderSnapshot`), порядок `init…()`, список окон `WINDOWS`. Логики нет, только команды и отрисовка снапшота.
+  Файл разобран на модули (§12.566–§12.574), и новое сюда не кладут — только в папки. Где
   ниже названа функция окна, штаба, панели, карты, тулбара, ввода или меню, искать её в папке с этим именем.
   ⚠️ **Панель кота (`#cat`) показывает ОДИН навык — тот, что растёт сейчас** (§12.196). Какой
   именно, решает ядро (`EntitySnap::training`): `Worked` живёт внутри тика и к снимку уже снят,

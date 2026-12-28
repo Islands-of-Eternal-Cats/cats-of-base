@@ -2,16 +2,12 @@
 // и шлём команды (постройка тайлов, приказы движения).
 
 import { loadWiki } from "./wiki.js";
-import { play } from "./sound.js";
 import {
   autoOpen,
   autoTidy,
-  fame,
-  favorites,
   mapCells,
   meta,
   mode,
-  money,
   openSection,
   orders,
   setExitSeen,
@@ -20,31 +16,27 @@ import {
   setSelectedCell,
   setSelectedUnits,
   setSoundQuiet,
-  soundQuiet,
   speed,
-  standing,
   takeRaids,
   takeWorld,
 } from "./state.js";
 import { startWorker, worker } from "./command.js";
 import { bindLate } from "./late.js";
-import { dayOf, itemKnownName } from "./labels.js";
 import {
   initChallenge,
   noteChallenge,
   setChallengeDue,
   setChallengeSeen,
-  syncCountdown,
 } from "./game/challenge.js";
 import {
   gameLive,
   initMenu,
-  menuEl,
   setGameLive,
   setWorldAsked,
   showMainMenu,
   worldAsked,
 } from "./game/menu.js";
+import { syncModalPause } from "./game/pause.js";
 import {
   autoOutWho,
   hideSettling,
@@ -59,6 +51,15 @@ import {
   showSettling,
 } from "./game/prologue.js";
 import { SAVE_KEY, download, shelveSave, stamp } from "./game/save.js";
+import {
+  initSounds,
+  setAwaySeen,
+  setKnownSeen,
+  setTeachSeen,
+  soundLessons,
+  soundResearch,
+  soundSquads,
+} from "./game/sounds.js";
 import { setLastHand } from "./hand.js";
 import { syncHandAim } from "./input/click.js";
 import { initDrag } from "./input/drag.js";
@@ -118,6 +119,12 @@ import {
   setGoalsOpen,
   setGoalsUi,
 } from "./panels/goals.js";
+import {
+  initHeader,
+  initHeaderHeight,
+  renderClock,
+  renderStock,
+} from "./panels/header.js";
 import { initNews, renderNews } from "./panels/news.js";
 import { renderNotePanel } from "./panels/note.js";
 import {
@@ -133,7 +140,6 @@ import {
   renderCraftPanel,
   renderResearchPanel,
 } from "./panels/work.js";
-import { incomingByItem, owedByItem } from "./recipes.js";
 import { buildToolbar, rubbleBtn, tidyBtn } from "./toolbar/build.js";
 import { setHomeMetSeen, syncDoors, syncNewsMarks } from "./toolbar/doors.js";
 import { rubbleSeen, setRubbleSeen, syncRubbleTool } from "./toolbar/mode.js";
@@ -148,10 +154,9 @@ import {
   setBuildId,
   setWinOpen,
 } from "./toolbar/settings.js";
-import { initSpeed, setSpeed, tickEl } from "./toolbar/speed.js";
-import { installGlyphSprite, itemGlyph } from "./ui/glyph.js";
-import { liveTitle, refreshLiveTip } from "./ui/livetip.js";
-import { esc } from "./ui/text.js";
+import { initSpeed } from "./toolbar/speed.js";
+import { installGlyphSprite } from "./ui/glyph.js";
+import { refreshLiveTip } from "./ui/livetip.js";
 import {
   binWinAt,
   binWinOpen,
@@ -191,7 +196,6 @@ import {
 import {
   closeStockWindow,
   initStock,
-  keepsakeGone,
   openStockWindow,
   stockWinOpen,
   syncStockWindow,
@@ -249,34 +253,7 @@ bindLate({
 // однажды разъедется, и паёк в шапке перестанет быть пайком в лапах у кота.
 
 installGlyphSprite();
-const scrapEl = document.getElementById("scrap");
-// Фишки склада в шапке — дверь в окно «Склад» (§12.100): числа уже стоят здесь,
-// а окно это их подробность. Отдельной кнопки для этого не заводим — она стояла
-// бы вплотную к тому, что и так про склад.
-//
-// ⚠️ Ловится это парой `mousedown`/`mouseup`, а **не** `click`, — пятое лицо тех
-// же граблей, что `onPanelClick` и покадровые `sync*` (§12.84). Содержимое шапки
-// переписывается `innerHTML` каждым снапшотом (~16 мс), а клик человека длится
-// сотни миллисекунд: нажатие приходится на один `<span>`, отпускание — на
-// другой, уже несуществующий. Chrome в этом случае отдаёт `click` живому предку
-// (самому `#scrap`), Firefox не отдаёт **никому**, и дверь в склад молча
-// исчезала. Семантика клика цела: нажал на числах, увёл курсор, отпустил в
-// стороне — ничего не произошло.
-scrapEl.style.cursor = "pointer";
-scrapEl.dataset.tip = "Открыть склад";
-let scrapArmed = false;
-scrapEl.addEventListener("mousedown", () => {
-  scrapArmed = true;
-});
-scrapEl.addEventListener("mouseup", () => {
-  if (scrapArmed) openStockWindow();
-  scrapArmed = false;
-});
-// Отпустили не над шапкой — взвод снимаем: иначе следующее отпускание над ней,
-// уже без нажатия, откроет окно.
-window.addEventListener("mouseup", () => {
-  scrapArmed = false;
-});
+initHeader();
 initCellPanel();
 initHqClicks();
 initTickers();
@@ -313,10 +290,10 @@ worker.onmessage = (e) => {
     // Звук событий мира молчит до первого снимка нового мира: иначе загрузка
     // партии прозвучит залпом новостей и возвращений (§12.253).
     setSoundQuiet(true);
-    awaySeen = null;
-    knownSeen = -1;
+    setAwaySeen(null);
+    setKnownSeen(-1);
     setRubbleSeen(null);
-    teachSeen = null;
+    setTeachSeen(null);
     setMeta(m.meta);
     setPaletteColors(meta.palette.map((p) => hex(p.color)));
     setItemColors((meta.items ?? []).map((i) => hex(i.color)));
@@ -456,22 +433,6 @@ function hex(s) {
 
 initCam();
 
-// --- календарь (§12.46) ----------------------------------------------------
-//
-// Сутки — подача, а не механика: ядро о них не знает, тик остаётся
-// единственными часами мира (§12.28). Число тиков в сутках приезжает в `meta`
-// один раз, как палитры, и разворачивается здесь.
-
-/// Время внутри суток. Сутки растягиваются на 24 часа независимо от того,
-/// сколько в них тиков, — иначе подпись пришлось бы менять вместе с балансом.
-function clockOf(tick) {
-  const len = meta?.day ?? 0;
-  if (len <= 0) return "";
-  const part = (tick % len) / len;
-  const mins = Math.floor(part * 24 * 60);
-  return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
-}
-
 function renderSnapshot(snap) {
   setLastSnap(snap);
   // Первый разбор завала на глазах игрока (§12.449): кнопка «Расчистить»
@@ -506,14 +467,7 @@ function renderSnapshot(snap) {
     setLastTick(snap.tick);
     setTickFrac(0);
   }
-  // Сырой тик остаётся под наведением: он нужен для отладки и для сверки с
-  // тестами, которые меряют время тиками и ничем другим мерить не могут.
-  const day = dayOf(snap.tick);
-  tickEl.textContent = day ? `${day}, ${clockOf(snap.tick)}` : snap.tick;
-  syncCountdown(snap);
-  liveTitle(tickEl.parentElement, `тик ${snap.tick}`);
-  // День и ночь на базе — те же часы, что в шапке; без календаря всегда день.
-  if (meta?.day > 0) lighting.setTime((snap.tick % meta.day) / meta.day);
+  renderClock(snap);
   drawScrap(snap.stacks);
   drawBlueprints(snap.blueprints);
   drawDeals(snap.deals);
@@ -529,113 +483,7 @@ function renderSnapshot(snap) {
     // ничего не включает, — отказ без причины, а кучи до темы метят руками.
     tidyBtn.hidden = !autoOpen.tidy;
   }
-  // Шапка показывает **избранное** — то, что игрок сам отметил `★` в окне
-  // «Склад» (§12.100). Предметов в рулсете десяток, а в глаза одновременно
-  // нужны два-три; закладка уже отвечает на «что мне сейчас важно», и второго
-  // списка ради шапки заводить нельзя. Ничего не отмечено — на месте чисел
-  // стоит **причина словом** (§12.112): пустое место читалось бы как «склад
-  // пуст», а показанная взамен палитра целиком — как «отбор не работает». Тот
-  // же довод, по которому отказ кнопки называют, а не гасят (§12.53).
-  const soon = incomingByItem(snap);
-  const owed = owedByItem(snap);
-  const pinned = (meta.items ?? [])
-    .map((it, i) => {
-      if (!favorites.includes(i)) return "";
-      // Предмет, которого база ни разу не видела, в шапке не стоит даже нулём
-      // (§12.131): знакомство с ним должно случиться в игре, а не в таблице.
-      // Считает это ядро — в снимке нет истории, а `stored > 0` прятало бы
-      // строку обратно, стоило запасу кончиться.
-      if (!(snap.stock ?? [])[i]?.seen) return "";
-      // Сюжетная вещь (§12.418) — только пока она есть: «Карта 0» звала бы
-      // ждать то, что уже ушло в стол.
-      if (keepsakeGone(i)) return "";
-      // Главное число — **учтённое**: склад минус бронь (§12.53). С §12.69 у
-      // него один смысл на всё, что база делает наружу, — им и платят, и
-      // торгуют. Валяющееся приписано отдельно и приглушённо: оно у базы есть,
-      // но годится только на стройку внутри, и одно общее число ровно этим и
-      // обманывало.
-      const st = (snap.stock ?? [])[i] ?? { stored: 0, loose: 0, booked: 0 };
-      const free = Math.max(0, st.stored - st.booked);
-      const made = soon.get(i) ?? 0;
-      const spent = owed.get(i) ?? 0;
-      // Имя — то же, каким предмет зовут окно «Склад» и тема (§12.131):
-      // непонятое зовётся «Ткань(?)». Голое «Ткань» в подсказке отвечало бы,
-      // что база вещь понимает, ровно в тот момент, когда она её не понимает.
-      const name = esc(itemKnownName(i));
-      const hint = [
-        `${name}: на складе ${st.stored}`,
-        st.booked ? `забронировано ${st.booked} под сделку` : "",
-        st.loose
-          ? `валяется ${st.loose} — годится на стройку, но платить и ` +
-            `продавать этим нельзя, пока не убрано`
-          : "",
-        made ? `${made} делается в мастерской` : "",
-        spent ? `${spent} расписано заказам — уедет на станки` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      return (
-        // Непонятое база хранит, но пустить в дело не может (§12.131) —
-        // главное число у него того же размера (это тот же запас), но тусклее:
-        // «(?)» в подсказке отвечает только тому, кто до неё дотянулся, а
-        // шапка обязана отличать понятое от непонятого сама.
-        `<span class="stock${st.understood === false ? " dim" : ""}" data-tip="${hint}">` +
-        `${itemGlyph(i)}<b>${free}</b>` +
-        (st.loose ? `<u>+${st.loose}</u>` : "") +
-        (made ? `<i>+${made}</i>` : "") +
-        (spent ? `<s>−${spent}</s>` : "") +
-        "</span>"
-      );
-    })
-    .filter(Boolean)
-    .join(" ");
-  // «Ресурсы не выбраны» зовёт в окно «Ресурсы», а его двери нет, пока база
-  // не видела ни одного предмета (§12.380) — те же ворота `seen`: причина,
-  // отсылающая к несуществующей двери, это подпись к ничему (§12.73).
-  const anySeen = (snap.stock ?? []).some((st) => st?.seen);
-  scrapEl.innerHTML =
-    (pinned ||
-      (anySeen
-        ? `<span class="stock off" data-tip="Ресурсы в шапку не выбраны: ` +
-          `отметьте нужные звёздочкой в окне «Ресурсы»">` +
-          `ресурсы не выбраны</span>`
-        : "")) +
-    // Известность в шапке — с первого очка (§12.463): «★ 0» — цифра без
-    // вопроса, как незнакомая фракция (§12.214). Шкала только растёт (§12.24),
-    // значит появившись, звезда не пропадёт.
-    (fame > 0
-      ? `<span class="fame" data-tip="Известность">★<b>${fame}</b></span>`
-      : "") +
-    // Репутация рядом с известностью, но врозь: та отвечает «насколько высоко»
-    // и только копится, эта — «от кого» и ходит в обе стороны (§12.43). Знак
-    // пишем всегда: «0» и «−0» читаются одинаково, а «+20» и «−20» — нет.
-    //
-    // ⚠️ **Незнакомой стороны в шапке нет вовсе** (§12.214): «0» у фракции, о
-    // которой игра ещё не сказала ни слова, — это цифра без вопроса, к которому
-    // она ответ, и стоит она в самом дорогом месте экрана. Знакомство считает
-    // ядро (`factions_met`) и считает **монотонно**: репутация умеет вернуться
-    // в ноль, а знакомство закрываться не умеет (§12.131).
-    (meta.factions ?? [])
-      .map((f, i) => {
-        if (!(snap.factions_met ?? [])[i]) return "";
-        const v = standing[i] ?? 0;
-        const sign = v > 0 ? `+${v}` : `${v}`;
-        return (
-          `<span class="standing${v < 0 ? " bad" : ""}" data-tip="${esc(f.label || f.id)}">` +
-          `<i class="chip" style="background:${f.color}"></i><b>${sign}</b></span>`
-        );
-      })
-      .join("") +
-    // Деньги — единственная величина, которая и копится, и тратится: это счёт,
-    // а не ворота (§12.44). Потому и стоят отдельно от известности.
-    //
-    // ⚠️ **Пока счёт не заводили, его в шапке нет** (§12.214), и меряется это
-    // журналом `Earned` (`money_seen`), а не самим счётом: вход у денег
-    // единственный — продажа, — а расход обнуляет счёт легко, и «¤0» у
-    // потратившего всё читалось бы как «денег в этой игре не бывает».
-    (snap.money_seen
-      ? `<span class="money" data-tip="Котоденьги">¤<b>${money}</b></span>`
-      : "");
+  renderStock(snap);
   for (const [id, c] of units) {
     if (!seen.has(id)) {
       c.destroy({ children: true });
@@ -711,66 +559,7 @@ initMenu();
 initDrag();
 initHover();
 
-// --- звук (§12.253) -----------------------------------------------------------
-let awaySeen = null;
-let knownSeen = -1;
-let teachSeen = null;
-
-// Клик интерфейса — одним слушателем на документе, как подсказки (§12.125):
-// кнопки пересоздаются кадром, и свой слушатель на каждой умер бы вместе с ней.
-// Погашенная (`.off`) отвечает глухим «отказом».
-document.addEventListener(
-  "mousedown",
-  (e) => {
-    const b = e.target.closest?.("button, .tool, .sec-head, .speed");
-    if (!b) return;
-    play(b.closest(".off") ? "deny" : "click");
-  },
-  true,
-);
-
-// Отряд вернулся: кот был `away` и стал дома. Сравнение между снимками, базовую
-// линию снимает первый снимок мира (`awaySeen = null` на `ready`).
-function soundSquads(snap) {
-  const now = new Set(
-    snap.entities.filter((e) => e.away && !e.captive).map((e) => e.id),
-  );
-  if (awaySeen && !soundQuiet) {
-    for (const id of awaySeen) {
-      const e = snap.entities.find((x) => x.id === id);
-      if (e && !e.away) {
-        play("squad");
-        break;
-      }
-    }
-  }
-  awaySeen = now;
-}
-
-// Звонок на урок (§12.326): учитель дошёл до кафедры и начал учить — занятие
-// `teach` у стоящего кота появилось между снимками. Стоящего, а не идущего:
-// звонок — это начало урока, а не решение его начать. Базовую линию снимает
-// первый снимок мира (`teachSeen = null` на `ready`), иначе загрузка партии с
-// идущим уроком прозвенела бы сразу.
-function soundLessons(snap) {
-  const now = new Set(
-    snap.entities
-      .filter((e) => e.job === "teach" && !e.moving)
-      .map((e) => e.id),
-  );
-  if (teachSeen && !soundQuiet && [...now].some((id) => !teachSeen.has(id)))
-    play("bell");
-  teachSeen = now;
-}
-
-// Тема изучена: число `known` у тем выросло между снимками. Базовая линия —
-// первый снимок мира (`knownSeen = -1` на `ready`), иначе загрузка партии
-// сыграла бы фанфару за каждую давно изученную тему.
-function soundResearch(snap) {
-  const n = (snap.topics ?? []).filter((t) => t.known).length;
-  if (knownSeen >= 0 && n > knownSeen && !soundQuiet) play("research");
-  knownSeen = n;
-}
+initSounds();
 initKeys();
 
 initSections();
@@ -841,59 +630,7 @@ app.ticker.add(stepUnits);
 initMarks();
 // Свет — после шага котов: пятно у кота едет за уже сдвинутым узлом.
 app.ticker.add((t) => lighting.frame(units, t.deltaMS, speed));
-
-// Любой модал ставит время на паузу, а закрытый возвращает тот темп, что был
-// до него (§12.254): окно читают и в нём решают, а мир за ним на ×10 уходит
-// из-под решения. Правило одно на все окна реестра и на поздравление, поэтому
-// живёт не в каждом `open*`/`close*`, а здесь — по состоянию, раз в кадр:
-// переход из окна в окно (`closeOtherWindows` + открытие) внутри одного кадра
-// паузу не снимает и не ставит заново.
-//
-// Паузу игрока модал не трогает: открыт на паузе — закрытие её оставит. А темп,
-// выбранный игроком при открытом окне (пробел, цифры), закрытие не перебивает:
-// вернуть прежний значило бы отменить его решение молча.
-//
-// ⚠️ **Штаб время не останавливает** (§12.306): в нём ждут сбора отряда после
-// «Отправить», и на паузе отряд стоял, а игрок решал, что игра зависла.
-// **«Наука» тоже** (§12.309): там смотрят, как идёт начатая тема.
-//
-// ⚠️ **Режим стройки — тоже участник** (§12.492): игроки забывали из него
-// выйти и играли прямо в нём, каждым кликом ставя чертежи. Замерший мир
-// забыть нельзя, а выход из режима и есть «коты, стройте». Снял паузу в
-// режиме сам — это решение игрока, выход его не перебивает, как у окон.
-const RUNNING_WINDOWS = new Set(["raid", "sci"]);
-let modalWas = false;
-let modalResume = null;
-function syncModalPause() {
-  const open =
-    WINDOWS.some(([key, isOpen]) => !RUNNING_WINDOWS.has(key) && isOpen()) ||
-    !finaleEl.hidden ||
-    !menuEl.hidden ||
-    (gameLive && mode !== "cursor");
-  if (open === modalWas) return;
-  modalWas = open;
-  if (open) {
-    modalResume = speed > 0 ? speed : null;
-    if (modalResume !== null) setSpeed(0);
-  } else {
-    if (modalResume !== null && speed === 0) setSpeed(modalResume);
-    modalResume = null;
-  }
-}
 app.ticker.add(syncModalPause);
 app.ticker.add(syncScreenBar);
 
-// Экран встаёт **под шапку** (§12.301), а высота шапки не константа: в ней
-// счёт ресурсов по избранному (§12.112), и он переносится на узком окне.
-// Меряем сам узел, как ширины панелей у вписывания карты, — не переписываем
-// число из CSS.
-{
-  const head = document.querySelector("header");
-  const put = () =>
-    document.documentElement.style.setProperty(
-      "--header-h",
-      `${head.getBoundingClientRect().height}px`,
-    );
-  new ResizeObserver(put).observe(head);
-  put();
-}
+initHeaderHeight();
