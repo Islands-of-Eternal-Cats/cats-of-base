@@ -85,6 +85,7 @@ export function settleRush() {
     go.dispatchEvent(new MouseEvent(type, { bubbles: true }));
 }
 
+// Кто выбран и, если место названо, гекс: `[x, y]` или `[x, y, q, r]`.
 export function syncGoAim(aim) {
   const key = aim ? aim.join(",") : "";
   if (key === goAimSent) return;

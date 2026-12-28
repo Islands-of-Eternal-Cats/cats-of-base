@@ -221,9 +221,10 @@ onmessage = (e) => {
     // Кто из выбранных групп остаётся дома (§12.524): прогноз и заявка.
     sim?.set_stay_pick(m.units);
   } else if (m.type === "setGoAim") {
-    // Гекс «Дойти сюда» и отряд (§12.509): только для прогноза карточки.
-    if (m.x == null) sim?.set_go_aim(-2147483648, 0, 0, 0);
-    else sim?.set_go_aim(m.x, m.y, m.q, m.r);
+    // Кто выбран и на какой гекс смотрит (§12.509): для досягаемого и
+    // прогноза карточки. Нет гекса или отряда — `i32::MIN`.
+    const none = -2147483648;
+    sim?.set_go_aim(m.x ?? none, m.y ?? 0, m.q ?? none, m.r ?? 0);
   } else if (m.type === "setHandAim") {
     handAim = m.aim;
   } else if (m.type === "setHoverAim") {

@@ -222,6 +222,7 @@ impl Sim {
         let combo = self.combo_snap();
         let rules_out = self.rule_snaps();
         let go = self.go_snap();
+        let reach = self.go_reach();
         let recruits = self.recruit_snaps(&stock);
 
         let research = self.research_snaps();
@@ -293,6 +294,7 @@ impl Sim {
             combo,
             rules: rules_out,
             go,
+            reach,
             sites,
             blight_area: crate::sites::blight_area(self.world.resource::<Blights>()),
             blight_cells,

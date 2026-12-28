@@ -173,6 +173,7 @@ export function closeRaidWindow() {
   readNews("lair");
   readNews("lair_found");
   setRaidWinOpen(false);
+  syncGoAim(null);
   setLead(null);
   setRosterView(null);
   setViewPlace("");
@@ -392,11 +393,11 @@ export function renderRaidWindow() {
       ? [sel.x, sel.y, ...joins.flat()]
       : [],
   );
-  // Гекс любого выбранного места: по нему же рисуется путь до задания (§12.581).
-  const aimHex = pickedHex;
   // Без отряда идут отмеченные свободные (§12.523) — адрес у них заглушка.
   const goAt = sel ?? (nearbyPick.size ? { x: NEARBY_X, y: NEARBY_Y } : null);
-  syncGoAim(goAt && aimHex ? [goAt.x, goAt.y, ...aimHex] : null);
+  // Гекс любого выбранного места: по нему же рисуется путь до задания (§12.581).
+  // Без гекса ядро считает, куда выбранные дойдут (§12.586).
+  syncGoAim(goAt && [goAt.x, goAt.y, ...(pickedHex ?? [])]);
   const mixed =
     sel && (nearbyPick.size || joins.length) && lastSnap?.combo
       ? {

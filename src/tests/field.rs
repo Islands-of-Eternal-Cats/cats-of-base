@@ -839,6 +839,43 @@ fn the_go_card_stands_as_long_as_the_squad_will() {
     );
 }
 
+/// Досягаемые гексы (§12.586) — один вопрос для отряда дома и снаружи: в
+/// набор входят ровно те, на которые пускает карточка «Дойти сюда».
+#[test]
+fn the_reach_agrees_with_the_go_card_at_home_and_outside() {
+    let (mut sim, ..) = field_world();
+    sim.set_needs(60, 0, 0);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    sim.set_nearby_pick(cats(&["b"]));
+    let agrees = |sim: &mut Sim| {
+        sim.set_go_aim(GATE.0, GATE.1, i32::MIN, 0);
+        assert!(sim.go_snap().is_none(), "гекс не выбран — карточки нет");
+        let reach = sim.go_reach();
+        for q in -9..=9 {
+            sim.set_go_aim(GATE.0, GATE.1, q, 0);
+            let go = sim.go_snap().expect("карточка");
+            if go.home || go.here {
+                continue;
+            }
+            let lit = reach
+                .iter()
+                .any(|&(at, code)| at == [q, 0] && code == go.code);
+            assert_eq!(lit, go.why.is_empty(), "гекс {q}: {}", go.why);
+        }
+        reach.len()
+    };
+    let home = agrees(&mut sim);
+    assert!(home > 0, "дома гексы есть, хоть никто ещё не вышел");
+    assert!(home < 330, "и не вся карта");
+
+    assert!(sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([2, 0])));
+    sim.set_go_aim(GATE.0, GATE.1, i32::MIN, 0);
+    assert!(sim.go_reach().is_empty(), "собираются — приказать нельзя");
+    sim.tick_until_away("a");
+    sim.tick_n(3 * PACE as usize);
+    assert!(agrees(&mut sim) > 0, "снаружи — тем же набором");
+}
+
 /// Отряд дома (§12.514): кому не хватит запаса сейчас, сперва выспится —
 /// карточка называет его и считает «простоит» по полной бодрости; а гекс, до
 /// которого не хватит и выспавшись, гаснет с причиной поимённо, и выход на

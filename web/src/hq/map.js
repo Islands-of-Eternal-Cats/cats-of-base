@@ -47,8 +47,6 @@ import {
 import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
-  fieldOfNode,
-  leadNode,
   mapUnmet,
   ruleName,
   rulesOf,
@@ -288,28 +286,20 @@ export function syncGoMark() {
     ` d="${siteHex(r)}"/>`;
 }
 
-// Досягаемые гексы выбранного отряда снаружи (§12.498) — набор из ядра
-// (`FieldSnap::reach`, тем же `field_go_gate`, что примет приказ). Слой
-// пересобирается по ключу: набор меняется с шагом отряда, а не кадром.
+// Гексы, куда выбранные дойдут и вернутся (§12.586): набор считает ядро
+// (`Snapshot::reach`) тем же выражением, что примет приказ, — и для группы на базе,
+// и для отряда снаружи. Слой пересобирается по ключу, а не кадром.
 export function syncReach() {
   const layer = raidUi?.mapCol?.querySelector(".map-reach");
   if (!layer || !siteHexPx) return;
-  const fm = fieldOfNode(leadNode());
   // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
   // ухода по Shift — клик достаётся полю и выбирает задания.
-  const list = (fm?.field?.reach ?? []).filter(([at]) => !hasTasks(at));
-  const key = fm
-    ? `${fm.x},${fm.y}|${fm.field.code}|${list.map(([, c]) => c).join(",")}`
-    : "";
+  const list = (lastSnap?.reach ?? []).filter(([at]) => !hasTasks(at));
+  const key = list.map(([, code]) => code).join(",");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
-  layer.dataset.x = fm ? String(fm.x) : "";
-  layer.dataset.y = fm ? String(fm.y) : "";
   const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
-  // Свой гекс не обводится (§12.512): отряд на нём видно портретами, а у
-  // обычной вылазки портреты едут по дороге, и обводка вставала мимо них.
   layer.innerHTML = list
-    .filter(([, code]) => code !== fm.field.code)
     .map(([at]) => {
       const [x, y] = siteHexPx(at);
       return (
