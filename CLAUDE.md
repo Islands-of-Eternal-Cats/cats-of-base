@@ -168,7 +168,16 @@ cargo test whole_room_is_erased_completely -- --nocapture
   сложившийся тик. Системы у неё нет и быть не должно: ворота считает фасад
   (`raid_is_open` · `recruit_is_open` · `topic_is_open` — те же выражения, что в снимке), а
   второй их экземпляр разойдётся с первым (инвариант 14).
-  Наружу: `snapshot` (DTO) · `sim` (`#[wasm_bindgen]`-фасад). Модули приватные, публичен один `Sim`,
+  Наружу: `snapshot` (DTO) · `sim` (`#[wasm_bindgen]`-фасад).
+  **Фасад разложен по темам** (§12.576): в `src/sim.rs` — только `Sim` и `tick`, методы — в `src/sim/`:
+  `init` (`Sim::new`) · `party` (снимок партии, обжитая база) · `snapshot` (`map_meta`, `snapshot`) · `gates` (что
+  открыто) · `watch` (новости, цели, тревоги) · `stock` (склад, плата, ящики) · `build` (чертежи, ремонт, штампы, ластик) ·
+  `orders` (приказы коту) · `squads` (группы и столы) · `raids` (заявка на вылазку, `launch_at`) · `forecast` (прогноз,
+  `node_snap`, `unfit_of`) · `field` (отряд снаружи, «Дойти сюда») · `repeat` (автовылазки) · `relay` (связь) · `cats` (`spawn_cat`, найм,
+  роли) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод кладут в модуль по теме, а не в `sim.rs`; команда
+  игроку — `pub fn` под `#[wasm_bindgen] impl Sim`, помощник соседям — `pub(super)`. ⚠️ DTO снимка — `src/snapshot.rs`, а
+  собирает его `src/sim/snapshot.rs`.
+  Модули приватные, публичен один `Sim`,
   поэтому внутрикрейтовые элементы помечаются `pub(crate)`.
   ⚠️ **Дежурный сам подхватывает отряд без связи** (§12.515): `Sim::pick_up_links` в `Sim::tick`, сразу после
   зова на сбор. Приписка та же временная (`Posted::lent`), с отметкой `Posted::picked`. **Новая вылазка его не

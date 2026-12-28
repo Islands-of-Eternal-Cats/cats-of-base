@@ -1,0 +1,1088 @@
+//! Отряд снаружи: приказы, «Дойти сюда», точка невозврата (§12.498, §12.509).
+
+use super::forecast::short_pct;
+use super::{NEARBY_AT, Sim};
+use crate::components::*;
+use crate::hex::{Hex, spot_code, spot_of};
+use crate::map::BaseMap;
+use crate::missions::{
+    FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_lack,
+    field_road, field_route, field_stay, field_way, field_work, gather_squad, order_hex,
+    order_spur, outcome, stamina_of, take_order, turn_home, way_back,
+};
+use crate::relay::road_boost;
+use crate::save::note;
+use crate::sites::{aim_of, spot_danger};
+use crate::skills::{SKILL_RAID, level_of};
+use crate::snapshot::{FieldAim, FieldCast, FieldShort, FieldSnap, GoSnap};
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
+use wasm_bindgen::prelude::*;
+
+/// Дальше скольких гексов снимок не перебирает досягаемое полевого отряда
+/// (§12.498): круг растёт квадратом, а карта штаба и так меньше.
+const FIELD_REACH: i32 = 10;
+
+/// План «дойти до гекса и встать» (§12.509): ворота тегом, кто не тянет,
+/// дорога туда и домой и сколько отряд простоит на месте.
+struct GoPlan {
+    why: &'static str,
+    shorts: Vec<FieldShort>,
+    sleeps: Vec<String>,
+    road: i32,
+    back: i32,
+    stay: i32,
+}
+
+impl GoSnap {
+    /// Перенести план в карточку (§12.509).
+    fn fill(&mut self, plan: GoPlan, walk_rate: i32) {
+        self.road = plan.road;
+        self.back = plan.back;
+        self.stay = plan.stay;
+        self.shorts = plan.shorts;
+        self.sleeps = plan.sleeps;
+        self.road_toll = walk_rate * (plan.road + plan.back);
+        self.link();
+    }
+
+    /// Дорога со связью (§12.551) — тем же `linked_span`, что срок заказа.
+    fn link(&mut self) {
+        let linked = |road| crate::missions::linked_span(road, road, self.boost);
+        (self.linked_road, self.linked_back) = (linked(self.road), linked(self.back));
+    }
+}
+
+#[wasm_bindgen]
+impl Sim {
+    /// Отряд вылазки как адресат приказа снаружи (§12.498, §12.530).
+    ///
+    /// Отказ — тег: `home` (отряд ещё на базе), `free` («Пошарить рядом» без
+    /// стола: приказы снаружи идут тому, кто занял стол, — иначе в поле ходило
+    /// бы больше вылазок, чем столов). Состав любой: отряд, смесь, свободные коты (§12.523).
+    /// Работающий на месте приказ слышит тоже (§12.545): начатое он бросает.
+    fn field_of(&mut self, mission_e: Entity) -> Result<Field, &'static str> {
+        let Some(m) = self.world.get::<Mission>(mission_e) else {
+            return Err("home");
+        };
+        if !m.gone {
+            return Err("home");
+        }
+        if m.solo {
+            return Err("free");
+        }
+        Ok(m.field.clone())
+    }
+
+    /// Шкалы котов вылазки для запаса хода (§12.498), по `id`.
+    fn field_stamina(&mut self, mission_e: Entity) -> Vec<Stamina> {
+        self.field_crew(mission_e)
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect()
+    }
+
+    /// Запас отряда по котам с их `id`, по `id` (§12.498): кого назвать в
+    /// строке «не потянет».
+    fn field_crew(&mut self, mission_e: Entity) -> Vec<(String, Stamina)> {
+        let mut q = self.world.query::<(Entity, &Squad)>();
+        let cats: Vec<Entity> = q
+            .iter(&self.world)
+            .filter(|(_, squad)| squad.0 == mission_e)
+            .map(|(e, _)| e)
+            .collect();
+        self.stamina_of_cats(&cats)
+    }
+
+    /// Запас по этим котам с их `id`, по `id` (§12.498, §12.509): отряд снаружи
+    /// и отряд дома, который только собирается выйти, меряются одним разбором.
+    pub(super) fn stamina_of_cats(&mut self, cats: &[Entity]) -> Vec<(String, Stamina)> {
+        let mut q = self.world.query::<(
+            &UnitId,
+            Option<&Energy>,
+            Option<&Health>,
+            Option<&Stats>,
+            Option<&Fed>,
+            Option<&Pack>,
+        )>();
+        let needs = self.world.resource::<NeedRules>();
+        let food = self.world.resource::<FoodRules>();
+        let items = self.world.resource::<ItemRules>();
+        let stats = self.world.resource::<StatRules>();
+        let mut out: Vec<(String, Stamina)> = cats
+            .iter()
+            .filter_map(|&e| q.get(&self.world, e).ok())
+            .map(|(id, energy, health, cat, fed, pack)| {
+                (
+                    id.0.clone(),
+                    stamina_of(needs, food, items, stats, energy, health, cat, fed, pack),
+                )
+            })
+            .collect();
+        out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Хватит ли отряду пройти `walk`, пробыть снаружи `total` и отработать
+    /// `toll` (§12.498) — первый отказ по котам, тегом `field_lack`, и все,
+    /// кто не тянет, с недостачей в процентах шкалы (`field_gap`).
+    fn field_fits(
+        &mut self,
+        mission_e: Entity,
+        walk: i32,
+        total: i32,
+        toll: i32,
+        workers: &[String],
+    ) -> (&'static str, Vec<FieldShort>) {
+        let cats = self.field_crew(mission_e);
+        // Ждущий рядом платит простоем (§12.522).
+        self.fits_of(cats, walk, total, |id, c| {
+            crate::missions::stay_toll(workers.iter().any(|w| w == id), toll, c.idle, total - walk)
+        })
+    }
+
+    /// `field_fits` по готовому списку котов (§12.509): тот же `field_gap` у
+    /// отряда снаружи и у отряда дома.
+    fn fits_of(
+        &self,
+        cats: Vec<(String, Stamina)>,
+        walk: i32,
+        total: i32,
+        toll: impl Fn(&str, &Stamina) -> i32,
+    ) -> (&'static str, Vec<FieldShort>) {
+        let needs = self.world.resource::<NeedRules>();
+        let hurts = self.world.resource::<HealthRules>();
+        let food = self.world.resource::<FoodRules>();
+        let pct = short_pct;
+        let mut tag = "";
+        let mut shorts = Vec::new();
+        for (unit, c) in cats {
+            let toll = toll(&unit, &c);
+            let (why, short) = crate::missions::field_gap(needs, hurts, c, walk, total, toll);
+            let share = match why {
+                "" => continue,
+                "tired" => pct(short, needs.max),
+                "hungry" => pct(short, food.max),
+                _ => 0,
+            };
+            if tag.is_empty() {
+                tag = why;
+            }
+            shorts.push(FieldShort {
+                unit,
+                why: why.to_string(),
+                pct: share,
+            });
+        }
+        (tag, shorts)
+    }
+
+    /// Ворота приказа «иди на этот гекс и стой» (§12.498): пусто — можно.
+    /// Хватит ли запаса дойти туда и вернуться домой — тем же `field_lack`, каким
+    /// система поворачивает отряд домой (инвариант 14).
+    pub(crate) fn field_go_gate(&mut self, mission_e: Entity, to: Hex) -> &'static str {
+        let field = match self.field_of(mission_e) {
+            Ok(f) => f,
+            Err(t) => return t,
+        };
+        if self.field_ruled(mission_e) {
+            return "auto";
+        }
+        let cats = self.field_stamina(mission_e);
+        let pace = self.mission_pace(mission_e);
+        self.field_go_lack(&field, &cats, to, pace)
+    }
+
+    /// Хватит ли запаса полевому отряду дойти до гекса и вернуться домой
+    /// (§12.498) — арифметика `field_go_gate` без проверок состояния: снимок
+    /// зовёт её по сотне гексов, посчитав отряд один раз.
+    fn field_go_lack(&self, field: &Field, cats: &[Stamina], to: Hex, pace: i32) -> &'static str {
+        let home = self.world.resource::<SiteRules>().1;
+        // Дорога от точки на ребре (`field_way`, §12.514) — та же, что у
+        // автоповорота: шага запаса больше нет, автоповорот точен.
+        let walk = field_way(pace, field, to, 0).1 + field_road(pace, to, home);
+        let needs = self.world.resource::<NeedRules>();
+        let hurts = self.world.resource::<HealthRules>();
+        cats.iter()
+            .map(|&c| field_lack(needs, hurts, c, walk, walk, 0))
+            .find(|t| !t.is_empty())
+            .unwrap_or("")
+    }
+
+    /// Отряд вылазки на автоправиле (§12.400): он расписан, полевых приказов
+    /// ему нет.
+    fn field_ruled(&mut self, mission_e: Entity) -> bool {
+        let Some(m) = self.world.get::<Mission>(mission_e) else {
+            return false;
+        };
+        // Правило держит вылазку, у кого бы из её отрядов оно ни стояло; отряд
+        // без групп узнаётся по своему столу (§12.525).
+        let auto = self.world.resource::<AutoRaids>();
+        !m.solo && auto.holds(m.node)
+            || m.crew
+                .into_iter()
+                .chain(m.joined.iter().copied())
+                .any(|(x, y)| auto.of(x, y).is_some())
+    }
+
+    /// Ворота приказа «иди и выполни заказ» (§12.498) и срок звена — дорога
+    /// до места плюс работа. Пусто — можно; иначе тег: `home` · `same`
+    /// (этот заказ отряд сейчас и делает: приказ начал бы работу заново) ·
+    /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
+    /// рядом с базой берут только с базы, §12.559) · `closed` (ворота заказа:
+    /// известность, репутация, технология, место) · `taken` · `lacks` · `hurt` · `tired` · `hungry`.
+    ///
+    /// Ворота заказа — те же, что у заявки с базы (`launch_at`), кроме
+    /// заросшего входа: отряд уже снаружи. Запас — «дойти, сделать, вернуться
+    /// домой» тем же `field_lack`, каким система поворачивает отряд (инвариант
+    /// 14): штаб не разрешит заказ, с которого отряд повернёт домой.
+    pub(crate) fn field_gate(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> (&'static str, i32) {
+        let (why, span, ..) = self.field_gate_full(mission_e, def, asked);
+        (why, span)
+    }
+
+    /// `field_gate` вместе с тем, кто из отряда не тянет и насколько (§12.498):
+    /// одно выражение на приказ и на строку причины в карточке. Последними —
+    /// ждущие рядом, кто не потянет **работником** (§12.555): отряду они уйти не
+    /// мешают, но ставить их вместо слабого незачем. Срок берётся нынешний:
+    /// замена его не меняет.
+    pub(crate) fn field_gate_full(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> (&'static str, i32, Vec<FieldShort>, Vec<FieldShort>) {
+        let (walk, total, toll, span, workers) = match self.field_gate_open(mission_e, def, asked) {
+            Ok(plan) => plan,
+            Err(why) => return (why, 0, Vec::new(), Vec::new()),
+        };
+        let (lack, shorts) = self.field_fits(mission_e, walk, total, toll, &workers);
+        let cats = self.field_crew(mission_e);
+        let (_, mut weak) = self.fits_of(cats, walk, total, |_, _| toll);
+        weak.retain(|w| !workers.contains(&w.unit) && shorts.iter().all(|s| s.unit != w.unit));
+        (lack, span, shorts, weak)
+    }
+
+    /// Ворота `field_gate` до запаса хода: отказ тегом или план — сколько
+    /// идти, сколько пробыть снаружи, какая плата, и срок звена.
+    fn field_gate_open(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> Result<(i32, i32, i32, i32, Vec<String>), &'static str> {
+        let field = self.field_of(mission_e)?;
+        if self.field_ruled(mission_e) {
+            return Err("auto");
+        }
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Err("closed");
+        };
+        if rule.home || rule.auto || rule.alone.is_some() {
+            return Err("story");
+        }
+        if rule.nearby {
+            return Err("base");
+        }
+        let Some((site, spot)) = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            asked,
+        ) else {
+            return Err("closed");
+        };
+        if field.working()
+            && self
+                .world
+                .get::<Mission>(mission_e)
+                .is_some_and(|m| m.def == def && m.spot == spot)
+        {
+            return Err("same");
+        }
+        let open = (rule.targeted()
+            || crate::sites::site_is_clear(
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                rule.site,
+            ))
+            && rule.unlocked(
+                self.world.resource::<Fame>().0,
+                self.world.resource::<Techs>(),
+                self.world.resource::<BaseMap>(),
+                self.world.resource::<Raids>(),
+            )
+            && !self.raid_is_idle(def, &rule)
+            && self.world.resource::<Standing>().covers(&rule.needs)
+            && !(rule.rescue && !self.has_captive());
+        if !open {
+            return Err("closed");
+        }
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        // Двух вылазок по одному заказу не бывает (§12.59). Отряд больше предела
+        // отказом не бывает: лишние ждут рядом (§12.522).
+        if self.order_taken(def, &rule, spot, Some(mission_e)) {
+            return Err("taken");
+        }
+        let pace = self.hex_pace(&cats);
+        let sites = self.world.resource::<SiteRules>();
+        let (home, target) = (sites.1, order_hex(sites, site, spot));
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let there = field_way(pace, &field, target, spur).1;
+        let back = way_back(pace, target, spur, home);
+        let workers = self.workers_of(&cats, def, Some(there + back));
+        if rule.rescue && workers.len() < rule.squad {
+            return Err("few");
+        }
+        let traits = self.order_traits(&cats, &workers);
+        if !traits.covers(rule.abilities) {
+            return Err("lacks");
+        }
+        let traits = traits.fielded(rule.abilities, self.abilities_active());
+        let work = field_work(&rule, workers.len(), traits);
+        Ok((
+            there + back,
+            there + work + back,
+            rule.toll,
+            there + work,
+            self.names_of(&workers),
+        ))
+    }
+
+    /// Подход к месту заказа для этих котов (§12.530) — тем же `order_spur`,
+    /// каким приказ проложит путь: одно выражение на ворота и прогноз.
+    fn spur_of(
+        &self,
+        rule: &MissionRule,
+        cats: &[Entity],
+        spot: Option<Hex>,
+        target: Hex,
+        len: i32,
+    ) -> i32 {
+        let sites = self.world.resource::<SiteRules>();
+        let rule = crate::missions::aimed(rule, sites, self.world.resource::<FieldRules>(), spot);
+        order_spur(&rule, sites, len, self.traits_of(cats).road_cut, target)
+    }
+
+    /// Где встанет отряд, посланный на гекс `to` (§12.554): у логова — рядом.
+    /// `from` пуст — идут от базы. Одно выражение на оба приказа, подсветку
+    /// досягаемого и карточку «Дойти сюда» (инвариант 14).
+    fn go_stop(&self, from: Option<(&Field, i32)>, to: Hex) -> Hex {
+        let lairs = self.world.resource::<Lairs>();
+        if lairs.at(to).is_none() {
+            return to;
+        }
+        let way = match from {
+            Some((field, pace)) => {
+                let (way, _) = field_way(pace, field, to, 0);
+                std::iter::once(way.at).chain(way.route).collect()
+            }
+            None => crate::hex::hex_line(self.world.resource::<SiteRules>().1, to),
+        };
+        crate::lairs::stand_off(lairs, &way, to)
+    }
+
+    /// Приказ отряду снаружи: идти на гекс и стоять (§12.498). Заказ,
+    /// к которому шли, бросается, а добыча отработанного — с собой. Адрес — отряд, как у «Отменить».
+    pub fn field_go(&mut self, x: i32, y: i32, code: i32) -> bool {
+        note(&mut self.world, format!("field_go {x} {y} {code}"));
+        let (Some(mission_e), Some(to)) = (self.mission_at(x, y), spot_of(code)) else {
+            return false;
+        };
+        let Ok(field) = self.field_of(mission_e) else {
+            return false;
+        };
+        let pace = self.mission_pace(mission_e);
+        let to = self.go_stop(Some((&field, pace)), to);
+        if !self.field_go_gate(mission_e, to).is_empty() {
+            return false;
+        }
+        self.quit_field(mission_e);
+        let (mut field, _) = field_way(pace, &field, to, 0);
+        field.goal = Goal::Stand;
+        field.turned = false;
+        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+            drop_order(&mut field, &mut m);
+            m.field = field;
+        }
+        true
+    }
+
+    /// Приказ отряду снаружи: идти к заказу и выполнить его (§12.498).
+    /// `site` — гекс-цель зачистки ключом (`spot_code`), `-1` — «не назван»,
+    /// как у `launch_node`. Ворота — `field_gate`.
+    pub fn field_order(&mut self, x: i32, y: i32, def: usize, site: i32) -> bool {
+        note(&mut self.world, format!("field_order {x} {y} {def} {site}"));
+        let Some(mission_e) = self.mission_at(x, y) else {
+            return false;
+        };
+        let asked = spot_of(site);
+        if !self.field_gate(mission_e, def, asked).0.is_empty() {
+            return false;
+        }
+        let Some((site, spot)) = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            asked,
+        ) else {
+            return false;
+        };
+        let Ok(mut field) = self.field_of(mission_e) else {
+            return false;
+        };
+        self.quit_field(mission_e);
+        // Приказ снаружи назад не ведёт: отработал — жди следующего.
+        field.back = false;
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return false;
+        };
+        let target = order_hex(self.world.resource::<SiteRules>(), site, spot);
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let pace = self.hex_pace(&cats);
+        let home = self.world.resource::<SiteRules>().1;
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let walk = field_way(pace, &field, target, spur).1 + way_back(pace, target, spur, home);
+        let hands = self.workers_of(&cats, def, Some(walk));
+        let workers = self.workers_field(&cats, &hands);
+        self.worker_pick.remove(&def);
+        let traits = self
+            .order_traits(&cats, &hands)
+            .fielded(rule.abilities, self.abilities_active());
+        let sites = self.world.resource::<SiteRules>().clone();
+        let field_rules = *self.world.resource::<FieldRules>();
+        let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
+        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+            m.def = def;
+            m.site = site;
+            m.spot = spot;
+            m.workers = workers;
+            take_order(
+                &mut m,
+                &field,
+                &aimed,
+                &sites,
+                &field_rules,
+                traits,
+                hands.len(),
+            );
+        }
+        true
+    }
+
+    /// Приказ отряду снаружи: домой (§12.498). Работающий бросает работу —
+    /// исхода у неё не будет, плата за отработанное уже взята, а добыча — по
+    /// отработанному, если заказ это позволяет (`field_kept`, §12.545). Обычная
+    /// вылазка на дороге домой и так идёт домой: ей приказ не нужен.
+    pub fn field_home(&mut self, x: i32, y: i32) -> bool {
+        note(&mut self.world, format!("field_home {x} {y}"));
+        let Some(mission_e) = self.mission_at(x, y) else {
+            return false;
+        };
+        if self.field_ruled(mission_e) {
+            return false;
+        }
+        let Ok(mut field) = self.field_of(mission_e) else {
+            return false;
+        };
+        let home = self.world.resource::<SiteRules>().1;
+        let pace = self.mission_pace(mission_e);
+        if field.goal == Goal::Home {
+            return true;
+        }
+        self.quit_field(mission_e);
+        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+            turn_home(&mut field, &mut m, home, pace);
+            m.field = field;
+        }
+        true
+    }
+
+    /// Вывести отряд наружу без заказа (§12.498): отряд собирается и уходит
+    /// через шлюз, как на вылазку, а снаружи стоит на гексе базы или идёт к
+    /// гексу `code` (`spot_code`, `-1` — стоять у порога). Стол держится так
+    /// же, как у вылазки (§12.59): отряд снаружи — отряд в деле.
+    ///
+    /// Состав — любой (§12.523): отряды `cells` (первый ведущий) и свободные
+    /// коты `units`, вместе или порознь; стол у них один, как у `launch_nodes`.
+    /// Свободный идёт составом (`Squad` без `Enlisted`), а на возвращении
+    /// снова свободен.
+    pub fn sortie(&mut self, cells: Vec<i32>, units: Vec<String>, code: i32) -> bool {
+        note(
+            &mut self.world,
+            format!("sortie {cells:?} {} {code}", units.join(",")),
+        );
+        let mut teams: Vec<(i32, i32)> = Vec::new();
+        for &[x, y] in cells.as_chunks::<2>().0 {
+            let Some(key) = self.squad_at(x, y, true) else {
+                return false;
+            };
+            if !self.node_is_free(key.0, key.1)
+                || self
+                    .world
+                    .resource::<AutoRaids>()
+                    .of(key.0, key.1)
+                    .is_some()
+            {
+                return false;
+            }
+            // Пустой отряд вести некого — как в `combo_of`.
+            if !teams.contains(&key) && !self.roster_of(key.0, key.1).is_empty() {
+                teams.push(key);
+            }
+        }
+        // Названный свободный кот обязан быть свободным: подрезать список
+        // значило бы решать за игрока, кто пойдёт (как у `scavenge`).
+        let free = self.free_cats();
+        if units.iter().any(|id| !free.contains(id)) {
+            return false;
+        }
+        let mut all = self.rosters_of(&teams);
+        all.extend(units);
+        all.sort_unstable();
+        all.dedup();
+        if self.tables_busy() >= self.node_count() {
+            return false;
+        }
+        let crew = self.node_crew(&all);
+        let Some(&(_, first)) = crew.first() else {
+            return false;
+        };
+        let ready: Vec<Entity> = self.ready_crew(&all).iter().map(|&(e, _)| e).collect();
+        // «Дойти сюда» с базы (§12.509): тот же запас, что у приказа снаружи, —
+        // иначе отряд повернул бы домой, не дойдя.
+        let to = spot_of(code).map(|to| self.go_stop(None, to));
+        if let Some(to) = to {
+            let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
+            if !self.go_plan(&cats, None, to).why.is_empty() {
+                return false;
+            }
+        }
+        let Some(node) = self.free_node_cell(Some(first)) else {
+            return false;
+        };
+        let home = self.world.resource::<SiteRules>().1;
+        let route = to.map_or_else(Vec::new, |to| field_route(home, to));
+        let mission_e = self
+            .world
+            .spawn(Mission {
+                def: NO_ORDER,
+                node,
+                exit: None,
+                brief: 0,
+                site: None,
+                spot: None,
+                rank: 0,
+                gone: false,
+                span: 0,
+                covered: 0,
+                saved: 0,
+                verdict: None,
+                cut: 0,
+                leg: 0,
+                toll: 0,
+                abilities: 0,
+                gather: 0,
+                solo: false,
+                crew: teams.first().copied(),
+                joined: teams.iter().skip(1).copied().collect(),
+                workers: Vec::new(),
+                drained: 0,
+                harmed: 0,
+                fame: 0,
+                got: Vec::new(),
+                due: 0,
+                rest: Vec::new(),
+                field: Field {
+                    at: home,
+                    route,
+                    ..Field::default()
+                },
+            })
+            .id();
+        self.muster_crew(mission_e, crew, &ready);
+        self.stay_pick.clear();
+        let _ = self.world.run_system_once(gather_squad);
+        true
+    }
+
+    /// Карточка «Дойти сюда» (§12.509): выбранный отряд и гекс — состояние
+    /// вида, мир не меняет. `x == i32::MIN` — гекс не выбран.
+    pub fn set_go_aim(&mut self, x: i32, y: i32, q: i32, r: i32) {
+        self.go_aim = (x != i32::MIN).then_some(((x, y), [q, r]));
+    }
+
+    /// План «дойти до гекса и встать» (§12.509) для этих котов: от гекса
+    /// `from` (`None` — отряд дома, идёт от базы). Ворота, кто не тянет и
+    /// сколько простоят — **одним `field_lack`**, как у автоповорота
+    /// и у `field_go_gate` (инвариант 14).
+    fn go_plan(&mut self, cats: &[Entity], from: Option<&Field>, to: Hex) -> GoPlan {
+        let pace = self.hex_pace(cats);
+        let home = self.world.resource::<SiteRules>().1;
+        let road = from.map_or(field_road(pace, home, to), |f| field_way(pace, f, to, 0).1);
+        let back = field_road(pace, to, home);
+        let walk = road + back;
+        let mut crew = self.stamina_of_cats(cats);
+        // Отряд дома (§12.514): кому не хватит, сперва выспится до полной —
+        // ворота и «простоит» считаются по тому, с чем он уйдёт.
+        let mut sleeps = Vec::new();
+        if from.is_none() {
+            let max = self.world.resource::<NeedRules>().max;
+            let ready = self.readiness_on(cats, walk, |_, _| 0);
+            // Не дотянет и выспавшись — недостачу называем тоже при полной.
+            for (unit, c) in &mut crew {
+                match ready.iter().find(|(u, _)| u == unit).map(|(_, r)| *r) {
+                    Some(Readiness::Sleep) => sleeps.push(unit.clone()),
+                    Some(Readiness::Never(_)) => {}
+                    _ => continue,
+                }
+                c.energy = c.energy.map(|_| max);
+            }
+        }
+        let stay = {
+            let needs = self.world.resource::<NeedRules>();
+            let hurts = self.world.resource::<HealthRules>();
+            crew.iter()
+                .map(|&(_, c)| field_stay(needs, hurts, c, road, back))
+                .min()
+                .unwrap_or(FIELD_STAY_MAX)
+        };
+        let (why, shorts) = self.fits_of(crew, walk, walk, |_, _| 0);
+        GoPlan {
+            why,
+            shorts,
+            sleeps,
+            road,
+            back,
+            stay,
+        }
+    }
+
+    /// Карточка «Дойти сюда» в снимке (§12.509). Отряд снаружи идёт от своего
+    /// гекса (`field_go_gate`), а гекс базы для него — «Домой»; отряд дома
+    /// выходит за шлюз (`sortie`). Ворота словом — теги; прогноз считается и у
+    /// погашенной кнопки: что было бы.
+    pub(crate) fn go_snap(&mut self) -> Option<GoSnap> {
+        let ((x, y), to) = self.go_aim?;
+        let home = self.world.resource::<SiteRules>().1;
+        let walk_rate = self.walk_rate();
+        let mut snap = GoSnap {
+            x,
+            y,
+            at: to,
+            code: spot_code(to),
+            home: to == home,
+            ..GoSnap::default()
+        };
+        if let Some(mission_e) = self.mission_at(x, y) {
+            let field = match self.field_of(mission_e) {
+                Ok(f) => f,
+                Err("home") => {
+                    snap.why = "gathering".to_string();
+                    return Some(snap);
+                }
+                Err(why) => {
+                    snap.why = why.to_string();
+                    return Some(snap);
+                }
+            };
+            snap.field = true;
+            // Путь — от точки на ребре (§12.514): тем же `field_way`, каким
+            // отряд пойдёт.
+            let pace = self.mission_pace(mission_e);
+            let aim = to;
+            let to = self.go_stop(Some((&field, pace)), aim);
+            snap.beside = to != aim;
+            snap.here = field.at == to && !field.moving();
+            let (way, road) = field_way(pace, &field, to, 0);
+            snap.route = std::iter::once(way.at).chain(way.route).collect();
+            let cats: Vec<Entity> = self
+                .crew_of(mission_e)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
+            snap.crew = self.names_of(&cats);
+            snap.crew.sort_unstable();
+            snap.trails = self.traits_of(&cats).road_cut;
+            let key = self.world.get::<Mission>(mission_e).map(Mission::key);
+            snap.boost = road_boost(
+                self.links()
+                    .iter()
+                    .filter(|(at, ..)| Some(*at) == key)
+                    .map(|(.., gain)| gain)
+                    .sum(),
+            );
+            if snap.home {
+                // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
+                snap.road = road;
+                snap.road_toll = walk_rate * snap.road;
+                snap.link();
+                snap.why = match self.field_ruled(mission_e) {
+                    true => "auto",
+                    false if field.goal == Goal::Home => "going",
+                    false => "",
+                }
+                .to_string();
+                return Some(snap);
+            }
+            let plan = self.go_plan(&cats, Some(&field), to);
+            snap.why = match self.field_go_gate(mission_e, to) {
+                "" if snap.here => "here",
+                why => why,
+            }
+            .to_string();
+            snap.fill(plan, walk_rate);
+            return Some(snap);
+        }
+        // Дома (§12.523): ведущий отряд, взятые с ним (`squad_pick`) и
+        // отмеченные свободные — тот же состав, что уйдёт в `sortie`. Без
+        // отрядов адрес — заглушка «Окрестностей». Ворота словом.
+        let teams: Vec<(i32, i32)> = if (x, y) == NEARBY_AT {
+            Vec::new()
+        } else {
+            let lead = self.squad_at(x, y, false)?;
+            let mut teams = vec![lead];
+            let picks = self.squad_pick.clone();
+            if picks.first().is_some_and(|c| self.alias(c.0, c.1) == lead) {
+                for c in picks {
+                    let c = self.alias(c.0, c.1);
+                    if self.is_squad(c) && !teams.contains(&c) {
+                        teams.push(c);
+                    }
+                }
+            }
+            teams
+        };
+        let aim = to;
+        let to = self.go_stop(None, aim);
+        snap.beside = to != aim;
+        snap.route = crate::hex::hex_line(home, to);
+        let mut all = self.rosters_of(&teams);
+        all.extend(
+            self.free_cats()
+                .into_iter()
+                .filter(|id| self.nearby_pick.contains(id)),
+        );
+        all.sort_unstable();
+        all.dedup();
+        let cats: Vec<Entity> = self.node_crew(&all).into_iter().map(|(e, _)| e).collect();
+        snap.crew = self.names_of(&cats);
+        snap.crew.sort_unstable();
+        snap.trails = self.traits_of(&cats).road_cut;
+        // Связь — тем же выражением, что в прогнозе заказа. Состав подменён,
+        // как там: дежурный, идущий сам, вылазку не ведёт (§12.472).
+        self.crew_view = Some(((x, y), snap.crew.clone()));
+        snap.boost = self.operator_boost_at(x, y);
+        self.crew_view = None;
+        let plan = self.go_plan(&cats, None, to);
+        let why = if cats.is_empty() {
+            "empty"
+        } else if teams
+            .iter()
+            .any(|&(x, y)| self.world.resource::<AutoRaids>().of(x, y).is_some())
+        {
+            "auto"
+        } else if teams.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
+            "gathering"
+        } else if self.node_count() == 0 {
+            "notable"
+        } else if self.tables_busy() >= self.node_count() {
+            "tables"
+        } else {
+            plan.why
+        };
+        snap.why = why.to_string();
+        snap.fill(plan, walk_rate);
+        Some(snap)
+    }
+
+    /// Прогноз полевого приказа «выполни заказ» (§12.508): исход и срок **от
+    /// гекса, где отряд стоит**, по составу, который снаружи. Сила, проводник
+    /// и опасность — теми же выражениями, какими `run_missions` посчитает
+    /// конец работы (инвариант 14); дорога — `field_road`, как у самого
+    /// приказа. От ворот не зависит: погашенная кнопка тоже обязана показать,
+    /// что было бы. `None` — заказа нет или цели у него нет.
+    pub(crate) fn field_forecast(
+        &mut self,
+        mission_e: Entity,
+        field: &Field,
+        def: usize,
+        asked: Option<Hex>,
+    ) -> Option<FieldCast> {
+        let (site, spot) = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            asked,
+        )?;
+        let rule = self.rule_at(def, spot)?;
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let pace = self.hex_pace(&cats);
+        let sites = self.world.resource::<SiteRules>();
+        let (home, target) = (sites.1, order_hex(sites, site, spot));
+        let spur = self.spur_of(&rule, &cats, spot, target, pace);
+        let road = field_way(pace, field, target, spur).1;
+        let back = way_back(pace, target, spur, home);
+        let workers = self.workers_of(&cats, def, Some(road + back));
+        let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
+        let traits = self
+            .order_traits(&cats, &workers)
+            .fielded(rule.abilities, self.abilities_active());
+        Some(FieldCast {
+            road,
+            back,
+            work: field_work(&rule, workers.len(), traits),
+            workers: self.names_of(&workers),
+            danger,
+            force,
+            share: out.share,
+            failed: out.failed,
+            road_toll: self.walk_rate() * (road + back),
+        })
+    }
+
+    /// Приказ на каждое логово, которое можно взять, для отряда снаружи
+    /// (§12.552): ворота и прогноз — теми же выражениями, что у приказа.
+    pub(crate) fn field_aims(&mut self, mission_e: Entity, field: &Field) -> Vec<FieldAim> {
+        let def = self.world.resource::<LairRules>().order;
+        if !self
+            .world
+            .resource::<MissionRules>()
+            .0
+            .get(def)
+            .is_some_and(|r| r.hunts)
+        {
+            return Vec::new();
+        }
+        let spots = crate::lairs::open_lairs(
+            self.world.resource::<Lairs>(),
+            self.world.resource::<Blights>(),
+        );
+        spots
+            .into_iter()
+            .filter_map(|at| {
+                let cast = self.field_forecast(mission_e, field, def, Some(at))?;
+                let (why, span, short, weak) = self.field_gate_full(mission_e, def, Some(at));
+                Some(FieldAim {
+                    def,
+                    spot: spot_code(at),
+                    why: why.to_string(),
+                    span,
+                    short,
+                    weak,
+                    cast,
+                })
+            })
+            .collect()
+    }
+
+    /// Исход заказа работниками `hands` из отряда в `crew` котов — сложность,
+    /// сила и сам `outcome` (инвариант 14). Одно на прогноз полевого приказа и
+    /// на добычу брошенной работы.
+    fn field_outcome(
+        &mut self,
+        rule: &MissionRule,
+        spot: Option<Hex>,
+        hands: &[Entity],
+        crew: usize,
+    ) -> (i32, i32, crate::missions::Outcome) {
+        let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
+        let skill_rules = self.world.resource::<SkillRules>();
+        let items = self.world.resource::<ItemRules>();
+        let forces: Vec<i32> = hands
+            .iter()
+            .map(|&e| {
+                1 + raid.map_or(0, |s| level_of(skill_rules, self.world.get::<Skills>(e), s))
+                    + items.force_of_gear(self.world.get::<Gear>(e))
+            })
+            .collect();
+        let guide = self.guide_step_of(hands);
+        let extra = spot_danger(
+            self.world.resource::<BlightRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            spot,
+        );
+        let danger = crew_danger(rule, extra, guide, crew);
+        let force = crew_force(rule, forces.iter().copied());
+        (danger, force, outcome(danger, force))
+    }
+
+    /// Бросить начатую работу по приказу игрока (§12.545, §12.546): репутация
+    /// — одним `Quit::settle`, что и у автоповорота; собранное уже в рюкзаках
+    /// (§12.548). Не работали или заказ доли не даёт — ничего.
+    fn quit_field(&mut self, mission_e: Entity) {
+        let Some(quit) = self.field_quit(mission_e) else {
+            return;
+        };
+        let factions = self.world.resource::<FactionRules>().clone();
+        let Some(rule) = self
+            .world
+            .resource::<MissionRules>()
+            .0
+            .get(quit.def)
+            .cloned()
+        else {
+            return;
+        };
+        self.world
+            .resource_scope(|world, mut reserves: Mut<Reserves>| {
+                let mut standing = world.resource_mut::<Standing>();
+                quit.settle(&rule, &mut reserves, &mut standing, &factions);
+            });
+    }
+
+    /// Что отряд уже собрал на нынешнем заказе (§12.548).
+    #[cfg(test)]
+    pub(crate) fn field_kept(&mut self, mission_e: Entity) -> Vec<(usize, i32)> {
+        self.world
+            .get::<Mission>(mission_e)
+            .expect("вылазка")
+            .got
+            .clone()
+    }
+
+    /// Чем кончится отзыв с работы прямо сейчас — `quit_work` по тем, кто
+    /// работает. `None` — не работает или заказ доли не даёт.
+    pub(crate) fn field_quit(&mut self, mission_e: Entity) -> Option<crate::missions::Quit> {
+        let m = self.world.get::<Mission>(mission_e)?;
+        let (def, spot, field) = (m.def, m.spot, m.field.clone());
+        let rule = self.rule_at(def, spot)?;
+        if !rule.partial || !field.working() {
+            return None;
+        }
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let hands: Vec<Entity> = cats
+            .iter()
+            .copied()
+            .filter(|&e| {
+                let id = self.world.get::<UnitId>(e);
+                let m = self.world.get::<Mission>(mission_e);
+                id.zip(m).is_some_and(|(id, m)| m.works(&id.0))
+            })
+            .collect();
+        let (.., out) = self.field_outcome(&rule, spot, &hands, cats.len());
+        let m = self.world.get::<Mission>(mission_e)?;
+        crate::missions::quit_work(m, &field, &rule, out, true)
+    }
+
+    /// Полевой отряд в снимке (§12.498): состояние, запас хода, ворота по
+    /// каждому заказу и досягаемые гексы — теми же `field_gate` и
+    /// `field_go_gate`, что примут приказ (инвариант 14).
+    pub(super) fn field_snap(&mut self, mission_e: Entity) -> (Entity, Option<FieldSnap>, String) {
+        let field = match self.field_of(mission_e) {
+            Ok(f) => f,
+            Err(why) => return (mission_e, None, why.to_string()),
+        };
+        if self.field_ruled(mission_e) {
+            return (mission_e, None, "auto".to_string());
+        }
+        // Отряд с приказом «выполни и вернись» штаб показывает вылазкой.
+        let live = !field.back;
+        let work = self
+            .world
+            .get::<Mission>(mission_e)
+            .map_or(0, crate::missions::field_done);
+        let pace = self.mission_pace(mission_e);
+        let home = self.world.resource::<SiteRules>().1;
+        let reserve = {
+            let cats = self.field_stamina(mission_e);
+            let needs = self.world.resource::<NeedRules>();
+            let hurts = self.world.resource::<HealthRules>();
+            cats.into_iter()
+                .map(|c| crate::missions::field_reserve(needs, hurts, c))
+                .min()
+                .unwrap_or(0)
+        };
+        let count = self.world.resource::<MissionRules>().0.len();
+        let mut orders = Vec::with_capacity(count);
+        let mut spans = Vec::with_capacity(count);
+        let mut shorts = Vec::with_capacity(count);
+        let mut weaks = Vec::with_capacity(count);
+        let mut casts = Vec::with_capacity(count);
+        for def in 0..count {
+            let (why, span, short, weak) = self.field_gate_full(mission_e, def, None);
+            orders.push(why.to_string());
+            spans.push(span);
+            shorts.push(short);
+            weaks.push(weak);
+            casts.push(
+                self.field_forecast(mission_e, &field, def, None)
+                    .unwrap_or_default(),
+            );
+        }
+        let aims = self.field_aims(mission_e, &field);
+        // Досягаемое — круг, который запас хода покрывает туда и обратно,
+        // вдобавок к дороге домой; дальше `field_go_gate` режет точно.
+        let radius = (reserve * crate::missions::STRIDE / pace).clamp(0, FIELD_REACH);
+        let cats = self.field_stamina(mission_e);
+        let mut reach = Vec::new();
+        for dq in -radius..=radius {
+            for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
+                let to = [field.at[0] + dq, field.at[1] + dr];
+                let stop = self.go_stop(Some((&field, pace)), to);
+                if self.field_go_lack(&field, &cats, stop, pace).is_empty() {
+                    reach.push((to, spot_code(to)));
+                }
+            }
+        }
+        let quit = self.field_quit(mission_e).unwrap_or_default();
+        let kept = self
+            .world
+            .get::<Mission>(mission_e)
+            .map_or_else(Vec::new, |m| m.got.clone());
+        let snap = FieldSnap {
+            live,
+            at: field.at,
+            code: spot_code(field.at),
+            route: field.route.clone(),
+            step: field.step,
+            pace,
+            goal: field.goal.tag().to_string(),
+            work,
+            carried: field.carried.clone(),
+            kept,
+            quit_patron: quit.patron,
+            quit_against: quit.against,
+            turned: field.turned,
+            camp: field.camp,
+            reserve,
+            home: field_way(pace, &field, home, 0).1,
+            orders,
+            spans,
+            shorts,
+            weaks,
+            casts,
+            aims,
+            reach,
+        };
+        (mission_e, Some(snap), String::new())
+    }
+}

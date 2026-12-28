@@ -1,0 +1,1097 @@
+//! Вылазки: заявка, сбор, отмена, запас места.
+
+use super::{Sim, WorkerPick};
+use crate::components::*;
+use crate::hex::{Hex, spot_of};
+use crate::map::BaseMap;
+use crate::missions::{Readiness, gather_squad, nearest_exit, sway};
+use crate::save::note;
+use crate::sites::{aim_of, order_is_clear, targets_of};
+use crate::snapshot::ReserveSnap;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+impl Sim {
+    /// Сколько вылазок идёт прямо сейчас (§12.59: их столько, сколько узлов
+    /// связи). Слот занимает сама миссия, а не кто-то за неё. Близнецов у неё
+    /// больше нет: у торговли слот стал местом (`free_post_cell`, §12.68), у
+    /// производства — тоже (`free_shop_cell`, §12.96), а вылазка осталась
+    /// последней, кто считает работы, а не ячейки.
+    fn raids_running(&mut self) -> usize {
+        // Одиночка (§12.349) слота не занимает: стола у него нет.
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world).map(Mission::slots).sum()
+    }
+
+    /// Сколько столов занято: вылазками и отрядами на автоповторе, которые
+    /// держат стол и дома (§12.525).
+    pub(super) fn tables_busy(&mut self) -> usize {
+        let raids = self.raids_running();
+        let out: Vec<(i32, i32)> = {
+            let mut q = self.world.query::<&Mission>();
+            q.iter(&self.world)
+                .filter(|m| !m.solo)
+                .map(|m| m.node)
+                .collect()
+        };
+        let rules = &self.world.resource::<AutoRaids>().0;
+        let held = rules
+            .iter()
+            .filter_map(|r| r.table)
+            .filter(|t| !out.contains(t))
+            .count();
+        raids + held
+    }
+
+    /// Вылазка по этому заказу, если она уже идёт, — и та, что несёт добычу
+    /// домой: ещё не отработавшая первой, такая одна (§12.59, §12.563). По нему
+    /// же её и отменяют, потому что порядок обхода сущностей
+    /// ECS недетерминирован (§11). У заказа мастерской ключ с §12.96 другой —
+    /// клетка (`order_at`): заказов на один рецепт бывает несколько.
+    pub(crate) fn mission_of(&mut self, def: usize) -> Option<Entity> {
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        q.iter(&self.world)
+            .filter(|(_, m)| m.def == def)
+            .min_by_key(|(_, m)| (m.done(), m.gone, m.node))
+            .map(|(e, _)| e)
+    }
+
+    /// Гексы, куда по этому заказу уже идёт отряд (§12.315, §12.495).
+    fn spots_taken(&mut self, def: usize) -> Vec<Hex> {
+        let mut q = self.world.query::<&Mission>();
+        q.iter(&self.world)
+            .filter(|m| m.def == def && !m.done())
+            .filter_map(|m| m.spot)
+            .collect()
+    }
+
+    /// Есть ли кого спасать: хоть один кот остался в плену (§12.40).
+    ///
+    /// Кого уже ведут домой, спасать не надо (§12.563): свободны пленные станут
+    /// только на базе, а заказ спасатели отпустили сразу.
+    pub(super) fn has_captive(&mut self) -> bool {
+        let mut q = self.world.query::<&Mission>();
+        if q.iter(&self.world).any(|m| m.field.rescued) {
+            return false;
+        }
+        let mut q = self.world.query_filtered::<Entity, With<Captive>>();
+        q.iter(&self.world).next().is_some()
+    }
+
+    /// Заказ глазами цели: дорога — до её гекса (`aimed`, §12.508), а у логова
+    /// и числа — по его ступени (§12.552).
+    pub(crate) fn rule_at(&self, def: usize, spot: Option<Hex>) -> Option<MissionRule> {
+        let rule = self.world.resource::<MissionRules>().0.get(def)?;
+        let rank = self.world.resource::<Lairs>().rank_at(spot);
+        let ranked = crate::lairs::ranked(rule, self.world.resource::<LairRules>(), rank);
+        let (sites, field) = (
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<FieldRules>(),
+        );
+        Some(crate::missions::aimed(&ranked, sites, field, spot).into_owned())
+    }
+
+    /// Заказ глазами цели, которую взяла бы заявка без названной (`aim_of`).
+    pub(super) fn order_now(&self, def: usize) -> Option<MissionRule> {
+        let aim = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            None,
+        );
+        self.rule_at(def, aim.and_then(|(_, spot)| spot))
+    }
+
+    /// `order_now` по всем заказам: по ним считаются прогнозы карточек.
+    pub(super) fn orders_now(&self) -> Vec<MissionRule> {
+        (0..self.world.resource::<MissionRules>().0.len())
+            .filter_map(|def| self.order_now(def))
+            .collect()
+    }
+
+    /// Порция следующего выполнения при полной доле (§12.349, §12.546) — то же
+    /// `Reserves::portion`, что и в `run_missions`.
+    ///
+    /// Что обещано отрядам, которые место уже разбирают, сюда не входит
+    /// (§12.564).
+    pub(crate) fn raid_portion(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
+        let turn = self.world.resource::<RaidTally>().of(def);
+        let mut portion = rule.loot_for(turn).to_vec();
+        if rule.reserve > 0 {
+            for (item, left) in self.raid_claims(def, rule, None).rest {
+                for p in portion.iter_mut().filter(|p| p.0 == item) {
+                    p.1 = p.1.min(left);
+                }
+            }
+        }
+        portion
+    }
+
+    /// Кому сколько обещано на месте с запасом (§12.564); `but` — ключ вылазки,
+    /// которую не считать.
+    fn raid_claims(
+        &self,
+        def: usize,
+        rule: &MissionRule,
+        but: Option<(i32, i32)>,
+    ) -> crate::missions::Claims {
+        let mut q = self.world.try_query::<&Mission>();
+        let missions: Vec<&Mission> = q
+            .as_mut()
+            .map(|q| q.iter(&self.world).collect())
+            .unwrap_or_default();
+        crate::missions::claims(
+            def,
+            rule,
+            self.world.resource::<RaidTally>().of(def),
+            self.world.resource::<Reserves>(),
+            self.world.resource::<ItemRules>(),
+            self.world.resource::<FieldRules>().step(),
+            self.world.resource::<SiteRules>().1,
+            missions
+                .into_iter()
+                .filter(|m| but.is_none_or(|k| m.key() != k)),
+        )
+    }
+
+    /// Можно ли разбирать место вместе с теми, кто там уже есть (§12.564): у
+    /// него есть запас, и после них что-то останется. Одно выражение на заявку,
+    /// полевой приказ и снимок.
+    pub(super) fn raid_is_shared(
+        &self,
+        def: usize,
+        rule: &MissionRule,
+        me: Option<(i32, i32)>,
+    ) -> bool {
+        rule.reserve > 0
+            && Reserves::worth(
+                &self.raid_claims(def, rule, me).rest,
+                rule,
+                self.world.resource::<ItemRules>(),
+            )
+    }
+
+    /// Занят ли заказ другим отрядом (§12.59); `me` — вылазка, которая
+    /// спрашивает. У зачистки и логова ключ — пара (заказ, гекс): в один гекс
+    /// двое не идут, в разные — идут (§12.315, §12.495).
+    ///
+    /// Отработавший отряд заказа не держит (§12.563), а место с запасом
+    /// разбирают вместе, пока на нём есть что обещать следующему (§12.564).
+    pub(super) fn order_taken(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        spot: Option<Hex>,
+        me: Option<Entity>,
+    ) -> bool {
+        let per_site = rule.targeted();
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        let held = q.iter(&self.world).any(|(e, m)| {
+            Some(e) != me && m.def == def && !m.done() && (!per_site || m.spot == spot)
+        });
+        let key = me
+            .and_then(|e| self.world.get::<Mission>(e))
+            .map(Mission::key);
+        held && !self.raid_is_shared(def, rule, key)
+    }
+
+    /// Порция идущей вылазки — та, с которой отряд начинал: остаток места
+    /// вместе с уже собранным (§12.548).
+    pub(super) fn mission_portion(&self, m: &Mission, rule: &MissionRule) -> Vec<(usize, i32)> {
+        if rule.reserve > 0
+            && let Some(mine) = self.raid_claims(m.def, rule, None).of(m.key())
+        {
+            return mine.clone();
+        }
+        let turn = self.world.resource::<RaidTally>().of(m.def);
+        self.world
+            .resource::<Reserves>()
+            .portion(m.def, rule, turn, &m.got)
+    }
+
+    /// Запас места для карточки и карты (§12.546).
+    pub(super) fn reserve_snap(&self, def: usize, rule: &MissionRule) -> Option<ReserveSnap> {
+        if rule.reserve <= 0 {
+            return None;
+        }
+        let reserves = self.world.resource::<Reserves>();
+        let left = reserves.left(def, rule);
+        let (now, whole) = reserves.lying(def, rule, self.world.resource::<ItemRules>());
+        let topped = rule
+            .loot
+            .iter()
+            .all(|l| left.contains(&(l.0, l.1 * rule.reserve)));
+        let age = reserves.0.get(&def).map_or(0, |r| r.age);
+        Some(ReserveSnap {
+            portion: self.raid_portion(def, rule),
+            share: (now * 100 / whole.max(1)).max(i32::from(now > 0)),
+            next: match !topped {
+                true => rule.regrows.saturating_sub(age),
+                false => 0,
+            },
+            left,
+        })
+    }
+
+    /// Сколько котов ещё возьмёт заказ без своего места (§12.363): предел
+    /// `squad_max` минус все, кто записан в идущие по нему вылазки. На
+    /// «Пошарить рядом» ходят разом и отряды, и свободные коты, сколько угодно
+    /// вылазок, — лишь бы котов в них вместе было не больше предела заказа.
+    /// Одно выражение на заявку (`launch_at`) и снимок (`RaidSnap::room`);
+    /// у прочих заказов `None` — там вылазка одна на заказ (§12.59).
+    pub(crate) fn nearby_room(&mut self, def: usize) -> Option<usize> {
+        let rule = self.world.resource::<MissionRules>().0.get(def)?;
+        if !rule.nearby {
+            return None;
+        }
+        let most = rule.squad_max;
+        // С §12.522 места занимают работники: ждущих рядом заказ не считает.
+        let mut q = self.world.query::<(&Squad, &UnitId)>();
+        let taken = q
+            .iter(&self.world)
+            .filter(|(s, id)| {
+                self.world
+                    .get::<Mission>(s.0)
+                    .is_some_and(|m| m.def == def && !m.done() && m.works(&id.0))
+            })
+            .count();
+        Some(most.saturating_sub(taken))
+    }
+
+    /// Чей найм закроет полный успех этого заказа (§12.272): кандидаты, открытые
+    /// сейчас, которым сдвинутая репутация перестанет доверять. Сдвиг считает
+    /// тот же `sway`, что и конец работы отряда, — с полной долей, потому что
+    /// это и есть край, к которому игрок целится.
+    pub(crate) fn raid_drops(&mut self, def: usize) -> Vec<usize> {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Vec::new();
+        };
+        if rule.against.is_none() || rule.standing <= 0 {
+            return Vec::new();
+        }
+        let mut after = self.world.resource::<Standing>().clone();
+        sway(
+            &mut after,
+            self.world.resource::<FactionRules>(),
+            &rule,
+            100,
+        );
+        let needs: Vec<_> = self
+            .world
+            .resource::<RecruitRules>()
+            .0
+            .iter()
+            .map(|r| r.needs.clone())
+            .collect();
+        (0..needs.len())
+            .filter(|&r| self.recruit_is_open(r) && !self.recruit_is_hired(r))
+            .filter(|&r| !after.covers(&needs[r]))
+            .collect()
+    }
+
+    /// Отряд миссии: кто в нём и ушёл ли он уже с базы.
+    pub(super) fn crew_of(&mut self, mission: Entity) -> Vec<(Entity, bool)> {
+        let mut q = self.world.query::<(Entity, &Squad, Option<&Away>)>();
+        q.iter(&self.world)
+            .filter(|(_, squad, _)| squad.0 == mission)
+            .map(|(e, _, away)| (e, away.is_some()))
+            .collect()
+    }
+
+    /// Снять миссию и освободить весь её отряд. Зовётся и по кнопке «Отозвать»,
+    /// и когда игрок уводит бойца приказом: состав выбран поимённо, заменить
+    /// выбывшего некем, а молча зависшая вылазка хуже честного роспуска.
+    pub(super) fn disband(&mut self, mission: Entity) {
+        for (cat_e, _) in self.crew_of(mission) {
+            self.world
+                .entity_mut(cat_e)
+                .remove::<(Squad, Path, Stride)>();
+        }
+        self.world.entity_mut(mission).despawn();
+    }
+
+    /// Отправить названных котов на миссию `def` (индекс в палитре `map_meta`).
+    ///
+    /// **Отряд выбирает игрок, поимённо** — единственная работа, где исполнитель
+    /// не раздаётся симуляцией (§12.23). Причина одна: от состава зависит исход.
+    /// Недокомплект разрешён (§12.113): минимум вилки — рекомендация, а не
+    /// допуск, и платит за него сам игрок — долей добычи и сроком. Безусловный
+    /// минимум остался у вылазки за своим: им меряется обратимость плена.
+    ///
+    /// Заявка снимает с выбранных текущие задачи — как приказ игрока (§12.15):
+    /// решение отправить кота в поле весомее начатой им стройки. **Кроме сна**
+    /// (§12.51): пока включено «Беречь себя», спящий боец досыпает своё, а
+    /// отряд его ждёт — ровно так же, как ждёт истощённого (§12.23). Иначе
+    /// выключатель отменял бы только второй порог, а вылазка поднимала бы кота
+    /// с лежанки в обход обоих.
+    ///
+    /// **Вылазок идёт столько, сколько узлов связи** (§12.59): узел — это слот,
+    /// как мастерская для заказа и пост для сделки (§12.55). Ноль узлов — ноль
+    /// вылазок, исключения «одна всегда бесплатна» нет: она сделала бы первый
+    /// узел бесполезным, а правило — правилом с оговоркой.
+    ///
+    /// **Двух вылазок по одному заказу не бывает.** Отменять их пришлось бы по
+    /// номеру в списке, а порядок обхода сущностей ECS недетерминирован (§11) —
+    /// та же причина, по которой заказ отменяется по рецепту (§12.55). Читается
+    /// это и без кода: заказ у фракции уже взят.
+    ///
+    /// Вернёт false, если миссии нет, все узлы заняты, эта вылазка уже идёт,
+    /// состав не тот или до общего шлюза дойдут не все.
+    ///
+    /// **Наружу эта форма не ходит** (§12.61): в интерфейсе состав живёт на узле,
+    /// и `launch_node` — единственная кнопка. Здесь она осталась примитивом, на
+    /// котором стоят тесты механики: «этот отряд, любой свободный узел».
+    #[cfg(test)]
+    pub(crate) fn launch(&mut self, def: usize, units: Vec<String>) -> bool {
+        note(&mut self.world, format!("launch {def} {}", units.join(",")));
+        self.launch_legacy(def, units, None)
+    }
+
+    /// То же, но на гекс названного участка (§12.198, §12.495) — для тестов
+    /// зачистки.
+    #[cfg(test)]
+    pub(crate) fn launch_to(&mut self, def: usize, units: Vec<String>, site: usize) -> bool {
+        note(&mut self.world, format!("launch_to {def} {site}"));
+        let spot = crate::sites::site_hex(self.world.resource::<SiteRules>(), site);
+        self.launch_legacy(def, units, spot.or(Some([i32::MIN / 2, 0])))
+    }
+
+    /// То же, но на любой гекс карты (§12.495).
+    #[cfg(test)]
+    pub(crate) fn launch_spot(&mut self, def: usize, units: Vec<String>, spot: Hex) -> bool {
+        self.launch_legacy(def, units, Some(spot))
+    }
+
+    /// Тестовая форма заявки (§12.469): стол — первый свободный, а отряд —
+    /// тот, которого звали этим столом (`Team::alias`), заведённый, если его
+    /// нет: тесты до §12.469 сажали радиста «к столу» и отправляли котов
+    /// списком, то есть отрядом стола. Сам стол с §12.470 отряда не приводит.
+    #[cfg(test)]
+    fn launch_legacy(&mut self, def: usize, units: Vec<String>, site: Option<Hex>) -> bool {
+        self.crew_key = self
+            .free_node_cell(None)
+            .and_then(|t| self.squad_at(t.0, t.1, true));
+        let ok = self.launch_at(def, units, None, site, false);
+        self.crew_key = None;
+        ok
+    }
+
+    /// Кого игрок отметил в «Окрестностях» штаба (§12.349): только для
+    /// прогноза карточек, мир не меняет.
+    pub fn set_nearby_pick(&mut self, units: Vec<String>) {
+        self.nearby_pick = units;
+    }
+
+    /// Поставить котов работать на заказ (§12.522) — выбор игрока в карточке;
+    /// пустой список возвращает выбор ядру. `crew` — отряд, для которого
+    /// выбирали: сменился состав — выбор больше не действует, иначе взятый в
+    /// подмогу кот молча вставал бы в ждущие. Мир не меняет.
+    pub fn set_workers(&mut self, def: usize, units: Vec<String>, mut crew: Vec<String>) {
+        note(
+            &mut self.world,
+            format!("set_workers {def} {}", units.join(",")),
+        );
+        if units.is_empty() {
+            self.worker_pick.remove(&def);
+        } else {
+            crew.sort_unstable();
+            self.worker_pick.insert(def, WorkerPick { units, crew });
+        }
+    }
+
+    /// Кто из выбранных групп остаётся дома на эту вылазку (§12.524). Разовый
+    /// выбор: читают его прогноз и заявка (`roster_of`), группа не меняется.
+    pub fn set_stay_pick(&mut self, units: Vec<String>) {
+        note(&mut self.world, format!("set_stay {}", units.join(",")));
+        self.stay_pick = units;
+    }
+
+    /// Отправить **свободных** котов (§12.349) — не записанных ни в один
+    /// отряд и не взятых на вылазку — на **любой** заказ без стола брифинга и
+    /// без слота вылазки, прямо к ближайшему шлюзу. Ворота заказа те же, что
+    /// у отряда (`launch_at`); радиста у них нет — он приписан к столу.
+    /// `site` — куда идти у зачистки, `-1` — «не назван», как у `launch_node`.
+    pub fn scavenge(&mut self, def: usize, units: Vec<String>, site: i32) -> bool {
+        note(
+            &mut self.world,
+            format!("scavenge {def} {} {site}", units.join(",")),
+        );
+        // Кот отряда на автоповторе занят им (§12.525).
+        let rules = self.world.resource::<AutoRaids>();
+        if units.iter().any(|id| rules.has_unit(id)) {
+            return false;
+        }
+        self.launch_at(def, units, None, spot_of(site), true)
+    }
+
+    /// Отправить в вылазку отряд, приписанный к гаражу `(x, y)` (§12.61,
+    /// §12.152).
+    ///
+    /// **Гараж заменяет выбор отряда**, и это вся суть этапа: состав хранится на
+    /// клетке (`Enlisted`), а не собирается кликами перед каждым уходом. Отсюда и
+    /// адресация по клетке, а не по отряду: гаражей может быть несколько, и
+    /// кнопка вылазки обязана знать, чей отряд идёт. Отвергнуто «оба способа
+    /// разом» (выделенные коты перекрывают приписку): два источника правды о
+    /// том, кто идёт, — и игрок не знает, какой сработает.
+    ///
+    /// Слот берётся **именно этот**, а не первый свободный: гараж, который игрок
+    /// нажал, и дверь, из которой отряд уйдёт, обязаны совпадать. До §12.152
+    /// слот брала рация, а дверь подбирал `pick_gate` — и совпадать им было
+    /// нечем.
+    ///
+    /// Вернёт false, если в клетке не гараж, гараж уже занят вылазкой или его
+    /// отряд не подходит заказу — всё то же, что и у `launch`.
+    /// `site` — куда идти (§12.198): индекс участка, `-1` = «не назван».
+    /// Обычному заказу называть нечего — место у него своё; у заказа на
+    /// зачистку это и есть решение игрока, а «не назван» значит «на самый
+    /// запущенный очаг» (`aim_of`), то есть ровно то, что делает правило
+    /// автовылазки.
+    pub fn launch_node(&mut self, def: usize, x: i32, y: i32, site: i32) -> bool {
+        note(&mut self.world, format!("launch_node {def} {x} {y} {site}"));
+        let Some((x, y)) = self.squad_at(x, y, true) else {
+            return false;
+        };
+        if !self.node_is_free(x, y) {
+            return false;
+        }
+        // Отряд на автомиссии расписан (§12.400, отменяет автопаузу §12.72):
+        // на **другой** заказ его не отпускают, пока игрок сам не снял правило
+        // (паузы у правила с §12.440 нет). Прежде приказ усыплял правило
+        // молча, и рутина вставала без решения игрока — вернувшийся отряд
+        // оставался дома, и об этом говорил только приглушённый значок.
+        // Свой заказ правила не держит: правило уходит через эту же кнопку.
+        let ruled = self.world.resource::<AutoRaids>().of(x, y);
+        if ruled.is_some_and(|d| d != def) {
+            return false;
+        }
+        // **Заказ назначается отряду, а не готовым лапам** (§12.191, сужает
+        // §12.148). Ворот «все готовы» здесь больше нет: неготовый кот не
+        // отменяет решение игрока, а откладывает уход. Отряд записывается в
+        // вылазку целиком, спящие и раненые ждут своего часа у себя, и сбор
+        // кончается ровно тогда, когда последний из состава встал на шлюз
+        // (`run_missions`).
+        //
+        // §12.148 при этом цел: узел по-прежнему уходит **всем составом или
+        // никак**, — изменилось только то, что «никак» стало «пока никак».
+        // Правило автовылазки ждёт готовности по-прежнему (`squad_is_fit` в
+        // `run_auto_raids`): оно принимает решение без присмотра и занимало бы
+        // слот на всё время сна.
+        let aim = spot_of(site);
+        // Группа на автоповторе уходит со своим отрядом и своим столом
+        // (§12.525): «сходите прямо сейчас» состава не меняет.
+        if let Some(rule) = self.world.resource::<AutoRaids>().rule(x, y).cloned() {
+            return self.launch_rule(&rule, aim);
+        }
+        let units = self.roster_of(x, y);
+        self.launch_crew(def, units, vec![(x, y)], aim, None)
+    }
+
+    /// Заявка вылазки отрядами `teams` (первый — ведущий) и котами `units`
+    /// (§12.469): стол берёт сама вылазка — свободный, ближайший к составу.
+    /// Без отрядов — вылазка свободных котов на дальний заказ (этап 3).
+    pub(super) fn launch_crew(
+        &mut self,
+        def: usize,
+        units: Vec<String>,
+        teams: Vec<(i32, i32)>,
+        aim: Option<Hex>,
+        table: Option<(i32, i32)>,
+    ) -> bool {
+        // Рядом с базой стол не нужен и группе (§12.541): прямо к шлюзу.
+        let table = if self.order_needs_table(def) {
+            let from = self.node_crew(&units).first().map(|&(_, at)| at);
+            // Отряд на автоповторе садится за свой стол, прочие — за свободный.
+            let Some(table) = table.or_else(|| self.free_node_cell(from)) else {
+                return false;
+            };
+            Some(table)
+        } else {
+            None
+        };
+        self.crew_key = teams.first().copied();
+        let ok = self.launch_at(def, units, table, aim, table.is_none());
+        self.crew_key = None;
+        if ok && teams.len() > 1 {
+            let mut q = self.world.query::<&mut Mission>();
+            if let Some(mut m) = q
+                .iter_mut(&mut self.world)
+                .find(|m| m.crew == Some(teams[0]))
+            {
+                m.joined = teams[1..].to_vec();
+            }
+        }
+        if ok {
+            self.stay_pick.clear();
+        }
+        ok
+    }
+
+    /// Садится ли отряд с этим заказом за стол брифинга (§12.541).
+    pub(super) fn order_needs_table(&self, def: usize) -> bool {
+        self.world
+            .resource::<MissionRules>()
+            .0
+            .get(def)
+            .is_none_or(MissionRule::needs_table)
+    }
+
+    /// Какие отряды выбраны в штабе разом (§12.364): только для прогноза
+    /// общей вылазки, мир не меняет. Клетки столов плоским списком `x, y, …`.
+    pub fn set_squad_pick(&mut self, cells: Vec<i32>) {
+        self.squad_pick = cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, y]| (x, y))
+            .collect();
+    }
+
+    /// Отправить **одной вылазкой** несколько отрядов (§12.364) и свободных
+    /// котов с ними (§12.365, `units` — по `id`; свободный не приписывается к
+    /// столу и после возвращения остаётся свободным). Клетки столов
+    /// плоским списком `x, y, …`; первый — ведущий: за его столом брифинг, его
+    /// радист держит связь, через ближайший к нему шлюз уходят все. Слоты
+    /// держатся у каждого стола, а предел заказа меряет объединённый состав —
+    /// тем же `launch_at`, что у одного отряда. Один стол — то же, что
+    /// `launch_node`.
+    pub fn launch_nodes(
+        &mut self,
+        def: usize,
+        cells: Vec<i32>,
+        units: Vec<String>,
+        site: i32,
+    ) -> bool {
+        note(
+            &mut self.world,
+            format!("launch_nodes {def} {cells:?} {} {site}", units.join(",")),
+        );
+        let pick: Vec<(i32, i32)> = cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter_map(|&[x, y]| self.squad_at(x, y, true))
+            .collect();
+        let Some((cells, extra)) = self.combo_of(&pick, &units) else {
+            return units.is_empty()
+                && pick
+                    .iter()
+                    .find(|&&(x, y)| !self.roster_of(x, y).is_empty())
+                    .is_some_and(|&(x, y)| self.launch_node(def, x, y, site));
+        };
+        // Названный свободный кот, которого свободным уже нет (ушёл, зачислен),
+        // отклоняет заявку целиком — подрезать список значило бы решать за
+        // игрока, кто пойдёт (как у `scavenge`).
+        if extra.len() != units.len() || cells.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
+            return false;
+        }
+        // Отряд на автомиссии в общую вылазку не берут (§12.400), как и в
+        // одиночную (`launch_node`).
+        if cells
+            .iter()
+            .any(|&(x, y)| self.world.resource::<AutoRaids>().of(x, y).is_some())
+        {
+            return false;
+        }
+        let mut units = self.rosters_of(&cells);
+        units.extend(extra);
+        units.sort_unstable();
+        units.dedup();
+        let aim = spot_of(site);
+        self.launch_crew(def, units, cells, aim, None)
+    }
+
+    /// Кто из списка уйдёт прямо сейчас — сущность и клетка (§12.70).
+    ///
+    /// **Одно место на кнопку и на панель.** Цена решения обязана быть видна до
+    /// нажатия (сколько лап уйдёт → срок и доля), а второй экземпляр правила
+    /// «кто готов» однажды разошёлся бы с фасадом, и панель обещала бы состав,
+    /// которого вылазка не увидит, — та же болезнь, из-за которой свободу
+    /// ячейки поста считает одно выражение (§12.68).
+    ///
+    /// Дубликаты отсекаются по сущности: «три раза excellent» — это один кот,
+    /// а не отряд.
+    pub(super) fn ready_crew(&mut self, units: &[String]) -> Vec<(Entity, (i32, i32))> {
+        let spare = self.world.resource::<AutoRest>().0;
+        let hurt = self.world.resource::<HealthRules>().hurt;
+        let mut crew: Vec<(Entity, (i32, i32))> = Vec::new();
+        let mut q = self.world.query::<(
+            Entity,
+            &UnitId,
+            &Position,
+            Option<&Away>,
+            Option<&Health>,
+            Option<&Rest>,
+        )>();
+        for id in units {
+            let found = q
+                .iter(&self.world)
+                .find(|(_, u, _, away, health, rest)| {
+                    u.0 == *id
+                        && away.is_none()
+                        && !(spare && rest.is_some())
+                        && health.is_none_or(|h: &Health| h.0 > hurt)
+                })
+                .map(|(e, _, p, ..)| (e, (p.x, p.y)));
+            if let Some(cat) = found
+                && !crew.iter().any(|&(e, _)| e == cat.0)
+            {
+                crew.push(cat);
+            }
+        }
+        crew
+    }
+
+    /// Состав узла для **прогноза** — сущность и клетка (§12.184).
+    ///
+    /// Не то же, что `ready_crew`. С §12.148 узел уходит **всем составом или
+    /// никак**, значит уйдёт ровно `roster_of`, и прогноз обязан считаться по
+    /// нему: сила, проводник и срок — те самые числа, которые игрок получит,
+    /// когда спящие проснутся. Считанный по готовым, он говорил «идут 0 из 4 ·
+    /// проводника нет · в отряде никого» про полный отряд, прилёгший поспать,
+    /// — то есть описывал вылазку, которой не бывает: наполовину узел не ходит.
+    ///
+    /// Фильтр остаётся один — `Away`: кота нет на базе вовсе, и вернуть его в
+    /// расчёт значило бы обещать силу пленного. Сбор при этом всё равно не
+    /// состоится (`squad_is_fit`), и причина названа словом отдельно.
+    pub(super) fn node_crew(&mut self, units: &[String]) -> Vec<(Entity, (i32, i32))> {
+        let mut crew: Vec<(Entity, (i32, i32))> = Vec::new();
+        let mut q = self
+            .world
+            .query::<(Entity, &UnitId, &Position, Option<&Away>)>();
+        for id in units {
+            let found = q
+                .iter(&self.world)
+                .find(|(_, u, _, away)| u.0 == *id && away.is_none())
+                .map(|(e, _, p, _)| (e, (p.x, p.y)));
+            if let Some(cat) = found
+                && !crew.iter().any(|&(e, _)| e == cat.0)
+            {
+                crew.push(cat);
+            }
+        }
+        crew
+    }
+
+    pub(crate) fn launch_at(
+        &mut self,
+        def: usize,
+        units: Vec<String>,
+        node: Option<(i32, i32)>,
+        asked: Option<Hex>,
+        solo: bool,
+    ) -> bool {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return false;
+        };
+        // **Без стола — только рядом с базой** (§12.367): свободные коты идут на
+        // заказы рядом с базой, сюжетный «один» — названный кот; дальние —
+        // только отрядом из-за стола брифинга. И наоборот: на «приходи один»
+        // отряд не ведут.
+        if solo && !rule.free_may_go(&units) {
+            return false;
+        }
+        if !solo && rule.alone.is_some() {
+            return false;
+        }
+        // Куда идём (§12.198). Одно выражение на заявку игрока, на правило
+        // автовылазки и на прогноз в панели: «куда пойдёт этот отряд» обязано
+        // отвечаться одинаково всем троим (инвариант 14).
+        let mut aim = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<Lairs>(),
+            def,
+            asked,
+        );
+        // Цель не названа (правило автовылазки, §12.67) — зачистка берёт
+        // самый тяжёлый гекс **из тех, куда ещё никто не идёт** (§12.315):
+        // иначе два отряда с одним правилом упирались бы в один гекс, и второй
+        // не уходил бы никогда.
+        if asked.is_none() && rule.targeted() {
+            let taken = self.spots_taken(def);
+            let free = targets_of(
+                self.world.resource::<MissionRules>(),
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                self.world.resource::<Lairs>(),
+                def,
+            )
+            .into_iter()
+            .find(|s| !taken.contains(s));
+            if let Some(spot) = free {
+                let site = crate::sites::site_at(self.world.resource::<SiteRules>(), spot);
+                aim = Some((site, Some(spot)));
+            }
+        }
+        // Ворота места, и их двое — по одному на каждый вид заказа (§12.198).
+        // Заказ на зачистку без цели — это заказ, которого нет: очаг зачистили,
+        // пока отряд собирался, и идти больше некуда. Обычный заказ на
+        // заражённом участке закрыт, и это вся цена бездействия: игрок теряет
+        // возможности, а не котов.
+        let Some((aim, spot)) = aim else {
+            return false;
+        };
+        if !order_is_clear(
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            &rule,
+        ) {
+            return false;
+        }
+        // Отряд идёт любого размера (§12.522): предел заказа меряет работников,
+        // а прочие ждут рядом.
+        // Одиночка (§12.349) слота не просит: стола у него нет. Второй на тот же
+        // заказ разом не уходит — двух вылазок по одному заказу не бывает (§12.59).
+        //
+        // **Кроме «Пошарить рядом»** (§12.363): туда ходят разом и отряды, и
+        // свободные коты, сколько угодно вылазок, — предел у заказа один на
+        // всех, по сумме **работников** (`nearby_room`, §12.522): мест нет —
+        // отказ, осталось меньше отряда — прочие подождут рядом.
+        // Названный стол выбран раньше — своим отрядом на правиле он и занят.
+        let taken = if node.is_some() {
+            self.raids_running()
+        } else {
+            self.tables_busy()
+        };
+        if !solo && taken >= self.node_count() {
+            return false;
+        }
+        match self.nearby_room(def) {
+            Some(0) => return false,
+            Some(_) => {}
+            None if self.order_taken(def, &rule, spot, None) => return false,
+            None => {}
+        }
+        // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
+        // сколько бы сильным ни был отряд (§12.24). Технология — тем же
+        // выражением (§12.260).
+        if !rule.unlocked(
+            self.world.resource::<Fame>().0,
+            self.world.resource::<Techs>(),
+            self.world.resource::<BaseMap>(),
+            self.world.resource::<Raids>(),
+        ) {
+            return false;
+        }
+        // Однократный заказ после успеха больше не существует (§12.260), как и
+        // вычищенное место (§12.546).
+        if self.raid_is_idle(def, &rule) {
+            return false;
+        }
+        // Вторые ворота: заказчик должен с базой разговаривать (§12.43).
+        // Известность решает, дорос ли ты вообще; репутация — станут ли с тобой
+        // говорить именно эти. Отказ молчаливый, как и на нехватку известности:
+        // причину игрок читает в панели, где её называет словом `RaidSnap`.
+        if !self.world.resource::<Standing>().covers(&rule.needs) {
+            return false;
+        }
+        // За своим идут, только пока есть за кем (§12.40). Вылазка с `rescue`
+        // без пленного — это вылазка без цели: добычи у неё нет, а вернуть ей
+        // некого. Пленных в отряд при этом не берут — но отдельной проверки на
+        // это нет и не нужно: пленный `Away`, а ушедших список уже отсекает.
+        if rule.rescue && !self.has_captive() {
+            return false;
+        }
+
+        // **Идут все, кто готов; неготовые остаются дома** (§12.70). До §12.70
+        // список требовалось иметь ровно по составу, и любой неготовый отменял
+        // вылазку целиком — то есть один невыносливый кот держал свою бригаду на
+        // приколе всё время своего сна. Ожидание при этом не ротация, а простой:
+        // подменить его в бригаде некем.
+        //
+        // Не готов — это три случая, и все они видны игроку в строке отряда:
+        //   * `Away` — кот в поле или в плену, его вообще нет на базе;
+        //   * ниже `hurt` — выбывший, и это вся цена провала (§12.37); отправить
+        //     его добирать урон значило бы её отменить;
+        //   * спит, **пока включено «Беречь себя»** — будить его заявка не имеет
+        //     права (§12.51), а ждать его теперь незачем. С выключенным
+        //     «Беречь себя» игрок сказал котов не жалеть: спящего поднимают и
+        //     уводят, как и до §12.70, — простоя от этого не возникает, он идёт
+        //     к шлюзу сразу.
+        //
+        // Дубликаты в списке отсекаются по сущности: «три раза excellent» — это
+        // один кот, а не отряд.
+        // **Кнопка узла берёт весь состав, а не только готовых** (§12.191).
+        // Спящий, раненый и вымотанный уход откладывают, а не отменяют: они
+        // числятся в отряде и идут к шлюзу, как только встанут (`gather_squad`).
+        // Форма `launch` (тест, «этот отряд, любой свободный узел») остаётся
+        // прежней (§12.70): состав там назван списком, и ждать в нём некого.
+        // Группа без стола (§12.541) идёт так же целиком: отличие только в столе.
+        let grouped = self.crew_key.is_some();
+        let crew = if node.is_some() || solo && grouped {
+            self.node_crew(&units)
+        } else {
+            self.ready_crew(&units)
+        };
+        // Без группы «Пошарить» ходят только **свободные** (§12.349): кот из
+        // группы ходит с ней, кот, уже взятый на вылазку, — на неё. Названный занятый
+        // отклоняет заявку целиком: подрезать список значило бы решать за
+        // игрока, кто пойдёт.
+        if solo
+            && crew.iter().any(|&(e, _)| {
+                !grouped && self.world.get::<Enlisted>(e).is_some()
+                    || self.world.get::<Squad>(e).is_some()
+            })
+        {
+            return false;
+        }
+        // Кого трогать нельзя: спящего заявка не будит (§12.51), раненого не
+        // поднимает (§12.37). Им хватает записи в отряд — маршрут проложит
+        // `gather_squad` в тик, когда кот встанет сам.
+        let ready: Vec<Entity> = self.ready_crew(&units).iter().map(|&(e, _)| e).collect();
+        // **Недокомплект — решение игрока, а не отказ** (§12.113). Минимум вилки
+        // перестал быть допуском: цена меньшего состава уже посчитана дважды —
+        // линейной силой в `outcome` и делением срока на лапы в `duration`, — а
+        // третьим её считать значило бы завести пятую арифметику исхода
+        // (инвариант 14) поверх уже посчитанного.
+        //
+        // Исключение одно: **вылазка за своим**. Её минимумом меряется
+        // обратимость плена (`rescue_is_possible`), и отпустить туда кого
+        // угодно значило бы обещать возврат, не проверив его.
+        let need = if rule.rescue { rule.squad } else { 1 };
+        let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
+        let workers = self.workers_of(&cats, def, None);
+        if workers.len() < need {
+            return false;
+        }
+        // Возможности отряда (§12.260): заказ спрашивает не кота по имени, а
+        // то, что отряд несёт, — тем же `crew_traits`, каким снимок называет
+        // недостающее.
+        if !self.traits_of(&workers).covers(rule.abilities) {
+            return false;
+        }
+        // Бодрость (§12.514): кому не хватит на дорогу и плату заказа, сперва
+        // выспится — отряд подождёт (`Mission::rest`); а кому не хватит и
+        // полной, того заявка не пустит — тем же `readiness`, что у сбора и
+        // у полевого отряда.
+        if self
+            .sortie_readiness(&cats, def, spot, false)
+            .iter()
+            .any(|(_, r)| matches!(r, Readiness::Never(_)))
+        {
+            return false;
+        }
+
+        // Место брифинга, которое держит этот слот, — дом отряда (§12.279).
+        // Свободное берётся в порядке обхода карты, то есть детерминированно
+        // (§11); это путь для теста и для `launch`, а игрок называет его сам.
+        // Дверь здесь не выбирается: её выберет `gather_squad`, когда все
+        // сядут за стол, — ближайшую к столу.
+        let node = match node {
+            Some(spot) => spot,
+            // Заказ без отряда (§12.349): дом заявки — шлюз, ближайший к
+            // первому коту; стола нет, и рассаживаться негде.
+            None if solo => {
+                let map = self.world.resource::<BaseMap>();
+                let tiles = self.world.resource::<TileRules>();
+                match nearest_exit(map, tiles, crew[0].1) {
+                    Some(gate) => gate,
+                    None => return false,
+                }
+            }
+            None => match self.free_node_cell(None) {
+                Some(spot) => spot,
+                None => return false,
+            },
+        };
+        let workers = self.workers_field(&cats, &workers);
+        self.worker_pick.remove(&def);
+        let mission_e = self.world.spawn(Mission {
+            def,
+            node,
+            // У заказа без отряда дверь известна сразу (§12.349).
+            exit: solo.then_some(node),
+            brief: 0,
+            site: aim,
+            spot,
+            rank: 0,
+            // Срок пока неизвестен: он зависит от того, сколько лап дойдёт до
+            // шлюза, и замерзает в момент ухода (§12.70).
+            gone: false,
+            span: 0,
+            covered: 0,
+            saved: 0,
+            verdict: None,
+            cut: 0,
+            leg: 0,
+            toll: 0,
+            abilities: 0,
+            gather: 0,
+            solo,
+            crew: self.crew_key,
+            joined: Vec::new(),
+            workers,
+            drained: 0,
+            harmed: 0,
+            fame: 0,
+            got: Vec::new(),
+            due: 0,
+            rest: Vec::new(),
+            field: Field::default(),
+        });
+        let mission_e = mission_e.id();
+        // Спящие в `crew` теперь есть (§12.191) — их отсекает `ready` ниже, и
+        // будить их никто не будет. Заснуть по дороге к шлюзу кот тоже может:
+        // тогда его ждёт `gather_squad`, который спящего не трогает, потому что
+        // истощение из отряда не выводит (§12.23, §12.51).
+        self.muster_crew(mission_e, crew, &ready);
+        // Без стола дежурного не зовут (§12.468), но своего радиста группы
+        // сбор ждёт и там (§12.541).
+        let key = self.crew_key.unwrap_or(node);
+        if !solo || self.has_operator(key) {
+            self.summon_operators(key);
+        }
+        // Маршрут к месту за столом прокладывает та же система, что держит
+        // сбор дальше (§12.279): место зависит от номера кота во **всём**
+        // составе, и второй экземпляр этого правила здесь разошёлся бы с ней.
+        // Прогоняется сразу, а не следующим тиком: без маршрута взятый кот
+        // выглядел бы свободным для раздатчиков, стоящих в цепочке раньше.
+        let _ = self.world.run_system_once(gather_squad);
+        true
+    }
+
+    /// Записать котов в вылазку (§12.191, §12.498): всех — в отряд, готовых —
+    /// снять с дела и разгрузить. Одно место на заявку по заказу и на выход
+    /// наружу.
+    pub(super) fn muster_crew(
+        &mut self,
+        mission_e: Entity,
+        crew: Vec<(Entity, (i32, i32))>,
+        ready: &[Entity],
+    ) {
+        for (cat_e, from) in crew {
+            // Подхваченный отряд (§12.515) бойца не держит: игрок взял его в поле.
+            if self.world.get::<Posted>(cat_e).is_some_and(|p| p.picked) {
+                self.drop_post(cat_e);
+            }
+            self.world.entity_mut(cat_e).insert(Squad(mission_e));
+            // Неготовый ждёт у себя: ни задачи с него не снимаем, ни маршрута
+            // не даём (§12.191). Разбудить его здесь значило бы отменить
+            // «Беречь себя» кнопкой вылазки (§12.51).
+            if !ready.contains(&cat_e) {
+                continue;
+            }
+            self.release_task(cat_e);
+            // Ношу кот кладёт под ноги — прямо здесь и сейчас (§12.38). Уехать
+            // с ней в поле значит вынуть лом из мира на сотни тиков: сумма
+            // сходится, но кучу не видно, её не взять на стройку и не
+            // разметить (§12.16) — тот же случай, что вещь, оставшаяся в
+            // пустоте (§12.15). Роняем **до** маршрута: к шлюзу кот идёт налегке.
+            //
+            // Это единственное исключение из «ношу посреди базы не бросают», и
+            // граница у него ровная: приказ игрока груз не роняет (кот вернётся
+            // к работе и донесёт), а заявка на вылазку убирает кота с базы
+            // надолго. Куча ложится там, где он вёз, то есть по дороге к
+            // площадке, ради которой лом и подняли, — оттуда её подхватит
+            // следующий носильщик.
+            if let Some(load) = self.world.get::<Carrying>(cat_e) {
+                let (item, count) = (load.item, load.count);
+                self.drop_stack(from.0, from.1, item, count, Some(Place::Paws(cat_e)));
+                self.world.entity_mut(cat_e).remove::<Carrying>();
+            }
+        }
+    }
+
+    // ── Полевой отряд (§12.498) ─────────────────────────────────────────
+
+    /// Вылазка по адресу отряда в штабе: стол вылазки или отряд в ней — тот же
+    /// адрес, что у «Отменить» (`cancel_mission_at`).
+    pub(super) fn mission_at(&mut self, x: i32, y: i32) -> Option<Entity> {
+        // Сперва точный ключ: вылазка без отрядов зовётся своим столом
+        // (§12.523), а этим же столом старый сейв мог звать отряд
+        // (`Team::alias`), который сейчас на другой вылазке.
+        let team = self.alias(x, y);
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        q.iter(&self.world)
+            .find(|(_, m)| !m.solo && m.key() == (x, y))
+            .or_else(|| {
+                q.iter(&self.world)
+                    .find(|(_, m)| m.holds((x, y)) || m.carries(team) || m.key() == (x, y))
+            })
+            .map(|(e, _)| e)
+    }
+
+    /// Распустить отряд и снять миссию.
+    ///
+    /// Работает, только пока отряд на базе: ушедших не отзывают — что там
+    /// происходит, симуляция не знает, вылазка считается разом по возвращении.
+    /// Адресуется **по заказу**, а не по номеру в списке: вылазок теперь идёт
+    /// столько, сколько узлов связи (§12.59), а порядок обхода сущностей ECS
+    /// недетерминирован — по номеру отзывался бы то один отряд, то другой. Двух
+    /// вылазок по одному заказу не бывает, заказ их и различает (§12.55).
+    ///
+    /// Отзыв **снимает правило автовылазки** этого узла (§12.440; до неё
+    /// усыплял, §12.77): без этого «Отозвать» у автоматического отряда не
+    /// значит ничего — правило заводит заявку заново тем же тиком, и кнопка
+    /// читается как сломанная.
+    ///
+    /// Вернёт false, если такой вылазки нет или отряд уже ушёл.
+    pub fn cancel_mission(&mut self, def: usize) -> bool {
+        note(&mut self.world, format!("cancel_mission {def}"));
+        // На «Пошарить рядом» вылазок бывает несколько (§12.363), и по заказу
+        // отзывают свободных котов — у отрядов адрес свой, стол
+        // (`cancel_mission_at`). Отзываются все ещё не ушедшие группы.
+        let solo: Vec<Entity> = {
+            let mut q = self.world.query::<(Entity, &Mission)>();
+            q.iter(&self.world)
+                .filter(|(_, m)| m.def == def && m.solo && m.crew.is_none())
+                .map(|(e, _)| e)
+                .collect()
+        };
+        if !solo.is_empty() {
+            let mut any = false;
+            for e in solo {
+                any |= self.recall(e);
+            }
+            return any;
+        }
+        let Some(mission_e) = self.mission_of(def) else {
+            return false;
+        };
+        self.recall(mission_e)
+    }
+
+    /// Отозвать вылазку **отряда с этого места брифинга** (§12.315). Кнопка
+    /// «Отменить» стоит у отряда, и адрес у неё — его стол: по заказу две
+    /// зачистки разных очагов не различить, а у стола вылазка всегда одна.
+    pub fn cancel_mission_at(&mut self, x: i32, y: i32) -> bool {
+        note(&mut self.world, format!("cancel_mission_at {x} {y}"));
+        // Адрес — стол вылазки или отряд в ней (§12.469).
+        let Some(mission_e) = self.mission_at(x, y) else {
+            return false;
+        };
+        self.recall(mission_e)
+    }
+
+    fn recall(&mut self, mission_e: Entity) -> bool {
+        if self.crew_of(mission_e).iter().any(|&(_, away)| away) {
+            return false;
+        }
+        // Отзыв автоотряда снимает правило (§12.440, до него — усыплял,
+        // §12.77): оставленное, оно завело бы заявку заново тем же тиком.
+        if let Some(m) = self.world.get::<Mission>(mission_e) {
+            let teams: Vec<(i32, i32)> =
+                m.crew.into_iter().chain(m.joined.iter().copied()).collect();
+            let table = (!m.solo).then_some(m.node);
+            // Отряд правила без групп и без стола (§12.541) узнаётся по котам.
+            let cats: Vec<Entity> = self
+                .crew_of(mission_e)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
+            let names = self.names_of(&cats);
+            self.world.resource_mut::<AutoRaids>().0.retain(|r| {
+                !(table.is_some() && r.table == table)
+                    && !r.teams.iter().any(|t| teams.contains(t))
+                    && !r.units.iter().any(|u| names.contains(u))
+            });
+        }
+        self.disband(mission_e);
+        true
+    }
+}
