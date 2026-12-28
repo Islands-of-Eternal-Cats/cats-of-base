@@ -33,7 +33,7 @@ import {
 } from "../market.js";
 import { sendAction } from "../command.js";
 import { closeOtherWindows } from "./manager.js";
-import { mkTool, onPanelClick, orderChildren } from "../ui/dom.js";
+import { mkTool, onPanelClick, orderChildren, setHtml } from "../ui/dom.js";
 import { hideLiveTip, liveTitle } from "../ui/livetip.js";
 import { newlyOpen, readNews, ruleDefsAt } from "../news.js";
 import {
@@ -52,6 +52,7 @@ import {
   owedByItem,
   recipesGiving,
   salvageOf,
+  stockLine,
 } from "../recipes.js";
 import { esc } from "../ui/text.js";
 
@@ -851,7 +852,6 @@ export function syncStockWindow() {
         : "Скрыть строку: уедет в группу «Скрытые» внизу",
     );
     if (r.row.hidden) continue;
-    const free = Math.max(0, st.stored - st.booked);
     const name = esc(itemKnownName(r.item));
 
     // **Третье состояние строки** (§12.131): предмет виден, но база ещё не
@@ -872,31 +872,10 @@ export function syncStockWindow() {
             `в дело пойдёт, когда наука её разберёт`,
     );
 
-    // Числа и их расклад — ровно то же, что в шапке (§12.53): второй формы
-    // записи тех же трёх чисел в игре быть не должно.
-    const made = soon.get(r.item) ?? 0;
-    const spent = owed.get(r.item) ?? 0;
-    const nums =
-      `<b>${free}</b>` +
-      (st.loose ? `<u>+${st.loose}</u>` : "") +
-      (made ? `<i>+${made}</i>` : "") +
-      (spent ? `<s>−${spent}</s>` : "");
-    if (r.num.innerHTML !== nums) r.num.innerHTML = nums;
-    liveTitle(
-      r.num,
-      [
-        `${name}: на складе ${st.stored}`,
-        st.booked ? `забронировано ${st.booked} под сделку` : "",
-        st.loose
-          ? `валяется ${st.loose} — годится на стройку, но платить и ` +
-            `продавать этим нельзя, пока не убрано`
-          : "",
-        made ? `${made} делается в мастерской` : "",
-        spent ? `${spent} расписано заказам — уедет на станки` : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    );
+    // Числа и их расклад — ровно то же, что в шапке (§12.53).
+    const line = stockLine(r.item, st, soon, owed);
+    setHtml(r.num, line.html);
+    liveTitle(r.num, line.tip);
 
     const isFav = favorites.includes(r.item);
     r.fav.classList.toggle("on", isFav);

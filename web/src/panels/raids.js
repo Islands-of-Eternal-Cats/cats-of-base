@@ -3,16 +3,17 @@
 import { onPanelClick } from "../ui/dom.js";
 import { NEARBY_X, raidDone, setRunning } from "../hq/state.js";
 import { openRaidWindow } from "../hq/window.js";
-import { captives, exits, meta } from "../state.js";
+import { captives, exits, meta, raids } from "../state.js";
 import { esc, scaleText } from "../ui/text.js";
 import {
-  lootShare,
   raidHead,
   raidKey,
   sceneRaid,
+  tripGains,
   tripMark,
 } from "../hq/raids.js";
 import { itemName, missionLabel } from "../labels.js";
+import { barHtml } from "../ui/bars.js";
 
 const missionEl = document.getElementById("mission");
 
@@ -234,7 +235,7 @@ function squadRow(node, m) {
     //
     // У отряда дома и у собирающегося она пустая, и это не «шкала без шкалы»:
     // путь у них и правда нулевой, а стадию называет подпись под ней.
-    `<div class="bar"><i style="width:${pct}%"></i></div>` +
+    barHtml(pct) +
     `<div class="cat-sub">${sub}</div>` +
     "</div>"
   );
@@ -267,33 +268,19 @@ function squadTip(node) {
     .join(" · ");
 }
 
-/// Награда вылазки словами — та же, что рисует `missionLoot` в штабе, но
+/// Награда вылазки словами — те же числа, что в карточке штаба (`tripGains`), но
 /// текстом: подсказка это `textContent`, и глифам в ней места нет (§12.125).
+/// Незнакомую вещь зовём «??» — тем же `itemName`, что и карточка (§12.131).
 ///
-/// Доля прогноза применена здесь же, а не названа отдельным «× 60 %»: в строке
-/// отряда она уже стоит вердиктом, и второй раз просить игрока умножать в уме
-/// незачем. Незнакомую вещь зовём «??» — тем же `itemName`, что и карточка
-/// заказа (§12.131).
-///
-/// Место с запасом (§12.546) отдаёт не полную порцию, а сколько лежит: её
-/// называет сама вылазка (`MissionSnap::loot`), и на дороге домой это уже ноша.
-function missionGainsText(def, share, m) {
-  if (!def || share <= 0) return "";
+/// Круг пола (§12.406) порцию вперёд не называет: игроку нужно знать, что детали
+/// тут бывают, а не расписание. На дороге домой ноша уже в лапах.
+function missionGainsText(def, m) {
+  if (!def || m.share <= 0) return "";
   if (def.rescue) return "выносят пленного";
-  const own = def.reserve || def.hunts;
-  const loot = own
-    ? (m.loot ?? []).map(([i, n]) => [(meta.items ?? [])[i]?.id, n])
-    : def.loot instanceof Map
-      ? [...def.loot.entries()]
-      : Object.entries(def.loot ?? {});
-  const cut = own ? lootShare(m) : share;
-  const parts = loot
-    .map(([id, n]) => {
-      const i = (meta.items ?? []).findIndex((it) => it.id === id);
-      const got = Math.floor((n * cut) / 100);
-      return i >= 0 && got > 0 ? `${itemName(i)} \u00d7${got}` : "";
-    })
-    .filter(Boolean);
+  const veiled = raids[m.def]?.circle?.length && m.phase !== "back";
+  const parts = (veiled ? [] : tripGains(m)).map(
+    ([i, n]) => `${itemName(i)} \u00d7${n}`,
+  );
   // Известность с долей исхода и остатком места — из ядра (§12.547).
   if (m.fame > 0) parts.push(`известность +${m.fame}`);
   return parts.join(" · ");
@@ -316,10 +303,8 @@ function missionTip(m, def) {
   // когда состав ещё выбирался.
   if (m.danger > 0) out.push(`сила ${m.strength} против сложности ${m.danger}`);
   // Что вылазка принесёт **этому** отряду: добыча и известность уже урезаны
-  // прогнозом, тем же выражением, каким их посчитает ядро на возвращении
-  // (`loot * share / 100`, инвариант 14). Сырые числа рулсета обещали бы полный
-  // успех отряду, у которого прогноз 60 %.
-  const gains = missionGainsText(def, m.share, m);
+  // прогнозом.
+  const gains = missionGainsText(def, m);
   if (gains) out.push(`награда: ${gains}`);
   // Цена провала — долей от полной шкалы и **тем же выражением**, каким её
   // называет штаб (`costFacts`): сырое число из рулсета игрок не с чем

@@ -2,13 +2,17 @@
 
 import { statGlyph } from "../ui/glyph.js";
 import { esc } from "../ui/text.js";
-import { setSlotPick, slotPick } from "../windows/slots.js";
+import {
+  setSlotPick,
+  showSlotPop,
+  slotAnchor,
+  slotPick,
+} from "../windows/slots.js";
 import { HIDE_SQUAD_RADIO } from "./state.js";
 import { EDIT_HINT } from "./roster.js";
 import { crewEditing } from "./pick.js";
 import { lastSnap, wounded } from "../state.js";
 import { nodeAt } from "../labels.js";
-import { setHtml } from "../ui/dom.js";
 import { relayLevel, roadCut, roadCutWord } from "./raids.js";
 
 // Слот радиста (§12.357). Радист у отряда один, и вопрос «кто радист» — про
@@ -62,9 +66,7 @@ export function radioSlotHtml(n) {
 export function syncRadioPop(at, pop) {
   const [x, y] = slotPick.id.slice(1).split(",").map(Number);
   const node = nodeAt(x, y);
-  const anchor = at.root.querySelector(
-    `.crew-slot[data-id="${CSS.escape(slotPick.id)}"][data-slot="radio"]`,
-  );
+  const anchor = slotAnchor(at);
   if (!node || !anchor) {
     setSlotPick(null);
     pop.hidden = true;
@@ -172,14 +174,9 @@ export function syncRadioPop(at, pop) {
     rows.push(
       '<div class="slot-row empty">На базе нет котов, кого посадить за рацию</div>',
     );
-  setHtml(
+  showSlotPop(
     pop,
+    anchor,
     `<div class="slot-head">${esc(node.name)} · радист</div>` + rows.join(""),
   );
-  pop.hidden = false;
-  const r = anchor.getBoundingClientRect();
-  const left = `${Math.round(Math.min(r.right + 6, innerWidth - pop.offsetWidth - 8))}px`;
-  const top = `${Math.round(Math.max(8, Math.min(r.top, innerHeight - pop.offsetHeight - 8)))}px`;
-  if (pop.style.left !== left) pop.style.left = left;
-  if (pop.style.top !== top) pop.style.top = top;
 }

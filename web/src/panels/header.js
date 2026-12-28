@@ -2,12 +2,12 @@
 
 import { keepsakeGone, openStockWindow } from "../windows/stock.js";
 import { fame, favorites, meta, money, standing } from "../state.js";
-import { dayOf, itemKnownName } from "../labels.js";
+import { dayOf } from "../labels.js";
 import { syncCountdown } from "../game/challenge.js";
 import { lighting } from "../map/stage.js";
 import { tickEl } from "../toolbar/speed.js";
 import { liveTitle } from "../ui/livetip.js";
-import { incomingByItem, owedByItem } from "../recipes.js";
+import { incomingByItem, owedByItem, stockLine } from "../recipes.js";
 import { itemGlyph } from "../ui/glyph.js";
 import { esc } from "../ui/text.js";
 
@@ -69,36 +69,16 @@ export function renderStock(snap) {
       // но годится только на стройку внутри, и одно общее число ровно этим и
       // обманывало.
       const st = (snap.stock ?? [])[i] ?? { stored: 0, loose: 0, booked: 0 };
-      const free = Math.max(0, st.stored - st.booked);
-      const made = soon.get(i) ?? 0;
-      const spent = owed.get(i) ?? 0;
-      // Имя — то же, каким предмет зовут окно «Склад» и тема (§12.131):
-      // непонятое зовётся «Ткань(?)». Голое «Ткань» в подсказке отвечало бы,
-      // что база вещь понимает, ровно в тот момент, когда она её не понимает.
-      const name = esc(itemKnownName(i));
-      const hint = [
-        `${name}: на складе ${st.stored}`,
-        st.booked ? `забронировано ${st.booked} под сделку` : "",
-        st.loose
-          ? `валяется ${st.loose} — годится на стройку, но платить и ` +
-            `продавать этим нельзя, пока не убрано`
-          : "",
-        made ? `${made} делается в мастерской` : "",
-        spent ? `${spent} расписано заказам — уедет на станки` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      // Имя в подсказке — то же, каким предмет зовут окно «Склад» и тема
+      // (§12.131): непонятое зовётся «Ткань(?)».
+      const { html, tip } = stockLine(i, st, soon, owed);
       return (
         // Непонятое база хранит, но пустить в дело не может (§12.131) —
         // главное число у него того же размера (это тот же запас), но тусклее:
         // «(?)» в подсказке отвечает только тому, кто до неё дотянулся, а
         // шапка обязана отличать понятое от непонятого сама.
-        `<span class="stock${st.understood === false ? " dim" : ""}" data-tip="${hint}">` +
-        `${itemGlyph(i)}<b>${free}</b>` +
-        (st.loose ? `<u>+${st.loose}</u>` : "") +
-        (made ? `<i>+${made}</i>` : "") +
-        (spent ? `<s>−${spent}</s>` : "") +
-        "</span>"
+        `<span class="stock${st.understood === false ? " dim" : ""}" data-tip="${esc(tip)}">` +
+        `${itemGlyph(i)}${html}</span>`
       );
     })
     .filter(Boolean)

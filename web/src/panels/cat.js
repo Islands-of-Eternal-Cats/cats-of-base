@@ -84,8 +84,10 @@ export function renderCatPanel(entities) {
           e,
           defs[e.training],
           e.training,
-          e.training_now ? undefined : "сейчас не растёт",
-          true,
+          {
+            note: e.training_now ? undefined : "сейчас не растёт",
+            flat: true,
+          },
         )
       : "";
   if (inner) {

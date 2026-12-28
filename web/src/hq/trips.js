@@ -22,7 +22,7 @@ import { liveTitle } from "../ui/livetip.js";
 import {
   fieldOfNode,
   leadNode,
-  lootShare,
+  tripGains,
   raidHead,
   tripTitle,
 } from "./raids.js";
@@ -30,6 +30,7 @@ import { smoothTrail, syncGoMark, syncReach } from "./map.js";
 import { tripFold, tripOn } from "./roster.js";
 import { tripPicked } from "./aim.js";
 import { esc } from "../ui/text.js";
+import { portraitUrl } from "../ui/portrait.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
 import { sameHex } from "./places.js";
@@ -280,9 +281,7 @@ const walksRoad = (m) =>
 // одним `clipPath` в долях рамки, поэтому годится любого размера.
 function faceSvg(id, r, cls = "") {
   const e = (lastSnap?.entities ?? []).find((o) => o.id === id);
-  const src = e?.sprite
-    ? `${import.meta.env.BASE_URL}portraits/${encodeURIComponent(e.sprite)}.png`
-    : "";
+  const src = portraitUrl(e?.sprite);
   const hurt = wounded.has(id) ? " hurt" : "";
   return (
     `<g class="face${hurt} ${cls}"><circle class="face-ring" r="${r + 2}"/>` +
@@ -322,11 +321,8 @@ function tripStackSvg(m) {
   const right = x0 + (n - 1) * step + STACK_R;
   // Первое, что отряд **правда несёт**: образец без прибора сбора ядро везёт
   // строкой с нулём (`loot_count`), и первая строка набора (по имени, `sample`
-  // раньше `scrap`) рисовала бы колбу у отряда без пробоотборника. Доля — та же
-  // округлённая вниз арифметика, что на возвращении.
-  const carried = (m.loot ?? []).find(
-    ([, n]) => Math.floor((n * Math.min(100, lootShare(m))) / 100) > 0,
-  );
+  // раньше `scrap`) рисовала бы колбу у отряда без пробоотборника.
+  const [carried] = tripGains(m);
   // Полевой отряд несёт ношу с собой, куда бы ни шёл: она едет из ядра.
   const item = m.field?.live
     ? m.field.carried?.[0]?.[0]

@@ -308,16 +308,12 @@ export function syncSlotPop(host) {
   }
   // Слот специализации (§12.475) — тот же узел и жест, список ролей.
   if (mine && slotPick.slot === "role") {
-    syncRolePop(at, pop, host);
+    syncRolePop(at, pop);
     return;
   }
   const e =
     mine && (lastSnap?.entities ?? []).find((c) => c.id === slotPick.id);
-  const anchor =
-    e &&
-    at.root.querySelector(
-      `.crew-slot[data-id="${CSS.escape(e.id)}"][data-slot="${slotPick.slot}"]`,
-    );
+  const anchor = e && slotAnchor(at);
   if (!e || !anchor) {
     if (mine) slotPick = null;
     pop.hidden = true;
@@ -365,26 +361,46 @@ export function syncSlotPop(host) {
       `<div class="slot-row empty">${curDef ? "Другого для этого слота база ещё не видела" : "База ещё не видела ничего, что носят в этом слоте"}</div>`,
     );
   }
-  setHtml(
+  showSlotPop(
     pop,
+    anchor,
     `<div class="slot-head">${esc(e.id)} · ${slot.label}</div>` + rows.join(""),
   );
+}
+
+// Кнопка, от которой раскрыт список: слот кота или радиста (`slotPick`).
+export function slotAnchor(at) {
+  return at.root.querySelector(
+    `.crew-slot[data-id="${CSS.escape(slotPick.id)}"][data-slot="${slotPick.slot}"]`,
+  );
+}
+
+// Показать список у его кнопки — одно на вещи, специализацию и радиста
+// (§12.590). Место меряется каждым кадром: колонка состава прокручивается, а
+// строки переставляются узлами. В «Личном деле» список встаёт **под карточкой**
+// (§12.297): справа от кнопки он закрыл бы её же подпись — то самое «что сейчас
+// в слоте», с которым игрок сравнивает выбор. За край экрана не вылезает.
+export function showSlotPop(pop, anchor, html) {
+  setHtml(pop, html);
   pop.hidden = false;
-  // Позиция — от кнопки слота, каждым кадром: колонка состава прокручивается,
-  // а строки переставляются узлами. В «Личном деле» список встаёт **под
-  // карточкой** (§12.297): справа от кнопки он закрыл бы её же подпись — то
-  // самое «что сейчас в слоте», с которым игрок сравнивает выбор.
-  const card = host === "dos" && anchor.closest(".dos-slot");
+  const card = anchor.closest(".dos-slot");
   const r = (card || anchor).getBoundingClientRect();
-  const below = r.bottom + 4 + pop.offsetHeight <= innerHeight - 8;
-  const left = `${Math.round(card ? r.left : r.right + 6)}px`;
-  const top = `${Math.round(
-    card
-      ? below
-        ? r.bottom + 4
-        : r.top - 4 - pop.offsetHeight
-      : Math.min(r.top, innerHeight - pop.offsetHeight - 8),
-  )}px`;
+  const [w, h] = [pop.offsetWidth, pop.offsetHeight];
+  const under = r.bottom + 4 + h <= innerHeight - 8;
+  const y = card ? (under ? r.bottom + 4 : r.top - 4 - h) : r.top;
+  // У окна с размытым фоном (`backdrop-filter`) `position: fixed` мерит от него,
+  // а не от экрана: откуда отсчёт, видно по тому, где список стоит сейчас.
+  if (!pop.style.left) pop.style.left = pop.style.top = "0px";
+  const now = pop.getBoundingClientRect();
+  const fit = (v, size, room, from) =>
+    `${Math.round(Math.max(8, Math.min(v, room - size - 8)) - from)}px`;
+  const left = fit(
+    card ? r.left : r.right + 6,
+    w,
+    innerWidth,
+    now.left - parseFloat(pop.style.left),
+  );
+  const top = fit(y, h, innerHeight, now.top - parseFloat(pop.style.top));
   if (pop.style.left !== left) pop.style.left = left;
   if (pop.style.top !== top) pop.style.top = top;
 }
@@ -461,13 +477,9 @@ export function roleSlot(e, host = "raid") {
 // специализации». Недоступная стоит погашенной с причиной словом — заодно
 // отвечает, чему кота учить. У доступной справа уровень её навыка (§12.538):
 // по нему и выбирают, кем коту быть.
-function syncRolePop(at, pop, host) {
+function syncRolePop(at, pop) {
   const e = (lastSnap?.entities ?? []).find((c) => c.id === slotPick.id);
-  const anchor =
-    e &&
-    at.root.querySelector(
-      `.crew-slot[data-id="${CSS.escape(e.id)}"][data-slot="role"]`,
-    );
+  const anchor = e && slotAnchor(at);
   // Роль заперта вылазкой (§12.479) — список закрывается, как у ушедшего.
   if (!e || !anchor || e.role_lock) {
     slotPick = null;
@@ -524,28 +536,13 @@ function syncRolePop(at, pop, host) {
     : !e.role && squad
       ? `Специалист уйдёт из «${squad.name}»`
       : "";
-  setHtml(
+  showSlotPop(
     pop,
+    anchor,
     `<div class="slot-head">${esc(e.id)} · специализация</div>` +
       rows.join("") +
       (warn ? `<div class="slot-warn">${esc(warn)}</div>` : ""),
   );
-  pop.hidden = false;
-  const card = host === "dos" && anchor.closest(".dos-slot");
-  const r = (card || anchor).getBoundingClientRect();
-  const below = r.bottom + 4 + pop.offsetHeight <= innerHeight - 8;
-  const left = `${Math.round(
-    card ? r.left : Math.min(r.right + 6, innerWidth - pop.offsetWidth - 8),
-  )}px`;
-  const top = `${Math.round(
-    card
-      ? below
-        ? r.bottom + 4
-        : r.top - 4 - pop.offsetHeight
-      : Math.max(8, Math.min(r.top, innerHeight - pop.offsetHeight - 8)),
-  )}px`;
-  if (pop.style.left !== left) pop.style.left = left;
-  if (pop.style.top !== top) pop.style.top = top;
 }
 
 export function closeSlotPop() {

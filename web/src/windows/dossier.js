@@ -51,7 +51,7 @@ import {
 } from "../labels.js";
 import { itemGlyph } from "../ui/glyph.js";
 import { portraitHtml } from "../ui/portrait.js";
-import { needBars, statIndex, statLabel } from "../ui/bars.js";
+import { needBars, skillBlock } from "../ui/bars.js";
 
 export const dossierEl = document.getElementById("dossier");
 
@@ -626,19 +626,6 @@ export function syncDossier() {
     // (пробоотборник требует «Науку» 1, §12.269).
     row.hidden = s.level === 0 && s.xp === 0 && !skillOpen(i);
     if (row.hidden) continue;
-    const levels = def.levels ?? [];
-    const from = s.level > 0 ? levels[s.level - 1] : 0;
-    const capped = s.cap > 0 && s.level >= s.cap;
-    const born = capped && s.cap < levels.length;
-    const pct =
-      capped || s.next <= from
-        ? 100
-        : Math.round(((s.xp - from) / (s.next - from)) * 100);
-    const note = born
-      ? `предел: ${esc(statLabel(def.stat))} ${e.stats?.[statIndex(def.stat)] ?? 0}`
-      : capped || s.next <= 0
-        ? "потолок"
-        : `${s.xp} / ${s.next}`;
     const schooled = (e.schooled ?? []).includes(i)
       ? " · доучен за партой"
       : "";
@@ -657,11 +644,10 @@ export function syncDossier() {
     // (§12.53) — «потолок» или «предел: Реакция 4».
     setHtml(
       live,
-      `<div class="cat-row"><span>${esc(def.label || def.id)}</span><b>${s.level}</b></div>` +
-        (capped || s.next <= 0
-          ? ""
-          : `<div class="bar"><i style="width:${pct}%"></i></div>`) +
-        `<div class="cat-sub">${note}${schooled}${practice}${waits}</div>`,
+      skillBlock(e, def, i, {
+        flat: true,
+        more: schooled + practice + waits,
+      }),
     );
 
     // Кнопка — стабильный узел: меняются только подпись, класс и подсказка.

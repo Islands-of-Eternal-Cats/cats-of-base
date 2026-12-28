@@ -3,6 +3,7 @@
 import { lastSnap, meta, selectedUnits } from "../state.js";
 import { atStudy, tileDefAt, tutorWaitWord } from "../labels.js";
 import { esc } from "../ui/text.js";
+import { barRow } from "../ui/bars.js";
 
 // Докуда ученик дошёл за партой, 0…1 — **одно выражение** на полоску под
 // котом на карте и на карточку парты (§12.338): до него карта считала от нуля
@@ -87,8 +88,7 @@ export function deskCell(snap, x, y, def) {
       : tutorWaitWord(cat) || "приписан: сядет за свободную парту сам";
   return [
     '<div class="cat-skill">' +
-      `<div class="cat-row"><span>${esc(meta.skills?.[i]?.label ?? "")} · ${esc(cat.id)}</span><b>${pct}%</b></div>` +
-      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      barRow(`${esc(meta.skills?.[i]?.label ?? "")} · ${esc(cat.id)}`, `${pct}%`, pct) +
       (state ? `<div class="cat-sub">${state}</div>` : "") +
       `<button class="tool study-off" data-key="unteach@${esc(cat.id)}" ` +
       `data-id="${esc(cat.id)}"><span>Снять с учёбы</span></button>` +

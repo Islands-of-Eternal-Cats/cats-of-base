@@ -4,6 +4,7 @@ import { itemLabel } from "../labels.js";
 import { dealIsShipped } from "../market.js";
 import { meta } from "../state.js";
 import { esc } from "../ui/text.js";
+import { barHtml } from "../ui/bars.js";
 
 const dealEl = document.getElementById("deal");
 
@@ -213,7 +214,7 @@ export function renderTradePanel(list) {
       const pct = d.money > 0 ? Math.round((d.earned / d.money) * 100) : 0;
       // Под полоской не осталось ничего: счёт контейнеров уехал в «×22+1»,
       // доход — вправо в ту же строку, а сама полоска и есть «докуда дошло».
-      rows.push(`<div class="bar"><i style="width:${pct}%"></i></div>`);
+      rows.push(barHtml(pct));
     }
     parts.push(`<div class="cat-skill">${rows.join("")}</div>`);
   }

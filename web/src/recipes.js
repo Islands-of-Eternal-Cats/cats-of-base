@@ -1,5 +1,6 @@
 // Рецепты и заказы мастерской: что из чего, сколько уже делается и расписано.
 
+import { itemKnownName } from "./labels.js";
 import { meta } from "./state.js";
 
 // Предмет, которым называется заказ. То же правило, что у `craftLabel`: разбор
@@ -128,4 +129,32 @@ export function craftLabel(def) {
   return many
     ? r?.label || r?.id || "Заказ"
     : (meta.items ?? [])[item].label || (meta.items ?? [])[item].id;
+}
+
+// Запас предмета (§12.53) — одно выражение на шапку и на «Ресурсы»: число,
+// которым платят и торгуют, рядом — что валяется, делается и расписано, а
+// `tip` называет то же словами. `soon` и `owed` — `incomingByItem`, `owedByItem`.
+export function stockLine(i, st, soon, owed) {
+  const free = Math.max(0, st.stored - st.booked);
+  const made = soon.get(i) ?? 0;
+  const spent = owed.get(i) ?? 0;
+  return {
+    html:
+      `<b>${free}</b>` +
+      (st.loose ? `<u>+${st.loose}</u>` : "") +
+      (made ? `<i>+${made}</i>` : "") +
+      (spent ? `<s>−${spent}</s>` : ""),
+    tip: [
+      `${itemKnownName(i)}: на складе ${st.stored}`,
+      st.booked ? `забронировано ${st.booked} под сделку` : "",
+      st.loose
+        ? `валяется ${st.loose} — годится на стройку, но платить и ` +
+          `продавать этим нельзя, пока не убрано`
+        : "",
+      made ? `${made} делается в мастерской` : "",
+      spent ? `${spent} расписано заказам — уедет на станки` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }

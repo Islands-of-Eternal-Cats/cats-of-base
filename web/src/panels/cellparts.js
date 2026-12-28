@@ -2,6 +2,7 @@
 
 import { itemLabel, missionLabel, nodeAt, recipeLabel } from "../labels.js";
 import { esc } from "../ui/text.js";
+import { barHtml, barRow } from "../ui/bars.js";
 import { ledRaidOf, raidName, roadCutWord, tripPhase } from "../hq/raids.js";
 import { topicLabel } from "../labels.js";
 import { meta } from "../state.js";
@@ -138,8 +139,7 @@ export function labCell(snap, x, y) {
   const who = r.unit && !owed.length ? ` · ${esc(r.unit)}` : "";
   return [
     '<div class="cat-skill">' +
-      `<div class="cat-row"><span>${esc(topicLabel(r.def))}${who}</span><b>${pct}%</b></div>` +
-      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      barRow(`${esc(topicLabel(r.def))}${who}`, `${pct}%`, pct) +
       (state ? `<div class="cat-sub">${state}</div>` : "") +
       // Плата образцами не возвращается (§12.132), а завезённый образец
       // ложится кучей на клетку — это и есть цена, и она необратима.
@@ -185,8 +185,7 @@ export function craftCell(snap, x, y) {
       `data-x="${x}" data-y="${y}"><span>Отменить</span></button>`;
   return [
     '<div class="cat-skill">' +
-      `<div class="cat-row"><span>Заказ: ${esc(recipeLabel(c.def))}</span><b>${pct}%</b></div>` +
-      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      barRow(`Заказ: ${esc(recipeLabel(c.def))}`, `${pct}%`, pct) +
       `<div class="cat-sub">осталось ${c.left} шт · ${state}</div>` +
       foot +
       "</div>",
@@ -278,7 +277,7 @@ export function dealCell(snap, x, y) {
     '<div class="cat-skill">' +
       `<div class="cat-row"><span>${head}</span><b>${pct}%</b></div>` +
       `<div class="cat-sub">${price}</div>` +
-      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      barHtml(pct) +
       `<div class="cat-sub">${state}</div>` +
       "</div>",
   ];

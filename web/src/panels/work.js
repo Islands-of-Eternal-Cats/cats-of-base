@@ -4,6 +4,7 @@ import { sendAction } from "../command.js";
 import { onPanelClick } from "../ui/dom.js";
 import { meta } from "../state.js";
 import { esc, plural } from "../ui/text.js";
+import { barHtml, barRow } from "../ui/bars.js";
 import { topicPct, topicState } from "../windows/science.js";
 import { craftStateText } from "../recipes.js";
 
@@ -25,8 +26,7 @@ export function renderResearchPanel(list) {
     parts.push(
       `<div class="cat-name">${esc(def?.label || def?.id || "Тема")}</div>`,
       '<div class="cat-skill">' +
-        `<div class="cat-row"><span>Изучено</span><b>${pct}%</b></div>` +
-        `<div class="bar"><i style="width:${pct}%"></i></div>` +
+        barRow("Изучено", `${pct}%`, pct) +
         "</div>",
       `<div class="cat-sub">${state}</div>`,
       `<button class="tool research-cancel" data-key="topic@${r.def}" ` +
@@ -157,7 +157,7 @@ export function renderCraftPanel(list) {
       `<div class="cat-row cat-sub" data-tip="${esc(craftTip(g, pct))}">` +
         `<span>${esc(def?.label || def?.id || "Заказ")}${many}</span>` +
         `<b>${g.left} шт</b></div>` +
-        `<div class="bar"><i style="width:${pct}%"></i></div>`,
+        barHtml(pct),
     );
   }
   craftEl.innerHTML = `<div class="cat-skill">${parts.join("")}</div>`;

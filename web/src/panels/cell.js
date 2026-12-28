@@ -20,6 +20,7 @@ import { openRaidWindow } from "../hq/window.js";
 import { atStudy, itemLabel } from "../labels.js";
 import { costChips, itemGlyph } from "../ui/glyph.js";
 import { esc } from "../ui/text.js";
+import { barRow } from "../ui/bars.js";
 import { wikiMark } from "../ui/wikimark.js";
 import {
   HAND_DOORS,
@@ -281,8 +282,7 @@ export function renderCellPanel(snap) {
     const pct = Math.min(100, Math.round((held / def.capacity) * 100));
     parts.push(
       '<div class="cat-skill">' +
-        `<div class="cat-row"><span>Занято</span><b>${held} / ${def.capacity}</b></div>` +
-        `<div class="bar"><i style="width:${pct}%"></i></div>` +
+        barRow("Занято", `${held} / ${def.capacity}`, pct) +
         "</div>",
     );
   }
@@ -353,8 +353,7 @@ export function renderCellPanel(snap) {
         : 100;
     parts.push(
       '<div class="cat-skill">' +
-        `<div class="cat-row"><span>${what}</span><b>${pct}%</b></div>` +
-        `<div class="bar"><i style="width:${pct}%"></i></div>` +
+        barRow(what, `${pct}%`, pct) +
         // У работы без цены (обследование руины, §12.379) про материал
         // говорить нечего — строка «материал на месте» читалась бы загадкой.
         (bp.need > 0

@@ -3,6 +3,23 @@
 import { esc } from "./text.js";
 import { meta } from "../state.js";
 
+// Полоска на долю пути или шкалы. `cls` — её краска.
+export const barHtml = (pct, cls = "") =>
+  `<div class="bar"><i${cls ? ` class="${cls}"` : ""} style="width:${pct}%"></i></div>`;
+
+// Строка «что — сколько» и полоска под ней (§12.590): шкалы кота, тема, заказ,
+// площадка, склад. `name` и `value` — готовая разметка.
+export const barRow = (name, value, pct, cls) =>
+  `<div class="cat-row"><span>${name}</span><b>${value}</b></div>` +
+  barHtml(pct, cls);
+
+// Шкала кота с её словом: доля стоит числом и полоской.
+const needRow = (name, pct, cls, note) =>
+  '<div class="cat-skill">' +
+  barRow(name, `${pct}%`, pct, cls) +
+  (note ? `<div class="cat-sub">${note}</div>` : "") +
+  "</div>";
+
 // Бодрость, сытость и здоровье — **одно выражение** на панель кота и на
 // «Личное дело» (§12.341): пороги и слова под шкалой разойтись не могут.
 export function needBars(e, always) {
@@ -28,13 +45,7 @@ export function needBars(e, always) {
       : e.energy <= e.energy_tired
         ? "устал: доработает и пойдёт спать"
         : "";
-    parts.push(
-      '<div class="cat-skill">' +
-        `<div class="cat-row"><span>Бодрость</span><b>${pct}%</b></div>` +
-        `<div class="bar"><i class="${spent ? "spent" : "rest"}" style="width:${pct}%"></i></div>` +
-        (note ? `<div class="cat-sub">${note}</div>` : "") +
-        "</div>",
-    );
+    parts.push(needRow("Бодрость", pct, spent ? "spent" : "rest", note));
   }
   // Сытость — вторая потребность (§12.36). Цена голода списывается с бодрости,
   // а не со шкалы рядом, поэтому «голоден» надо назвать словом: иначе игрок
@@ -48,13 +59,7 @@ export function needBars(e, always) {
       : e.fed <= e.fed_hungry
         ? "проголодался"
         : "";
-    parts.push(
-      '<div class="cat-skill">' +
-        `<div class="cat-row"><span>Сытость</span><b>${pct}%</b></div>` +
-        `<div class="bar"><i class="${starving ? "starving" : "fed"}" style="width:${pct}%"></i></div>` +
-        (note ? `<div class="cat-sub">${note}</div>` : "") +
-        "</div>",
-    );
+    parts.push(needRow("Сытость", pct, starving ? "starving" : "fed", note));
   }
   // Здоровье — третья шкала (§12.37). Её роняет только провал вылазки, поэтому
   // просевшая полоска всегда означает «этот кот только что вернулся с плохой
@@ -70,13 +75,7 @@ export function needBars(e, always) {
       : e.health < e.health_max
         ? "царапины"
         : "";
-    parts.push(
-      '<div class="cat-skill">' +
-        `<div class="cat-row"><span>Здоровье</span><b>${pct}%</b></div>` +
-        `<div class="bar"><i class="${hurt ? "hurt" : "health"}" style="width:${pct}%"></i></div>` +
-        (note ? `<div class="cat-sub">${note}</div>` : "") +
-        "</div>",
-    );
+    parts.push(needRow("Здоровье", pct, hurt ? "hurt" : "health", note));
   }
   return parts;
 }
@@ -87,9 +86,9 @@ export function needBars(e, always) {
 // `flat` — не рисовать полоску, упёршуюся в потолок: она стоит полной всегда и
 // не отвечает ни на один вопрос, ровно как полная шкала бодрости (§12.53).
 // Причина остановки при этом остаётся словом строкой ниже («потолок», «предел:
-// Ум 5»), то есть исчезает картинка, а не ответ. В «Личном деле» полоска
-// остаётся: там навыки стоят столбиком и читаются друг относительно друга.
-export function skillBlock(e, def, i, note, flat) {
+// Ум 5»), то есть исчезает картинка, а не ответ.
+// `note` — слово вместо счёта опыта; `more` — приписка к строке под полоской.
+export function skillBlock(e, def, i, { note, flat, more = "" } = {}) {
   const s = e.skills?.[i];
   if (!s) return "";
   const levels = def.levels ?? [];
@@ -108,15 +107,16 @@ export function skillBlock(e, def, i, note, flat) {
     : capped || s.next <= 0
       ? "потолок"
       : `${s.xp} / ${s.next}`;
+  const full = capped || s.next <= 0;
+  const [name, value] = [esc(def.label || def.id), s.level];
   return (
-    `<div class="cat-row"><span>${esc(def.label || def.id)}</span><b>${s.level}</b></div>` +
-    (flat && capped
-      ? ""
-      : `<div class="bar"><i class="${born ? "capped" : ""}" style="width:${pct}%"></i></div>`) +
+    (flat && full
+      ? `<div class="cat-row"><span>${name}</span><b>${value}</b></div>`
+      : barRow(name, value, pct, born ? "capped" : "")) +
     // Заметка вида «сейчас не растёт» отвечает на «почему полоска стоит», а у
     // упёршегося в предел на тот же вопрос отвечает сама причина предела —
     // и она вернее: рост там не встал, он кончился (§12.42).
-    `<div class="cat-sub">${capped ? why : (note ?? why)}</div>`
+    `<div class="cat-sub">${capped ? why : (note ?? why)}${more}</div>`
   );
 }
 

@@ -4,6 +4,12 @@ import { esc } from "./text.js";
 import { statGlyph } from "./glyph.js";
 import { lastSnap } from "../state.js";
 
+/// Адрес портрета — и списку, и карте штаба (там он `<image>` внутри SVG).
+export const portraitUrl = (sprite) =>
+  sprite
+    ? `${import.meta.env.BASE_URL}portraits/${encodeURIComponent(sprite)}.png`
+    : "";
+
 /// Портрет кота (§12.109). Ключ — `sprite` из рулсета, тот же, которым красится
 /// силуэт на карте: коты в списках звались `excellent / sp2 / sp3`, и отряд
 /// набирался из трёх строк текста.
@@ -18,7 +24,7 @@ import { lastSnap } from "../state.js";
 export function portraitHtml(sprite, cls = "", tip = "") {
   if (!sprite) return "";
   return (
-    `<img class="portrait ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""} src="${import.meta.env.BASE_URL}portraits/${encodeURIComponent(sprite)}.png" ` +
+    `<img class="portrait ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""} src="${portraitUrl(sprite)}" ` +
     // Нет файла под этот `sprite` — прячем сам узел: рулсет заводит котов без
     // спроса у вида, и битая картинка в списке хуже, чем её отсутствие.
     `alt="" aria-hidden="true" onerror="this.hidden=true">`
