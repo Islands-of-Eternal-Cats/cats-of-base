@@ -8,8 +8,8 @@ use crate::gear::OutfitPlan;
 use crate::hex::{Hex, spot_code};
 use crate::map::BaseMap;
 use crate::missions::{
-    Crew, Readiness, Stamina, crew_danger, crew_force, crew_traits, duration, field_work, guide_of,
-    guide_value, hex_len, outcome, readiness, travel, trip_left,
+    Crew, OrderTake, Readiness, Stamina, crew_danger, crew_force, crew_traits, duration,
+    field_work, guide_of, guide_value, hex_len, outcome, readiness, travel, trip_left,
 };
 use crate::sites::{aim_of, spot_danger, targets_of};
 use crate::skills::{SKILL_RAID, level_of};
@@ -153,6 +153,18 @@ impl Sim {
     /// Свёртка отряда на заказе (§12.522): приборы работников, тропы любого.
     pub(super) fn order_traits(&self, cats: &[Entity], workers: &[Entity]) -> Crew {
         crate::missions::order_crew(self.traits_of(workers), self.traits_of(cats))
+    }
+
+    /// Что принесут с заказа коты со свёрткой `traits` (§12.588): порция —
+    /// **следующего** выполнения (§12.349), тем же `Reserves::portion`, что
+    /// положит возвращение.
+    pub(super) fn take_of(&self, def: usize, rule: &MissionRule, traits: Crew) -> OrderTake {
+        crate::missions::order_take(
+            self.world.resource::<ItemRules>(),
+            traits.fielded(rule.abilities, self.abilities_active()),
+            rule,
+            &self.raid_portion(def, rule),
+        )
     }
 
     /// Состав узла для прогноза и работники на каждый заказ палитры (§12.522).
@@ -630,6 +642,16 @@ impl Sim {
         let active = self.abilities_active();
         let (sleeps, nevers, weaks) = self.node_rests(x, y);
         let orders = self.orders_now();
+        let takes = |traits: &[Crew]| -> Vec<OrderTake> {
+            orders
+                .iter()
+                .zip(traits)
+                .enumerate()
+                .map(|(def, (r, &t))| self.take_of(def, r, t))
+                .collect()
+        };
+        let takes_next = takes(&next_traits);
+        let takes = takes(&order_traits);
         NodeSnap {
             x,
             y,
@@ -667,82 +689,16 @@ impl Sim {
             force_next: forces_next.iter().sum(),
             shares_next,
             fails_next,
-            loots_next: {
-                let items = self.world.resource::<ItemRules>();
-                orders
-                    .iter()
-                    .enumerate()
-                    .map(|(def, r)| {
-                        let crew = next_traits[def].fielded(r.abilities, active);
-                        // Добыча **следующего** выполнения (§12.349): у
-                        // истощаемого заказа она убывает — тем же
-                        // `Reserves::portion`, что положит возвращение.
-                        self.raid_portion(def, r)
-                            .into_iter()
-                            .map(|(i, n)| {
-                                (
-                                    i,
-                                    crate::missions::loot_count(items, crew, i, n, r.squad_max),
-                                )
-                            })
-                            .collect()
-                    })
-                    .collect()
-            },
+            loots_next: takes_next.into_iter().map(|t| t.loot).collect(),
             guide: self.guide_among(&cats),
             trails: node_traits.road_cut,
             // Сбор в шапке отряда — каким он выйдет на обычный
             // заказ (§12.261): неосвоенный прибор цены не берёт.
             samples: node_traits.fielded(0, active).work_toll,
-            samples_for: self
-                .world
-                .resource::<MissionRules>()
-                .0
-                .iter()
-                .zip(&order_traits)
-                .map(|(r, t)| t.fielded(r.abilities, active).work_toll)
-                .collect(),
-            gathers: self
-                .world
-                .resource::<MissionRules>()
-                .0
-                .iter()
-                .zip(&order_traits)
-                .map(|(r, t)| crate::missions::gather(t.fielded(r.abilities, active), r.squad_max))
-                .collect(),
-            loots: {
-                let items = self.world.resource::<ItemRules>();
-                orders
-                    .iter()
-                    .enumerate()
-                    .map(|(def, r)| {
-                        let crew = order_traits[def].fielded(r.abilities, active);
-                        // Добыча **следующего** выполнения (§12.349): у
-                        // истощаемого заказа она убывает — тем же
-                        // `Reserves::portion`, что положит возвращение.
-                        self.raid_portion(def, r)
-                            .into_iter()
-                            .map(|(i, n)| {
-                                (
-                                    i,
-                                    crate::missions::loot_count(items, crew, i, n, r.squad_max),
-                                )
-                            })
-                            .collect()
-                    })
-                    .collect()
-            },
-            fames: {
-                let items = self.world.resource::<ItemRules>();
-                orders
-                    .iter()
-                    .enumerate()
-                    .map(|(def, r)| {
-                        let crew = order_traits[def].fielded(r.abilities, active);
-                        crate::missions::order_fame(items, crew, r, &self.raid_portion(def, r))
-                    })
-                    .collect()
-            },
+            samples_for: takes.iter().map(|t| t.samples).collect(),
+            gathers: takes.iter().map(|t| t.gather).collect(),
+            fames: takes.iter().map(|t| t.fame).collect(),
+            loots: takes.into_iter().map(|t| t.loot).collect(),
             lacks: self
                 .world
                 .resource::<MissionRules>()

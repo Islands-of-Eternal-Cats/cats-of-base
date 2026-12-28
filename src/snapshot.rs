@@ -1732,6 +1732,13 @@ pub(crate) struct FieldCast {
     pub(crate) failed: bool,
     /// Потолок платы бодростью за дорогу туда и домой (§12.507).
     pub(crate) road_toll: i32,
+    /// Что принесут эти работники при полной доле (`missions::order_take`,
+    /// §12.588) — то же, что `loots`, `fames`, `gathers` и `samples_for` у группы
+    /// дома.
+    pub(crate) loot: Vec<(usize, i32)>,
+    pub(crate) fame: i32,
+    pub(crate) gather: i32,
+    pub(crate) samples: i32,
 }
 
 /// Карточка «Дойти сюда» (§12.509): всё посчитано ядром (`Sim::go_snap`)

@@ -839,6 +839,44 @@ fn the_go_card_stands_as_long_as_the_squad_will() {
     );
 }
 
+/// Добычу отряда снаружи прогноз считает по тем, кто снаружи (§12.588): прибор
+/// сбора ушёл с `a`, и образцы ему обещаны — ровно те, что он потом несёт.
+#[test]
+fn the_field_forecast_counts_the_collector_it_took_along() {
+    for with in [false, true] {
+        let (mut sim, near, _) = field_world();
+        sim.set_item_traits(0, 0, false, true);
+        sim.set_item_traits(1, 10, false, false);
+        if with {
+            sim.put_gear("a", &[1]);
+        }
+        sim.set_squad_range(near, 1, 1);
+        assert!(sim.go_out(GATE, &["a"], -1));
+        sim.tick_until_away("a");
+        let mission = sim.only_mission();
+        let field = sim.field_now().expect("снаружи");
+        let cast = sim
+            .field_forecast(mission, &field, near, None)
+            .expect("прогноз");
+        let expected = if with { 5 } else { 0 };
+        assert_eq!(cast.loot, [(0, expected)], "с прибором: {with}");
+        assert_eq!(cast.samples > 0, with);
+        assert_eq!(cast.share, 100);
+
+        assert!(sim.field_order(GATE.0, GATE.1, near, -1));
+        for _ in 0..100 {
+            sim.tick();
+            if sim.field_now().is_some_and(|f| !f.carried.is_empty()) {
+                break;
+            }
+        }
+        let carried: i32 = sim
+            .field_now()
+            .map_or(0, |f| f.carried.iter().map(|c| c.1).sum());
+        assert_eq!(carried, expected, "обещанное и принесли");
+    }
+}
+
 /// Досягаемые гексы (§12.586) — один вопрос для отряда дома и снаружи: в
 /// набор входят ровно те, на которые пускает карточка «Дойти сюда».
 #[test]

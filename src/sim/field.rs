@@ -911,9 +911,9 @@ impl Sim {
         let back = way_back(pace, target, spur, home);
         let workers = self.workers_of(&cats, def, Some(road + back));
         let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
-        let traits = self
-            .order_traits(&cats, &workers)
-            .fielded(rule.abilities, self.abilities_active());
+        let traits = self.order_traits(&cats, &workers);
+        let take = self.take_of(def, &rule, traits);
+        let traits = traits.fielded(rule.abilities, self.abilities_active());
         Some(FieldCast {
             road,
             back,
@@ -924,6 +924,10 @@ impl Sim {
             share: out.share,
             failed: out.failed,
             road_toll: self.walk_rate() * (road + back),
+            loot: take.loot,
+            fame: take.fame,
+            gather: take.gather,
+            samples: take.samples,
         })
     }
 

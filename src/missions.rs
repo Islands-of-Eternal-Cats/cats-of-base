@@ -1048,6 +1048,35 @@ pub(crate) fn order_fame(
     rule.fame * count(portion) / count(&rule.loot).max(1)
 }
 
+/// Что отряд принесёт с заказа при полной доле (§12.588).
+pub(crate) struct OrderTake {
+    pub(crate) loot: Vec<(usize, i32)>,
+    pub(crate) fame: i32,
+    /// Доля запаса образцов в процентах (`gather`).
+    pub(crate) gather: i32,
+    /// Надбавка срока за сбор; ноль — собирать нечем.
+    pub(crate) samples: i32,
+}
+
+/// Одно выражение на прогноз группы дома и отряда снаружи (инвариант 14).
+/// `crew` — уже `fielded` под этот заказ, `portion` — что лежит на месте.
+pub(crate) fn order_take(
+    items: &ItemRules,
+    crew: Crew,
+    rule: &MissionRule,
+    portion: &[(usize, i32)],
+) -> OrderTake {
+    OrderTake {
+        loot: portion
+            .iter()
+            .map(|&(i, n)| (i, loot_count(items, crew, i, n, rule.squad_max)))
+            .collect(),
+        fame: order_fame(items, crew, rule, portion),
+        gather: gather(crew, rule.squad_max),
+        samples: crew.work_toll,
+    }
+}
+
 /// Добыча вылазки в штуках: доля исхода `share` от порции `portion`
 /// (`Reserves::portion`, §12.546) и часть сделанной работы `done` (сделано, всего). Приборы — замороженные приказом.
 /// Одно выражение на конец работы и на брошенную работу (§12.545).
