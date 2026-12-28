@@ -255,18 +255,6 @@ function syncSpreads() {
 // квадратная кроется по полю, как `background-size: cover`.
 export const SITE_LAND = [1560, 1080];
 
-// Местность за краем поля (§12.557), в точках той же текстуры: туда карту
-// утягивают, чтобы достать гексы из-под панелей.
-const SITE_WILD = { left: 700, right: 560, top: 60, bottom: 300 };
-
-const wildTexture = () =>
-  terrainTexture(
-    SITE_LAND[0] + SITE_WILD.left + SITE_WILD.right,
-    SITE_LAND[1] + SITE_WILD.top + SITE_WILD.bottom,
-    [-SITE_WILD.left, -SITE_WILD.top],
-    0.7,
-  );
-
 // Обводка выбранного гекса «Дойти сюда» (§12.509) — по ключу.
 export function syncGoMark() {
   const layer = raidUi?.mapCol?.querySelector(".map-go");
@@ -545,10 +533,10 @@ const siteName = (label, y, about = "") => {
 };
 
 // Шестигранник острым углом вверх и глиф места в нём (§12.310).
-function siteHex(r) {
+function siteHex(r, [x, y] = [0, 0]) {
   const pts = Array.from({ length: 6 }, (_, k) => {
     const a = (Math.PI / 3) * k - Math.PI / 2;
-    return `${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`;
+    return `${(x + Math.cos(a) * r).toFixed(1)} ${(y + Math.sin(a) * r).toFixed(1)}`;
   });
   return `M${pts.join(" L")} Z`;
 }
@@ -653,54 +641,24 @@ export function buildSiteGraph(holder) {
   // путь отряда идёт через их центры. Ориентация «вершиной вверх» — та же,
   // что у значков участков (`siteHex`).
   //
-  // Поле шире участков: камера ходит по нему свободно (§12.556), и под панелями
-  // тоже есть карта.
-  // Слева от Базы запас больше: там лежит список котов.
-  const world = {
-    x: Math.min(hx - SITE_STEP * 11, -SITE_STEP),
-    y: Math.min(hy - SITE_STEP * 9, -SITE_STEP),
-  };
-  world.w = Math.max(hx + SITE_STEP * 15, w + SITE_STEP) - world.x;
-  world.h = Math.max(hy + SITE_STEP * 9, h + SITE_STEP) - world.y;
-  const fieldBox = `x="${world.x}" y="${world.y}" width="${world.w}" height="${world.h}"`;
-  // Плитка узора — два ряда гексов: ширина шаг, высота √3 шага. Гексы,
-  // задевающие плитку, рисуются целиком — лишнее режет сам узор, а ребро на
-  // шве плитки рисуют обе соседние, и обрезанных половин линии не остаётся.
+  // Гексы поля даёт ядро (`meta.board`, §12.597): дальше отряд не ходит, и
+  // сетки там нет. Поле шире участков: камера ходит по нему свободно (§12.556).
   const hexR = SITE_STEP / Math.sqrt(3);
-  const hexTile = hexR * 3;
-  const hexCells = [
-    [0, 0],
-    [SITE_STEP, 0],
-    [-SITE_STEP / 2, hexR * 1.5],
-    [SITE_STEP / 2, hexR * 1.5],
-    [SITE_STEP * 1.5, hexR * 1.5],
-    [0, hexTile],
-    [SITE_STEP, hexTile],
-  ];
-  // Как `slice` кроет поле местностью — и куда ложится продолжение за краем.
-  const landK = Math.max(world.w / SITE_LAND[0], world.h / SITE_LAND[1]);
-  const landX = world.x + (world.w - SITE_LAND[0] * landK) / 2;
-  const landY = world.y + (world.h - SITE_LAND[1] * landK) / 2;
-  const wild =
-    `<image class="map-terrain" href="${wildTexture()}" preserveAspectRatio="none" pointer-events="none"` +
-    ` x="${landX - SITE_WILD.left * landK}" y="${landY - SITE_WILD.top * landK}"` +
-    ` width="${(SITE_LAND[0] + SITE_WILD.left + SITE_WILD.right) * landK}"` +
-    ` height="${(SITE_LAND[1] + SITE_WILD.top + SITE_WILD.bottom) * landK}"/>`;
+  const board = (meta.board ?? []).map((c) => P(hexXY(c)));
+  const onBoard = new Set((meta.board ?? []).map(String));
+  const [xs, ys] = [board.map((p) => p[0]), board.map((p) => p[1])];
+  const world = {
+    x: Math.min(...xs) - SITE_STEP / 2,
+    y: Math.min(...ys) - hexR,
+  };
+  world.w = Math.max(...xs) + SITE_STEP / 2 - world.x;
+  world.h = Math.max(...ys) + hexR - world.y;
+  const fieldBox = `x="${world.x}" y="${world.y}" width="${world.w}" height="${world.h}"`;
   const field =
-    wild +
-    `<defs><pattern id="map-grid" width="${SITE_STEP}" height="${hexTile.toFixed(2)}" ` +
-    `patternUnits="userSpaceOnUse" x="${hx}" y="${hy}">` +
-    hexCells
-      .map(
-        ([x, y]) =>
-          `<path class="map-gridline" transform="translate(${x.toFixed(2)},${y.toFixed(2)})" d="${siteHex(hexR)}"/>`,
-      )
-      .join("") +
-    `</pattern></defs>` +
     `<rect class="map-field" ${fieldBox}/>` +
     // Местность — между полем и сеткой (§12.305): клетки масштаба читаются поверх.
     `<image class="map-terrain" href="${terrainTexture(...SITE_LAND)}" ${fieldBox} preserveAspectRatio="xMidYMid slice" pointer-events="none"/>` +
-    `<rect class="map-field-grid" ${fieldBox} fill="url(#map-grid)"/>`;
+    `<path class="map-gridline" pointer-events="none" d="${board.map((p) => siteHex(hexR, p)).join(" ")}"/>`;
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">` +
     field +
@@ -758,13 +716,7 @@ export function buildSiteGraph(holder) {
     [hx, hy],
     ...siteSpots,
     ...roadLines.flat(),
-  ], {
-    left: world.x - landX + SITE_WILD.left * landK,
-    right:
-      landX + (SITE_LAND[0] + SITE_WILD.right) * landK - world.x - world.w,
-    bottom:
-      landY + (SITE_LAND[1] + SITE_WILD.bottom) * landK - world.y - world.h,
-  });
+  ]);
   const marks = [...holder.querySelectorAll(".map-site")];
   // Клик по карте — одно место на всё (§12.583): значок знает свой гекс, мимо
   // значка его даёт точка. Портреты выбирают отряд, а не место.
@@ -780,15 +732,9 @@ export function buildSiteGraph(holder) {
       const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
         ctm.inverse(),
       );
-      // За краем поля гексов нет: клик там — «ничего не выбрано».
-      if (
-        pt.x < world.x ||
-        pt.y < world.y ||
-        pt.x > world.x + world.w ||
-        pt.y > world.y + world.h
-      )
-        return clearMapPick();
       hex = sitePxHex([pt.x, pt.y]);
+      // За краем поля гексов нет: клик там — «ничего не выбрано».
+      if (!onBoard.has(String(hex))) return clearMapPick();
     }
     if (e.shiftKey && e.siteTap) rushMap();
     pickPlace(hex);
@@ -807,5 +753,4 @@ export function buildSiteGraph(holder) {
 export function initHqMap() {
   // Печём заранее, под загрузку: иначе первое открытие штаба замирает на полсекунды.
   setTimeout(() => terrainTexture(...SITE_LAND), 0);
-  setTimeout(wildTexture, 0);
 }

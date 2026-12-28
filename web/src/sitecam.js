@@ -28,7 +28,6 @@ export function siteCam({
   svg,
   mini, // canvas мини-карты
   world, // поле карты: { x, y, w, h }
-  pads, // { left, right, top, bottom } — сколько местности испечено за краем поля
   panels, // () => { left, right, pad, low, rects } — что закрыто панелями
   wheelKind,
   edgeOn, // () => можно ли сейчас ехать от края экрана
@@ -44,9 +43,6 @@ export function siteCam({
   let fly = null;
   let vel = null;
   let miniDirty = true;
-  // Запас за краем поля сейчас: догоняет панели плавно, иначе свёрнутый список
-  // дёргал бы карту.
-  let room = null;
   let shown = "";
   let level = "";
   const life = new AbortController();
@@ -64,25 +60,12 @@ export function siteCam({
     fly = anchor = vel = null;
     goal = cam.z;
   };
-  // Край поля можно утянуть из-под панелей: ни один гекс не закрыт насовсем.
-  const bound = (dt = 0) => {
+  // Дальше края поля карта не едет, что бы ни лежало поверх неё (§12.598).
+  const bound = () => {
     cam.z = clamp(cam.z, zmin(), zmax());
-    const p = panels();
-    const want = [p.left + 16, W - p.pad + 16, H - p.low + 16];
-    const k = calm || !room ? 1 : 1 - Math.exp(-dt / 90);
-    room = want.map((v, i) => {
-      const from = room?.[i] ?? v;
-      return Math.abs(v - from) < 0.5 ? v : from + (v - from) * k;
-    });
-    const l = Math.min(room[0] / cam.z, pads.left);
-    const r = Math.min(room[1] / cam.z, pads.right);
-    const d = Math.min(room[2] / cam.z, pads.bottom);
-    const a = W / 2 / cam.z;
-    const b = H / 2 / cam.z;
-    const x0 = world.x + a - l;
-    const y0 = world.y + b;
-    cam.x = clamp(cam.x, x0, Math.max(x0, world.x + world.w - a + r));
-    cam.y = clamp(cam.y, y0, Math.max(y0, world.y + world.h - b + d));
+    const [a, b] = [W / 2 / cam.z, H / 2 / cam.z];
+    cam.x = clamp(cam.x, world.x + a, Math.max(world.x + a, world.x + world.w - a));
+    cam.y = clamp(cam.y, world.y + b, Math.max(world.y + b, world.y + world.h - b));
   };
   const zoomAt = (z, x = W / 2, y = H / 2, now = false) => {
     fly = vel = null;
@@ -427,7 +410,7 @@ export function siteCam({
         cam.x += clamp(mx, -1, 1) * v;
         cam.y += clamp(my, -1, 1) * v;
       }
-      bound(dt);
+      bound();
       const box = [
         cam.x - W / 2 / cam.z,
         cam.y - H / 2 / cam.z,

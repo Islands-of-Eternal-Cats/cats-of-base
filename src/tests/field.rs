@@ -904,7 +904,7 @@ fn the_reach_agrees_with_the_go_card_at_home_and_outside() {
     };
     let home = agrees(&mut sim);
     assert!(home > 0, "дома гексы есть, хоть никто ещё не вышел");
-    assert!(home < 330, "и не вся карта");
+    assert!(home < crate::hex::board([0, 0]).len() - 1, "и не вся карта");
 
     assert!(sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([2, 0])));
     sim.set_go_aim(GATE.0, GATE.1, i32::MIN, 0);
@@ -1370,5 +1370,66 @@ fn the_home_gate_agrees_with_the_order() {
         let open = sim.field_gate(e, def, None).0.is_empty();
         assert_eq!(open, def == far);
         assert_eq!(sim.field_order(GATE.0, GATE.1, def, -1), open);
+    }
+}
+
+/// За край карты отряд не выходит (§12.597): ни с базы, ни переходами снаружи,
+/// сколько бы запаса у него ни было.
+#[test]
+fn a_squad_stays_on_the_board() {
+    use crate::hex::on_board;
+    let (mut sim, ..) = field_world();
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    let sortie = |sim: &mut Sim, q| sim.sortie(vec![GATE.0, GATE.1], Vec::new(), spot_code([q, 0]));
+    assert!(!sortie(&mut sim, -12), "за край с базы");
+    assert!(sortie(&mut sim, -11), "на самый край — можно");
+    sim.tick_until_away("a");
+    sim.tick_n(11 * PACE as usize + 5);
+    assert_eq!(sim.field_now().expect("снаружи").at, [-11, 0]);
+
+    assert!(!sim.field_go(GATE.0, GATE.1, spot_code([-12, 0])));
+    sim.set_go_aim(GATE.0, GATE.1, -12, 0);
+    assert_eq!(sim.go_snap().expect("карточка").why, "edge");
+    let reach = sim.go_reach();
+    assert!(!reach.is_empty());
+    assert!(reach.iter().all(|&(at, _)| on_board([0, 0], at)));
+}
+
+/// Прямая между гексами карты с карты не сходит: отряд не идёт по пустоте.
+#[test]
+fn a_line_between_board_hexes_stays_on_the_board() {
+    use crate::hex::{board, hex_line, on_board};
+    let all = board([0, 0]);
+    let rim: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|h| {
+            crate::hex::HEX_DIRS
+                .iter()
+                .any(|d| !on_board([0, 0], [h[0] + d[0], h[1] + d[1]]))
+        })
+        .collect();
+    for &a in &rim {
+        for &b in &rim {
+            assert!(
+                hex_line(a, b).into_iter().all(|h| on_board([0, 0], h)),
+                "{a:?} — {b:?}"
+            );
+        }
+    }
+}
+
+/// Всё, что стоит на карте в боевом рулсете, стоит не за её краем.
+#[test]
+fn the_shipped_ruleset_keeps_every_place_on_the_board() {
+    let rs = super::sites::shipped();
+    let home = rs.outskirts.home;
+    let places = rs
+        .sites
+        .iter()
+        .flat_map(|s| std::iter::once(s.at).chain(s.road.iter().copied()))
+        .chain(rs.lairs.camps.iter().copied());
+    for at in places {
+        assert!(crate::hex::on_board(home, at), "{at:?} за краем");
     }
 }

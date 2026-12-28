@@ -35,12 +35,17 @@ pub(crate) fn hex_line(a: Hex, b: Hex) -> Vec<Hex> {
     // Кубические координаты со сдвигом: точка ровно на ребре двух гексов
     // уходит всегда в одну и ту же сторону.
     const NUDGE: [f64; 3] = [1e-6, 2e-6, -3e-6];
+    // У правого края карты — влево: иначе путь вдоль него выступал бы за край
+    // (`on_board`). Обе точки должны быть справа, и пути от базы это не меняет.
+    let side = |h: Hex| 2 * h[0] + h[1];
+    let sign = if side(a).min(side(b)) > 0 { -1.0 } else { 1.0 };
     let cube = |h: Hex| [h[0] as f64, h[1] as f64, (-h[0] - h[1]) as f64];
     let (ca, cb) = (cube(a), cube(b));
     (0..=n)
         .map(|i| {
             let t = i as f64 / n as f64;
-            let p: [f64; 3] = std::array::from_fn(|k| ca[k] + (cb[k] - ca[k]) * t + NUDGE[k]);
+            let p: [f64; 3] =
+                std::array::from_fn(|k| ca[k] + (cb[k] - ca[k]) * t + sign * NUDGE[k]);
             let mut r = p.map(f64::round);
             let d: [f64; 3] = std::array::from_fn(|k| (r[k] - p[k]).abs());
             if d[0] > d[1] && d[0] > d[2] {
@@ -50,6 +55,32 @@ pub(crate) fn hex_line(a: Hex, b: Hex) -> Vec<Hex> {
             }
             [r[0] as i32, r[1] as i32]
         })
+        .collect()
+}
+
+/// Край карты штаба (§12.597), в столбцах и рядах от базы: слева, справа, вверх
+/// и вниз. Справа больше: туда уходит дорога и лежат дальние места.
+const BOARD: [i32; 4] = [11, 15, 10, 10];
+
+/// Лежит ли гекс на карте. Дальше края отряд не ходит, и вид там ничего не
+/// рисует: поле он строит по `board`, то есть по этому же выражению.
+///
+/// Столбец считается со сдвигом нечётного ряда вправо; `hex_line` округляет от
+/// края, и прямая между двумя гексами карты за него не выходит.
+pub(crate) fn on_board(home: Hex, h: Hex) -> bool {
+    let (dq, row) = (h[0] - home[0], h[1] - home[1]);
+    let col = dq + row.div_euclid(2);
+    let [left, right, up, down] = BOARD;
+    (-left..=right).contains(&col) && (-up..=down).contains(&row)
+}
+
+/// Все гексы карты, по рядам.
+pub(crate) fn board(home: Hex) -> Vec<Hex> {
+    let [left, right, up, down] = BOARD;
+    let reach = left + right + up + down;
+    (-up..=down)
+        .flat_map(|r| (-reach..=reach).map(move |q| [home[0] + q, home[1] + r]))
+        .filter(|&h| on_board(home, h))
         .collect()
 }
 

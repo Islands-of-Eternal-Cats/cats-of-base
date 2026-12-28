@@ -30,6 +30,7 @@ impl Sim {
             structures: self.structures.clone(),
             sites: self.sites.clone(),
             outskirts: self.outskirts.clone(),
+            board: crate::hex::board(self.outskirts.home),
             blights: self.blights.clone(),
             lairs: self.lairs.clone(),
             abilities: self.abilities.clone(),

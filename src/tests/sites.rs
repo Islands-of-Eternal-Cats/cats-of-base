@@ -726,7 +726,7 @@ fn seeding_ignores_whether_the_base_was_ready() {
 
 use crate::ruleset::Ruleset;
 
-fn shipped() -> Ruleset {
+pub(super) fn shipped() -> Ruleset {
     serde_yaml::from_str(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет читается")
 }
 

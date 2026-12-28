@@ -34,6 +34,8 @@ pub(crate) struct MapMeta {
     pub(crate) sites: Vec<SiteDef>,
     /// База на карте и масштаб карты (§12.292): откуда вид ведёт путь отряда.
     pub(crate) outskirts: OutskirtsDef,
+    /// Гексы карты штаба (`hex::board`, §12.597): поле рисуют по ним.
+    pub(crate) board: Vec<[i32; 2]>,
     pub(crate) blights: Vec<BlightDef>,
     /// Логова (§12.552): имена ступеней и сроки — подача для карты.
     pub(crate) lairs: LairsDef,
@@ -1767,7 +1769,7 @@ pub(crate) struct GoSnap {
     pub(crate) route: Vec<[i32; 2]>,
     /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `notable` ·
     /// `tables` · `gathering` · `same` (уже собирается сюда), снаружи — теги `field_go_gate` и `here` · `going`; у
-    /// обоих — `hurt` · `tired` · `hungry`.
+    /// обоих — `hurt` · `tired` · `hungry` · `edge` (за краем карты).
     pub(crate) why: String,
     /// Тиков ходьбы туда и оттуда домой.
     pub(crate) road: i32,

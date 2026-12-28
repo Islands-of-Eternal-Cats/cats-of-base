@@ -52,21 +52,19 @@ const clamp01 = (t) => Math.min(1, Math.max(0, t));
 // кадре, где едет значок отряда.
 const baked = new Map();
 
-// `at` — откуда печь: местность за краем поля (§12.557) продолжает ту же, своей
-// картинкой и грубее — она лежит под панелями.
-export function terrainTexture(w, h, at = [0, 0], scale = SCALE) {
-  const key = `${w}x${h}@${at}x${scale}`;
+export function terrainTexture(w, h) {
+  const key = `${w}x${h}`;
   if (baked.has(key)) return baked.get(key);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(w * scale);
-  canvas.height = Math.round(h * scale);
+  canvas.width = Math.round(w * SCALE);
+  canvas.height = Math.round(h * SCALE);
   const ctx = canvas.getContext("2d");
   const noise = makeNoise(SEED);
   const img = ctx.createImageData(canvas.width, canvas.height);
   for (let y = 0, o = 0; y < canvas.height; y++) {
     for (let x = 0; x < canvas.width; x++, o += 4) {
-      const u = x / scale + at[0];
-      const v = y / scale + at[1];
+      const u = x / SCALE;
+      const v = y / SCALE;
       const height = noise(u / 190 + 7, v / 190 + 3);
       const wood = noise(u / 120 + 60, v / 120 + 40) > 0.55 ? 1 : 0;
       const flow = Math.abs(noise(u / 330 + 90, v / 330 + 20) - 0.5);

@@ -32,7 +32,7 @@ let siteRoads = [];
 
 const siteLandImg = new Image();
 
-export function buildSiteCam(svg, world, points, pads) {
+export function buildSiteCam(svg, world, points) {
   dropSiteCam();
   const q = (sel) => raidWinEl.querySelector(sel);
   siteRoads = [...svg.querySelectorAll(".map-road")].map((el) => [
@@ -58,7 +58,6 @@ export function buildSiteCam(svg, world, points, pads) {
     mini: q(".cam-mini"),
     world,
     wheelKind,
-    pads,
     panels: () => {
       const open = [list, rail, card, corner].filter((e) => !e.hidden);
       const side = [list, rail].find((e) => !e.hidden);

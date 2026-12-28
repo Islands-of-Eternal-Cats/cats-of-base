@@ -3,7 +3,7 @@
 use super::forecast::short_pct;
 use super::{NEARBY_AT, Sim};
 use crate::components::*;
-use crate::hex::{Hex, spot_code, spot_of};
+use crate::hex::{Hex, board, on_board, spot_code, spot_of};
 use crate::map::BaseMap;
 use crate::missions::{
     FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_road,
@@ -18,10 +18,6 @@ use crate::snapshot::{FieldAim, FieldCast, FieldShort, FieldSnap, GoSnap};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
-
-/// Дальше скольких гексов от отряда снимок не перебирает досягаемое
-/// (§12.498): круг растёт квадратом, а карта штаба и так меньше.
-const FIELD_REACH: i32 = 10;
 
 /// План «дойти до гекса и встать» (§12.509): ворота тегом, кто не тянет,
 /// дорога туда и домой и сколько отряд простоит на месте.
@@ -796,7 +792,12 @@ impl Sim {
             None => self.rested(crew.to_vec(), walk, |_, _| 0),
             Some(_) => (crew.to_vec(), Vec::new()),
         };
-        let (why, shorts) = self.fits_of(crew.clone(), walk, walk, |_, _| 0);
+        // За краем карты гексов нет (§12.597), сколько бы запаса ни было.
+        let (why, shorts) = if on_board(home, to) {
+            self.fits_of(crew.clone(), walk, walk, |_, _| 0)
+        } else {
+            ("edge", Vec::new())
+        };
         let plan = GoPlan {
             why,
             shorts,
@@ -898,25 +899,16 @@ impl Sim {
         let from = field
             .as_ref()
             .map_or(self.world.resource::<SiteRules>().1, |f| f.at);
-        let mut out = Vec::new();
-        for dq in -FIELD_REACH..=FIELD_REACH {
-            for dr in (-FIELD_REACH).max(-dq - FIELD_REACH)..=FIELD_REACH.min(-dq + FIELD_REACH) {
-                let to = [from[0] + dq, from[1] + dr];
-                if to == from {
-                    continue;
-                }
+        board(self.world.resource::<SiteRules>().1)
+            .into_iter()
+            .filter(|&to| to != from)
+            .filter(|&to| {
                 let stop = self.go_stop(field.as_ref().map(|f| (f, pace)), to);
-                if self
-                    .go_fit(&crew, pace, field.as_ref(), stop)
-                    .0
-                    .why
-                    .is_empty()
-                {
-                    out.push((to, spot_code(to)));
-                }
-            }
-        }
-        out
+                let plan = self.go_fit(&crew, pace, field.as_ref(), stop).0;
+                plan.why.is_empty()
+            })
+            .map(|to| (to, spot_code(to)))
+            .collect()
     }
 
     /// Карточка «Дойти сюда» в снимке (§12.509). Отряд снаружи идёт от своего
