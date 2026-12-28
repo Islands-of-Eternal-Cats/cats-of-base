@@ -22,11 +22,13 @@ wasm:
 run: web-install
 	npm --prefix web run dev
 
-## lint: clippy по всему крейту, любое замечание — ошибка
+## lint: clippy по всему крейту и ESLint по виду, любое замечание — ошибка
 # --all-targets обязателен: без него тесты не линтуются вовсе, а `src/tests/`
 # это треть кода — там уже жило одно из замечаний, схлопнутых в 99cfb3a.
-lint:
+# ESLint нужен виду вместо тестов: забытый импорт сборка не замечает.
+lint: web-install
 	cargo clippy --all-targets -- -D warnings
+	npm --prefix web run lint
 
 ## setup: одноразовая подготовка тулчейна (wasm-таргет + веб-зависимости)
 setup:

@@ -1,0 +1,134 @@
+// Карточка штаба (§12.556, §12.569): каркас и его части. Заказ, вылазка и «Дойти
+// сюда» — одна карточка: порядок частей знает только `cardHtml`.
+
+import { esc, scaleText } from "./text.js";
+import { statGlyph } from "./glyph.js";
+
+// Чего не дали, того в карточке нет. `alert` — о самом отряде, до состава;
+// `warns` — чем обойдётся этот состав; `price` — чем обойдётся сама кнопка.
+export const cardHtml = ({
+  title,
+  verdict = "",
+  sub = "",
+  alert = "",
+  crew = "",
+  warns = "",
+  facts = [],
+  price = "",
+  act = "",
+}) =>
+  `<h2>${title}</h2>` +
+  verdict +
+  (sub ? `<div class="card-sub">${esc(sub)}</div>` : "") +
+  alert +
+  crew +
+  warns +
+  factsHtml(facts) +
+  price +
+  (act ? `<div class="card-act">${act}</div>` : "");
+
+// Место выбрано, а идти некому: один вопрос у заказа и у «Дойти сюда».
+export const NOBODY = {
+  verdict: '<div class="card-verdict bad">Кто пойдёт?</div>',
+  sub: "отметьте группу или котов слева",
+};
+
+// Главная кнопка карточки. `cls` — по нему её ловит слушатель (`hq/clicks.js`)
+// и вид (`on` · `off` · `quiet`), `data` — адрес приказа.
+export const cardButton = ({ label, cls, tip = "", data = {} }) =>
+  `<button class="card-go ${cls}"` +
+  Object.entries(data)
+    .filter(([, v]) => v != null)
+    .map(([k, v]) => ` data-${k}="${v}"`)
+    .join("") +
+  (tip ? ` data-tip="${esc(tip)}"` : "") +
+  `>${esc(label)}</button>`;
+
+// Нажимать нечего — на месте кнопки причина.
+export const cardStop = (label, tip = "") =>
+  `<div class="card-go off"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(label)}</div>`;
+
+export const pipsRow = (ids, pip, attrs = "") =>
+  `<div class="pips"${attrs}>${ids.map(pip).join("")}</div>`;
+
+// Состав двумя рядами (§12.522): «работают» и «ждут рядом». `few` — почему
+// работников мало; `zone` — атрибуты ряда, куда можно бросить портрет;
+// `open` — держать второй ряд и пустым.
+export const crewRows = ({
+  works,
+  waits,
+  most,
+  pip,
+  few = "",
+  zone = () => "",
+  open = false,
+}) =>
+  `<div class="card-cap${few ? " bad" : ""}"${few ? ` data-tip="${esc(few)}"` : ""}>Работают ${works.length} из ${most}</div>` +
+  pipsRow(works, pip, zone("on")) +
+  (waits.length || open
+    ? '<div class="card-cap">Ждут рядом</div>' + pipsRow(waits, pip, zone("off"))
+    : "");
+
+// Факты карточки: имя слева, ответ справа, мелко под ним — отчего так.
+// Подробности, которых на экране нет, — в подсказке строки.
+export function factsHtml(rows) {
+  const dl = rows
+    .filter((r) => r && r[1])
+    .map(
+      ([k, v, small = [], tip = ""]) =>
+        `<dt>${k}</dt><dd${tip ? ` data-tip="${esc(tip)}"` : ""}>${v}` +
+        [small]
+          .flat()
+          .filter(Boolean)
+          .map((t) => `<small>${t}</small>`)
+          .join("") +
+        "</dd>",
+    )
+    .join("");
+  return dl ? `<dl class="card-facts">${dl}</dl>` : "";
+}
+
+export const cardWarn = (text, tip = "") =>
+  text
+    ? `<div class="card-warn"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(text)}</div>`
+    : "";
+
+export const verdictHtml = (failed, share) =>
+  failed
+    ? '<div class="card-verdict bad">Провал</div>'
+    : share >= 100
+      ? '<div class="card-verdict">Вся добыча</div>'
+      : `<div class="card-verdict bad">${share} % добычи</div>`;
+
+// Бодрость и раны: дорогу и работу порознь называет подсказка.
+export function costFacts(def, share, road = 0) {
+  const toll = def.toll ?? 0;
+  const harm = Math.floor(((def.harm ?? 0) * (100 - (share ?? 100))) / 100);
+  return [
+    toll + road > 0
+      ? [
+          "Бодрость",
+          `−${scaleText(toll + road, "energy_max")}`,
+          [],
+          `работа −${scaleText(toll, "energy_max")} · дорога до −${scaleText(road, "energy_max")}`,
+        ]
+      : null,
+    harm > 0
+      ? ["Раны", `<span class="bad">−${scaleText(harm, "health_max")}</span>`]
+      : null,
+  ];
+}
+
+// Сила против сложности и почему сложность такая.
+export function forceFact(force, danger, base, guide) {
+  const cut = base > danger ? Math.round((100 * (base - danger)) / base) : 0;
+  return [
+    `${statGlyph("force")}Сила`,
+    `${force} против ${danger}`,
+    guide && cut > 0
+      ? `сложность ${base}, −${cut} % — ведёт ${esc(guide)}`
+      : base > 0
+        ? `сложность ${base}, вести некому`
+        : "",
+  ];
+}

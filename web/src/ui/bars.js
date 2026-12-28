@@ -1,0 +1,130 @@
+// Шкалы кота: потребности и навык.
+
+import { esc } from "./text.js";
+import { meta } from "../state.js";
+
+// Бодрость, сытость и здоровье — **одно выражение** на панель кота и на
+// «Личное дело» (§12.341): пороги и слова под шкалой разойтись не могут.
+export function needBars(e, always) {
+  const parts = [];
+  // У бодрости два порога, и они забирают кота по-разному (§12.33): выше
+  // `tired` он работает, ниже — уходит спать освободившись, ниже `critical` —
+  // бросает начатое. Оба надо назвать словами: без них полоска на 30 % и
+  // полоска на 10 % выглядят одинаково, а кот с них ведёт себя по-разному.
+  // В панели — **только когда просели** (§12.53): полная шкала не отвечает ни
+  // на один вопрос игрока, а три полных полоски подряд прячут ту одну, которая
+  // и объясняет, почему кот ведёт себя странно. В «Личном деле» — всегда
+  // (`always`, §12.341): там спрашивают «каков этот кот целиком», и полная
+  // шкала там тоже ответ. «Просела» меряется **показанным** числом, а не сырым:
+  // сытость тает каждый тик, и 998 из 1000 рисовалось бы полоской «100%» —
+  // полной шкалой, которую правило и прячет.
+  const energyPct =
+    e.energy_max > 0 ? Math.round((e.energy / e.energy_max) * 100) : 100;
+  if (e.energy_max > 0 && (always || energyPct < 100)) {
+    const pct = energyPct;
+    const spent = e.energy_critical > 0 && e.energy <= e.energy_critical;
+    const note = spent
+      ? "на исходе сил: бросит работу"
+      : e.energy <= e.energy_tired
+        ? "устал: доработает и пойдёт спать"
+        : "";
+    parts.push(
+      '<div class="cat-skill">' +
+        `<div class="cat-row"><span>Бодрость</span><b>${pct}%</b></div>` +
+        `<div class="bar"><i class="${spent ? "spent" : "rest"}" style="width:${pct}%"></i></div>` +
+        (note ? `<div class="cat-sub">${note}</div>` : "") +
+        "</div>",
+    );
+  }
+  // Сытость — вторая потребность (§12.36). Цена голода списывается с бодрости,
+  // а не со шкалы рядом, поэтому «голоден» надо назвать словом: иначе игрок
+  // видит, что коты всё время спят, и не связывает это с пустым складом.
+  const fedPct = e.fed_max > 0 ? Math.round((e.fed / e.fed_max) * 100) : 100;
+  if (e.fed_max > 0 && (always || fedPct < 100)) {
+    const pct = fedPct;
+    const starving = e.fed <= 0;
+    const note = starving
+      ? "голодает: бодрость горит вдвое"
+      : e.fed <= e.fed_hungry
+        ? "проголодался"
+        : "";
+    parts.push(
+      '<div class="cat-skill">' +
+        `<div class="cat-row"><span>Сытость</span><b>${pct}%</b></div>` +
+        `<div class="bar"><i class="${starving ? "starving" : "fed"}" style="width:${pct}%"></i></div>` +
+        (note ? `<div class="cat-sub">${note}</div>` : "") +
+        "</div>",
+    );
+  }
+  // Здоровье — третья шкала (§12.37). Её роняет только провал вылазки, поэтому
+  // просевшая полоска всегда означает «этот кот только что вернулся с плохой
+  // вылазки», а порог надо назвать словом: ниже него кота не берут в отряд, и
+  // без подписи игрок прочитает молчащую кнопку как поломку.
+  const healthPct =
+    e.health_max > 0 ? Math.round((e.health / e.health_max) * 100) : 100;
+  if (e.health_max > 0 && (always || healthPct < 100)) {
+    const pct = healthPct;
+    const hurt = e.health <= e.health_hurt;
+    const note = hurt
+      ? "ранен: не работает и на вылазку не идёт"
+      : e.health < e.health_max
+        ? "царапины"
+        : "";
+    parts.push(
+      '<div class="cat-skill">' +
+        `<div class="cat-row"><span>Здоровье</span><b>${pct}%</b></div>` +
+        `<div class="bar"><i class="${hurt ? "hurt" : "health"}" style="width:${pct}%"></i></div>` +
+        (note ? `<div class="cat-sub">${note}</div>` : "") +
+        "</div>",
+    );
+  }
+  return parts;
+}
+
+// Полоска домена: уровень, прогресс до следующего порога и причина, если он
+// упёрся. **Одно выражение на панель кота и на «Личное дело»** — иначе они
+// разойдутся в том, что считают потолком (§12.42).
+// `flat` — не рисовать полоску, упёршуюся в потолок: она стоит полной всегда и
+// не отвечает ни на один вопрос, ровно как полная шкала бодрости (§12.53).
+// Причина остановки при этом остаётся словом строкой ниже («потолок», «предел:
+// Ум 5»), то есть исчезает картинка, а не ответ. В «Личном деле» полоска
+// остаётся: там навыки стоят столбиком и читаются друг относительно друга.
+export function skillBlock(e, def, i, note, flat) {
+  const s = e.skills?.[i];
+  if (!s) return "";
+  const levels = def.levels ?? [];
+  const from = s.level > 0 ? levels[s.level - 1] : 0;
+  // Врождённый предел — это не потолок навыка: полоска, вставшая на месте,
+  // обязана назвать причину, иначе игрок прочтёт её как поломку (§12.42).
+  const capped = s.cap > 0 && s.level >= s.cap;
+  const born = capped && s.cap < levels.length;
+  // next = 0 — навык на потолке: полоска полная, порога дальше нет.
+  const pct =
+    capped || s.next <= from
+      ? 100
+      : Math.round(((s.xp - from) / (s.next - from)) * 100);
+  const why = born
+    ? `предел: ${esc(statLabel(def.stat))} ${e.stats?.[statIndex(def.stat)] ?? 0}`
+    : capped || s.next <= 0
+      ? "потолок"
+      : `${s.xp} / ${s.next}`;
+  return (
+    `<div class="cat-row"><span>${esc(def.label || def.id)}</span><b>${s.level}</b></div>` +
+    (flat && capped
+      ? ""
+      : `<div class="bar"><i class="${born ? "capped" : ""}" style="width:${pct}%"></i></div>`) +
+    // Заметка вида «сейчас не растёт» отвечает на «почему полоска стоит», а у
+    // упёршегося в предел на тот же вопрос отвечает сама причина предела —
+    // и она вернее: рост там не встал, он кончился (§12.42).
+    `<div class="cat-sub">${capped ? why : (note ?? why)}</div>`
+  );
+}
+
+export function statIndex(id) {
+  return (meta.stats ?? []).findIndex((s) => s.id === id);
+}
+
+export function statLabel(id) {
+  const def = (meta.stats ?? []).find((s) => s.id === id);
+  return def?.label || id;
+}
