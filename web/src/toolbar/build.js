@@ -55,7 +55,8 @@ import {
   syncRubbleTool,
   takeFlatTool,
 } from "./mode.js";
-import { pickSaveFile, showMainMenu } from "../late.js";
+import { pickSaveFile } from "../game/menu.js";
+import { showMainMenu } from "../game/menu.js";
 import {
   folds,
   mkSection,

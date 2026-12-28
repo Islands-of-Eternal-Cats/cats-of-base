@@ -8,7 +8,6 @@ import {
   autoTidy,
   fame,
   favorites,
-  lastSnap,
   mapCells,
   meta,
   mode,
@@ -29,7 +28,37 @@ import {
 } from "./state.js";
 import { startWorker, worker } from "./command.js";
 import { bindLate } from "./late.js";
-import { dayOf, days, itemKnownName } from "./labels.js";
+import { dayOf, itemKnownName } from "./labels.js";
+import {
+  initChallenge,
+  noteChallenge,
+  setChallengeDue,
+  setChallengeSeen,
+  syncCountdown,
+} from "./game/challenge.js";
+import {
+  gameLive,
+  initMenu,
+  menuEl,
+  setGameLive,
+  setWorldAsked,
+  showMainMenu,
+  worldAsked,
+} from "./game/menu.js";
+import {
+  autoOutWho,
+  hideSettling,
+  noteAutoOutings,
+  notePrologue,
+  setSettleQuiet,
+  setSettleStart,
+  setStoryResume,
+  settleQuiet,
+  settleStart,
+  showSettledRecap,
+  showSettling,
+} from "./game/prologue.js";
+import { SAVE_KEY, download, shelveSave, stamp } from "./game/save.js";
 import { setLastHand } from "./hand.js";
 import { syncHandAim } from "./input/click.js";
 import { initDrag } from "./input/drag.js";
@@ -76,15 +105,13 @@ import {
   portalRubbleGfx,
 } from "./map/stage.js";
 import { drawBlueprints, drawWork } from "./map/work.js";
-import { NEWS_SEEN_KEY, markNewsSeen, newsKey, setNewsSeen } from "./news.js";
+import { markNewsSeen, newsKey } from "./news.js";
 import { initCatPanel, renderCatPanel } from "./panels/cat.js";
 import { initCellPanel, renderCellPanel } from "./panels/cell.js";
 import { renderTradePanel } from "./panels/deals.js";
 import { finaleEl } from "./panels/finale.js";
 import {
   GOALS_OPEN_KEY,
-  goalDef,
-  goalPartLabel,
   initGoals,
   renderGoalsPanel,
   setGoalsDoneSeen,
@@ -99,11 +126,7 @@ import {
   renderMissionPanel,
 } from "./panels/raids.js";
 import { initTickers, renderTickers } from "./panels/tickers.js";
-import {
-  noteSkillUps,
-  setSkillLevelsSeen,
-  showToast,
-} from "./panels/toasts.js";
+import { noteSkillUps, setSkillLevelsSeen } from "./panels/toasts.js";
 import { initWatch, renderWatch } from "./panels/watch.js";
 import {
   initWorkPanel,
@@ -127,7 +150,7 @@ import {
 } from "./toolbar/settings.js";
 import { initSpeed, setSpeed, tickEl } from "./toolbar/speed.js";
 import { installGlyphSprite, itemGlyph } from "./ui/glyph.js";
-import { hideLiveTip, liveTitle, refreshLiveTip } from "./ui/livetip.js";
+import { liveTitle, refreshLiveTip } from "./ui/livetip.js";
 import { esc } from "./ui/text.js";
 import {
   binWinAt,
@@ -179,7 +202,6 @@ import {
   noteWikiOpened,
   openWikiDoor,
   resetWiki,
-  whenWikiFree,
   wikiOpen,
 } from "./windows/wiki.js";
 import { dropMapPick } from "./hq/aim.js";
@@ -189,7 +211,6 @@ import { initHqMap } from "./hq/map.js";
 import { syncRadioPop } from "./hq/radio.js";
 import { onSquadRenamed } from "./hq/rename.js";
 import {
-  autoOutSeen,
   raidWinAt,
   raidWinOpen,
   setAutoOutSeen,
@@ -209,8 +230,6 @@ bindLate({
   syncRadioPop,
   slotHost,
   syncDossier,
-  showMainMenu,
-  pickSaveFile,
 });
 
 // --- глифы (§12.109) -------------------------------------------------------
@@ -259,8 +278,6 @@ window.addEventListener("mouseup", () => {
   scrapArmed = false;
 });
 initCellPanel();
-const menuEl = document.getElementById("mainmenu");
-const countdownEl = document.getElementById("countdown");
 initHqClicks();
 initTickers();
 initCatPanel();
@@ -277,12 +294,6 @@ loadWiki();
 
 // --- worker ---------------------------------------------------------------
 
-// Сохранение партии (§12.45). Слот один: снимок описывает мир целиком, а
-// выбирать между слотами пока нечем — ни смерти, ни отката в игре нет.
-const SAVE_KEY = "sp.save.v1";
-/// Автосейв, который не подошёл к текущей версии игры (§12.535): продолжить его
-/// здесь нельзя, но он подойдёт к прежней сборке — меню отдаёт его файлом.
-const SAVE_OLD_KEY = "sp.save.old";
 // Главное меню встаёт ровно один раз за загрузку страницы (§12.465): `ready`
 // приходит и после загрузки снимка, и после новой партии. Автосейв больше не
 // поднимается молча — его продолжает пункт «Продолжить».
@@ -343,7 +354,7 @@ worker.onmessage = (e) => {
     setSkillLevelsSeen(null);
     setAutoOutSeen(null);
     autoOutWho.clear();
-    storyResume = null;
+    setStoryResume(null);
     setHomeReport(null);
     resetWiki();
     // Свёрнутость панели миру не принадлежит — это выбор игрока о своём экране,
@@ -362,15 +373,15 @@ worker.onmessage = (e) => {
     // Итог испытания прошлого мира новому ни к чему (§12.465).
     finaleEl.hidden = true;
     delete finaleEl.dataset.hold;
-    challengeSeen = null;
-    challengeDue = null;
+    setChallengeSeen(null);
+    setChallengeDue(null);
     if (worldAsked) {
-      worldAsked = false;
-      gameLive = true;
+      setWorldAsked(false);
+      setGameLive(true);
     }
     hideSettling();
-    if (settleStart) settleQuiet = true;
-    settleStart = false;
+    if (settleStart) setSettleQuiet(true);
+    setSettleStart(false);
     if (!menuShown) {
       menuShown = true;
       showMainMenu();
@@ -402,7 +413,7 @@ worker.onmessage = (e) => {
       // но и новостью оно ему не будет — новость предлагает действовать, а
       // пролог за него прошёл автопилот. Отмечаем прочитанным разом и
       // показываем одну сводку вместо стопки тикеров.
-      settleQuiet = false;
+      setSettleQuiet(false);
       markNewsSeen((m.snap.news ?? []).map(newsKey));
       showSettledRecap(m.snap);
     }
@@ -423,7 +434,7 @@ worker.onmessage = (e) => {
     // стираем (§12.535); отказ **файла** слот не трогает вовсе.
     if (m.slot) shelveSave();
     // Не загрузилось из меню — меню возвращается: за ним мира у игрока нет.
-    worldAsked = false;
+    setWorldAsked(false);
     showError(`Сохранение не загрузилось: ${m.message}.`);
     if (!gameLive) showMainMenu();
   } else if (m.type === "error") {
@@ -438,33 +449,6 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden")
     worker.postMessage({ type: "save", toSlot: true });
 });
-
-/// Отложить неподошедший автосейв под свой ключ (§12.535). Сперва снимаем
-/// старый: двум снимкам разом может не хватить места в хранилище. Не
-/// поместился и так — возвращаем на прежнее место, терять его нельзя.
-function shelveSave() {
-  const json = localStorage.getItem(SAVE_KEY);
-  if (json === null) return;
-  localStorage.removeItem(SAVE_KEY);
-  try {
-    localStorage.setItem(SAVE_OLD_KEY, json);
-  } catch {
-    localStorage.setItem(SAVE_KEY, json);
-  }
-}
-
-function stamp() {
-  return new Date().toISOString().slice(0, 19).replaceAll(":", "-");
-}
-
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 function hex(s) {
   return parseInt(s.replace("#", ""), 16);
@@ -720,533 +704,9 @@ function renderSnapshot(snap) {
 
 initWatch();
 initGoals();
+initChallenge();
 
-// Кто ушёл на сюжетный выход, по заказу: на возвращении заказа в снимке уже
-// нет, а доклад называет кота по имени.
-const autoOutWho = new Map();
-// Темп, с которого сюжетный выход сбросил на ×1 (§12.436): вернётся вместе с
-// докладом. `null` — не сбрасывали (игрок и так шёл на ×1 или на паузе).
-let storyResume = null;
-
-function noteAutoOutings(snap) {
-  const now = new Set();
-  for (const m of snap.missions ?? []) {
-    if (!meta?.missions?.[m.def]?.auto) continue;
-    now.add(m.def);
-    const who = m.squad?.[0];
-    if (who) autoOutWho.set(m.def, who);
-    if (autoOutSeen === null || autoOutSeen.has(m.def)) continue;
-    if (who) showToast("снаружи", `${who}: «Пойду гляну, что там за шлюзом»`);
-    // Сцена идёт в реальном времени (§12.436): на ×10 выход длиной в
-    // несколько секунд мигал бы и пропадал. Темп вернёт доклад.
-    if (speed > 1) {
-      storyResume = speed;
-      setSpeed(1);
-    }
-  }
-  // Вернулся — пауза и доклад (§12.436): раскрытие мира — действие игрока,
-  // а не кадр, который на ×10 пролетает незамеченным.
-  if (autoOutSeen !== null) {
-    for (const def of autoOutSeen) {
-      if (now.has(def)) continue;
-      const resume = storyResume ?? (speed > 0 ? speed : null);
-      storyResume = null;
-      setHomeReport({ who: autoOutWho.get(def) ?? "", def, resume });
-      if (speed > 0) setSpeed(0);
-      whenWikiFree(() => raidWinOpen || openRaidWindow());
-    }
-  }
-  setAutoOutSeen(now);
-}
-
-// Модал живёт вне потока панелей и не перерисовывается каждым кадром, поэтому
-// обычный `click` тут уместен — узел под курсором не сменится (ср. §12.55).
-finaleEl.addEventListener("click", (e) => {
-  const act = e.target.closest("[data-end]")?.dataset.end;
-  if (act) {
-    endChoice(act);
-    return;
-  }
-  // Итог испытания держит экран до выбора (§12.465): клик мимо коробки — не
-  // ответ на «что дальше».
-  if (finaleEl.dataset.hold) return;
-  if (!e.target.closest(".finale-close") && e.target !== finaleEl) return;
-  closeFinale();
-});
-
-/// Закрыть модал финала. Итог испытания, отложенный финалом (`challengeDue`),
-/// встаёт следом: два итога в один кадр не помещаются (§12.465).
-function closeFinale() {
-  finaleEl.hidden = true;
-  delete finaleEl.dataset.hold;
-  if (challengeDue && lastSnap) {
-    const due = challengeDue;
-    challengeDue = null;
-    showChallengeEnd(due);
-  }
-}
-
-// --- режим партии: главное меню, отсчёт и итог испытания (§12.465) ----------
-//
-// Режим выбирается один раз, в главном меню, и дальше живёт в ядре
-// (`GameMode`, в снимке). Разница режимов одна: цель со сроком существует только
-// в испытании, — поэтому «испытание» вид находит по самой цели со сроком, а не
-// по своему списку: второй экземпляр правила однажды показал бы отсчёт в
-// свободной игре.
-
-/// Идёт ли за меню настоящая партия. При загрузке страницы воркер поднимает
-/// мир-заглушку, и «Продолжить» тогда значит «поднять автосейв»; после выбора
-/// режима или загрузки — «вернуться к идущей партии».
-let gameLive = false;
-/// Запрошен мир (новая партия или снимок), а `ready` ещё не пришёл. Партия
-/// становится настоящей по ответу воркера, а не по клику: отказ загрузки
-/// оставляет игрока там, откуда он грузил.
-let worldAsked = false;
-/// Состояние испытания в прошлом кадре: `null` — у мира ещё не было кадра
-/// (базовая линия, как у `goalsDoneSeen`), иначе `live` · `won` · `lost` ·
-/// `none` (испытания нет). Итог встаёт только на **переходе** из `live`:
-/// загрузка уже завершённого месяца его не повторяет.
-let challengeSeen = null;
-/// Итог, отложенный финалом партии: оба в один кадр не помещаются, и финал
-/// старше. Встаёт, когда финал закроют (`closeFinale`).
-let challengeDue = null;
-
-/// Цель испытания в этом кадре: первая цель со сроком. В свободной игре ядро
-/// таких не отдаёт вовсе.
-function challengeGoal(snap) {
-  if (snap?.mode !== "challenge") return null;
-  return (snap.goals ?? []).find((g) => g.before > 0) ?? null;
-}
-
-/// Цель испытания по палитре — для подписи пункта меню, когда мира ещё нет.
-function challengeDef() {
-  return (meta?.goals ?? []).find((g) => g.before > 0) ?? null;
-}
-
-function challengeState(g) {
-  if (!g) return "none";
-  if (g.done) return "won";
-  if (g.expired) return "lost";
-  return "live";
-}
-
-/// Отсчёт в шапке: «осталось N дней», за неделю — жёлтый, в последние сутки —
-/// красный. Виден, только пока месяц идёт: после итога шапка говорит обычным
-/// «день N», он и так стоит рядом.
-function syncCountdown(snap) {
-  const g = challengeGoal(snap);
-  const len = meta?.day ?? 0;
-  const live = challengeState(g) === "live";
-  if (countdownEl.hidden === live) countdownEl.hidden = !live;
-  if (!live) return;
-  // `before` — последний тик, на котором цель ещё берётся. Дни округляем
-  // вверх: «осталось 0 дней» при живом сроке читалось бы концом, а на нулевом
-  // тике месяц обязан читаться тридцатью днями, а не тридцатью одним.
-  const left = g.before - snap.tick;
-  const n = len > 0 ? Math.max(1, Math.ceil(left / len)) : left;
-  const text = len > 0 ? `осталось ${days(n)}` : `осталось ${left}`;
-  if (countdownEl.textContent !== text) countdownEl.textContent = text;
-  const alarm = len > 0 && left < len;
-  const warn = !alarm && len > 0 && left < 7 * len;
-  countdownEl.classList.toggle("alarm", alarm);
-  countdownEl.classList.toggle("warn", warn);
-  const def = goalDef(g.def);
-  liveTitle(
-    countdownEl,
-    `Испытание «${def.label || def.id}»: ${def.hint || ""}`,
-  );
-}
-
-/// Итог испытания — на переходе из «месяц идёт» в «собрано» или «истёк».
-function noteChallenge(snap) {
-  const g = challengeGoal(snap);
-  const now = challengeState(g);
-  const was = challengeSeen;
-  challengeSeen = now;
-  if (was !== "live" || now === "live" || now === "none") return;
-  // Финал партии старше и забирает узел (§12.159): итог встанет следом.
-  if (!finaleEl.hidden) {
-    challengeDue = g;
-    return;
-  }
-  showChallengeEnd(g);
-}
-
-/// Экран итога: один на оба исхода, и путей дальше у него четыре —
-/// «Продолжить», «Начать сначала», «Загрузить сохранение», «В главное меню».
-/// Промах по сроку не кончает партию (§12.158): «Продолжить» оставляет мир
-/// целым, и отсчёт уступает обычному дню.
-function showChallengeEnd(g) {
-  const def = goalDef(g.def);
-  const parts = def.parts ?? [];
-  const won = g.done;
-  play(won ? "victory" : "goal");
-  const lines = parts
-    .map((part, i) => {
-      let right;
-      if (won) {
-        const at = g.parts?.[i];
-        right = at !== undefined && dayOf(at) ? `день ${dayOf(at)}` : "✓";
-      } else {
-        // Чего и сколько не хватило — поусловно, тем же счётом, что и
-        // узкое место в панели (`GoalSnap::steps`).
-        const [have, need] = g.steps?.[i] ?? [0, 0];
-        right =
-          have >= need
-            ? "✓"
-            : `<b class="short">${Math.max(0, have)} / ${need}</b>`;
-        return `<div class="cat-row"><span>${esc(goalPartLabel(part))}</span>${right}</div>`;
-      }
-      return `<div class="cat-row"><span>${esc(goalPartLabel(part))}</span><b>${right}</b></div>`;
-    })
-    .join("");
-  const title = won ? esc(def.label || def.id) : "Месяц истёк";
-  const sub = won
-    ? `уложились за ${days(dayOf(g.at) || 1)}`
-    : `«${esc(def.label || def.id)}» не собран — вот чего не хватило`;
-  finaleEl.innerHTML =
-    `<div class="finale-box"><div class="finale-title">${title}</div>` +
-    `<div class="cat-sub">${sub}</div>` +
-    `<div class="finale-list">${lines}</div>` +
-    (won
-      ? ""
-      : `<div class="cat-sub">партия цела: можно играть дальше без срока</div>`) +
-    `<div class="finale-actions">` +
-    `<button class="finale-close" data-end="go">Продолжить</button>` +
-    `<button class="finale-close minor" data-end="again">Начать сначала</button>` +
-    `<button class="finale-close minor" data-end="load">Загрузить сохранение</button>` +
-    `<button class="finale-close minor" data-end="menu">В главное меню</button>` +
-    `</div></div>`;
-  finaleEl.dataset.hold = "1";
-  finaleEl.hidden = false;
-  // Паузу ставит общий `syncModalPause`, как у любого модала.
-}
-
-function endChoice(act) {
-  if (act === "go") {
-    closeFinale();
-  } else if (act === "again") {
-    // Выбор на итоге и есть согласие: спрашивать второй раз незачем.
-    closeFinale();
-    startGame("challenge");
-  } else if (act === "load") {
-    // Итог стоит, пока снимок не загрузится: отменённый выбор файла
-    // возвращает к тем же четырём путям. Закроет его `ready` нового мира.
-    pickSaveFile();
-  } else if (act === "menu") {
-    closeFinale();
-    showMainMenu();
-  }
-}
-
-/// Выбор файла снимка — один на настройки, итог испытания и главное меню:
-/// второй `<input type=file>` разошёлся бы с первым поведением.
-const savePicker = document.createElement("input");
-savePicker.type = "file";
-savePicker.accept = ".json,application/json";
-savePicker.hidden = true;
-document.body.appendChild(savePicker);
-savePicker.addEventListener("change", async () => {
-  const file = savePicker.files?.[0];
-  if (!file) return;
-  const json = await file.text();
-  savePicker.value = ""; // иначе тот же файл второй раз не выберется
-  hideMainMenu();
-  worldAsked = true;
-  worker.postMessage({ type: "load", json });
-});
-
-function pickSaveFile() {
-  savePicker.click();
-}
-
-/// Новая партия в режиме `free` или `challenge`. Чистит автосейв и прочитанные
-/// новости: у новой партии своя лента, а старые ключи гасили бы в ней новости,
-/// которых игрок не видел (§12.120).
-function startGame(mode) {
-  localStorage.removeItem(SAVE_KEY);
-  localStorage.removeItem(NEWS_SEEN_KEY);
-  setNewsSeen(new Set());
-  // Обжитая база (§12.501) — только если пролог уже пройден и игрок выбрал
-  // его пропустить: новичку раскоп и есть обучение.
-  settleStart = prologueSkipped();
-  worker.postMessage({ type: "newGame", mode, settled: settleStart });
-  hideMainMenu();
-  if (settleStart) showSettling(0);
-  worldAsked = true;
-  // Темп сбрасывается вместе с базой: на ×10 первые сутки пролетают, пока
-  // игрок читает записку, а на паузе новая партия выглядит сломанной.
-  setSpeed(1);
-}
-
-/// Режим, выбранный в главном меню (§12.521). Живёт, пока меню открыто: заранее
-/// не выбрано ничего (§12.526) — залитая строка рядом с «Продолжить» читалась
-/// как уже принятое решение. Без цели со сроком в рулсете испытания нет, режим
-/// один, и выбирать не из чего.
-let menuModePick = null;
-
-function menuMode() {
-  return challengeDef() ? menuModePick : "free";
-}
-
-function hideMainMenu() {
-  menuEl.hidden = true;
-  menuModePick = null;
-}
-
-/// Главное меню. Строится при каждом открытии и кадром не перерисовывается,
-/// поэтому обычный `click` тут законен (ср. §12.84).
-function showMainMenu() {
-  hideLiveTip();
-  const saved = localStorage.getItem(SAVE_KEY) !== null;
-  const cdef = challengeDef();
-  const month =
-    cdef && meta?.day > 0 ? days(Math.round(cdef.before / meta.day)) : "";
-  const item = (act, label, sub, primary) =>
-    `<button class="menu-item${primary ? " primary" : ""}" data-menu="${act}">` +
-    `<b>${esc(label)}</b><span>${esc(sub)}</span></button>`;
-  let head = "";
-  if (gameLive) {
-    head = item(
-      "resume",
-      "Вернуться к партии",
-      "продолжить с того же места",
-      true,
-    );
-  } else if (saved) {
-    head = item("continue", "Продолжить", "последнее автосохранение", true);
-  }
-  // Режим выбирают, а запускает «Старт» (§12.521): клик по режиму мира не
-  // трогает, поэтому галочка пролога стоит рядом с кнопкой — между выбором и
-  // запуском. Видна она только тому, кто пролог прошёл (§12.501): новичку
-  // раскоп у портала и есть обучение. Что она делает — подсказкой у «i».
-  const skip = prologueSkipped();
-  const prologue = prologuePassed()
-    ? `<span class="menu-opt">` +
-      `<label class="menu-check${skip ? " on" : ""}" data-menu="prologue">` +
-      `<i class="menu-box-tick">${skip ? "✓" : ""}</i>пропустить пролог` +
-      `${DEBUG ? " · отладка" : ""}</label>` +
-      `<span class="menu-info" data-tip="${esc(PROLOGUE_TIP)}">i</span></span>`
-    : "";
-  const mode = menuMode();
-  const choice = (act, label, sub) =>
-    `<button class="menu-item menu-mode${mode === act ? " on" : ""}" ` +
-    `role="radio" aria-checked="${mode === act}" data-menu="${act}">` +
-    `<i class="menu-dot"></i><div><b>${esc(label)}</b>` +
-    `<span>${esc(sub)}</span></div></button>`;
-  const modes = [
-    choice("free", "Свободная игра", "без сроков: база растёт, как захотите"),
-  ];
-  if (cdef) {
-    modes.push(
-      choice(
-        "challenge",
-        `Испытание: ${(cdef.label || cdef.id).toLowerCase()}`,
-        `${month ? `за ${month}` : "к сроку"}: ${cdef.hint || ""}`,
-      ),
-    );
-  }
-  // Без выбранного режима «Старт» погашен и называет причину (§12.53, §12.526).
-  // Залит он, только когда продолжать нечего: иначе главное — «Продолжить».
-  const startLook = !mode
-    ? ` off" aria-disabled="true" data-tip="Сначала выберите режим`
-    : head
-      ? ""
-      : " primary";
-  const start =
-    `<div class="menu-start-row">${prologue}` +
-    `<button class="menu-start${startLook}" data-menu="start">Старт</button></div>`;
-  menuEl.innerHTML =
-    `<div class="menu-box"><div class="menu-title">SP / Эсперы</div>` +
-    head +
-    `<div class="menu-cap">Новая игра</div>` +
-    `<div role="radiogroup" aria-label="Режим новой игры">${modes.join("")}</div>` +
-    start +
-    `<div class="menu-sep"></div>` +
-    item("load", "Загрузить файл", "снимок партии с диска", false) +
-    (localStorage.getItem(SAVE_OLD_KEY) !== null
-      ? item(
-          "old",
-          "Скачать прежнюю партию",
-          "автосохранение от другой версии игры: здесь оно не загрузится",
-          false,
-        )
-      : "") +
-    `</div>`;
-  menuEl.hidden = false;
-}
-
-menuEl.addEventListener("click", (e) => {
-  const act = e.target.closest("[data-menu]")?.dataset.menu;
-  if (!act) return;
-  if (act === "resume") {
-    hideMainMenu();
-  } else if (act === "continue") {
-    const saved = localStorage.getItem(SAVE_KEY);
-    if (saved === null) {
-      // Слот опустел, пока меню стояло (соседняя вкладка): за меню заглушка,
-      // и пускать в неё игрока нельзя (§12.535).
-      showMainMenu();
-      return;
-    }
-    hideMainMenu();
-    worldAsked = true;
-    worker.postMessage({ type: "load", json: saved, slot: true });
-  } else if (act === "free" || act === "challenge") {
-    menuModePick = act;
-    showMainMenu();
-    // Меню собрано заново — фокус клавиатуры возвращаем на выбранный режим.
-    menuEl.querySelector(`[data-menu="${act}"]`)?.focus();
-  } else if (act === "start") {
-    const mode = menuMode();
-    if (!mode) return;
-    // Партия, которую затрёт новая, — идущая или в автосейве, — спрашивается:
-    // автосохранение перепишет её через десяток секунд.
-    const loses = gameLive || localStorage.getItem(SAVE_KEY) !== null;
-    if (loses && !confirm("Начать новую партию? Текущая будет потеряна.")) {
-      return;
-    }
-    startGame(mode);
-  } else if (act === "load") {
-    pickSaveFile();
-  } else if (act === "old") {
-    const old = localStorage.getItem(SAVE_OLD_KEY);
-    if (old !== null) download(`sp-save-old-${stamp()}.json`, old);
-  } else if (act === "prologue") {
-    setPrologueSkipped(!prologueSkipped());
-    showMainMenu();
-  }
-});
-
-// --- пролог и обжитая база (§12.501) ----------------------------------------
-//
-// Пролог — от портала до возвращения кота с осмотра входа; конец ставит ядро
-// (`Snapshot::prologue_end`). Пройденный однажды, он отмечается **в профиле**,
-// а не в партии: это знание игрока, и новая партия его не стирает. После этого
-// меню предлагает новую партию «с обжитой базы» — её проходит автопилот ядра
-// (`Sim::settle_step`), второй карты нет.
-
-const PROLOGUE_KEY = "sp-prologue";
-
-/// Режим отладки (§12.502): `?debug=1` в адресе. Пока он один — пропуск
-/// пролога без пройденного пролога, чтобы после подъёма `FORMAT` (старые
-/// снимки не грузятся) не раскапывать базу заново на каждом запуске. Профиль
-/// он не трогает: отметки «пролог пройден» не ставит.
-const DEBUG = (() => {
-  try {
-    return new URLSearchParams(location.search).get("debug") === "1";
-  } catch {
-    return false;
-  }
-})();
-const PROLOGUE_SKIP_KEY = "sp-prologue-skip";
-
-/// Подсказка у «i» галочки пролога в главном меню.
-const PROLOGUE_TIP =
-  "Партия начнётся с обжитой базы: завалы разобраны, находки починены, " +
-  "местность вокруг шлюза исследована.\nРаботает в обоих режимах; " +
-  "в испытании срок отсчитывается с этого момента.";
-
-/// Партия, которую сейчас поднимает автопилот: портал не играем, а первым
-/// снимком гасим новости и показываем сводку.
-let settleStart = false;
-let settleQuiet = false;
-
-function prologuePassed() {
-  if (DEBUG) return true;
-  try {
-    return localStorage.getItem(PROLOGUE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/// Пропускать ли пролог в новой партии. Пока игрок не выбрал — пропускать:
-/// тот, кто прошёл пролог, второй раз идёт за вылазками.
-function prologueSkipped() {
-  if (!prologuePassed()) return false;
-  try {
-    return localStorage.getItem(PROLOGUE_SKIP_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-function setPrologueSkipped(on) {
-  try {
-    localStorage.setItem(PROLOGUE_SKIP_KEY, on ? "1" : "0");
-  } catch {
-    // Хранилище закрыто — выбор живёт до перезагрузки меню.
-  }
-}
-
-/// Отметка «пролог пройден» — по концу пролога в живой партии.
-function notePrologue(snap) {
-  if (snap.prologue_end == null || prologuePassed()) return;
-  try {
-    localStorage.setItem(PROLOGUE_KEY, "1");
-  } catch {
-    // Без хранилища меню просто не предложит пропуск.
-  }
-}
-
-/// «Обживаемся…» — пока автопилот проходит пролог. Узел — главное меню: оно
-/// и так стоит поверх мира, а мира за ним до `ready` нет.
-function showSettling(share) {
-  const pct = Math.round(Math.max(0, Math.min(1, share)) * 100);
-  menuEl.innerHTML =
-    `<div class="menu-box"><div class="menu-title">Обживаемся…</div>` +
-    `<div class="settle-bar"><i style="width:${pct}%"></i></div>` +
-    `<div class="cat-sub">разбираем завалы и чиним находки</div></div>`;
-  menuEl.dataset.settling = "1";
-  menuEl.hidden = false;
-}
-
-function hideSettling() {
-  if (!menuEl.dataset.settling) return;
-  delete menuEl.dataset.settling;
-  menuEl.hidden = true;
-}
-
-/// Сводка обжитой базы: что сделано за игрока. Слова общие, а не про
-/// конкретные находки — автопилот работает намерениями, и сводка тоже.
-function showSettledRecap(snap) {
-  const g = challengeGoal(snap);
-  const clock =
-    g && meta?.day > 0
-      ? `<div class="cat-sub">часы испытания пошли: ${days(Math.max(1, Math.ceil((g.before - snap.tick) / meta.day)))}</div>`
-      : "";
-  finaleEl.innerHTML =
-    `<div class="finale-box"><div class="finale-title">База обжита</div>` +
-    `<div class="cat-sub">пролог пропущен — всё как после него</div>` +
-    `<div class="finale-list">` +
-    `<div class="cat-row"><span>завалы разобраны</span><b>✓</b></div>` +
-    `<div class="cat-row"><span>находки обследованы, починено всё, на что хватило материала</span><b>✓</b></div>` +
-    `<div class="cat-row"><span>местность вокруг шлюза исследована — отряд в сборе</span><b>✓</b></div>` +
-    `</div>` +
-    clock +
-    `<div class="finale-actions"><button class="finale-close">Играть</button></div></div>`;
-  finaleEl.hidden = false;
-}
-
-// Пока стоит меню или итог испытания, клавиши игры молчат: пробел снял бы
-// паузу за модалом, а цифры увели бы темп. Escape у меню идущей партии —
-// «вернуться к ней».
-window.addEventListener(
-  "keydown",
-  (e) => {
-    const held = !menuEl.hidden || !!finaleEl.dataset.hold;
-    if (!held) return;
-    if (e.key === "Escape" && !menuEl.hidden && gameLive) hideMainMenu();
-    e.stopPropagation();
-    // Enter и пробел по кнопке меню или итога — её законный жест.
-    const onButton =
-      e.target instanceof HTMLButtonElement &&
-      (menuEl.contains(e.target) || finaleEl.contains(e.target));
-    if (e.key !== "Tab" && !onButton) e.preventDefault();
-  },
-  true,
-);
+initMenu();
 
 initDrag();
 initHover();

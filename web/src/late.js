@@ -8,15 +8,11 @@
 export let syncRadioPop;
 export let slotHost;
 export let syncDossier;
-export let showMainMenu;
-export let pickSaveFile;
 
 export function bindLate(fns) {
   ({
     syncRadioPop,
     slotHost,
     syncDossier,
-    showMainMenu,
-    pickSaveFile,
   } = fns);
 }
