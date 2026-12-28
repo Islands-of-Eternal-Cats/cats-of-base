@@ -93,6 +93,14 @@ export function goSite() {
     : -1;
 }
 
+// Гекс выбранного места — чем бы оно ни было: пустой гекс, участок, очаг или логово.
+// По нему ядро считает путь отряда (§12.581). `null` — не выбрано ничего.
+export function pickedHex() {
+  if (mapSpot >= 0) return (lairAt(mapSpot) ?? cellOf(mapSpot))?.at ?? null;
+  if (mapPick >= 0) return meta?.sites?.[mapPick]?.at ?? null;
+  return goAim();
+}
+
 // Есть ли на участке дело: заказ (закрытый доверием тоже), отряд в деле или
 // пленный. Дела нет — место выбирается гексом под «Дойти сюда» (§12.565).
 export function siteBusy(i) {

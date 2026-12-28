@@ -21,7 +21,6 @@ import {
   cardNode,
   crewEdit,
   crewStay,
-  goAim,
   homeReport,
   nearbyPick,
   raidHome,
@@ -46,6 +45,7 @@ import {
   squadEdit,
   squadJoin,
 } from "./state.js";
+import { pickedHex } from "./places.js";
 import { closeOtherWindows } from "../windows/manager.js";
 import { dropMapPick, settleRush, syncGoAim } from "./aim.js";
 import {
@@ -418,7 +418,8 @@ export function renderRaidWindow() {
       ? [sel.x, sel.y, ...joins.flat()]
       : [],
   );
-  const aimHex = goAim();
+  // Гекс любого выбранного места: по нему же рисуется путь до задания (§12.581).
+  const aimHex = pickedHex();
   // Без отряда идут отмеченные свободные (§12.523) — адрес у них заглушка.
   const goAt = sel ?? (nearbyPick.size ? { x: NEARBY_X, y: NEARBY_Y } : null);
   syncGoAim(goAt && aimHex ? [goAt.x, goAt.y, ...aimHex] : null);

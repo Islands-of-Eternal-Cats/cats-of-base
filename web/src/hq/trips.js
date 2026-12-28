@@ -5,16 +5,13 @@ import {
   meta,
   missionsOut,
   nodes,
-  sites,
   speed,
   wounded,
 } from "../state.js";
 import {
-  goAim,
   goAimSent,
-  mapPick,
-  mapSpot,
   raidHome,
+  raidShared,
   raidUi,
   raidWinAt,
   siteApproaches,
@@ -35,7 +32,7 @@ import {
 import { smoothTrail, syncGoMark, syncReach } from "./map.js";
 import { tripFold, tripOn } from "./roster.js";
 import { tripPicked } from "./aim.js";
-import { lairAt } from "./places.js";
+import { pickedHex } from "./places.js";
 import { esc } from "../ui/text.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
@@ -213,42 +210,33 @@ function fieldPoint(f, trail) {
 
 // Куда пойдёт отряд, пока цель только выбрана (§12.511): тот же пунктир, что
 // у ушедшего (`syncRaidTrips`), — сглаженный, но золотой, как сам выбор: цвет
-// отряда линия берёт, когда он вышел (§12.556). Путь считает ядро: у участка — подход
-// `siteApproaches` (тот самый, по которому пойдёт вылазка), у «Дойти сюда» —
-// `GoSnap::route` (снаружи — от точки, где отряд нарисован, §12.534). Прямую в JS не
-// считаем: она разошлась бы с ходом отряда.
+// отряда линия берёт, когда он вышел (§12.556). Путь один на гекс и на задание
+// (§12.581) и считает его ядро, `GoSnap::route`: дома — от базы, снаружи — от точки, где
+// отряд нарисован (§12.534). Никто не выбран — пути нет. Прямую в JS не считаем:
+// она разошлась бы с ходом отряда.
 function plannedTrail() {
+  const aim = pickedHex();
+  const go = lastSnap?.go;
+  if (!aim || !go || go.here || !go.crew.length) return [];
+  if (`${go.x},${go.y},${go.at.join(",")}` !== goAimSent) return [];
+  if (go.at[0] !== aim[0] || go.at[1] !== aim[1]) return [];
   const node = !raidHome && raidWinAt ? pickAt(raidWinAt.x, raidWinAt.y) : null;
-  const aim = goAim();
-  if (aim) {
-    const go = lastSnap?.go;
-    const fresh =
-      go &&
-      go.at[0] === aim[0] &&
-      go.at[1] === aim[1] &&
-      `${go.x},${go.y},${aim.join(",")}` === goAimSent;
-    const route = fresh && !go.here ? [...(go.route ?? [])] : [];
-    // Встанут рядом с логовом (`GoSnap::beside`), а план ведёт до места, куда
-    // щёлкнули (§12.565): обрыв за гекс до «?» читался ошибкой.
-    if (route.length && go.beside) route.push(aim);
-    if (route.length < 2) return [];
-    const line = route.map(siteHexPx);
-    // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),
-    // а не от центра гекса, где он числится: та выходила мимо портретов.
-    const out = fieldOfNode(node);
-    const from = out && tripAhead(out).ahead?.[0];
-    if (from) line[0] = from;
-    return smoothTrail(line);
-  }
-  const lair = mapPick < 0 ? lairAt(mapSpot) : null;
-  if (!(mapPick >= 0) && !lair) return [];
-  // Отряд снаружи пойдёт от своего гекса, а этой дороги у снимка нет: молчим,
-  // чем рисовать путь от базы, которым он не пойдёт.
-  if (node?.busy || missionsOut.some(tripPicked)) return [];
-  if (lair) return smoothTrail(lair.route.map(siteHexPx));
-  // Заказ ведёт вдоль всей дороги, зачистка — только до места (§12.322).
-  const burning = sites[mapPick]?.blight != null;
-  return (burning ? siteApproaches : siteTrails)[mapPick] ?? [];
+  const out = fieldOfNode(node);
+  // Уже идёт туда — его путь на карте есть. Место занял другой — идти незачем,
+  // если вдвоём там не работают (§12.564).
+  if (missionsOut.some((m) => tripPicked(m) && (m === out || !raidShared(m.def))))
+    return [];
+  const route = [...go.route];
+  // Встанут рядом с логовом (`GoSnap::beside`), а план ведёт до места, куда
+  // щёлкнули (§12.565): обрыв за гекс до «?» читался ошибкой.
+  if (route.length && go.beside) route.push(aim);
+  if (route.length < 2) return [];
+  const line = route.map(siteHexPx);
+  // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),
+  // а не от центра гекса, где он числится: та выходила мимо портретов.
+  const from = out && tripAhead(out).ahead?.[0];
+  if (from) line[0] = from;
+  return smoothTrail(line);
 }
 
 function syncPlanPath() {

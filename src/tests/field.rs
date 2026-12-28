@@ -903,6 +903,29 @@ fn the_go_card_draws_the_road_the_squad_will_walk() {
     );
 }
 
+/// До задания — та же дорога, что до гекса (§12.581): пунктир отряда снаружи
+/// ведёт от него самого, и приказ «выполнить» идёт ровно по нему.
+#[test]
+fn the_go_card_draws_the_road_to_an_order_from_outside() {
+    let (mut sim, _, far) = field_world();
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([1, 2])));
+    sim.tick_until_away("a");
+    // Полтора шага: отряд стоит на ребре между гексами.
+    sim.tick_n(PACE as usize + PACE as usize / 2);
+    sim.set_go_aim(GATE.0, GATE.1, 4, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert!(go.field);
+    assert_ne!(go.route.first(), Some(&[0, 0]), "не от базы");
+    assert_eq!(go.route.last(), Some(&[4, 0]), "до места");
+
+    assert!(sim.field_order(GATE.0, GATE.1, far, -1));
+    let field = sim.field_now().expect("снаружи");
+    let walked: Vec<[i32; 2]> = std::iter::once(field.at)
+        .chain(field.route.iter().copied())
+        .collect();
+    assert_eq!(walked, go.route, "пошли ровно по пунктиру");
+}
+
 /// Отряд снаружи (§12.509): дорога — от его гекса, гекс базы — «Домой», а
 /// свой гекс — «уже здесь».
 #[test]
