@@ -615,29 +615,27 @@ function goTitle(aim) {
   return sites[site]?.met === false ? "Дойти и разведать" : "Дойти сюда";
 }
 
-// Гекс выбран, а идти некому (§12.565): тот же вопрос, что у заказа.
-function goAskHtml(aim) {
-  if (atHome()) return null;
-  return cardHtml({
-    title: goTitle(aim),
-    ...NOBODY,
-    act: cardButton({ label: "Никто не выбран", cls: "off" }),
-  });
-}
-
-// Карточка «Дойти сюда» (§12.509) — одна на отряд дома и снаружи. `null` —
-// гекс не выбран. `bare` — под карточкой заказа: те же коты там уже стоят.
+// «Дойти сюда» (§12.509) — задание без дела на месте (§12.589): та же карточка,
+// что у заказа, а силы, добычи и репутации в наборе нет. Одна на отряд дома и
+// снаружи. `null` — гекс не выбран. `bare` — под карточкой заказа: те же коты
+// там уже стоят.
 function goCard(raid, node, bare = false) {
   const aim = goAim();
   if (!aim) return null;
-  if (!node || (node.nearby && !nearbyPick.size)) return goAskHtml(aim);
+  const atBase = atHome();
+  if (!node || (node.nearby && !nearbyPick.size))
+    return atBase
+      ? null
+      : taskCard(
+          { title: goTitle(aim) },
+          {
+            ...NOBODY,
+            act: cardButton({ label: "Никто не выбран", cls: "off" }),
+          },
+        );
   const go = lastSnap?.go;
   const fresh =
-    go &&
-    go.x === node.x &&
-    go.y === node.y &&
-    sameHex(go.at, aim);
-  const atBase = atHome();
+    go && go.x === node.x && go.y === node.y && sameHex(go.at, aim);
   const outside = fresh ? go.field : !!raid?.field;
   const title = atBase
     ? outside
@@ -646,66 +644,71 @@ function goCard(raid, node, bare = false) {
     : fresh && go.beside
       ? "Подойти и разведать"
       : goTitle(aim);
-  if (!fresh) return cardHtml({ title });
+  // Прогноз под этот гекс приедет со следующим снимком.
+  if (!fresh) return taskCard({ title }, {});
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
-  const road = go.linked_road;
-  const small = [
-    go.trails > 0 ? `дорога −${go.trails} %: тропы` : "",
-    go.linked_road + go.linked_back < go.road + go.back
-      ? linkNote(go.boost)
-      : "",
-  ];
-  const facts = [
-    road + go.linked_back > 0
-      ? [
-          "Срок",
-          hoursText(road),
-          small,
-          `${road} туда` +
-            (go.home && go.field ? "" : ` · домой ещё ${go.linked_back}`),
-        ]
-      : null,
-    go.home && go.field
-      ? null
-      : go.stay >= 1e6
-        ? ["Простоят", "сколько угодно"]
-        : go.stay >= 0
-          ? ["Простоят", hoursText(go.stay), [], "Потом повернут домой сами"]
-          : null,
-    ...costFacts({}, null, go.road_toll),
-  ];
   const home = go.home && go.field;
-  const label = why
-    ? capital(why.split(" — ")[0])
-    : home
-      ? "Домой"
-      : `Отправить: ${goersName(node)}`;
-  const tip =
-    [why, fieldShortText(go.shorts, !go.field)].filter(Boolean).join(" · ") ||
-    (go.sleeps?.length
-      ? `Сперва выспятся: ${go.sleeps.join(", ")}`
-      : outside
-        ? ""
-        : SORTIE_TIP);
-  return cardHtml({
-    title,
-    crew: bare ? "" : goCrewHtml(go, node),
-    warns: outside || bare ? "" : drainWarns(go.crew),
-    facts,
-    price: outside && !why ? quitWarn(raid) : "",
-    act: cardButton({
-      label,
-      cls: `go-go ${why ? "off" : "on"}`,
-      tip,
-      data: {
-        key: `go@${node.x},${node.y}`,
-        x: node.x,
-        y: node.y,
-        code: go.code,
-        field: go.field ? 1 : "",
-        home: go.home ? 1 : "",
-      },
-    }),
+  const [road, back] = [go.linked_road, go.linked_back];
+  return taskCard(
+    {
+      title,
+      span: road + back > 0 ? road : null,
+      notes: [
+        trailsNote(go.trails),
+        road + back < go.road + go.back ? linkNote(go.boost) : "",
+      ],
+      tip: `${road} туда` + (home ? "" : ` · домой ещё ${back}`),
+      stay: home ? null : go.stay,
+      roadToll: go.road_toll,
+    },
+    {
+      crew: bare ? "" : goCrewHtml(go, node),
+      warns: outside || bare ? "" : drainWarns(go.crew),
+      price: outside && !why ? quitWarn(raid) : "",
+      act: sendButton({
+        why,
+        label: home ? "Домой" : `Отправить: ${goersName(node)}`,
+        shorts: fieldShortText(go.shorts, !go.field),
+        sleeps: go.sleeps,
+        hint: outside ? "" : SORTIE_TIP,
+        cls: "go-go",
+        data: {
+          key: `go@${node.x},${node.y}`,
+          x: node.x,
+          y: node.y,
+          code: go.code,
+          field: go.field ? 1 : "",
+          home: go.home ? 1 : "",
+        },
+      }),
+    },
+  );
+}
+
+// Кнопка приказа — одна на заказ и на «Дойти сюда»: команда или причина словом,
+// подробности причины — в подсказке. `long` — причина полнее той, что на кнопке.
+function sendButton({
+  why,
+  long = why,
+  label,
+  shorts = "",
+  sleeps = [],
+  hint = "",
+  cls,
+  data,
+}) {
+  const tip = [
+    why && long,
+    shorts,
+    !why && sleeps.length ? `Сперва выспятся: ${sleeps.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return cardButton({
+    label: why ? capital(why.split(" — ")[0]) : label,
+    cls: `${cls} ${why ? "off" : "on"}`,
+    tip: tip || hint,
+    data,
   });
 }
 
@@ -724,6 +727,8 @@ function quitWarn(m) {
 // Насколько связь ускоряет дорогу, словом — одно на все карточки.
 const linkNote = (boost, who = "") =>
   `дорога быстрее на ${roadCut(boost)} %: связь${who ? `, ${esc(who)}` : ""}`;
+
+const trailsNote = (pct) => (pct > 0 ? `дорога −${pct} %: тропы` : "");
 
 // Кто ведёт вылазку по связи: до ухода — кого отдали на брифинг.
 function tripLink(m) {
@@ -1090,41 +1095,64 @@ function drainWarns(crew) {
   );
 }
 
-// Задание в числах (§12.588) — одна карточка на заказ, который можно взять, и на
-// вылазку, которая по нему уже идёт. Набор один, и чего в нём нет, того нет на
-// экране; считает числа ядро (инвариант 14):
-//   `i`, `def`, `spot` — что за задание и на каком гексе;
+// Задание в числах (§12.588) — одна карточка на заказ, который можно взять, на
+// вылазку, которая по нему уже идёт, и на «Дойти сюда» (§12.589). Набор один, и
+// чего в нём нет, того нет на экране; считает числа ядро (инвариант 14):
+//   `i`, `def`, `spot` — что за заказ и на каком гексе; без `def` дела на месте
+//   нет, и карточку называет `title`;
 //   `blank` — прогноза нет: идти некому или отряд занят;
 //   `share`, `failed`, `force`, `danger`, `base`, `guide` — чем кончится и отчего;
 //   `span`, `notes`, `tip` — срок, отчего он такой и разложение;
+//   `stay` — сколько простоят на месте;
+//   `roadToll` — бодрость за дорогу; нет — цена решения уже принята;
 //   `take`, `lootShare`, `lootTip`, `sent` — добыча (`missionLoot`);
 //   `standing`, `fame` — уже долей исхода.
 // `rest` — чем карточки и правда различаются: состав, кнопка, предупреждения.
-function taskCard(t, { costs = [], ...rest }) {
-  const { def, spot, blank } = t;
-  const got = missionLoot(t);
-  const lair = def.hunts ? lairAt(spot) : null;
-  const name =
-    esc(def.label || def.id || "Вылазка") +
-    (lair ? `: ${esc(lairLabel(lair).toLowerCase())}` : "");
+function taskCard(t, rest) {
+  const { def, blank } = t;
+  const got = def ? missionLoot(t) : null;
   return cardHtml({
-    // Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).
-    title: wikiMark(`raid:${def.id ?? ""}`, "", name) || name,
+    title: def ? orderTitle(t) : t.title,
     // Своих возвращают целиком: доли у спасения нет (§12.40).
-    verdict: blank
-      ? ""
-      : verdictHtml(t.failed, def.rescue && !t.failed ? 100 : t.share),
+    verdict:
+      def && !blank
+        ? verdictHtml(t.failed, def.rescue && !t.failed ? 100 : t.share)
+        : "",
     facts: [
-      strengthFact(t),
-      ["Срок", hoursText(t.span), t.notes, t.tip],
-      ...costs,
-      ["Добыча", got.loot, [], t.lootTip],
-      ["Образцы", got.gather],
-      sidesFact(def, t.standing, t.fame),
+      def && strengthFact(t),
+      t.span != null && ["Срок", hoursText(t.span), t.notes, t.tip],
+      stayFact(t.stay),
+      ...(t.roadToll != null
+        ? costFacts(def ?? {}, blank ? null : t.share, t.roadToll)
+        : []),
+      ...(def
+        ? [
+            ["Добыча", got.loot, [], t.lootTip],
+            ["Образцы", got.gather],
+            sidesFact(def, t.standing, t.fame),
+          ]
+        : []),
     ],
     ...rest,
   });
 }
+
+// Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).
+function orderTitle({ def, spot }) {
+  const lair = def.hunts ? lairAt(spot) : null;
+  const name =
+    esc(def.label || def.id || "Вылазка") +
+    (lair ? `: ${esc(lairLabel(lair).toLowerCase())}` : "");
+  return wikiMark(`raid:${def.id ?? ""}`, "", name) || name;
+}
+
+// Дойдя, отряд стоит, пока не прикажут или не кончится запас (`GoSnap::stay`).
+const stayFact = (stay) =>
+  stay >= 1e6
+    ? ["Простоят", "сколько угодно"]
+    : stay >= 0 && stay != null
+      ? ["Простоят", hoursText(stay), [], "Потом повернут домой сами"]
+      : null;
 
 function strengthFact({ def, spot, blank, force, danger, base, guide, forceTip }) {
   const row = blank
@@ -1187,9 +1215,7 @@ function raidCard(i, node) {
   const span = linked ? node.linked_spans[i] : plain;
   const link = cast || blank || def.nearby || linked ? "" : linkSourceOf(node);
   const notes = [
-    terms && roadN < roadRaw && node.trails > 0
-      ? `дорога −${node.trails} %: тропы`
-      : "",
+    terms && roadN < roadRaw ? trailsNote(node.trails) : "",
     linked ? linkNote(node.operator_boost, node.operator) : esc(link),
     terms && work > (def.work ?? 0)
       ? `работа +${Math.round((100 * (work - def.work)) / Math.max(1, def.work))} %: приборы`
@@ -1228,25 +1254,17 @@ function raidCard(i, node) {
         : empty && !g.reason
           ? "никто не выбран"
           : g.reason || (g.busy ? "отряд занят" : "нельзя");
-  const tip = [
-    ready ? "" : fm || blocked ? why : g.title || why,
-    fm && !blocked ? fieldShortText(plan.short) : "",
-    ready && !fm && g.sleeps.length
-      ? `Сперва выспятся: ${g.sleeps.join(", ")}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const [ax, ay] = fm ? [fm.x, fm.y] : [node.x, node.y];
   const cls = fm ? "field-order" : node.nearby ? "nearby-go" : "raid-go";
   const go = g.distrust
     ? cardStop(capital(g.reason ?? why))
-    : cardButton({
-        label: ready
-          ? `Отправить: ${goersName(node)}`
-          : capital(why.split(" — ")[0]),
-        cls: `${cls} ${ready ? "on" : "off"}`,
-        tip,
+    : sendButton({
+        why,
+        long: fm || blocked ? why : g.title || why,
+        label: `Отправить: ${goersName(node)}`,
+        shorts: fm && !blocked ? fieldShortText(plan.short) : "",
+        sleeps: fm ? [] : g.sleeps,
+        cls,
         data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
       });
   // Правило автовылазки (§12.67) — на весь собранный отряд (§12.525).
@@ -1278,6 +1296,7 @@ function raidCard(i, node) {
         `${span}: дорога ${roadN}` +
         (work > 0 ? `, работа ${work}` : "") +
         (cast ? ` · домой ещё ${cast.back}` : ""),
+      roadToll,
       take,
       lootTip: lootTip(def, i, node, !blank && !from),
       standing: part(def.standing ?? 0),
@@ -1286,7 +1305,6 @@ function raidCard(i, node) {
     },
     {
       ...(empty && !quiet ? NOBODY : {}),
-      costs: costFacts(def, blank ? null : share, roadToll),
       crew: crewHtml(def, i, node, g, !!cast),
       warns:
         (blank || fm
