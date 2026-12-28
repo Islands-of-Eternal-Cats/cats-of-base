@@ -3,8 +3,10 @@
 import { meta } from "../state.js";
 import {
   goAimSent,
+  lead,
   raidUi,
   setGoAimSent,
+  setLead,
   setMapGo,
   setMapHome,
   setMapPick,
@@ -54,6 +56,8 @@ export function aimRaid(i) {
 // новости места: игрок пошёл смотреть именно его (§12.245).
 export function pickPlace(hex) {
   if (sameHex(pickedHex(), hex)) return clearMapPick();
+  // Отряд, которому не приказать, место отпускает: идти туда не ему.
+  if (lead?.trip != null) setLead(null);
   aimAt(hex);
   const { lair } = placeAt(hex);
   if (lair)

@@ -14,9 +14,7 @@ import {
   homeReport,
   homeRevealDue,
   mapPick,
-  raidHome,
   raidUi,
-  raidWinAt,
   setHomeReport,
   setHomeRevealDue,
   setMapPick,
@@ -52,8 +50,8 @@ import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
   fieldOfNode,
+  leadNode,
   mapUnmet,
-  pickAt,
   ruleName,
   rulesOf,
   shownRaid,
@@ -298,8 +296,7 @@ export function syncGoMark() {
 export function syncReach() {
   const layer = raidUi?.mapCol?.querySelector(".map-reach");
   if (!layer || !siteHexPx) return;
-  const node = !raidHome && raidWinAt ? pickAt(raidWinAt.x, raidWinAt.y) : null;
-  const fm = fieldOfNode(node);
+  const fm = fieldOfNode(leadNode());
   // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
   // ухода по Shift — клик достаётся полю и выбирает задания.
   const list = (fm?.field?.reach ?? []).filter(([at]) => !hasTasks(at));

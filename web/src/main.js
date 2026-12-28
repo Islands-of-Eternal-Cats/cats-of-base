@@ -215,7 +215,7 @@ import { initHqMap } from "./hq/map.js";
 import { syncRadioPop } from "./hq/radio.js";
 import { onSquadRenamed } from "./hq/rename.js";
 import {
-  raidWinAt,
+  lead,
   raidWinOpen,
   setAutoOutSeen,
   setHomeReport,
@@ -584,7 +584,7 @@ WINDOWS.push(
     () => raidWinOpen,
     () => closeRaidWindow(),
     () => {
-      const at = raidWinAt;
+      const at = lead;
       return () => openRaidWindow(at?.x, at?.y);
     },
   ],

@@ -10,10 +10,10 @@ import {
 } from "../state.js";
 import { missionLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
 import {
-  HIDE_SQUAD_RADIO,
   crewDrag,
   crewEdit,
   crewStay,
+  HIDE_SQUAD_RADIO,
   homeReport,
   mapGo,
   mapHome,
@@ -21,9 +21,7 @@ import {
   mapSpot,
   nearbyPick,
   placeKey,
-  raidHome,
   raidUi,
-  raidWinAt,
   rosterView,
   setRosterView,
   setViewPlace,
@@ -32,21 +30,22 @@ import {
   viewPlace,
 } from "./state.js";
 import {
-  ORDERS_TIP,
-  RAID_PHASE,
-  RULED_TIP,
   atHome,
   fieldOfNode,
   gateHint,
   jobLabel,
+  leadNode,
+  leadTrip,
   ledRaidOf,
   looseNode,
   mapUnmet,
   missionHolds,
-  pickAt,
+  ORDERS_TIP,
+  RAID_PHASE,
   raidHead,
   raidName,
   raidOpen,
+  RULED_TIP,
   ruleOfCat,
   ruleOfNode,
   ruleOfRaid,
@@ -152,13 +151,9 @@ export function tripFold(m) {
   return `out:${lead ? `${lead.x},${lead.y}` : [...m.squad].sort().join(",")}`;
 }
 
-// Выбран ли отряд в деле: открыт в списке или слушает приказы. Одно выражение
+// Выбран ли отряд в деле. Одно выражение
 // на плашку, полоску и портреты на карте.
-export function tripOn(m) {
-  if (rosterView?.key === tripFold(m)) return true;
-  const at = raidHome ? null : raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-  return !!at && missionHolds(m, at.x, at.y);
-}
+export const tripOn = (m) => leadTrip() === m;
 
 // Группы, у которых кто-то дома: ключ её шапки и сила тех, кто на базе.
 function homeGroups() {
@@ -187,7 +182,7 @@ const listOff = () =>
 export function rosterOnly() {
   if (!listOff()) return null;
   if (crewEdit || crewDrag?.on) return { k: "home" };
-  return rosterView && rosterView.k !== "trip" ? rosterView : { k: "none" };
+  return rosterView ?? { k: "none" };
 }
 
 // Вид списка идёт за выбором на карте: База — весь дом, другое место отпускает
@@ -198,16 +193,11 @@ export function settleRosterView() {
   if (place !== viewPlace) {
     setViewPlace(place);
     const none = mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo;
-    const at = !raidHome && raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-    if (atHome() && !fieldOfNode(at)) setRosterView({ k: "home" });
-    else if (rosterView?.k === "trip" || (none && rosterView?.k === "home"))
-      setRosterView(null);
+    if (atHome() && !fieldOfNode(leadNode())) setRosterView({ k: "home" });
+    else if (none && rosterView?.k === "home") setRosterView(null);
   }
   const { k, key } = rosterView ?? {};
-  if (
-    (k === "trip" && !missionsOut.some((m) => tripFold(m) === key)) ||
-    (k === "group" && !homeGroups().some((g) => g.key === key))
-  )
+  if (k === "group" && !homeGroups().some((g) => g.key === key))
     setRosterView(null);
 }
 
@@ -216,17 +206,13 @@ export function settleRosterView() {
 // это место снова — выбор его, и здесь он не снимается.
 let placeHeld = null;
 
-export function settleTripPlace(raid) {
-  const m =
-    raid ??
-    (rosterView?.k === "trip"
-      ? missionsOut.find((o) => tripFold(o) === rosterView.key)
-      : null);
+export function settleTripPlace() {
+  const m = leadTrip();
   const held =
     m && pickedPlace() && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
   if (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`) {
     dropMapPick();
-    setRosterView({ k: "trip", key: tripFold(m) });
+    setRosterView(null);
     setViewPlace(placeKey());
   }
   placeHeld = held;

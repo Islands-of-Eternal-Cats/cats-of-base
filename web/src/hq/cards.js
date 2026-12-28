@@ -30,7 +30,6 @@ import {
   raidSeenDefs,
   raidShared,
   raidUi,
-  rosterView,
   running,
 } from "./state.js";
 import {
@@ -85,7 +84,7 @@ import {
   pipsRow,
   verdictHtml,
 } from "../ui/card.js";
-import { ruleButtons, tripFold } from "./roster.js";
+import { ruleButtons } from "./roster.js";
 import { costChips, statGlyph } from "../ui/glyph.js";
 import { newlyOpen } from "../news.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
@@ -868,23 +867,16 @@ const HOME_TIP = "Бросить начатое и вернуться на ба�
 //
 // Карточки живут узлами по ключу и переставляются, а не пересобираются: колонка
 // прокручивается, и `innerHTML` отматывал бы её и съедал клик (§12.118).
-export function syncRaidCards(raid, node) {
+export function syncRaidCards(chosen, node) {
   const col = raidUi.jobsCol;
   if (homeReport) {
     col.hidden = true;
     return;
   }
   const place = pickedPlace();
-  // Отряд, выбранный без места: идёт домой или стоит снаружи. У автоповтора и
-  // ушедших без стола `raid` пуст — их помнит выбор в списке.
-  const chosen =
-    raid ??
-    (rosterView?.k === "trip"
-      ? missionsOut.find((m) => tripFold(m) === rosterView.key)
-      : null);
   const base = atHome();
   const hex = place ? pickedHex() : null;
-  const here = (i) => raidHere(i, hex, raid);
+  const here = (i) => raidHere(i, hex, chosen);
   const want = [];
   // На месте с запасом работают вместе (§12.564): отряду, которого там нет,
   // стоит заказ, а кто уже там, видно на карте. Выбран один из них — его
@@ -913,9 +905,9 @@ export function syncRaidCards(raid, node) {
     // остаётся «Домой». Под заказом те же коты портретами второй раз не стоят.
     const tasks = meta.missions.some((_, i) => shownRaid(i) && here(i));
     const go =
-      tasks && !(base && raid?.field)
+      tasks && !(base && chosen?.field)
         ? null
-        : goCard(raid, node, open.length > 0);
+        : goCard(chosen, node, open.length > 0);
     if (go) want.push(["go", go]);
     if (!want.length)
       want.push([

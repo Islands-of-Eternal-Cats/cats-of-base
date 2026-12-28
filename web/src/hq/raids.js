@@ -19,17 +19,19 @@ import {
 } from "../labels.js";
 import { orders } from "../state.js";
 import {
-  NEARBY_X,
-  NEARBY_Y,
   autoOutSeen,
+  lead,
   mapGo,
   mapHome,
   mapPick,
   mapSpot,
+  NEARBY_X,
+  NEARBY_Y,
   nearbyPick,
   raidShared,
 } from "./state.js";
 import { lairAt, lairLabel, siteLabel } from "./places.js";
+import { tripFold } from "./roster.js";
 
 // Вылазка, которую кот сейчас собирает: боец — по составу, радист — по столу
 // своей приписки (§12.285).
@@ -496,6 +498,23 @@ export function pickAt(x, y) {
   const m = missionsOut.find((m) => missionHolds(m, x, y));
   if (m && looseMission(m)) return looseNode(m);
   return (m && nodeAt(m.x, m.y)) || nodeAt(x, y);
+}
+
+// Кем командуют в штабе (§12.584): узел выбранной группы или вылазки; `null` —
+// никем. Отряд на автомиссии не в счёт: его водит правило (§12.438).
+export function leadNode() {
+  const n = lead?.x == null ? null : pickAt(lead.x, lead.y);
+  return n && !squadRuled(n) ? n : null;
+}
+
+// Вылазка выбранного отряда; `null` — он дома или не выбран.
+export function leadTrip() {
+  const n = leadNode();
+  return (
+    missionsOut.find((m) =>
+      n ? missionHolds(m, n.x, n.y) : lead?.trip === tripFold(m),
+    ) ?? null
+  );
 }
 
 // Прогноз «Окрестностей» в форме узла отряда (§12.349): ядро считает его тем

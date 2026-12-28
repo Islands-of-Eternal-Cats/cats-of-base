@@ -1,28 +1,22 @@
 // Клики и жесты штаба.
 
 import {
-  HIDE_SQUAD_RADIO,
-  NEARBY_X,
   crewDrag,
   crewEdit,
   crewStay,
+  HIDE_SQUAD_RADIO,
   mapGo,
   mapHome,
   mapPick,
   mapSpot,
+  NEARBY_X,
   nearbyPick,
-  raidHome,
-  raidWinAt,
   raidWinEl,
   rosterView,
   setCrewDrag,
   setCrewEdit,
   setMapGo,
   setMapHome,
-  setMapPick,
-  setMapSpot,
-  setRaidHome,
-  setRaidWinAt,
   setRosterView,
   squadJoin,
 } from "./state.js";
@@ -31,11 +25,12 @@ import { endHomeReport } from "./map.js";
 import { nodeAt } from "../labels.js";
 import {
   crewAdd,
-  crewEditRow,
   crewEditing,
+  crewEditRow,
   crewOut,
   focusOnJoin,
   joinedCells,
+  pickLead,
   pickSquad,
   pickTrip,
   squadNewPlan,
@@ -44,7 +39,7 @@ import {
   syncStay,
   toggleStay,
 } from "./pick.js";
-import { missionHolds, pickAt, squadRuled } from "./raids.js";
+import { leadNode, missionHolds, pickAt } from "./raids.js";
 import { closeRaidWindow, renderRaidWindow } from "./window.js";
 import { sendAction } from "../command.js";
 import {
@@ -71,10 +66,9 @@ import {
   crewDragStart,
   crewDropAt,
 } from "./drag.js";
-import { aimAt, clearMapPick } from "./aim.js";
+import { clearMapPick } from "./aim.js";
 import { setSkillPin, skillPin, skillShow } from "./crewline.js";
 import { hideLiveTip } from "../ui/livetip.js";
-import { nodeSite } from "./places.js";
 
 
 /// Слушатели окна. Зовёт `main.js` — на своём месте в порядке подписки.
@@ -166,7 +160,7 @@ export function initHqClicks() {
       y: Number(b.dataset.y),
     });
     setCrewEdit(null);
-    setRaidWinAt(null);
+    pickLead(null);
     renderRaidWindow();
   });
   // Правка состава (§12.359): карандаш в шапке отряда включает режим и выбирает
@@ -180,11 +174,7 @@ export function initHqClicks() {
       setCrewEdit(null);
     } else {
       setCrewEdit(`${x},${y}`);
-      setRaidHome(false);
-      setRaidWinAt({ x, y });
-      nearbyPick.clear();
-      squadJoin.clear();
-      syncNearbyPick();
+      pickLead({ x, y }, true);
     }
     if (slotPick?.slot === "radio") setSlotPick(null);
     renderRaidWindow();
@@ -296,11 +286,7 @@ export function initHqClicks() {
   });
   // «×» карточки: снять выбор места, а нет его — отряда, чья карточка открыта.
   onPanelClick(raidWinEl, ".card-x", () => {
-    if (rosterView?.k === "trip") setRosterView(null);
-    if (mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo) {
-      setRaidHome(true);
-      setRaidWinAt(null);
-    }
+    if (mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo) pickLead(null);
     clearMapPick();
   });
   raidWinEl.addEventListener("mouseover", (e) =>
@@ -333,7 +319,7 @@ export function initHqClicks() {
     }
     if (rail === "all") {
       localStorage.setItem("sp-hq-list", "1");
-      if (rosterView?.k === "group") setRosterView(null);
+      setRosterView(null);
     } else setRosterView(rosterView?.key === at ? null : { k: "group", key: at });
     renderRaidWindow();
   });
@@ -355,11 +341,8 @@ export function initHqClicks() {
     // вылазка (§12.489). Отряд в деле или на правиле смеси не берёт: тогда
     // отметка снимает его выбор. Правку состава отметка снимает (§12.359).
     const id = b.dataset.id;
-    const sel = raidHome ? null : raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-    if (!sel || sel.busy || squadRuled(sel)) {
-      setRaidHome(true);
-      squadJoin.clear();
-    }
+    const now = leadNode();
+    if (!now || now.busy) pickLead(null);
     setCrewEdit(null);
     if (nearbyPick.has(id)) nearbyPick.delete(id);
     else nearbyPick.add(id);
@@ -500,32 +483,6 @@ export function initHqClicks() {
     nearbyPick.clear();
     squadJoin.clear();
     syncNearbyPick();
-    renderRaidWindow();
-  });
-  // Переключение узла внутри окна — осмотр, а не команда: `sendAction` тут не при
-  // чём. Отряды листаются на месте, чтобы «перекинуть кота с узла на узел» не
-  // требовало закрывать окно и искать вторую рацию на карте.
-  //
-  // Вкладка заодно выбирает на карте участок, где у отряда дело (§12.318):
-  // иначе после щелчка по вкладке колонка заказов показывает чужой участок, и
-  // карточку идущей вылазки приходится искать кружком вручную. Выбор при этом
-  // становится выбором игрока (`mapPick`), как клик по кружку.
-  onPanelClick(raidWinEl, ".raidwin-tab", (b) => {
-    // Вкладка окрестностей (§12.349): отряд не меняется, меняется взгляд.
-    if (b.dataset.home) {
-      setRaidHome(true);
-      // Окрестности открываются на базе (§12.349): там «Пошарить рядом».
-      setMapPick(-1);
-      setMapSpot(-1);
-      renderRaidWindow();
-      return;
-    }
-    setRaidHome(false);
-    const x = Number(b.dataset.x);
-    const y = Number(b.dataset.y);
-    setRaidWinAt({ x, y });
-    const at = nodeSite(x, y);
-    if (at >= 0) aimAt(meta.sites[at].at);
     renderRaidWindow();
   });
   onPanelClick(raidWinEl, ".raidwin-close", () => closeRaidWindow());

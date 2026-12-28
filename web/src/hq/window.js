@@ -13,30 +13,27 @@
 // в JS нет и быть не может (инвариант 14) — именно поэтому «добавил кота, и вот
 // что изменилось» получается само.
 
-import { lastSnap, meta, missionsOut, nodes } from "../state.js";
+import { lastSnap, meta, nodes } from "../state.js";
 import { dossierEl, dossierOpen, dossierUi } from "../windows/dossier.js";
 import {
-  NEARBY_X,
-  NEARBY_Y,
   cardNode,
   crewEdit,
   crewStay,
   homeReport,
+  NEARBY_X,
+  NEARBY_Y,
   nearbyPick,
-  raidHome,
   raidSeenDefs,
   raidUi,
-  raidWinAt,
   raidWinEl,
   raidWinOpen,
   renameDue,
   setCardNode,
   setCrewEdit,
+  setLead,
   setMapHome,
   setNearbyPick,
-  setRaidHome,
   setRaidUi,
-  setRaidWinAt,
   setRaidWinOpen,
   setRenameDue,
   setRosterView,
@@ -51,10 +48,11 @@ import { dropMapPick, settleRush, syncGoAim } from "./aim.js";
 import {
   applyJoinFocus,
   crewEditing,
+  firstLead,
   setAwayTeams,
   setSoloSeen,
   setSoloSquadSeen,
-  settleReturnedPick,
+  settleLead,
   soloFreeCat,
   soloFreeSquad,
   soloSeen,
@@ -79,10 +77,10 @@ import { setHtml } from "../ui/dom.js";
 import { esc } from "../ui/text.js";
 import {
   gateHint,
+  leadNode,
+  leadTrip,
   mapUnmet,
-  missionHolds,
   outskirtsNode,
-  pickAt,
   squadRuled,
 } from "./raids.js";
 import { nodeAt } from "../labels.js";
@@ -137,11 +135,8 @@ export function openRaidWindow(x, y, pick = null, aim = null) {
   // и окно открывается сразу на окрестностях.
   setNearbyPick(new Set(pick ?? []));
   syncNearbyPick();
-  setRaidHome(pick != null);
-  // Адресата дверь тулбара не называет: узел выбирает вид — первый свободный,
-  // иначе первый по порядку `nodes` (§12.66), — а отряды листаются вкладками
-  // внутри окна. Клик по строке новости и по вкладке узел называет сам.
-  setRaidWinAt(x == null ? null : { x, y });
+  // Адресата дверь тулбара не называет — узел выбирает вид (§12.66).
+  setLead(pick != null ? null : x == null ? firstLead() : { x, y });
   setRaidUi(null);
   raidSeenDefs.clear();
   renderRaidWindow();
@@ -177,7 +172,7 @@ export function closeRaidWindow() {
   readNews("lair");
   readNews("lair_found");
   setRaidWinOpen(false);
-  setRaidWinAt(null);
+  setLead(null);
   setRosterView(null);
   setViewPlace("");
   setTripReveal(null);
@@ -306,36 +301,20 @@ export function renderRaidWindow() {
     setSoloSeen(solo);
     if (solo && !nearbyPick.size && !crewEdit) {
       nearbyPick.add(solo);
-      setRaidHome(true);
+      setLead(null);
       syncNearbyPick();
     }
   }
   applyJoinFocus();
-  settleReturnedPick();
+  settleLead();
   const squad = soloFreeSquad();
   if (squad !== soloSquadSeen) {
     setSoloSquadSeen(squad);
     if (squad && !nearbyPick.size && !crewEdit) {
       const [x, y] = squad.split(",").map(Number);
-      setRaidWinAt({ x, y });
-      setRaidHome(false);
+      setLead({ x, y });
     }
   }
-  // Узел мог не называться вовсе (дверь тулбара) или пропасть вместе со
-  // снесённым гаражом — тогда берём тот же, что взяла бы новость: первый
-  // свободный, иначе первый по порядку. Закрывать окно на снос нельзя: у базы
-  // есть другие отряды, а если их нет — причина обязана быть названа словом
-  // (§12.53), и говорит её сам штаб.
-  // Отряд на автомиссии выбранным не бывает (§12.438): правило, поставленное
-  // кнопкой ↻ или ▶ у выбранного отряда, тем же кадром снимает выбор, а
-  // запасной узел его не берёт. Выбрать некого — идут отмеченные свободные.
-  const named = raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-  const node =
-    (named && !squadRuled(named) ? named : null) ??
-    nodes.find((n) => !n.busy && !squadRuled(n)) ??
-    nodes.find((n) => !squadRuled(n)) ??
-    null;
-  if (named && squadRuled(named)) setRaidWinAt(null);
   // Окрестности (§12.349): без столов окно другим не бывает, а со столами —
   // по выбору игрока. Пустое окно с одной причиной осталось рулсету, где
   // нет ни столов, ни заказа без отряда.
@@ -343,11 +322,9 @@ export function renderRaidWindow() {
     renderEmptyRaidWindow();
     return;
   }
-  if (!node) setRaidHome(true);
   // Окно одно (§12.349): слева все коты — отряды группами и свободные, —
   // справа заказы. Выбран отряд — идёт он, иначе идут отмеченные свободные.
-  const sel = raidHome ? null : node;
-  if (sel) setRaidWinAt({ x: sel.x, y: sel.y });
+  const sel = leadNode();
   // Режим правки состава — только у выбранного отряда дома (§12.359): всё
   // прочее его снимает, иначе он пережил бы смену выбора скрытым состоянием —
   // ровно тем, из-за которого клик по коту зачислял его «не глядя».
@@ -369,11 +346,7 @@ export function renderRaidWindow() {
   }
   syncStay();
   if (!raidUi) buildRaidWindow("one");
-  const raid = sel
-    ? missionsOut.find((m) => missionHolds(m, sel.x, sel.y))
-    : null;
-
-  settleTripPlace(raid);
+  settleTripPlace();
   settleRosterView();
   syncCrewRows(sel);
   // Правка состава — сразу и поле имени (§12.556).
@@ -443,7 +416,7 @@ export function renderRaidWindow() {
   // своими группами, а карточка «Свалки» над пустым участком выглядела бы
   // его заказом.
   setCardNode(mixed ?? sel ?? outskirtsNode());
-  syncRaidCards(sel && raid ? raid : null, cardNode);
+  syncRaidCards(leadTrip(), cardNode);
   // Список вещей слота (§12.293) — один на всю колонку.
   syncSlotPop("raid");
   // Карта — **после карточек**: прокрутка к выбранному участку ищет их узлы.

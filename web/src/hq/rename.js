@@ -3,8 +3,8 @@
 import { meta } from "../state.js";
 import { nodeAt } from "../labels.js";
 import {
+  lead,
   raidUi,
-  raidWinAt,
   raidWinOpen,
   setCrewEdit,
   setSquadEdit,
@@ -92,7 +92,7 @@ export function endSquadRename(commit) {
 // только если штаб всё ещё открыт на этом отряде.
 export function onSquadRenamed(m) {
   if (!m.why) return;
-  if (!raidWinOpen || raidWinAt?.x !== m.x || raidWinAt?.y !== m.y) return;
+  if (!raidWinOpen || lead?.x !== m.x || lead?.y !== m.y) return;
   // Правка могла уже кончиться («✓», Enter), а поле без неё не живёт.
   setCrewEdit(`${m.x},${m.y}`);
   startSquadRename(m.x, m.y, m.name, m.why);

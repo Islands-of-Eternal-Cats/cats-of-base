@@ -10,10 +10,8 @@ import {
 } from "../state.js";
 import {
   goAimSent,
-  raidHome,
   raidShared,
   raidUi,
-  raidWinAt,
   siteApproaches,
   siteHexPx,
   siteHome,
@@ -22,11 +20,11 @@ import {
 import { liveTitle } from "../ui/livetip.js";
 import {
   FIELD_GOAL,
-  RAID_PHASE,
   fieldGoal,
   fieldOfNode,
+  leadNode,
   lootShare,
-  pickAt,
+  RAID_PHASE,
   raidHead,
 } from "./raids.js";
 import { smoothTrail, syncGoMark, syncReach } from "./map.js";
@@ -226,8 +224,7 @@ function plannedTrail() {
   if (!aim || !go || go.here || !go.crew.length) return [];
   if (`${go.x},${go.y},${go.at.join(",")}` !== goAimSent) return [];
   if (go.at[0] !== aim[0] || go.at[1] !== aim[1]) return [];
-  const node = !raidHome && raidWinAt ? pickAt(raidWinAt.x, raidWinAt.y) : null;
-  const out = fieldOfNode(node);
+  const out = fieldOfNode(leadNode());
   // Уже идёт туда — его путь на карте есть. Место занял другой — идти незачем,
   // если вдвоём там не работают (§12.564).
   if (missionsOut.some((m) => tripPicked(m) && (m === out || !raidShared(m.def))))

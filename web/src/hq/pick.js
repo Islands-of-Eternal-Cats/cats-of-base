@@ -4,15 +4,12 @@ import { sendAction, worker } from "../command.js";
 import {
   crewEdit,
   crewStay,
+  lead,
   nearbyPick,
   placeKey,
-  raidHome,
   raidUi,
-  raidWinAt,
-  rosterView,
   setCrewEdit,
-  setRaidHome,
-  setRaidWinAt,
+  setLead,
   setRenameDue,
   setRosterView,
   setTripReveal,
@@ -21,6 +18,8 @@ import {
 } from "./state.js";
 import { lastSnap, missionsOut, nodes } from "../state.js";
 import {
+  leadNode,
+  leadTrip,
   missionHolds,
   pickAt,
   sceneRaid,
@@ -29,10 +28,11 @@ import {
 } from "./raids.js";
 import { renderRaidWindow } from "./window.js";
 import { nodeAt } from "../labels.js";
-import { clearMapPick, dropMapPick } from "./aim.js";
+import { dropMapPick } from "./aim.js";
 import { tripFold } from "./roster.js";
 import { tripPoint } from "./trips.js";
 import { plural } from "../ui/text.js";
+import { pickedHex } from "./places.js";
 
 // «+» — зачислить в отряд, который правят (свободного или из соседнего
 // отряда: `enlist` сам снимает прежнюю приписку, §12.61); «−» — исключить.
@@ -58,12 +58,22 @@ export function crewEditRow(pick) {
   if (b) (b.classList.contains("crew-out") ? crewOut : crewAdd)(b);
 }
 
+// Сменить выбранный отряд (§12.584) — единственная дорога. Взятые с прежним
+// снимаются вместе с ним. `alone` — и отметки свободных тоже: отряд в деле и
+// правка состава смеси не берут.
+export function pickLead(at, alone = false) {
+  setLead(at && { x: at.x, y: at.y });
+  squadJoin.clear();
+  if (alone) {
+    nearbyPick.clear();
+    syncNearbyPick();
+  }
+}
+
 // Взят ли отряд в вылазку: ведущий или добавленный (§12.489).
 export function squadPicked(x, y) {
-  return (
-    (!raidHome && raidWinAt?.x === x && raidWinAt?.y === y) ||
-    squadJoin.has(`${x},${y}`)
-  );
+  const n = leadNode();
+  return (n?.x === x && n?.y === y) || squadJoin.has(`${x},${y}`);
 }
 
 // Выбор отряда в штабе (§12.489) — одно выражение на шапку и строку кота.
@@ -76,47 +86,32 @@ export function pickSquad(x, y) {
   if (!n || squadRuled(n)) return;
   ({ x, y } = n);
   const key = `${x},${y}`;
-  const lead = raidHome ? null : raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-  const leadHere = lead && lead.x === x && lead.y === y;
+  const now = leadNode();
+  const here = now?.x === x && now?.y === y;
   setCrewEdit(null);
   // Отряд, который слушает приказы (§12.498, §12.531), повторным кликом
   // снимается, как отряд дома: его выбирают командовать, и снятый выбор — это
   // «приказов больше не даю».
   const field =
     n.busy && takesOrders(missionsOut.find((m) => missionHolds(m, x, y)));
-  if (field && leadHere) {
-    setRaidHome(true);
-    setRaidWinAt(null);
-  } else if (n.busy) {
-    // Отряд в деле повторным кликом не снимается (§12.362): снятый выбор
-    // подменял его карточку вылазки чужими заказами. Полевого это не касается.
-    setRaidHome(false);
-    setRaidWinAt({ x, y });
-    nearbyPick.clear();
-    squadJoin.clear();
-  } else if (leadHere) {
+  if (n.busy) {
+    // Отряд в деле, который приказов не слушает, не снимается (§12.362): снятый
+    // выбор подменял его карточку вылазки чужими заказами.
+    pickLead(field && here ? null : n, true);
+  } else if (here) {
     // Снят ведущий — ведёт следующий взятый, иначе идут одни отмеченные.
-    const [next] = squadJoin;
-    if (next) {
-      squadJoin.delete(next);
-      const [nx, ny] = next.split(",").map(Number);
-      setRaidWinAt({ x: nx, y: ny });
-    } else {
-      setRaidHome(true);
-      setRaidWinAt(null);
-    }
+    const [next, ...rest] = squadJoin;
+    pickLead(next ? nodeAt(...next.split(",").map(Number)) : null);
+    for (const k of rest) squadJoin.add(k);
   } else if (squadJoin.has(key)) {
     squadJoin.delete(key);
-  } else if (lead && !lead.busy) {
+  } else if (now && !now.busy) {
     squadJoin.add(key);
   } else {
     // Ведущего нет или он в деле — этот отряд становится ведущим; отметки
     // свободных остаются (у отряда в деле их не бывает).
-    setRaidHome(false);
-    setRaidWinAt({ x, y });
-    squadJoin.clear();
+    pickLead(n);
   }
-  syncNearbyPick();
   renderRaidWindow();
 }
 
@@ -151,22 +146,18 @@ export function toggleStay(id, n) {
 export function pickTrip(m) {
   if (sceneRaid(m)) return;
   const key = tripFold(m);
+  const off = leadTrip() === m && !pickedHex();
   const n = pickAt(m.x, m.y);
-  const mine = !raidHome && n && raidWinAt?.x === n.x && raidWinAt?.y === n.y;
-  if (rosterView?.k === "trip" && rosterView.key === key) {
-    if (mine) {
-      setRaidHome(true);
-      setRaidWinAt(null);
-    }
-    setRosterView(null);
-    clearMapPick();
-    return;
-  }
   dropMapPick();
-  setRosterView({ k: "trip", key });
+  setRosterView(null);
   setViewPlace(placeKey());
-  setTripReveal(tripPoint(m));
-  if (n && !mine) pickSquad(n.x, n.y);
+  setCrewEdit(null);
+  pickLead(off ? null : n, true);
+  if (!off) {
+    // Приказать ему нельзя (автоповтор, «Пошарить рядом») — только смотреть.
+    if (!leadNode()) setLead({ trip: key });
+    setTripReveal(tripPoint(m));
+  }
   renderRaidWindow();
   raidUi?.crew
     .querySelector(`[data-trip="${CSS.escape(key)}"]`)
@@ -215,28 +206,25 @@ export let soloSquadSeen = null;
 // переходит к верхнему из вернувшихся.
 export let awayTeams = null;
 
-// Стоял ли выбор на вылазке без отрядов (§12.523) в прошлый раз.
-let looseSeen = false;
-
-export function settleReturnedPick() {
-  const at = raidHome ? null : raidWinAt && pickAt(raidWinAt.x, raidWinAt.y);
-  // Вылазка без отрядов кончилась (§12.523) — выбирать больше нечего: запасной
-  // узел подставил бы отряд, которого игрок не выбирал.
-  if (looseSeen && !at && !raidHome) {
-    setRaidHome(true);
-    setRaidWinAt(null);
-  }
-  looseSeen = !!at?.loose;
+// Сверить выбор со снимком: кадр за кадром выбранный отряд уходит, возвращается
+// или пропадает. Пропал или встал на правило (§12.438) — не выбран никто:
+// другого отряда вид за игрока не берёт (§12.584).
+export function settleLead() {
+  if (!lead) awayTeams = null;
+  if (!lead || (lead.trip != null && leadTrip())) return;
+  const at = leadNode();
   if (!at) {
+    setLead(null);
     awayTeams = null;
     return;
   }
+  // Группа, ушедшая в составе чужого отряда, отдаёт выбор ему (§12.540).
+  setLead({ x: at.x, y: at.y });
   if (at.busy) {
-    const m = missionsOut.find((m) => missionHolds(m, at.x, at.y));
-    awayTeams =
-      m && (m.joined ?? []).length
-        ? [[m.x, m.y], ...m.joined].map(([x, y]) => `${x},${y}`)
-        : null;
+    const m = leadTrip();
+    awayTeams = m?.joined?.length
+      ? [[m.x, m.y], ...m.joined].map(([x, y]) => `${x},${y}`)
+      : null;
     return;
   }
   const teams = awayTeams;
@@ -245,8 +233,15 @@ export function settleReturnedPick() {
   const top = nodes.find(
     (n) => !n.busy && !squadRuled(n) && teams.includes(`${n.x},${n.y}`),
   );
-  if (top) setRaidWinAt({ x: top.x, y: top.y });
+  if (top) setLead({ x: top.x, y: top.y });
 }
+
+// Кого выбрать, когда окно открыли, не назвав отряда (дверь тулбара): первый
+// свободный, иначе первый по порядку.
+export const firstLead = () =>
+  nodes.find((n) => !n.busy && !squadRuled(n)) ??
+  nodes.find((n) => !squadRuled(n)) ??
+  null;
 
 // Кот ушёл в отряд (§12.412): `{id, x, y, tick}` — чего ждём от ядра. Когда
 // кот встал в состав или радистом и свободных на базе не осталось, этот
@@ -296,11 +291,7 @@ export function applyJoinFocus() {
     setCrewEdit(`${f.x},${f.y}`);
     setRenameDue({ x: f.x, y: f.y });
   } else if (anyLooseCat()) return;
-  setRaidWinAt({ x: f.x, y: f.y });
-  setRaidHome(false);
-  nearbyPick.clear();
-  squadJoin.clear();
-  syncNearbyPick();
+  pickLead(f, true);
 }
 
 // Каким `soloFreeCat` был в прошлый раз: автовыбор срабатывает на **смене**
@@ -335,8 +326,8 @@ export function crewEditing(x, y) {
 export function squadNewPlan() {
   const free = new Set(lastSnap?.free ?? []);
   const cats = [...nearbyPick].filter((id) => free.has(id));
-  const named = raidHome ? null : raidWinAt && nodeAt(raidWinAt.x, raidWinAt.y);
-  const sel = named && !named.busy && !squadRuled(named) ? named : null;
+  const named = leadNode();
+  const sel = named && !named.busy ? named : null;
   const joins = [...squadJoin].filter((k) => {
     const n = nodeAt(...k.split(",").map(Number));
     return n && !n.busy && !squadRuled(n) && n !== sel;
