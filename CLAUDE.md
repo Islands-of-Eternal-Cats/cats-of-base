@@ -109,9 +109,9 @@ cargo fmt
 остаётся «не может дойти» навсегда. `stuck` — законное обратимое состояние, не ошибка (§12.144).
 
 **6. Занятость кота — набор фильтров, а не флаг.** Задачи: `Assignment` · `Haul` · `Rest` · `Study` · `Researching` · `Crafting` · `Equipping` ·
-`Eating` · `Healing` · `Treating` · `Squad` · `OnDuty`. Новая обязана попасть всюду, где кот считается свободным: во все `assign_*`,
-`retry_orders`, `Busy::of`, `spread_units`, `doze` — и в оба места, где задачу отбирают (`release_task`, `release_work`). Пропущенный
-`Without<…>` не падает, а тихо перехватывает кота. Приписки (`Enlisted`, `Posted`, `Enrolled`, `Outfit`, `Kit`, `Role`, `SelfStudy`) — это
+`Eating` · `Healing` · `Treating` · `Squad` · `OnDuty`. Список один — `tasks!` в `components/tasks.rs` (§12.591): раздатчики фильтруют по
+`Free`, своего перечня `Without<…>` не заводить — забытый не падает, а тихо перехватывает кота. Новую задачу дописывают туда, в `Busy::of` и в оба
+места, где задачу отбирают (`release_task`, `release_work`). Приписки (`Enlisted`, `Posted`, `Enrolled`, `Outfit`, `Kit`, `Role`, `SelfStudy`) — это
 конфигурация, в фильтрах занятости их нет. «Нет на базе» — это `Away`, а не `Squad`: пленный — `Away` без `Squad`.
 
 **7. Кот числится в клетке, пока не дошёл** (§12.140). `Position` переставляется на прибытии, клетка снимается с

@@ -170,27 +170,7 @@ pub(crate) fn retry_orders(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
     mut commands: Commands,
-    mut q: Query<
-        (Entity, &Position, &mut Order),
-        (
-            Without<Path>,
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-        ),
-    >,
+    mut q: Query<(Entity, &Position, &mut Order), Free>,
 ) {
     for (e, pos, mut order) in &mut q {
         if (pos.x, pos.y) == (order.x, order.y) {
@@ -283,24 +263,11 @@ pub(crate) fn spread_units(
     mut commands: Commands,
     all: Query<(&Position, Option<&Path>), (With<UnitId>, Without<Away>)>,
     stopped: Query<
-        (
-            Entity,
-            &UnitId,
-            &Position,
-            Option<&Assignment>,
-            Option<&Haul>,
-            Option<&Rest>,
-            Option<&Study>,
-            Option<&Researching>,
-            Option<&Crafting>,
-            Option<&Equipping>,
-            Option<&Eating>,
-            Option<&Healing>,
-            Option<&Treating>,
-            Option<&OnDuty>,
-        ),
+        (Entity, &UnitId, &Position),
         (With<UnitId>, Without<Path>, Without<Away>, Without<Squad>),
     >,
+    // Кому нечего здесь делать: он и отходит.
+    idle: Query<(), NoWork>,
 ) {
     // Занято то, где кто-то **стоит**: идущий сквозь не мешает. Отряд у шлюза
     // сюда входит — вставать под него незачем, хоть он и не расходится сам.
@@ -314,37 +281,7 @@ pub(crate) fn spread_units(
     // `id`, — иначе «кто отойдёт» зависело бы от истории вставок в ECS (§12.24).
     let mut standing: Vec<(bool, &str, Entity, (i32, i32))> = stopped
         .iter()
-        .map(
-            |(
-                e,
-                id,
-                pos,
-                job,
-                haul,
-                rest,
-                study,
-                research,
-                craft,
-                equip,
-                eat,
-                hurt,
-                medic,
-                duty,
-            )| {
-                let at_work = job.is_some()
-                    || haul.is_some()
-                    || rest.is_some()
-                    || study.is_some()
-                    || research.is_some()
-                    || craft.is_some()
-                    || equip.is_some()
-                    || eat.is_some()
-                    || hurt.is_some()
-                    || medic.is_some()
-                    || duty.is_some();
-                (at_work, id.0.as_str(), e, (pos.x, pos.y))
-            },
-        )
+        .map(|(e, id, pos)| (!idle.contains(e), id.0.as_str(), e, (pos.x, pos.y)))
         .collect();
     standing.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
 

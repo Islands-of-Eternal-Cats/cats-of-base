@@ -222,28 +222,7 @@ pub(crate) fn assign_treat(
     mut commands: Commands,
     mut patients: Query<(Entity, &Position, &mut Healing)>,
     medics: Query<&Treating>,
-    free_cats: Query<
-        (Entity, &UnitId, &Position),
-        (
-            With<UnitId>,
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &UnitId, &Position), (With<UnitId>, Free)>,
 ) {
     if rules.max <= 0 {
         return;

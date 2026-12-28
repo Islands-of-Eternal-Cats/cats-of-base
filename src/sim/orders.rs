@@ -26,7 +26,7 @@ impl Sim {
     /// Одно место на всех, кто задачу отбирает — приказ игрока и заявка на
     /// вылазку. Забыть освободить чертёж можно ровно однажды, и площадка после
     /// этого навсегда останется за котом, который давно занят другим (§12.15).
-    pub(super) fn release_task(&mut self, cat: Entity) {
+    pub(crate) fn release_task(&mut self, cat: Entity) {
         if let Some(bp_e) = self.world.get::<Assignment>(cat).map(|a| a.0)
             && let Some(mut bp) = self.world.get_mut::<Blueprint>(bp_e)
         {

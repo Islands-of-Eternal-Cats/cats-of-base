@@ -646,27 +646,7 @@ pub(crate) fn assign_craft(
     // (§12.102): со складом раздатчик больше не разговаривает вовсе — материал
     // приезжает ногами, и «есть ли чем платить» здесь уже не вопрос.
     mut stacks: Query<(Entity, &Position, &mut Stack)>,
-    free_cats: Query<
-        (Entity, &UnitId, &Position),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &UnitId, &Position), Free>,
     // Вещи (§12.317): снесённый станок роняет завезённое своим состоянием.
     mut things: ThingsMut,
 ) {

@@ -19,6 +19,7 @@ mod recruits;
 mod science;
 mod skills;
 mod story;
+mod tasks;
 
 pub(crate) use build::*;
 pub(crate) use cats::*;
@@ -32,3 +33,4 @@ pub(crate) use recruits::*;
 pub(crate) use science::*;
 pub(crate) use skills::*;
 pub(crate) use story::*;
+pub(crate) use tasks::*;

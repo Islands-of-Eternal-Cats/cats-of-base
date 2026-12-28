@@ -51,6 +51,7 @@ mod skills;
 mod stats;
 mod structures;
 mod study;
+mod tasks;
 mod teams;
 mod tech_tree;
 mod terrain;

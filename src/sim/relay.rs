@@ -370,26 +370,11 @@ impl Sim {
                 Has<Order>,
                 Has<Path>,
             ), (
-                (
-                    Without<Assignment>,
-                    Without<Haul>,
-                    Without<Rest>,
-                    Without<Study>,
-                    Without<Researching>,
-                    Without<Crafting>,
-                    Without<Equipping>,
-                    Without<Eating>,
-                    Without<Healing>,
-                    Without<Treating>,
-                ),
-                (
-                    Without<Squad>,
-                    Without<OnDuty>,
-                    Without<Away>,
-                    Without<Posted>,
-                    Without<Enrolled>,
-                    Without<Carrying>,
-                ),
+                NoTask,
+                Without<Away>,
+                Without<Posted>,
+                Without<Enrolled>,
+                Without<Carrying>,
             )>();
             let needs = self.world.resource::<NeedRules>();
             q.iter(&self.world)

@@ -394,20 +394,7 @@ pub(crate) fn assign_equip(
             // Рюкзак (§12.499): приписка и что в нём уже лежит.
             (Option<&Kit>, Option<&Pack>),
         ),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Away>,
-        ),
+        (NoWork, Without<Away>),
     >,
     going: Query<&Equipping>,
     // Носильщики с приписанной вещью в лапах (§12.293): кот её не уступает и

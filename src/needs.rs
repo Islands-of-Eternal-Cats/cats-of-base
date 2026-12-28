@@ -283,28 +283,7 @@ pub(crate) fn assign_rest(
     auto: Res<AutoRest>,
     mut commands: Commands,
     resting: Query<(&Position, &Rest)>,
-    free_cats: Query<
-        (Entity, &Position, &Energy),
-        (
-            With<UnitId>,
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &Position, &Energy), (With<UnitId>, Free)>,
     // Ровно дополнение к `free_cats`: занят тот, у кого есть хоть одна задача
     // или маршрут. Два непересекающихся множества, поэтому кота не разберут
     // дважды — иначе первый проход выдал бы ему лежанку, а второй вторую.
@@ -515,20 +494,7 @@ pub(crate) fn assign_nap(
     idle: Query<
         (Entity, &UnitId, &Position, &Energy),
         (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            Without<Away>,
-            Without<Path>,
+            Free,
             // Приказ игрока — тоже дело, даже когда он невыполним: увести кота
             // с того места, куда его послали, значит объяснить игроку, что его
             // решение отменила усталость, которой ещё нет (§12.15).
@@ -689,26 +655,7 @@ pub(crate) fn doze(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
     needs: Res<NeedRules>,
-    mut cats: Query<
-        (&Position, &mut Energy),
-        (
-            With<UnitId>,
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    mut cats: Query<(&Position, &mut Energy), (With<UnitId>, Free)>,
 ) {
     for (pos, mut energy) in &mut cats {
         let tile = map.tile_at(pos.x, pos.y);

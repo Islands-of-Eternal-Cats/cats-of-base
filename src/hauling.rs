@@ -199,24 +199,7 @@ pub(crate) fn assign_hauls(
             Option<&Carrying>,
             Option<&Carry>,
         ),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
+        Free,
     >,
 ) {
     // Что уже везут к каждому адресату — по самим носильщикам, а не по claim'у
@@ -732,24 +715,7 @@ pub(crate) fn assign_tidy(
             Option<&Carrying>,
             Option<&Carry>,
         ),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
+        Free,
     >,
     // Вещи (§12.317): груз под ноги ложится со своей прочностью.
     mut things: ThingsMut,

@@ -69,27 +69,7 @@ pub(crate) fn assign_research(
     mut stacks: Query<(Entity, &Position, &mut Stack)>,
     structs: Res<StructureRules>,
     placed: Query<&Structure>,
-    free_cats: Query<
-        (Entity, &UnitId, &Position, Option<&Skills>),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &UnitId, &Position, Option<&Skills>), Free>,
     // Вещи (§12.317): снесённая лаборатория роняет образец своим состоянием.
     mut things: crate::things::ThingsMut,
 ) {

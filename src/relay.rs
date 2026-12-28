@@ -162,25 +162,7 @@ pub(crate) fn assign_relay(
     // Одолженные дежурные (§12.468): их приписка живёт, пока жива вылазка
     // стола.
     lent: Query<(Entity, &Posted, Has<OnDuty>)>,
-    free_cats: Query<
-        (Entity, &UnitId, &Position, &Posted),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<Squad>,
-            Without<OnDuty>,
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &UnitId, &Position, &Posted), Free>,
 ) {
     // Кому помогать (§12.278, §12.285): связь именная — радист приписан к
     // **столу** отряда и нужен, только пока у этого отряда есть вылазка.

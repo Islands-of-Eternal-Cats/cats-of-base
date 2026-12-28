@@ -559,27 +559,7 @@ pub(crate) fn assign_jobs(
     mut blueprints: Query<(Entity, &mut Blueprint)>,
     piles: Query<(&Position, &Stack)>,
     cats: Query<(&Position, Option<&Path>), With<UnitId>>,
-    free_cats: Query<
-        (Entity, &UnitId, &Position),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            // Пленного нет на базе, и отряда за ним больше нет (§12.40):
-            // фильтр по `Squad` его бы не поймал, а работа поймала бы.
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_cats: Query<(Entity, &UnitId, &Position), Free>,
 ) {
     // Яму оставляет только снос основания (§12.237): снятая постройка
     // оставляет пол, доступ не отрезает и очереди от берега не ждёт.

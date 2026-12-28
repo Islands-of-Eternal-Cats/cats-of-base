@@ -1616,25 +1616,7 @@ pub(crate) fn gather_squad(
     // Свободные — те же фильтры, что у `assign_relay`. С дела радиста снимает
     // сама заявка (`launch_at`), как бойца: ждать, пока он освободится сам,
     // значило ждать вечно — стройка и подвоз идут сплошняком.
-    free_ops: Query<
-        (Entity, &Posted, &UnitId, &Position),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<Squad>,
-            Without<OnDuty>,
-            Without<Away>,
-            Without<Path>,
-        ),
-    >,
+    free_ops: Query<(Entity, &Posted, &UnitId, &Position), Free>,
 ) {
     if missions.is_empty() {
         return;

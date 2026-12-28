@@ -59,25 +59,7 @@ pub(crate) fn assign_eat(
     techs: Res<Techs>,
     food: Res<FoodRules>,
     mut commands: Commands,
-    cats: Query<
-        (Entity, &UnitId, &Position, &Fed),
-        (
-            Without<Assignment>,
-            Without<Haul>,
-            Without<Rest>,
-            Without<Study>,
-            Without<Researching>,
-            Without<Crafting>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Healing>,
-            Without<Treating>,
-            Without<OnDuty>,
-            Without<Squad>,
-            Without<Path>,
-            Without<Away>,
-        ),
-    >,
+    cats: Query<(Entity, &UnitId, &Position, &Fed), Free>,
     // Отряд на сборе (§12.370): кот идёт к столу или шлюзу, маршрут у него
     // есть, но поесть перед вылазкой ему можно — как за снаряжением (§12.34).
     // Спящего, раненого и идущего одеваться не трогаем: их ждут и так.
