@@ -32,7 +32,7 @@ import { esc } from "../ui/text.js";
 import { portraitUrl } from "../ui/portrait.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
-import { hexOfCode, sameHex } from "./places.js";
+import { hexOfCode, placeAt, sameHex } from "./places.js";
 
 // Путь отряда на карте штаба, который ещё впереди (§12.532): первая точка — где
 // отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Гексы и
@@ -47,6 +47,14 @@ function tripAhead(m) {
   // Туда линия кончается в точке задания, а не вдоль дороги за ней (§12.582) —
   // так же, как до отправки. Отряд, вышедший на дорогу, идёт без линии.
   return m.along ? [at] : smoothTrail([at, b, ...rest]);
+}
+
+// Гекс, где путь кончается и своего значка нет (§12.600): туда ставят кольцо.
+// Участок, логово и База отмечают себя сами, а стоящему отряду идти некуда.
+function tripEnd(m) {
+  if (m.along || m.trail.length < 2) return null;
+  const p = placeAt(m.trail.at(-1));
+  return p.home || p.site >= 0 || p.lair ? null : p.hex;
 }
 
 // Центр участка на карте: туда приходит подход к нему.
@@ -91,6 +99,8 @@ export function syncRaidTrips() {
   // не работает, пока стоит время.
   layer.ownerSVGElement?.classList.toggle("paused", speed === 0);
   const seen = new Set();
+  // Сколько отрядов уже отметили гекс: кольца встают одно в другом.
+  const ends = new Map();
   missionsOut.forEach((m) => {
     const { how, ahead } = tripStand(m);
     // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
@@ -105,6 +115,7 @@ export function syncRaidTrips() {
       g.innerHTML =
         `<polyline class="map-trip-path"/>` +
         `<polyline class="map-trip-radio"/>` +
+        `<circle class="map-trip-end"/>` +
         `<g class="map-trip-mark"></g>`;
       layer.appendChild(g);
     }
@@ -130,6 +141,21 @@ export function syncRaidTrips() {
       radio.style.display = live ? "" : "none";
     const tag = tripTag(m);
     g.style.setProperty("--squad", tag.tint);
+    const ring = g.querySelector(".map-trip-end");
+    const end = tripEnd(m);
+    ring.style.display = end ? "" : "none";
+    if (end) {
+      const nth = ends.get(String(end)) ?? 0;
+      ends.set(String(end), nth + 1);
+      const [cx, cy] = siteHexPx(end);
+      ring.setAttribute("cx", cx.toFixed(1));
+      ring.setAttribute("cy", cy.toFixed(1));
+      ring.setAttribute("r", 9 + nth * 6);
+      // Заливка прячет хвост пунктира внутри кольца; внешнее не закрывает
+      // внутреннего.
+      ring.classList.toggle("outer", nth > 0);
+      ring.style.setProperty("--squad", tripTint(m));
+    }
     const mark = g.querySelector(".map-trip-mark");
     markTrip(mark, m);
     const html = tripStackSvg(m);
@@ -161,8 +187,10 @@ export function syncRaidTrips() {
 function markTrip(el, m) {
   const key = tripFold(m);
   if (el.dataset.trip !== key) el.dataset.trip = key;
-  el.style.setProperty("--squad", tripOn(m) ? "#e2c46a" : tripTag(m).tint);
+  el.style.setProperty("--squad", tripTint(m));
 }
+
+const tripTint = (m) => (tripOn(m) ? "#e2c46a" : tripTag(m).tint);
 
 // Куда пойдёт отряд, пока цель только выбрана (§12.511): тот же пунктир, что
 // у ушедшего (`syncRaidTrips`), — сглаженный, но золотой, как сам выбор: цвет

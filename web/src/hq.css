@@ -343,6 +343,16 @@
   stroke-width: calc(2 * var(--px, 1px));
   stroke-dasharray: calc(5 * var(--px, 1px)) calc(5 * var(--px, 1px));
 }
+/* Куда идёт отряд, если на гексе нет своего значка (§12.600). */
+.hq .map-trip-end {
+  fill: #141b20;
+  stroke: var(--squad, var(--accent));
+  stroke-width: calc(2 * var(--px, 1px));
+  pointer-events: none;
+}
+.hq .map-trip-end.outer {
+  fill: none;
+}
 /* Очаг: заштрихованные гексы с красной кромкой. */
 .hq .map-hatch-line {
   stroke: #f07c70;
