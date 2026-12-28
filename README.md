@@ -45,7 +45,7 @@ concept.md). **Черновой план POC пройден целиком, св
 
 - **Симуляция** — `src/` (bevy_ecs), авторитетна и детерминирована.
 - **Контент** — `assets/rulesets/core.yaml` (стиль OpenXcom Extended).
-- **Рендер/UI** — `web/src/main.js` (PixiJS), `web/src/state.js`, `web/src/ui/`, `web/src/windows/`, `web/src/hq/` (штаб), «тонкий» вид.
+- **Рендер/UI** — `web/src/main.js` (PixiJS), `web/src/state.js`, `web/src/ui/`, `web/src/windows/`, `web/src/hq/` (штаб), `web/src/panels/` (панели на карте), «тонкий» вид.
 - **Тик/связь** — `web/src/worker.js`: фиксированный `dt`, скорость = тиков/сек.
 
 ## Требования

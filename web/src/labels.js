@@ -150,6 +150,8 @@ export function pawsLine(e) {
   );
 }
 
+// Название вылазки по индексу палитры — панели узла и миссии говорят о ней
+// одним и тем же словом.
 export function missionLabel(def) {
   // Полевой отряд без заказа (§12.498): `def` −1.
   if (def < 0) return "снаружи";
@@ -277,4 +279,14 @@ export function structOfTile(def) {
 export function factionName(id) {
   const f = (meta?.factions ?? []).find((v) => v.id === id);
   return f?.label || id || "";
+}
+
+export function topicLabel(def) {
+  const d = (meta.research ?? [])[def];
+  return d?.label || d?.id || "?";
+}
+
+export function techLabel(id) {
+  const def = (meta.research ?? []).find((r) => r.id === id);
+  return def?.label || id;
 }

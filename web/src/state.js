@@ -122,6 +122,8 @@ export let exitSeen = null;
 
 export const orders = new Map(); // id -> { x, y } (заданная цель, для метки)
 
+export let soundQuiet = true;
+
 // --- рука игрока ---
 
 export let mode = "cursor"; // 'cursor' | 'build'
@@ -209,6 +211,10 @@ export function setExitSeen(v) {
   exitSeen = v;
 }
 
+
+export function setSoundQuiet(v) {
+  soundQuiet = v;
+}
 
 // Из снимка — двумя порциями: `renderSnapshot` между ними рисует котов и шапку.
 export function takeWorld(snap) {

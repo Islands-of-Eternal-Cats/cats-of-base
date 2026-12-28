@@ -13,6 +13,10 @@ export let syncRadioPop;
 export let slotHost;
 export let syncDossier;
 export let setSpeed;
+export let unitsAt;
+export let cellIsArmed;
+export let openNewsTarget;
+export let toggleToolDoor;
 
 export function bindLate(fns) {
   ({
@@ -24,5 +28,9 @@ export function bindLate(fns) {
     slotHost,
     syncDossier,
     setSpeed,
+    unitsAt,
+    cellIsArmed,
+    openNewsTarget,
+    toggleToolDoor,
   } = fns);
 }
