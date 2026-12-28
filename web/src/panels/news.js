@@ -192,20 +192,14 @@ export function renderNews(snap) {
   if (topics.size) {
     const key = "topic:group";
     keep.add(key);
-    let row = newsRows.get(key);
-    if (!row) {
-      if (!soundQuiet) play("news");
-      row = document.createElement("div");
-      row.className = "newsrow";
-      row.dataset.kind = "topic";
-      row.dataset.def = "-1";
-      row.dataset.key = key;
-      row.innerHTML =
+    const row =
+      newsRows.get(key) ??
+      newsRow(
+        key,
+        { kind: "topic", def: -1 },
         '<span class="news-kind">в лаборатории появились</span>' +
-        '<span class="news-label">новые темы</span>' +
-        '<button class="tool news-x" data-tip="Прочитал">×</button>';
-      newsRows.set(key, row);
-    }
+          '<span class="news-label">новые темы</span>',
+      );
     row.dataset.keys = fresh.map(newsKey).join("|");
     order.push(row);
   }
@@ -225,23 +219,18 @@ export function renderNews(snap) {
     keep.add(key);
     let row = newsRows.get(key);
     if (!row) {
-      if (!soundQuiet) play("news");
-      row = document.createElement("div");
-      row.className = "newsrow";
-      row.dataset.kind = n.kind;
-      row.dataset.def = n.def;
-      row.dataset.key = key;
       const [kind, label] = newsText(n);
       // Значок «i» стоит **до** «×» и ведёт в справочник, а сама строка
       // по-прежнему ведёт к действию (§12.204): новость это предложение
       // сделать, а не почитать, — подменять одно другим значило бы отменить
       // §12.75, где решение живёт там, где видна его цена.
-      row.innerHTML =
+      row = newsRow(
+        key,
+        n,
         wikiMark(newsWikiKey(n)) +
-        `<span class="news-kind${n.opened ? "" : " gone"}">${kind}</span>` +
-        `<span class="news-label">${label}</span>` +
-        '<button class="tool news-x" data-tip="Прочитал">×</button>';
-      newsRows.set(key, row);
+          `<span class="news-kind${n.opened ? "" : " gone"}">${kind}</span>` +
+          `<span class="news-label">${label}</span>`,
+      );
     }
     order.push(row);
   }
@@ -253,6 +242,21 @@ export function renderNews(snap) {
   }
 }
 
+// Новая строка стопки — одна разметка на всех: новость, сводка тем и причина
+// (§12.594). `loud` — причина молчит: звенит тема, к которой она приложена.
+function newsRow(key, { kind, def }, html, loud = true) {
+  if (loud && !soundQuiet) play("news");
+  const row = document.createElement("div");
+  row.className = "newsrow";
+  row.dataset.kind = kind;
+  row.dataset.def = def;
+  row.dataset.key = key;
+  row.innerHTML =
+    html + '<button class="tool news-x" data-tip="Прочитал">×</button>';
+  newsRows.set(key, row);
+  return row;
+}
+
 // Строка-причина к теме, открытой котом с навыком (`mastered`, §12.259):
 // «Мурка достигает 3 лвл науки и может учить». Живёт по ключу своей темы,
 // гаснет вместе с ней. Требования нет — `null`.
@@ -260,25 +264,22 @@ function masteryCauseRow(n) {
   const need = meta?.research?.[n.def]?.mastered;
   if (!(need instanceof Map) || need.size === 0) return null;
   const key = `${newsKey(n)}:who`;
-  let row = newsRows.get(key);
-  if (row) return row;
+  const old = newsRows.get(key);
+  if (old) return old;
   const [skillId, lvl] = [...need.entries()][0];
   const skill = (meta?.skills ?? []).findIndex((s) => s.id === skillId);
   const who = (lastSnap?.entities ?? []).find(
     (e) => (e.skills?.[skill]?.level ?? 0) >= lvl,
   );
   const sk = skillLabel(skillId).toLowerCase().replace(/а$/, "и");
-  row = document.createElement("div");
-  row.className = "newsrow";
-  row.dataset.kind = n.kind;
-  row.dataset.def = n.def;
-  row.dataset.key = key;
-  row.dataset.keys = newsKey(n);
-  row.innerHTML =
+  const row = newsRow(
+    key,
+    n,
     `<span class="news-label"><b>${esc(who?.id ?? "Учёный")}</b> ` +
-    `<span class="news-kind">достигает ${lvl} лвл ${esc(sk)} и может учить</span></span>` +
-    '<button class="tool news-x" data-tip="Прочитал">×</button>';
-  newsRows.set(key, row);
+      `<span class="news-kind">достигает ${lvl} лвл ${esc(sk)} и может учить</span></span>`,
+    false,
+  );
+  row.dataset.keys = newsKey(n);
   return row;
 }
 
