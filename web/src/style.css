@@ -3432,7 +3432,7 @@ body.rail-wide #screenbar .door-label {
   fill: var(--muted);
 }
 /* Неразведанный участок (§12.320) — силуэт: пунктирный контур и «?», без
-   ореола, знака, имени и курсора-руки. Место и рёбра остаются — карта мерит
+   ореола, знака и имени. Место и рёбра остаются — карта мерит
    расстояния, и очагу есть куда ползти. */
 .map-fog-mark {
   display: none;
@@ -3441,9 +3441,6 @@ body.rail-wide #screenbar .door-label {
   font-weight: 700;
   text-anchor: middle;
   pointer-events: none;
-}
-.map-site.fog {
-  cursor: default;
 }
 .map-site.fog .map-fog-mark {
   display: inline;

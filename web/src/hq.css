@@ -329,7 +329,7 @@
 .map-home .map-hex {
   transition: scale 0.15s;
 }
-.map-site:not(.fog):is(:hover, .on) :is(.map-ring, .map-hex),
+.map-site:is(:hover, .on) :is(.map-ring, .map-hex),
 .map-home:is(:hover, .on) .map-hex {
   scale: 1.12;
 }

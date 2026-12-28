@@ -14058,6 +14058,27 @@ let mapGo = null;
 function goAim() {
   return mapGo && mapPick < 0 && mapSpot < 0 ? mapGo : null;
 }
+// Участок, на гексе которого стоит выбор «Дойти сюда» (§12.565); `-1` — гекс пуст.
+function goSite() {
+  const aim = goAim();
+  return aim
+    ? (meta?.sites ?? []).findIndex((s) => s.at[0] === aim[0] && s.at[1] === aim[1])
+    : -1;
+}
+// Есть ли на участке дело: заказ (закрытый доверием тоже), отряд в деле или
+// пленный. Дела нет — место выбирается гексом под «Дойти сюда» (§12.565).
+function siteBusy(i) {
+  return (
+    (meta?.missions ?? []).some((_, k) => !hiddenRaid(k) && raidAtSite(k, i)) ||
+    missionsOut.some(
+      (m) =>
+        m.site === i &&
+        !raidDone(m) &&
+        !(m.field?.live && m.field.goal !== "work"),
+    ) ||
+    (lastSnap?.entities ?? []).some((e) => e.captive && e.held_at === i)
+  );
+}
 // Точка полотна карты штаба → гекс (§12.509): обратное к `siteHexPx`. Ставит
 // `buildSiteGraph`.
 let sitePxHex = null;
@@ -14721,7 +14742,10 @@ function plannedTrail() {
       go.at[0] === aim[0] &&
       go.at[1] === aim[1] &&
       `${go.x},${go.y},${aim.join(",")}` === goAimSent;
-    const route = fresh && !go.here ? (go.route ?? []) : [];
+    const route = fresh && !go.here ? [...(go.route ?? [])] : [];
+    // Встанут рядом с логовом (`GoSnap::beside`), а план ведёт до места, куда
+    // щёлкнули (§12.565): обрыв за гекс до «?» читался ошибкой.
+    if (route.length && go.beside) route.push(aim);
     if (route.length < 2) return [];
     const line = route.map(siteHexPx);
     // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),
@@ -15097,7 +15121,17 @@ function syncRaidMap() {
       )
     : null;
   if (found) aimLair(found);
-  const pick = pickedSite();
+  // Дело на участке кончилось или появилось, пока он выбран (§12.565): выбор
+  // места остаётся, меняется карточка — заказ или «Дойти сюда».
+  if (mapPick >= 0 && mapSpot < 0 && !siteBusy(mapPick)) {
+    mapGo = meta.sites[mapPick].at;
+    mapPick = -1;
+    mapHome = false;
+  } else if (goSite() >= 0 && siteBusy(goSite())) {
+    mapPick = goSite();
+    mapGo = null;
+  }
+  const pick = Math.max(pickedSite(), goSite());
   // Кто куда идёт: цель вылазки заморожена в заявке (§12.22), и по ней участок
   // метится пунктирным кольцом, а сам отряд стоит значком на пути
   // (`syncRaidTrips`, §12.292).
@@ -15282,9 +15316,13 @@ function pickedPlace() {
     const seen = shownLairs().find(
       (l) => l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
     );
-    return seen
-      ? { name: lairLabel(seen), about: `${spanText(seen.seen)} назад` }
-      : { name: "Гекс", about: "" };
+    if (seen)
+      return { name: lairLabel(seen), about: `${hoursText(seen.seen)} назад` };
+    const i = goSite();
+    if (i < 0) return { name: "Гекс", about: "" };
+    return sites[i]?.met === false
+      ? { name: "Неизвестное место", about: "" }
+      : { name: siteLabel(i), about: siteAbout(i) };
   }
   if (mapSpot >= 0) {
     const l = lairAt(mapSpot);
@@ -22041,10 +22079,10 @@ function buildSiteGraph(holder) {
   // участка, на который игрок не кликал, но чью карточку видел.
   marks.forEach((g, i) => {
     g.onmousedown = (e) => {
-      // Неразведанный участок не выбирается (§12.320): колонке нечего о нём
-      // сказать, а подпись под картой назвала бы его по имени.
-      if (g.classList.contains("fog")) return;
-      pickSite(i);
+      // Дела на участке нет или он не разведан — туда можно просто дойти, как
+      // на любой гекс (§12.565).
+      if (siteBusy(i)) pickSite(i);
+      else aimGo(meta.sites[i].at);
     };
   });
   return marks;
@@ -22576,7 +22614,9 @@ function tripPlace(m) {
     const l = lairAt(m.spot);
     return l ? lairLabel(l) : "Гекс очага";
   }
-  return meta?.missions?.[m.def]?.nearby ? "База" : missionLabel(m.def);
+  const def = meta?.missions?.[m.def];
+  if (!def) return "";
+  return def.nearby ? "База" : missionLabel(m.def);
 }
 const tripWhere = (m) => [tripPlace(m), tripPhase(m)].filter(Boolean).join(" · ");
 
@@ -23421,9 +23461,26 @@ function goCrewHtml(go, node) {
 
 // Карточка «Дойти сюда» (§12.509) — одна на отряд дома и снаружи. `null` —
 // гекс не выбран или идти некому (§12.528).
+// Зачем идти на гекс (§12.565): к следу рейдеров и на «?» — на разведку.
+function goTitle(aim) {
+  if (shownLairs().some((l) => !l.known && l.at[0] === aim[0] && l.at[1] === aim[1]))
+    return "Подойти и разведать";
+  return sites[goSite()]?.met === false ? "Дойти и разведать" : "Дойти сюда";
+}
+// Гекс выбран, а идти некому (§12.565): тот же вопрос, что у заказа.
+function goAskHtml(aim) {
+  if (atHome()) return null;
+  return (
+    `<h2>${goTitle(aim)}</h2>` +
+    '<div class="card-verdict bad">Кто пойдёт?</div>' +
+    '<div class="card-sub">отметьте группу или котов слева</div>' +
+    '<div class="card-act"><button class="card-go off">Никто не выбран</button></div>'
+  );
+}
 function goCardHtml(raid, node, bare = false) {
   const aim = goAim();
-  if (!aim || !node || (node.nearby && !nearbyPick.size)) return null;
+  if (!aim) return null;
+  if (!node || (node.nearby && !nearbyPick.size)) return goAskHtml(aim);
   const go = lastSnap?.go;
   const fresh =
     go &&
@@ -23440,7 +23497,7 @@ function goCardHtml(raid, node, bare = false) {
       : "Выйти и встать у порога"
     : fresh && go.beside
       ? "Подойти и разведать"
-      : "Дойти сюда";
+      : goTitle(aim);
   if (!fresh) return `<h2>${title}</h2>`;
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
   const road = go.linked_road;
@@ -23521,7 +23578,9 @@ function quitWarn(m) {
 // работает, чем кончится. Вместо «Отправить» — вернуть их.
 function tripCard(m) {
   const def = rankedDef(m.def, m.spot);
-  const live = m.field?.live && m.field.goal !== "work";
+  // Собираются просто дойти (§12.565): заказа нет, и меряться силой не с чем.
+  const walk = !m.away && !meta?.missions?.[m.def];
+  const live = walk || (m.field?.live && m.field.goal !== "work");
   // У отряда снаружи заголовок — он сам: заказа нет, а «Без заказа» отвечало на
   // вопрос, которого никто не задавал.
   const who = raidHead(m).name;
@@ -23549,7 +23608,9 @@ function tripCard(m) {
     .join(", ");
   const got = missionLoot(def, lootShare(m), !!m.samples, m.loot, m.gather, true);
   const carried = carriedChips(m.field?.carried);
-  const rows = live
+  const rows = walk
+    ? [["Срок", hoursText(m.total), [linkText]]]
+    : live
     ? [
         [
           "До базы",
@@ -23577,7 +23638,9 @@ function tripCard(m) {
         sidesFact(def, m.fame),
       ];
   const at = ` data-x="${m.x}" data-y="${m.y}"`;
-  const home = live
+  const home = walk
+    ? false
+    : live
     ? m.field.goal !== "home"
     : m.field && (m.phase === "travel" || m.phase === "work");
   const rule = ruleOfRaid(m);
@@ -23673,7 +23736,7 @@ function syncRaidCards(raid, node) {
       : null);
   const base = atHome();
   const spot = !base && mapSpot >= 0;
-  const pick = !base && !spot && !goAim() ? pickedSite() : -1;
+  const pick = base || spot ? -1 : goAim() ? goSite() : pickedSite();
   // Заказ без места — вылазка за своим: стоит там, где держат пленного.
   const held = (lastSnap?.entities ?? []).some(
     (e) => e.captive && e.held_at === pick,

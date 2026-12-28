@@ -224,6 +224,30 @@ fn a_squad_passing_by_reveals_a_lair() {
     assert!(sim.lair(CAMPS[0]).is_none(), "взял и стоит снаружи дальше");
 }
 
+/// Дошедший до неразведанного участка его открывает, и навсегда (§12.565).
+#[test]
+fn a_squad_reaching_an_unknown_site_reveals_it() {
+    let (mut sim, _) = lair_world();
+    let site = sim.set_site("Отстойник", (2, 0));
+    sim.tick();
+    assert!(!sim.site_met(site), "дела там нет — «?»");
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code([2, 0])));
+    let mut walked = 0;
+    while sim.field_now().map(|f| f.at) != Some([2, 0]) {
+        assert!(!sim.site_met(site), "ещё не дошли");
+        sim.tick();
+        walked += 1;
+        assert!(walked < 200, "отряд так и не дошёл");
+    }
+    sim.tick();
+    assert!(sim.site_met(site), "дошли — разведан");
+    let e = sim.only_mission();
+    let (x, y) = sim.world.get::<Mission>(e).expect("вылазка").key();
+    assert!(sim.field_home(x, y));
+    sim.tick_n(200);
+    assert!(sim.site_met(site), "и остаётся разведанным");
+}
+
 /// Посланный прямо на «?» встаёт перед ним, раскрывает и ждёт приказа (§12.554).
 #[test]
 fn a_squad_sent_to_a_mark_stops_beside_it() {

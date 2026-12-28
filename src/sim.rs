@@ -1266,6 +1266,15 @@ impl Sim {
                 }
             }
         }
+        // Отряд дошёл — место разведано (§12.565), есть там дело или нет.
+        let mut q = self.world.query::<&Mission>();
+        let scouts: Vec<Hex> = q
+            .iter(&self.world)
+            .filter(|m| m.gone)
+            .map(|m| m.field.at)
+            .collect();
+        let sites = &self.world.resource::<SiteRules>().0;
+        found.extend((0..count).filter(|&i| scouts.contains(&sites[i].at)));
         let mut met = self.world.resource_mut::<SitesMet>();
         for site in found {
             met.mark(site);
