@@ -440,9 +440,9 @@ export function initHqClicks() {
     const x = Number(b.dataset.x);
     const y = Number(b.dataset.y);
     const code = Number(b.dataset.code);
-    if (b.dataset.field && b.dataset.home)
-      sendAction({ type: "fieldHome", x, y });
-    else if (b.dataset.field) sendAction({ type: "fieldGo", x, y, site: code });
+    const { cmd } = b.dataset;
+    if (cmd === "fieldHome") sendAction({ type: cmd, x, y });
+    else if (cmd === "fieldGo") sendAction({ type: "fieldGo", x, y, site: code });
     else {
       // Состав любой (§12.523): отряды, свободные коты или и те и другие.
       const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));

@@ -916,10 +916,7 @@ fn the_reach_agrees_with_the_go_card_at_home_and_outside() {
     );
     sim.set_go_aim(GATE.0, GATE.1, 2, 0);
     let go = sim.go_snap().expect("карточка");
-    assert_eq!(
-        go.why, "gathering",
-        "приказать нельзя — причина на карточке"
-    );
+    assert_eq!(go.why, "same", "сюда он уже и собирается");
     assert_eq!(go.crew, ["a", "b"], "и видно, кто идёт");
     sim.tick_until_away("a");
     sim.tick_n(3 * PACE as usize);
@@ -1290,5 +1287,88 @@ fn a_raid_survives_a_save_on_its_way() {
         assert_eq!(loaded.field_now(), live.field_now());
         live.tick();
         loaded.tick();
+    }
+}
+
+/// Отряд, который ещё не вышел, принимает другой приказ (§12.596): прежняя
+/// заявка снята, новая собрана теми же котами, и брифинг идёт с начала.
+#[test]
+fn a_gathering_squad_takes_a_new_order_and_briefs_again() {
+    let (mut sim, near, far) = field_world();
+    sim.set_brief(1, 10);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert!(sim.launch_nodes(near, vec![GATE.0, GATE.1], cats(&["b"]), -1));
+    let brief = |sim: &mut Sim| {
+        let e = sim.only_mission();
+        sim.world.get::<Mission>(e).expect("вылазка").brief
+    };
+    let mut left = 100;
+    while brief(&mut sim) < 5 {
+        sim.tick_n(1);
+        left -= 1;
+        assert!(left > 0, "брифинг не начался");
+    }
+    let table = {
+        let e = sim.only_mission();
+        sim.world.get::<Mission>(e).expect("вылазка").node
+    };
+    assert!(
+        !sim.field_order(GATE.0, GATE.1, near, -1),
+        "тот же заказ сборы не сбивает"
+    );
+    assert_eq!(brief(&mut sim), 5);
+
+    assert!(sim.field_order(GATE.0, GATE.1, far, -1), "другой заказ");
+    let e = sim.only_mission();
+    let m = sim.world.get::<Mission>(e).expect("вылазка");
+    assert_eq!((m.def, m.node), (far, table), "за тем же столом");
+    assert!(m.brief <= 1, "брифинг сначала");
+    assert_eq!(sim.crew_of(e).len(), 2, "оба кота на месте");
+
+    assert!(sim.field_go(GATE.0, GATE.1, spot_code([2, 0])), "и на гекс");
+    assert!(
+        !sim.field_go(GATE.0, GATE.1, spot_code([2, 0])),
+        "туда уже собираются"
+    );
+    assert!(brief(&mut sim) <= 1);
+    sim.tick_until_away("a");
+    assert!(sim.is_away("b"), "ушли вместе");
+    assert_eq!(sim.missions_now(), 1);
+}
+
+/// Новый приказ невозможен — прежний остаётся, и отряд уходит по нему.
+#[test]
+fn a_refused_new_order_keeps_the_old_one() {
+    let (mut sim, near, far) = field_world();
+    sim.set_needs(100, 0, 0);
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert!(sim.launch_nodes(near, vec![GATE.0, GATE.1], Vec::new(), -1));
+    let e = sim.only_mission();
+    assert!(!sim.field_go(GATE.0, GATE.1, spot_code([90, 0])), "далеко");
+    assert!(
+        !sim.reassign(e, |_, _, _, _| false),
+        "отказ самой заявки тоже"
+    );
+    assert_eq!(sim.only_mission(), e);
+    assert_eq!(sim.world.get::<Mission>(e).expect("вылазка").def, near);
+    sim.tick_until_away("a");
+    assert!(sim.mission_of(far).is_none());
+}
+
+/// Ворота и команда сходятся по каждому заказу, пока отряд дома: что карточка
+/// обещает, то заявка берёт.
+#[test]
+fn the_home_gate_agrees_with_the_order() {
+    for order in 0..3 {
+        let (mut sim, near, far) = field_world();
+        let shut = sim.set_mission(2, 10, &[(0, 1)]);
+        sim.world.resource_mut::<MissionRules>().0[shut].requires = 99;
+        assert!(sim.enlist("a", GATE.0, GATE.1));
+        assert!(sim.launch_nodes(near, vec![GATE.0, GATE.1], Vec::new(), -1));
+        let e = sim.only_mission();
+        let def = [near, far, shut][order];
+        let open = sim.field_gate(e, def, None).0.is_empty();
+        assert_eq!(open, def == far);
+        assert_eq!(sim.field_order(GATE.0, GATE.1, def, -1), open);
     }
 }

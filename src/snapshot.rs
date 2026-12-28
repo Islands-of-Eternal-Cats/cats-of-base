@@ -1636,10 +1636,11 @@ pub(crate) struct MissionSnap {
     pub(crate) fame_paid: i32,
     /// Доля запаса образцов в процентах (§12.267), как `NodeSnap::gathers`.
     pub(crate) gather: i32,
-    /// Отряд снаружи как фигура на карте (§12.498). `None` — отряд
-    /// на базе или приказ ему сейчас не отдать (причина — `field_why`).
+    /// Отряд как адресат приказа (§12.498): снаружи — фигура на карте, ещё не
+    /// вышел — стоит на гексе базы (§12.596). `None` — приказ ему сейчас не
+    /// отдать (причина — `field_why`).
     pub(crate) field: Option<FieldSnap>,
-    /// Почему полевого приказа сейчас нет: `home` (ещё на базе) · `free`
+    /// Почему приказа сейчас нет: `free`
     /// («Пошарить рядом» без стола) · `auto` (отряд на автоправиле).
     pub(crate) field_why: String,
 }
@@ -1765,7 +1766,7 @@ pub(crate) struct GoSnap {
     /// рисует по нему пунктир ещё до отправки и прямую в JS не считает.
     pub(crate) route: Vec<[i32; 2]>,
     /// Тег отказа; пусто — можно. Отряд дома: `empty` · `auto` · `notable` ·
-    /// `tables` · `gathering`, снаружи — теги `field_go_gate` и `here` · `going`; у
+    /// `tables` · `gathering` · `same` (уже собирается сюда), снаружи — теги `field_go_gate` и `here` · `going`; у
     /// обоих — `hurt` · `tired` · `hungry`.
     pub(crate) why: String,
     /// Тиков ходьбы туда и оттуда домой.

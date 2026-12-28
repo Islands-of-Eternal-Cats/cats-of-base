@@ -294,7 +294,7 @@ impl Sim {
     }
 
     /// Отряд миссии: кто в нём и ушёл ли он уже с базы.
-    pub(super) fn crew_of(&mut self, mission: Entity) -> Vec<(Entity, bool)> {
+    pub(crate) fn crew_of(&mut self, mission: Entity) -> Vec<(Entity, bool)> {
         let mut q = self.world.query::<(Entity, &Squad, Option<&Away>)>();
         q.iter(&self.world)
             .filter(|(_, squad, _)| squad.0 == mission)
@@ -306,12 +306,20 @@ impl Sim {
     /// и когда игрок уводит бойца приказом: состав выбран поимённо, заменить
     /// выбывшего некем, а молча зависшая вылазка хуже честного роспуска.
     pub(super) fn disband(&mut self, mission: Entity) {
-        for (cat_e, _) in self.crew_of(mission) {
+        self.dismiss_crew(mission);
+        self.world.entity_mut(mission).despawn();
+    }
+
+    /// Отпустить котов вылазки — первая половина отмены, одна на роспуск и на
+    /// новый приказ собирающемуся отряду (`reassign`). Отдаёт, кого отпустили.
+    pub(super) fn dismiss_crew(&mut self, mission: Entity) -> Vec<Entity> {
+        let cats: Vec<Entity> = self.crew_of(mission).into_iter().map(|(e, _)| e).collect();
+        for &cat_e in &cats {
             self.world
                 .entity_mut(cat_e)
                 .remove::<(Squad, Path, Stride)>();
         }
-        self.world.entity_mut(mission).despawn();
+        cats
     }
 
     /// Отправить названных котов на миссию `def` (индекс в палитре `map_meta`).

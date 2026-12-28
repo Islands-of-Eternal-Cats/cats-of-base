@@ -482,7 +482,7 @@ export function raidGate(i, node) {
   };
 }
 
-// Прогноз отряда снаружи по этому заказу (§12.508): у логова — по выбранной на
+// Прогноз отряда в деле по этому заказу (§12.508): у зачистки и логова — по выбранной на
 // карте цели (`FieldSnap::aims`), у прочих — по заказу. Форма одна.
 export function fieldPlan(fm, i) {
   const f = fm.field;
@@ -561,8 +561,9 @@ function trustLines(node, here) {
 
 // Отказы полевого приказа словом (`field_gate`, `field_go_gate`, §12.498).
 const FIELD_WHY = {
-  home: "отряд ещё на базе",
-  same: "отряд уже делает этот заказ",
+  tables: "все столы брифинга заняты — выйти не с чего",
+  notable: "нужен стол брифинга — без него далеко не уходят",
+  same: "отряд уже занят этим заказом",
   auto: "группа на автоправиле — снимите правило",
   story: "этот заказ отряду снаружи не взять",
   closed: "заказ сейчас закрыт",
@@ -583,10 +584,8 @@ const SORTIE_TIP =
 // `FIELD_WHY` («дойти, сделать и вернуться» тут без «сделать»).
 const GO_WHY = {
   empty: "идти некому — в группе никого",
-  notable: "нужен стол брифинга — без него далеко не уходят",
-  auto: "группа на автоправиле — снимите правило",
-  tables: "все столы брифинга заняты — выйти не с чего",
-  gathering: "отряд собирается у шлюза",
+  gathering: "одна из групп уже в деле",
+  same: "отряд уже собирается сюда",
   here: "отряд уже здесь",
   going: "отряд уже идёт домой",
   tired: "не хватит бодрости дойти и вернуться на базу",
@@ -636,7 +635,7 @@ function goCard(raid, node, bare = false) {
   const go = lastSnap?.go;
   const fresh =
     go && go.x === node.x && go.y === node.y && sameHex(go.at, aim);
-  const outside = fresh ? go.field : !!raid?.field;
+  const outside = fresh ? go.field : !!raid?.field && raid.away;
   const title = atBase
     ? outside
       ? "Домой"
@@ -677,7 +676,8 @@ function goCard(raid, node, bare = false) {
           x: node.x,
           y: node.y,
           code: go.code,
-          field: go.field ? 1 : "",
+          // Дома или снаружи, отряд в деле слушает один и тот же приказ.
+          cmd: home ? "fieldHome" : raid?.field ? "fieldGo" : "sortie",
           home: go.home ? 1 : "",
         },
       }),
@@ -746,7 +746,7 @@ function tripLink(m) {
 }
 
 const tripReserve = (m) =>
-  m.field && m.field.reserve < 1e9 ? spanText(m.field.reserve) : "";
+  m.away && m.field && m.field.reserve < 1e9 ? spanText(m.field.reserve) : "";
 
 const canGoHome = (m) => m.away && !!m.field && m.phase !== "back";
 
@@ -915,7 +915,7 @@ export function syncRaidCards(chosen, node) {
     // остаётся «Домой». Под заказом те же коты портретами второй раз не стоят.
     const tasks = meta.missions.some((_, i) => shownRaid(i) && here(i));
     const go =
-      tasks && !(base && chosen?.field)
+      tasks && !(base && chosen?.field && chosen.away)
         ? null
         : goCard(chosen, node, open.length > 0);
     if (go) want.push(["go", go]);
@@ -1172,7 +1172,7 @@ function raidCard(i, node) {
   const aimAt = pickedTarget(i);
   const def = rankedDef(i, aimAt);
   const g = raidGate(i, node);
-  // Отряд снаружи (§12.508): прогноз — от его гекса и по тем, кто там.
+  // Отряд в деле (§12.508, §12.596): прогноз — от его гекса и по тем, кто идёт.
   const fm = fieldOfNode(node);
   const plan = fm ? fieldPlan(fm, i) : null;
   const cast = plan?.cast ?? null;
@@ -1305,9 +1305,9 @@ function raidCard(i, node) {
     },
     {
       ...(empty && !quiet ? NOBODY : {}),
-      crew: crewHtml(def, i, node, g, !!cast),
+      crew: crewHtml(def, i, node, g, !!cast && fm.away),
       warns:
-        (blank || fm
+        (blank || fm?.away
           ? ""
           : drainWarns(node.crew?.length ? node.crew : node.ready)) +
         cardWarn(lost && `Закроет найм: ${lost}`),

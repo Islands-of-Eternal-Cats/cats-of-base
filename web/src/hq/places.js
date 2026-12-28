@@ -134,13 +134,13 @@ export function hexOfRaid(i) {
   return aimedRaid(i) ? hexOfCode(raids[i]?.targets?.[0] ?? -1) : null;
 }
 
-// Стоит ли заказ на этом гексе. `trip` — выбранный отряд снаружи: «Пошарить
-// рядом» ему у Базы не предлагают (§12.559; ворота — в ядре, `field_gate`).
+// Стоит ли заказ на этом гексе. `trip` — выбранный отряд в деле: ушедшему «Пошарить
+// рядом» у Базы не предлагают (§12.559; ворота — в ядре, `field_gate`).
 export function raidHere(i, hex, trip = null) {
   const m = meta?.missions?.[i];
   const p = placeAt(hex);
   if (!m || !p) return false;
-  if (m.nearby) return p.home && !trip?.field;
+  if (m.nearby) return p.home && !(trip?.field && trip.away);
   if (m.home) return p.home;
   if (m.site) return p.site >= 0 && siteIndexOf(m.site) === p.site;
   // Цели считает **ядро** (`RaidSnap::targets`, инвариант 14).
@@ -207,7 +207,7 @@ function rushTip({ hex, home, site }) {
   const node = cardNode;
   const trip = fieldOfNode(node);
   if (!node || (!trip && (node.busy || !hasGoers(node)))) return "";
-  if (trip && home) return "Shift — сразу домой";
+  if (trip?.away && home) return "Shift — сразу домой";
   if (hasTasks(hex)) {
     // Имени неразведанного места подсказка не выдаёт (§12.320).
     if (sites[site]?.met === false) return "";
