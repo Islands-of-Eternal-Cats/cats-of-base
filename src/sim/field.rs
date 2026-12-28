@@ -6,9 +6,9 @@ use crate::components::*;
 use crate::hex::{Hex, board, on_board, spot_code, spot_of};
 use crate::map::BaseMap;
 use crate::missions::{
-    FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_road,
-    field_route, field_stay, field_trail, field_way, field_work, gather_squad, order_hex,
-    order_spur, outcome, readiness, stamina_of, take_order, turn_home, way_back,
+    FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_hexes,
+    field_road, field_route, field_stay, field_way, field_work, gather_squad, on_road, order_way,
+    outcome, readiness, stamina_of, take_order, turn_home,
 };
 use crate::relay::road_boost;
 use crate::save::note;
@@ -371,12 +371,10 @@ impl Sim {
         ) else {
             return Err("closed");
         };
-        if (at_home || field.working())
-            && self
-                .world
-                .get::<Mission>(mission_e)
-                .is_some_and(|m| m.def == def && m.spot == spot)
-        {
+        // Ведущий караван (§12.601) занят заказом так же, как работающий на месте.
+        if self.world.get::<Mission>(mission_e).is_some_and(|m| {
+            m.def == def && m.spot == spot && (at_home || field.working() || on_road(&field))
+        }) {
             return Err("same");
         }
         let (sites, blights) = (
@@ -423,11 +421,7 @@ impl Sim {
             }
         }
         let pace = self.hex_pace(&cats);
-        let sites = self.world.resource::<SiteRules>();
-        let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let spur = self.spur_of(&rule, &cats, spot, target, pace);
-        let there = field_way(pace, &field, target, spur).1;
-        let back = way_back(pace, target, spur, home);
+        let (there, back) = self.order_legs(&rule, &cats, &field, site, spot, pace);
         let workers = self.workers_of(&cats, def, Some(there + back));
         if rule.rescue && workers.len() < rule.squad {
             return Err("few");
@@ -447,19 +441,22 @@ impl Sim {
         ))
     }
 
-    /// Подход к месту заказа для этих котов (§12.530) — тем же `order_spur`,
-    /// каким приказ проложит путь: одно выражение на ворота и прогноз.
-    fn spur_of(
+    /// Дорога этих котов к заказу и домой от его конца, в тиках — тем же
+    /// `order_way`, каким приказ проложит путь: одно выражение на ворота и прогноз.
+    fn order_legs(
         &self,
         rule: &MissionRule,
         cats: &[Entity],
+        from: &Field,
+        site: Option<usize>,
         spot: Option<Hex>,
-        target: Hex,
         len: i32,
-    ) -> i32 {
+    ) -> (i32, i32) {
         let sites = self.world.resource::<SiteRules>();
         let rule = crate::missions::aimed(rule, sites, self.world.resource::<FieldRules>(), spot);
-        order_spur(&rule, sites, len, self.traits_of(cats).road_cut, target)
+        let cut = self.traits_of(cats).road_cut;
+        let (_, there, back) = order_way(&rule, sites, len, cut, from, site, spot);
+        (there, back)
     }
 
     /// Где встанет отряд, посланный на гекс `to` (§12.554): у логова — рядом.
@@ -470,12 +467,13 @@ impl Sim {
         if lairs.at(to).is_none() {
             return to;
         }
+        let sites = self.world.resource::<SiteRules>();
         let way = match from {
             Some((field, pace)) => {
-                let (way, _) = field_way(pace, field, to, 0);
+                let (way, _) = field_way(&sites.2, pace, field, to, 0);
                 std::iter::once(way.at).chain(way.route).collect()
             }
-            None => crate::hex::hex_line(self.world.resource::<SiteRules>().1, to),
+            None => sites.2.route(sites.1, to),
         };
         crate::lairs::stand_off(lairs, &way, to)
     }
@@ -505,7 +503,8 @@ impl Sim {
             return false;
         }
         self.quit_field(mission_e);
-        let (mut field, _) = field_way(pace, &field, to, 0);
+        let ground = &self.world.resource::<SiteRules>().2;
+        let (mut field, _) = field_way(ground, pace, &field, to, 0);
         field.goal = Goal::Stand;
         field.turned = false;
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
@@ -558,17 +557,14 @@ impl Sim {
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
             return false;
         };
-        let target = order_hex(self.world.resource::<SiteRules>(), site, spot);
         let cats: Vec<Entity> = self
             .crew_of(mission_e)
             .into_iter()
             .map(|(e, _)| e)
             .collect();
         let pace = self.hex_pace(&cats);
-        let home = self.world.resource::<SiteRules>().1;
-        let spur = self.spur_of(&rule, &cats, spot, target, pace);
-        let walk = field_way(pace, &field, target, spur).1 + way_back(pace, target, spur, home);
-        let hands = self.workers_of(&cats, def, Some(walk));
+        let (there, back) = self.order_legs(&rule, &cats, &field, site, spot, pace);
+        let hands = self.workers_of(&cats, def, Some(there + back));
         let workers = self.workers_field(&cats, &hands);
         self.worker_pick.remove(&def);
         let traits = self
@@ -610,14 +606,14 @@ impl Sim {
         let Ok(mut field) = self.field_of(mission_e) else {
             return false;
         };
-        let home = self.world.resource::<SiteRules>().1;
+        let sites = self.world.resource::<SiteRules>().clone();
         let pace = self.mission_pace(mission_e);
         if field.goal == Goal::Home {
             return true;
         }
         self.quit_field(mission_e);
         if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
-            turn_home(&mut field, &mut m, home, pace);
+            turn_home(&mut field, &mut m, &sites, pace);
             m.field = field;
         }
         true
@@ -698,8 +694,9 @@ impl Sim {
         let Some(node) = table.or_else(|| self.free_node_cell(Some(first))) else {
             return false;
         };
-        let home = self.world.resource::<SiteRules>().1;
-        let route = to.map_or_else(Vec::new, |to| field_route(home, to));
+        let sites = self.world.resource::<SiteRules>();
+        let home = sites.1;
+        let route = to.map_or_else(Vec::new, |to| field_route(&sites.2, home, to));
         let mission_e = self
             .world
             .spawn(Mission {
@@ -716,7 +713,6 @@ impl Sim {
                 saved: 0,
                 verdict: None,
                 cut: 0,
-                leg: 0,
                 toll: 0,
                 abilities: 0,
                 gather: 0,
@@ -780,11 +776,15 @@ impl Sim {
         from: Option<&Field>,
         to: Hex,
     ) -> (GoPlan, Vec<(String, Stamina)>) {
-        let home = self.world.resource::<SiteRules>().1;
+        let sites = self.world.resource::<SiteRules>();
+        let (home, ground) = (sites.1, &sites.2);
         // Дорога от точки на ребре (`field_way`, §12.514) — та же, что у
         // автоповорота: шага запаса нет, автоповорот точен.
-        let road = from.map_or(field_road(pace, home, to), |f| field_way(pace, f, to, 0).1);
-        let back = field_road(pace, to, home);
+        let road = from.map_or_else(
+            || field_road(ground, pace, home, to),
+            |f| field_way(ground, pace, f, to, 0).1,
+        );
+        let back = field_road(ground, pace, home, to);
         let walk = road + back;
         // Отряд дома (§12.514): ворота и «простоит» считаются по тому, с чем он
         // уйдёт.
@@ -944,8 +944,9 @@ impl Sim {
             let to = self.go_stop(Some((&field, pace)), aim);
             snap.beside = to != aim;
             snap.here = field.at == to && !field.moving();
-            let (way, road) = field_way(pace, &field, to, 0);
-            snap.route = field_trail(&way, pace, self.world.resource::<SiteRules>()).hexes;
+            let ground = &self.world.resource::<SiteRules>().2;
+            let (way, road) = field_way(ground, pace, &field, to, 0);
+            snap.route = field_hexes(&way);
             snap.crew = self.names_of(&cats);
             snap.crew.sort_unstable();
             snap.trails = self.traits_of(&cats).road_cut;
@@ -982,7 +983,7 @@ impl Sim {
         let aim = to;
         let to = self.go_stop(None, aim);
         snap.beside = to != aim;
-        snap.route = crate::hex::hex_line(home, to);
+        snap.route = self.world.resource::<SiteRules>().2.route(home, to);
         snap.crew = self.names_of(&cats);
         snap.crew.sort_unstable();
         snap.trails = self.traits_of(&cats).road_cut;
@@ -1032,11 +1033,7 @@ impl Sim {
             .map(|(e, _)| e)
             .collect();
         let pace = self.hex_pace(&cats);
-        let sites = self.world.resource::<SiteRules>();
-        let (home, target) = (sites.1, order_hex(sites, site, spot));
-        let spur = self.spur_of(&rule, &cats, spot, target, pace);
-        let road = field_way(pace, field, target, spur).1;
-        let back = way_back(pace, target, spur, home);
+        let (road, back) = self.order_legs(&rule, &cats, field, site, spot, pace);
         let workers = self.workers_of(&cats, def, Some(road + back));
         let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
         let traits = self.order_traits(&cats, &workers);
@@ -1249,7 +1246,7 @@ impl Sim {
             turned: field.turned,
             camp: field.camp,
             reserve,
-            home: field_way(pace, &field, home, 0).1,
+            home: field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1,
             orders,
             spans,
             shorts,

@@ -44,15 +44,14 @@ function tripAhead(m) {
   if (!b) return [a];
   const t = Math.min(1, Math.max(0, 1 - m.step / m.pace));
   const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  // Туда линия кончается в точке задания, а не вдоль дороги за ней (§12.582) —
-  // так же, как до отправки. Отряд, вышедший на дорогу, идёт без линии.
-  return m.along ? [at] : smoothTrail([at, b, ...rest]);
+  return smoothTrail([at, b, ...rest]);
 }
 
 // Гекс, где путь кончается и своего значка нет (§12.600): туда ставят кольцо.
-// Участок, логово и База отмечают себя сами, а стоящему отряду идти некуда.
+// Участок, логово и База отмечают себя сами, а стоящему отряду идти некуда. Так же
+// отмечен конец заказа, который ведут вдоль дороги (§12.601).
 function tripEnd(m) {
-  if (m.along || m.trail.length < 2) return null;
+  if (m.trail.length < 2) return null;
   const p = placeAt(m.trail.at(-1));
   return p.home || p.site >= 0 || p.lair ? null : p.hex;
 }
@@ -64,7 +63,7 @@ const sitePoint = (i) => siteApproaches[i]?.at(-1) ?? null;
 // место на всех, кто работает тут же; у базы шестигранник крупнее (`kind`).
 function workPlace(m) {
   if (m.site >= 0)
-    return { key: `s${m.site}`, at: sitePoint(m.site), kind: "site" };
+    return { key: `s${m.site}`, at: siteHexPx(m.trail[0]), kind: "site" };
   if (m.spot >= 0)
     return { key: `c${m.spot}`, at: siteHexPx(hexOfCode(m.spot)), kind: "site" };
   return { key: "home", at: siteHome, kind: "home" };
@@ -73,10 +72,10 @@ function workPlace(m) {
 // Где отряд на карте и как он там стоит (§12.587) — одно выражение на стопку,
 // круг работающих, вспышку и наводку камеры. `how`: `base` — ещё на базе, не
 // рисуется; `ring` — работает кругом у `place`; `pile` — стопкой в начале пути
-// `ahead`. Вдоль дороги участка работают на ходу, стопкой (§12.292).
+// `ahead`.
 function tripStand(m) {
   const ahead = tripAhead(m);
-  if (m.away && m.phase === "work" && !m.along) {
+  if (m.away && m.phase === "work") {
     const place = workPlace(m);
     return { how: "ring", at: place.at, place, ahead };
   }
@@ -213,6 +212,11 @@ function plannedTrail() {
   // Встанут рядом с логовом (`GoSnap::beside`), а план ведёт до места, куда
   // щёлкнули (§12.565): обрыв за гекс до «?» читался ошибкой.
   if (route.length && go.beside) route.push(aim);
+  // Заказ вдоль дороги кончается в её конце (§12.601), а не у значка. Очаг на
+  // участке выжигают на его гексе — по дороге тогда не идут.
+  const place = placeAt(aim);
+  if (route.length && place.site >= 0 && !place.cell)
+    route.push(...(meta?.sites?.[place.site]?.road ?? []));
   if (route.length < 2) return [];
   const line = route.map(siteHexPx);
   // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),

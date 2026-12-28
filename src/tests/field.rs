@@ -1440,8 +1440,10 @@ fn road_world() -> (Sim, usize) {
     let (mut sim, near, _) = field_world();
     {
         let mut sites = sim.world.resource_mut::<SiteRules>();
-        sites.0[0].road = vec![[3, 0], [4, 0], [5, 0]];
+        sites.0[0].road = vec![[3, 0], [3, 1], [3, 2]];
         let mut rules = sim.world.resource_mut::<MissionRules>();
+        // Туда пять гексов, домой от конца дороги `(3, 2)` — тоже пять, а от
+        // начала было бы два: конец в стороне, и путь домой мимо начала.
         rules.0[near].travel = 2 * 5 * PACE;
         rules.0[near].work = 0;
     }
@@ -1449,8 +1451,8 @@ fn road_world() -> (Sim, usize) {
 }
 
 /// Путь отряда на карте за тик не прыгает и доходит до конца дороги; гексы в нём
-/// соседние. Возвращает крайний правый гекс, где отряд побывал.
-fn follow(sim: &mut Sim, ticks: usize) -> f64 {
+/// соседние.
+fn follow(sim: &mut Sim, ticks: usize) {
     let at = |sim: &mut Sim| {
         let t = sim.mission_trail()?;
         assert!(
@@ -1458,61 +1460,107 @@ fn follow(sim: &mut Sim, ticks: usize) -> f64 {
                 .windows(2)
                 .all(|w| crate::hex::hex_adjacent(w[0], w[1]))
         );
-        let x = f64::from(t.hexes[0][0]);
+        let a = t.hexes[0].map(f64::from);
         Some(match t.hexes.get(1) {
             Some(b) => {
-                let left = f64::from(t.step) / f64::from(PACE * STRIDE);
-                x + (f64::from(b[0]) - x) * (1.0 - left)
+                let part = 1.0 - f64::from(t.step) / f64::from(PACE * STRIDE);
+                [0, 1].map(|i| a[i] + (f64::from(b[i]) - a[i]) * part)
             }
-            None => x,
+            None => a,
         })
     };
     let step = 1.0 / f64::from(PACE) + 1e-9;
-    let (mut last, mut far) = (at(sim).expect("отряд есть"), 0.0_f64);
+    let mut last = at(sim).expect("отряд есть");
     for _ in 0..ticks {
         sim.tick();
         let Some(now) = at(sim) else { break };
-        assert!((now - last).abs() <= step, "прыжок: {last} → {now}");
+        assert!(
+            (0..2).all(|i| (now[i] - last[i]).abs() <= step),
+            "прыжок: {last:?} → {now:?}"
+        );
         last = now;
-        far = far.max(now);
     }
-    far
 }
 
 /// Отряд, получивший «Сопровождение» снаружи, идёт по карте вдоль дороги, а не
-/// стоит у её начала (§12.599), — и сходит с неё тем же путём.
+/// стоит у её начала (§12.599), и остаётся в её конце: заказ двухточечный (§12.601).
 #[test]
-fn a_field_squad_walks_the_road_on_the_map() {
+fn a_field_squad_ends_a_road_order_at_its_far_end() {
     let (mut sim, near) = road_world();
     assert!(sim.enlist("a", GATE.0, GATE.1));
     assert!(sim.sortie(vec![GATE.0, GATE.1], Vec::new(), spot_code([1, 0])));
     sim.tick_until_away("a");
     sim.tick_n(PACE as usize + 2);
     assert!(sim.field_order(GATE.0, GATE.1, near, -1));
-    assert_eq!(follow(&mut sim, 5 * PACE as usize), 5.0, "до конца дороги");
+    let plan = sim.mission_trail().expect("идёт к началу");
+    assert_eq!(plan.hexes, [[1, 0], [2, 0], [3, 0], [3, 1], [3, 2]]);
+    assert!(!plan.along, "до начала дороги — просто в пути");
+    follow(&mut sim, PACE as usize + 1);
+    assert!(sim.mission_trail().expect("ведёт").along);
+    assert!(
+        !sim.field_order(GATE.0, GATE.1, near, -1),
+        "тот же приказ на дороге не начинает её заново"
+    );
+    follow(&mut sim, 5 * PACE as usize);
     let end = sim.mission_trail().expect("ждёт приказа");
-    assert_eq!((end.hexes, end.along), (vec![[5, 0]], true), "там и стоит");
+    assert_eq!((end.hexes, end.along), (vec![[3, 2]], false), "там и стоит");
+    let field = sim.field_now().expect("снаружи");
+    assert_eq!((field.goal, field.at), (Goal::Stand, [3, 2]));
 
     sim.set_go_aim(GATE.0, GATE.1, 0, 0);
     let plan = sim.go_snap().expect("карточка").route;
     assert!(sim.field_home(GATE.0, GATE.1));
-    let back = sim.mission_trail().expect("идёт домой");
-    assert_eq!(plan, back.hexes, "пошли ровно по пунктиру");
-    assert_eq!(back.hexes, [[5, 0], [4, 0], [3, 0], [2, 0], [1, 0], [0, 0]]);
+    let back = sim.mission_trail().expect("идёт домой").hexes;
+    assert_eq!(plan, back, "пошли ровно по пунктиру");
+    assert_eq!(back, crate::hex::hex_line([3, 2], [0, 0]), "напрямик");
     follow(&mut sim, 6 * PACE as usize);
     assert!(!sim.is_away("a"), "вернулись");
 }
 
-/// Вылазка с базы показана тем же путём: и до ухода, и вдоль дороги.
+/// Отозванный посреди дороги идёт домой от гекса, где он есть, а не к началу.
 #[test]
-fn a_launched_raid_walks_the_same_road_on_the_map() {
+fn a_recalled_road_squad_goes_home_from_where_it_is() {
+    let (mut sim, near) = road_world();
+    assert!(sim.launch(near, vec!["a".into(), "b".into()]));
+    sim.tick_until_away("a");
+    while sim.field_now().expect("снаружи").at != [3, 1] {
+        sim.tick();
+    }
+    assert!(sim.field_home(GATE.0, GATE.1));
+    let back = sim.mission_trail().expect("идёт домой");
+    assert_eq!(back.hexes, crate::hex::hex_line([3, 1], [0, 0]));
+}
+
+/// Вылазка с базы: туда вдоль дороги, домой напрямик от её конца, и поход длится
+/// ровно столько, сколько обещал прогноз.
+#[test]
+fn a_launched_road_raid_comes_home_from_the_far_end() {
     let (mut sim, near) = road_world();
     assert!(sim.launch(near, vec!["a".into(), "b".into()]));
     let plan = sim.mission_trail().expect("собираются");
-    assert_eq!(plan.hexes, [[0, 0], [1, 0], [2, 0]], "до места задания");
+    assert_eq!(
+        plan.hexes,
+        [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2]],
+        "до конца дороги"
+    );
+    let span = sim.mission_span_of(near, 2);
     sim.tick_until_away("a");
-    assert_eq!(follow(&mut sim, 12 * PACE as usize), 5.0);
-    assert!(!sim.is_away("a"), "и домой");
+    let mut seen = Vec::new();
+    let mut ticks = 0;
+    while sim.is_away("a") {
+        if let Some(f) = sim.field_now()
+            && f.goal == Goal::Home
+        {
+            seen.push(f.at);
+        }
+        sim.tick();
+        ticks += 1;
+        assert!(ticks <= span + 2, "дольше прогноза");
+    }
+    assert!((ticks - span).abs() <= 1, "{ticks} против {span}");
+    assert_eq!(seen[0], [3, 2], "повернули в конце");
+    let line = crate::hex::hex_line([3, 2], [0, 0]);
+    assert!(seen.iter().all(|h| line.contains(h)), "{seen:?}");
 }
 
 /// Собирающийся на гекс показан путём от самой базы, как и собирающийся на заказ:

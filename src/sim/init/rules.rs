@@ -516,6 +516,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 squad_max: m.squad.bounds().1,
                 stealth: m.stealth,
                 travel: m.travel,
+                legs: m.legs,
                 work: m.work,
                 danger: m.danger,
                 toll: m.toll,

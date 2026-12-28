@@ -224,15 +224,15 @@ impl Sim {
     /// `on_call`, и второго экземпляра этого правила в системе быть не должно.
     pub(super) fn pick_up_links(&mut self) {
         let pace = self.world.resource::<FieldRules>().step();
-        let home = self.world.resource::<SiteRules>().1;
         // Живые вылазки: ключ, ушли ли, сколько ещё снаружи и сколько дороги.
         type Road = ((i32, i32), bool, Option<(i32, i32)>);
         let mut raids: Vec<Road> = {
             let mut q = self.world.query::<&Mission>();
+            let sites = self.world.resource::<SiteRules>();
             q.iter(&self.world)
                 .filter(|m| !m.solo)
                 .map(|m| {
-                    let road = crate::missions::time_ahead(m, pace, home);
+                    let road = crate::missions::time_ahead(m, pace, sites);
                     (m.key(), m.gone, road)
                 })
                 .collect()

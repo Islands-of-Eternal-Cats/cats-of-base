@@ -18,6 +18,7 @@ mod field;
 mod food;
 mod gear;
 mod goals;
+mod ground;
 mod hand;
 mod hauling;
 mod health;
@@ -2368,11 +2369,12 @@ impl Sim {
 
     /// Идёт ли вылазка по этому заказу и сколько ей осталось.
     fn raid_left(&mut self, def: usize) -> Option<i32> {
-        let (pace, home) = self.field_scale();
+        let pace = self.field_pace();
         let mut q = self.world.query::<&Mission>();
+        let sites = self.world.resource::<SiteRules>();
         q.iter(&self.world)
             .find(|m| m.def == def)
-            .map(|m| left_of(m, pace, home))
+            .map(|m| left_of(m, pace, sites))
     }
 
     /// Сделать предмет снаряжением: сколько силы он даёт отряду (§12.29).
@@ -2479,7 +2481,9 @@ impl Sim {
     /// нет.
     fn mission_travel(&mut self) -> Option<i32> {
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).next().map(|m| 2 * m.leg / 100)
+        q.iter(&self.world)
+            .next()
+            .map(|m| m.span - m.field.work_span)
     }
 
     /// Приписать **всем** котам мира одни и те же вещи (§12.268) — мимо ворот
@@ -3637,12 +3641,9 @@ impl Sim {
         q.iter(&self.world).next().map(|m| m.span)
     }
 
-    /// Шаг по гексу и гекс базы — мера дороги отряда (§12.530).
-    fn field_scale(&self) -> (i32, crate::hex::Hex) {
-        (
-            self.world.resource::<FieldRules>().step(),
-            self.world.resource::<SiteRules>().1,
-        )
+    /// Обычный шаг по гексу в тиках (§12.530).
+    fn field_pace(&self) -> i32 {
+        self.world.resource::<FieldRules>().step()
     }
 
     /// Докуда сделана работа на месте, в тысячных (§12.397) — как в снимке.
@@ -3652,9 +3653,10 @@ impl Sim {
     }
 
     fn mission_left(&mut self) -> Option<i32> {
-        let (pace, home) = self.field_scale();
+        let pace = self.field_pace();
         let mut q = self.world.query::<&Mission>();
-        q.iter(&self.world).next().map(|m| left_of(m, pace, home))
+        let sites = self.world.resource::<SiteRules>();
+        q.iter(&self.world).next().map(|m| left_of(m, pace, sites))
     }
 
     /// Где отряд сейчас (§12.168) — тем же выражением, каким стадию считает
@@ -3669,7 +3671,7 @@ impl Sim {
     /// Где отряд на карте (§12.599) — тем же выражением, что в снимке. `None` —
     /// вылазки нет.
     fn mission_trail(&mut self) -> Option<crate::missions::Trail> {
-        let (pace, _) = self.field_scale();
+        let pace = self.field_pace();
         let mut q = self.world.query::<&Mission>();
         let m = q.iter(&self.world).next()?;
         let len = crate::missions::hex_len(pace, m.cut);
@@ -3874,6 +3876,6 @@ impl Sim {
 }
 
 /// Сколько отряду осталось снаружи (§12.530) — как в снимке.
-fn left_of(m: &Mission, pace: i32, home: crate::hex::Hex) -> i32 {
-    crate::missions::trip_left(m, crate::missions::hex_len(pace, m.cut), home)
+fn left_of(m: &Mission, pace: i32, sites: &SiteRules) -> i32 {
+    crate::missions::trip_left(m, crate::missions::hex_len(pace, m.cut), sites)
 }

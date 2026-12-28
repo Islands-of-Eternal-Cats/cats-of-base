@@ -57,7 +57,7 @@ use crate::map::BaseMap;
 /// помнить — чинится тем же приёмом, что и сторож состава: тест считает
 /// отпечаток имён полей всех DTO и сверяет с константой рядом, а расхождение
 /// требует поднять `FORMAT`. На POC решено не заводить (§12.45).
-pub(crate) const FORMAT: u32 = 71;
+pub(crate) const FORMAT: u32 = 72;
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -863,8 +863,6 @@ pub(crate) struct MissionDto {
     #[serde(default)]
     pub(crate) cut: i32,
     #[serde(default)]
-    pub(crate) leg: i32,
-    #[serde(default)]
     pub(crate) toll: i32,
     /// Возможности ушедшего отряда (§12.260), маской.
     #[serde(default)]
@@ -909,6 +907,9 @@ pub(crate) struct FieldDto {
     pub(crate) route: Vec<Hex>,
     #[serde(default)]
     pub(crate) step: i32,
+    /// Сколько последних гексов ведут караван (§12.602). `FORMAT` 72.
+    #[serde(default)]
+    pub(crate) led: usize,
     /// `stand` · `work` · `home` — тег, как в снимке.
     #[serde(default)]
     pub(crate) goal: String,
@@ -1100,7 +1101,6 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     spot: m.spot,
                     rank: m.rank,
                     cut: m.cut,
-                    leg: m.leg,
                     toll: m.toll,
                     abilities: m.abilities,
                     gather: m.gather,
@@ -1116,6 +1116,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                         at: m.field.at,
                         route: m.field.route.clone(),
                         step: m.field.step,
+                        led: m.field.led,
                         spur: m.field.spur,
                         off: m.field.off,
                         back: m.field.back,
@@ -1772,7 +1773,6 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 rank: m.rank,
                 verdict: m.verdict.map(|(share, failed)| Verdict { share, failed }),
                 cut: m.cut,
-                leg: m.leg,
                 toll: m.toll,
                 abilities: m.abilities,
                 gather: m.gather,
@@ -1791,6 +1791,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                     at: m.field.at,
                     route: m.field.route.clone(),
                     step: m.field.step,
+                    led: m.field.led,
                     spur: m.field.spur,
                     off: m.field.off,
                     back: m.field.back,

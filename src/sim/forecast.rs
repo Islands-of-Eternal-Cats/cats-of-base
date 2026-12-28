@@ -759,11 +759,11 @@ impl Sim {
             // коты разом. Состав — все, срок — самой долгой.
             let missions: Vec<(Entity, i32)> = {
                 let pace = self.world.resource::<FieldRules>().step();
-                let home = self.world.resource::<SiteRules>().1;
                 let mut q = self.world.query::<(Entity, &Mission)>();
+                let sites = self.world.resource::<SiteRules>();
                 q.iter(&self.world)
                     .filter(|(_, m)| m.def == def)
-                    .map(|(e, m)| (e, trip_left(m, hex_len(pace, m.cut), home)))
+                    .map(|(e, m)| (e, trip_left(m, hex_len(pace, m.cut), sites)))
                     .collect()
             };
             let running = !missions.is_empty();

@@ -56,7 +56,6 @@ impl Sim {
                 .map(|&at| (at, spot_danger(brules, sites, blights, Some(at))))
                 .collect()
         };
-        let home = self.world.resource::<SiteRules>().1;
         let members = self.raid_members();
         // Кто прямо сейчас держит связь: дошедший дежурный, без маршрута
         // (§12.60). Ровно тот же признак, по которому копит `run_missions`.
@@ -169,7 +168,7 @@ impl Sim {
                 // По нему вид узнаёт вылазку отряда и радиста на брифинге.
                 x: m.key().0,
                 y: m.key().1,
-                left: trip_left(m, len, home),
+                left: trip_left(m, len, sites),
                 total: span,
                 squad: mine().map(|(_, id, ..)| id.clone()).collect(),
                 workers: hands().map(|(_, id, ..)| id.clone()).collect(),
@@ -192,7 +191,7 @@ impl Sim {
                 },
                 trail: road.hexes,
                 step: road.step,
-                pace: len,
+                pace: road.pace,
                 along: road.along,
                 // Докуда сделана работа (§12.397).
                 work: match m.gone {

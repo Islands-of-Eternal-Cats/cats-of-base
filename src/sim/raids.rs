@@ -151,7 +151,7 @@ impl Sim {
             self.world.resource::<Reserves>(),
             self.world.resource::<ItemRules>(),
             self.world.resource::<FieldRules>().step(),
-            self.world.resource::<SiteRules>().1,
+            self.world.resource::<SiteRules>(),
             missions
                 .into_iter()
                 .filter(|m| but.is_none_or(|k| m.key() != k)),
@@ -926,7 +926,6 @@ impl Sim {
             saved: 0,
             verdict: None,
             cut: 0,
-            leg: 0,
             toll: 0,
             abilities: 0,
             gather: 0,

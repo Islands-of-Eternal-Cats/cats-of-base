@@ -109,7 +109,10 @@ impl Sim {
                         Some(_) => "send",
                     },
                     step_in: step.unwrap_or(0),
-                    route: crate::hex::hex_line(self.world.resource::<SiteRules>().1, l.at),
+                    route: {
+                        let sites = self.world.resource::<SiteRules>();
+                        sites.2.route(sites.1, l.at)
+                    },
                 }
             })
             .collect();

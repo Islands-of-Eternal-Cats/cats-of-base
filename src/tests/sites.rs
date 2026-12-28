@@ -9,6 +9,7 @@
 //! фракций и рынка.
 
 use super::*;
+use crate::ground::PLAIN_STEP;
 
 /// Мир со шлюзом и заказом; карту тесты добавляют сами.
 fn sim_with_gate(rows: &[&str], gate: (i32, i32), squad: usize, ticks: i32) -> (Sim, usize) {
@@ -954,7 +955,7 @@ fn the_shipped_ruleset_lets_the_first_squad_answer_a_fresh_blight() {
 // --- дальность на карте: гексы (§12.292, §12.491) ---------------------------
 
 /// Дорога участка — шаги по гексам (§12.491): прямая от базы до `at` плюс
-/// `road`, каждая клетка соседняя с предыдущей, и `travel` туда и обратно по
+/// `road`, каждая клетка соседняя с предыдущей, и `travel` туда и домой по
 /// `pace` на шаг. Сторож §12.292 держал в согласии число и картинку; теперь
 /// число из клеток выводится, и сторожить остаётся сам вывод.
 ///
@@ -982,6 +983,7 @@ fn the_shipped_ruleset_walks_roads_by_hex() {
     assert!(pace > 0, "у карты нет масштаба — дороги нулевые");
     rs.lay_roads().expect("дороги прокладываются");
     let home = rs.outskirts.home;
+    let ground = rs.ground();
     for s in &rs.sites {
         assert_eq!(
             s.route.first(),
@@ -997,13 +999,15 @@ fn the_shipped_ruleset_walks_roads_by_hex() {
             s.label,
             s.route
         );
-        assert_eq!(s.route[crate::hex::hex_distance(home, s.at) as usize], s.at);
-        assert_eq!(
-            s.travel,
-            2 * pace * (s.route.len() as i32 - 1),
-            "«{}»",
-            s.label
-        );
+        assert_eq!(s.route[s.route.len() - 1 - s.road.len()], s.at);
+        // Дорога цены гексов (§12.602): с караваном обычным шагом, домой — самым
+        // быстрым путём от конца; у точки это та же дорога.
+        let end = *s.route.last().expect("путь не пуст");
+        let there = ground.dist(home, s.at) + s.road.len() as i32 * PLAIN_STEP;
+        let back = ground.dist(end, home);
+        assert_eq!(s.legs, (pace * there, pace * back), "«{}»", s.label);
+        let ticks = |cost: i32| (pace * cost + PLAIN_STEP - 1) / PLAIN_STEP;
+        assert_eq!(s.travel, ticks(there) + ticks(back), "«{}»", s.label);
         assert!(s.travel > 0, "«{}» стоит на гексе базы", s.label);
     }
     // Два участка в одном гексе — один кружок поверх другого.
@@ -1057,6 +1061,7 @@ fn the_shipped_ruleset_takes_mission_roads_from_sites() {
         if let Some(site) = sim.sites.iter().find(|s| s.id == m.site) {
             assert_eq!(m.travel, site.travel, "палитра: «{}»", m.label);
             assert_eq!(rules.0[i].travel, site.travel, "правила: «{}»", m.label);
+            assert_eq!(rules.0[i].legs, Some(site.legs), "половины: «{}»", m.label);
         }
     }
 }

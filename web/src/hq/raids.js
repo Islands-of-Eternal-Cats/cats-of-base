@@ -196,6 +196,7 @@ const STAGE = {
   brief: ["брифинг за столом", "брифинг"],
   march: ["идут к шлюзу", "к шлюзу"],
   travel: ["в пути к цели", "в пути"],
+  along: ["идут по маршруту", "маршрут"],
   walk: ["идут к гексу", "идут"],
   stand: ["стоят снаружи, ждут приказа", "стоят"],
   camp: ["привал", "привал"],
@@ -212,6 +213,7 @@ function tripStage(m) {
     return exits === 0 ? "doorless" : "sit";
   }
   if (m.field?.camp) return "camp";
+  if (m.along) return "along";
   if (m.phase === "travel" && !onTask(m)) return "walk";
   return m.phase || "stand";
 }

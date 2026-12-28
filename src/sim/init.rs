@@ -163,6 +163,7 @@ fn insert_rules(world: &mut World, ids: &Ids) {
             })
             .collect(),
         rs.outskirts.home,
+        rs.ground(),
     ));
     // Шаг по гексу для полевого отряда (§12.498, §12.530).
     world.insert_resource(FieldRules {

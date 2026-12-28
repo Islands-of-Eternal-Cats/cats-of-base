@@ -1,5 +1,6 @@
 //! Карта штаба: участки, очаги и логова рейдеров.
 
+use crate::ground::Ground;
 use crate::hex::Hex;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -38,8 +39,10 @@ impl SitesMet {
 ///
 /// Второе поле — гекс базы (§12.491, §12.494): от него область очага держится
 /// на шаг в стороне, потому что дальше начинается сама база.
+///
+/// Третье — цена гексов (§12.602): по ней отряды выбирают путь.
 #[derive(Resource, Default, Clone)]
-pub(crate) struct SiteRules(pub(crate) Vec<SiteRule>, pub(crate) Hex);
+pub(crate) struct SiteRules(pub(crate) Vec<SiteRule>, pub(crate) Hex, pub(crate) Ground);
 
 /// В правиле — **гекс участка** (§12.494): с ним ядро считает, докуда
 /// дотянулась область очага. Соседства по рёбрам (`links`, §12.198) больше нет:
@@ -50,8 +53,8 @@ pub(crate) struct SiteRules(pub(crate) Vec<SiteRule>, pub(crate) Hex);
 pub(crate) struct SiteRule {
     /// Гекс участка на карте штаба, осевые координаты (§12.491).
     pub(crate) at: Hex,
-    /// Гексы дороги за ним (§12.292); пусто — участок точка. Срок дороги уже в
-    /// заказе (`lay_roads`), здесь — где на ней отряд (`missions::trail`).
+    /// Гексы дороги за ним (§12.292); пусто — участок точка. Заказ ведут по ним
+    /// до конца и там заканчивают (`missions::order_way`, §12.601).
     pub(crate) road: Vec<Hex>,
 }
 

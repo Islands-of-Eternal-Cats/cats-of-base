@@ -58,6 +58,7 @@ mod demolition;
 mod food;
 mod gear;
 mod goals;
+mod ground;
 mod hauling;
 mod health;
 mod hex;

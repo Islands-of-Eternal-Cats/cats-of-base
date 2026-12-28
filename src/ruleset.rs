@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::components::GoalTest;
-use crate::hex::{Hex, hex_adjacent, hex_line};
+use crate::ground::{Ground, PLAIN, PLAIN_STEP};
+use crate::hex::{Hex, hex_adjacent};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Ruleset {
@@ -740,6 +741,10 @@ pub(crate) struct MissionDef {
     /// заказов без места — за своим и на зачистку.
     #[serde(default)]
     pub(crate) travel: i32,
+    /// Половины дороги туда и домой (`MissionRule::legs`). Не пишутся: приходят с
+    /// участка.
+    #[serde(skip, default)]
+    pub(crate) legs: Option<(i32, i32)>,
     /// Работа на месте, в очках — их отряд вырабатывает сообща, по очку за тик
     /// на каждую лапу (§12.70). Это та же идиома, что `BUILD_WORK` у тайла
     /// (инвариант 9), вынесенная за шлюз: на базе очки набивает один кот, в поле
@@ -911,10 +916,28 @@ pub(crate) struct MissionDef {
 }
 
 impl Ruleset {
+    /// Цена гексов карты (§12.602): по дорогам участков (`at` и `road`) —
+    /// `outskirts.road`, прочие обычные.
+    pub(crate) fn ground(&self) -> Ground {
+        let cost = match self.outskirts.road {
+            0 => PLAIN,
+            cost => cost,
+        };
+        let roads = self.sites.iter().filter(|s| !s.road.is_empty());
+        Ground::new(
+            self.outskirts.home,
+            roads
+                .flat_map(|s| std::iter::once(s.at).chain(s.road.iter().copied()))
+                .map(|hex| (hex, cost)),
+        )
+    }
+
     /// Проложить дороги по гексам (§12.491) и отдать их заказам на участках.
     ///
-    /// Путь участка — прямая по гексам от базы до `at` и дальше `road`, клетка
-    /// за клеткой; `travel` — туда и обратно, по `outskirts.pace` тиков на шаг.
+    /// Путь участка — самый быстрый по гексам от базы до `at` (`Ground::route`) и
+    /// дальше `road`, клетка за клеткой, обычным шагом: там ведут караван. Домой —
+    /// самый быстрый от его конца (§12.601, §12.602). `outskirts.pace` — тиков на
+    /// обычный шаг.
     /// Дорога **выводится** из клеток, а не пишется числом: второго источника
     /// правды о расстоянии, который сторож §12.292 держал в согласии с картой,
     /// больше нет. Разрыв в `road` (соседняя запись не сосед) — ошибка
@@ -923,12 +946,13 @@ impl Ruleset {
     /// Заказ на участке берёт дорогу у участка (§12.292): своя у такого заказа
     /// перезаписывается, а не складывается; не писать её велит сторож.
     pub(crate) fn lay_roads(&mut self) -> Result<(), String> {
+        let ground = self.ground();
         let home = self.outskirts.home;
         let pace = self.outskirts.pace;
         for s in &mut self.sites {
-            let mut route = hex_line(home, s.at);
+            let mut route = ground.route(home, s.at);
             for &cell in &s.road {
-                let last = *route.last().expect("в прямой есть хотя бы база");
+                let last = *route.last().expect("в пути есть хотя бы база");
                 if !hex_adjacent(last, cell) {
                     return Err(format!(
                         "участок «{}»: дорога рвётся между {last:?} и {cell:?}",
@@ -937,7 +961,13 @@ impl Ruleset {
                 }
                 route.push(cell);
             }
-            s.travel = 2 * pace * (route.len() as i32 - 1);
+            let end = *route.last().expect("в пути есть хотя бы база");
+            let led = s.road.len() as i32 * PLAIN_STEP;
+            s.legs = (
+                pace * (ground.dist(home, s.at) + led),
+                pace * ground.dist(end, home),
+            );
+            s.travel = laid_ticks(s.legs);
             s.route = route;
         }
         for m in &mut self.missions {
@@ -945,10 +975,18 @@ impl Ruleset {
                 && site.travel > 0
             {
                 m.travel = site.travel;
+                m.legs = Some(site.legs);
             }
         }
         Ok(())
     }
+}
+
+/// Тики проложенной дороги без троп: каждая половина целыми вверх, как её
+/// пройдёт отряд.
+pub(crate) fn laid_ticks((there, back): (i32, i32)) -> i32 {
+    let ticks = |leg: i32| (leg + PLAIN_STEP - 1) / PLAIN_STEP;
+    ticks(there) + ticks(back)
 }
 
 /// База на карте внешнего мира и масштаб этой карты (§12.292).
@@ -964,6 +1002,10 @@ pub(crate) struct OutskirtsDef {
     /// нет, и дороги у участков нулевые (синтетические схемы карты не имеют).
     #[serde(default)]
     pub(crate) pace: i32,
+    /// Цена гекса дороги в процентах от обычного (§12.602): 50 — вдвое быстрее.
+    /// Ноль — дорога как обычный гекс.
+    #[serde(default)]
+    pub(crate) road: i32,
     /// `id` заказа, после **выполнения** которого база стоит на карте штаба
     /// своим значком (§12.422); до того — силуэт «?», как неразведанный
     /// участок (§12.320). Журнал `Raids`, монотонно. Пусто — разведана сразу.
@@ -1001,15 +1043,19 @@ pub(crate) struct SiteDef {
     #[serde(default)]
     pub(crate) at: Hex,
     /// Участок-дорога (§12.292): гексы после `at`, клетка за клеткой, вдоль
-    /// которых отряд ведёт заказ. Пусто — участок точка. Назад отряд идёт **тем
-    /// же путём**, поэтому путь туда и обратно равны и разложение срока пополам
-    /// (`missions::field_phase`) подходит дороге без единой правки ядра.
+    /// которых отряд ведёт заказ. Пусто — участок точка. Заказ начинается в `at`,
+    /// а кончается в последнем гексе: домой или по новому приказу отряд идёт
+    /// оттуда, к началу не возвращаясь (§12.601).
     #[serde(default)]
     pub(crate) road: Vec<Hex>,
-    /// Дорога туда и обратно, в тиках: `2 × pace × шаги` по `route`. Не
-    /// пишется в рулсете — выводится из гексов (`Ruleset::lay_roads`, §12.491).
+    /// Дорога туда и обратно, в тиках: путь `route` и самый быстрый путь
+    /// домой от его конца. Не пишется в рулсете — выводится из гексов (`Ruleset::lay_roads`,
+    /// §12.491).
     #[serde(skip_deserializing, default)]
     pub(crate) travel: i32,
+    /// Её половины, туда и домой (`MissionRule::legs`).
+    #[serde(skip, default)]
+    pub(crate) legs: (i32, i32),
     /// Весь путь по гексам от базы до конца дороги, концы включительно.
     /// Выводится вместе с `travel` и едет виду в `meta`: путь отряда на карте —
     /// ровно те клетки, по которым посчитан срок.
