@@ -728,7 +728,7 @@ function quitWarn(m) {
 
 // Отряд в деле. Выбран он сам — карточка о нём: где, что делает, когда вернётся
 // и что несёт. Выбрано место задания (`task`) — та же форма, что у заказа
-// (§12.556): кто работает и чем кончится. Итог у идущих домой — уже их (§12.582).
+// (§12.556): кто работает и чем кончится (§12.582).
 function tripCard(m, task) {
   const def = rankedDef(m.def, m.spot);
   // Собираются просто дойти (§12.565): заказа нет, и меряться силой не с чем.
@@ -740,7 +740,6 @@ function tripCard(m, task) {
   const works = m.workers?.length ? m.workers : m.squad;
   const waits = m.squad.filter((id) => !works.includes(id));
   const road = live || m.phase !== "work";
-  const back = m.away && m.phase === "back";
   const link = !m.away
     ? (lastSnap?.entities ?? []).find(
         (e) => e.post_lent && e.post_x === m.x && e.post_y === m.y,
@@ -758,7 +757,8 @@ function tripCard(m, task) {
     .map(([i, n]) => `${itemLabel(i)} ${n}`)
     .join(", ");
   const got = missionLoot(def, lootShare(m), !!m.samples, m.loot, m.gather, true);
-  const carried = carriedChips(m.field?.carried);
+  // Приказа отряду не отдать — `field` пуст; у отработавших ноша и есть `loot` (§12.546).
+  const carried = carriedChips(m.field?.carried ?? (raidDone(m) ? m.loot : []));
   const facts = walk
     ? [["Срок", hoursText(m.total), [linkText]]]
     : live
@@ -779,9 +779,7 @@ function tripCard(m, task) {
           [linkText],
           reserve && `Запас хода ${reserve}`,
         ],
-        ...(back
-          ? [["Добыча", got.loot], ["Образцы", got.gather], sidesFact(def, m.fame)]
-          : [["Добыча", carried]]),
+        ["Добыча", carried],
       ]
     : [
         forceFact(m.strength, m.danger, m.danger_base, m.guide),
@@ -826,10 +824,12 @@ function tripCard(m, task) {
           tip: HOME_TIP,
           data: { key: `home@${m.x},${m.y}`, ...at },
         })
-      : cardStop("Уже отправлены");
+      : task
+        ? cardStop("Уже отправлены")
+        : "";
   return cardHtml({
     title: esc(live || !task ? who : def.label || def.id || ""),
-    verdict: live || (!task && !back)
+    verdict: live || !task
       ? ""
       : verdictHtml(m.failed, m.rescue && !m.failed ? 100 : m.share),
     sub: live
