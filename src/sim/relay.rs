@@ -590,13 +590,7 @@ impl Sim {
     /// (§12.44) и отзыва ушедшего отряда.
     pub fn unpost_relay(&mut self, unit_id: &str) -> bool {
         note(&mut self.world, format!("unpost_relay {unit_id}"));
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         let Some((spot, lent)) = self.world.get::<Posted>(cat_e).map(|p| (p.spot, p.lent)) else {

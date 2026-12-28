@@ -248,14 +248,7 @@ impl Sim {
         }
         // Ворота ровно те же, по которым `quote` вернул бы `None`: чем фракция
         // не торгует, на то и порога нет — иначе правило молча не работало бы.
-        if self
-            .world
-            .resource::<FactionRules>()
-            .0
-            .get(faction)
-            .and_then(|rule| rule.price_of(item))
-            .is_none()
-        {
+        if !self.trades(faction, item) {
             return false;
         }
         self.world
@@ -324,14 +317,7 @@ impl Sim {
                 .set(item, faction, false);
             return true;
         }
-        if self
-            .world
-            .resource::<FactionRules>()
-            .0
-            .get(faction)
-            .and_then(|rule| rule.price_of(item))
-            .is_none()
-        {
+        if !self.trades(faction, item) {
             return false;
         }
         self.world
@@ -470,6 +456,15 @@ impl Sim {
         self.start_craft(def, count);
     }
 
+    /// Торгует ли фракция этим предметом вовсе: есть ли на него строка в прайсе.
+    fn trades(&self, faction: usize, item: usize) -> bool {
+        let rules = self.world.resource::<FactionRules>();
+        rules
+            .0
+            .get(faction)
+            .is_some_and(|rule| rule.price_of(item).is_some())
+    }
+
     /// Сколько открытые продажи ещё **должны** — по предметам, **без скидки на
     /// лапы** (§12.50).
     ///
@@ -482,18 +477,7 @@ impl Sim {
     /// взято. Порог автопродажи с §12.91 берёт вторую: он меряет склад.
     pub(crate) fn owed_for_sale(&mut self) -> Vec<(usize, i32)> {
         let mut deals = self.world.query::<&Deal>();
-        let mut out: Vec<(usize, i32)> = Vec::new();
-        for deal in deals.iter(&self.world).filter(|d| !d.buying) {
-            let left = deal.count - deal.delivered;
-            if left <= 0 {
-                continue;
-            }
-            match out.iter_mut().find(|(item, _)| *item == deal.item) {
-                Some((_, n)) => *n += left,
-                None => out.push((deal.item, left)),
-            }
-        }
-        out
+        crate::trade::owed(deals.iter(&self.world))
     }
 
     /// Что забронировано под открытую продажу **в кучах** (§12.50). Один расчёт
@@ -503,21 +487,8 @@ impl Sim {
     /// запирать их второй раз значило бы держать базе лишнее. Кто считает лапы
     /// наравне с кучами — берёт `owed_for_sale`, а не эту.
     pub(crate) fn booked_for_sale(&mut self) -> Vec<(usize, i32)> {
-        let mut out = self.owed_for_sale();
+        let mut deals = self.world.query::<&Deal>();
         let mut paws = self.world.query::<(&Haul, &Carrying)>();
-        let carried: Vec<(HaulTo, usize, i32)> = paws
-            .iter(&self.world)
-            .map(|(h, c)| (h.to, c.item, c.count))
-            .collect();
-        for (to, item, count) in carried {
-            if !matches!(to, HaulTo::Sale(_)) {
-                continue;
-            }
-            if let Some(slot) = out.iter_mut().find(|(i, _)| *i == item) {
-                slot.1 -= count;
-            }
-        }
-        out.retain(|&(_, n)| n > 0);
-        out
+        crate::trade::booked(deals.iter(&self.world), paws.iter(&self.world))
     }
 }

@@ -176,13 +176,7 @@ impl Sim {
         let Some(spec) = Spec::from_key(role) else {
             return false;
         };
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         if !self.role_gate(cat_e, spec).is_empty() {

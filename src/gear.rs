@@ -23,6 +23,7 @@ use crate::things::{Pick, ThingsMut, shift};
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
+use crate::hauling::pick_up;
 use crate::jobs::{work_spot, worked_cells};
 use crate::map::BaseMap;
 use crate::path::Reach;
@@ -759,52 +760,40 @@ pub(crate) fn work_equip(
     for (cat_e, pos, job, gear, pack) in &cats {
         commands.entity(cat_e).remove::<Equipping>();
 
-        let Ok((pile_pos, mut stack)) = stacks.get_mut(job.pile) else {
-            continue; // кучи больше нет
-        };
-        // Дотягивается ли кот до кучи: своя клетка или заставленный сосед
-        // (§12.142) — вещь со стеллажа берут с прохода.
-        if !worked_cells(&map, &tiles, (pos.x, pos.y)).contains(&(pile_pos.x, pile_pos.y))
-            || stack.item != job.item
-            || stack.count <= 0
-        {
-            continue; // куча уехала или опустела, пока кот шёл
-        }
-        if booked.iter().any(|&(item, _)| item == job.item) {
-            continue; // вещь обещана покупателю
-        }
         // В рюкзак (§12.499): сколько велено, сколько есть в куче — разом.
+        let want = job.pack.max(1);
+        let hands = worked_cells(&map, &tiles, (pos.x, pos.y));
+        let took = pick_up(
+            &mut commands,
+            &mut stacks,
+            &booked,
+            &hands,
+            job.pile,
+            job.item,
+            want,
+        );
+        let Some((n, (x, y))) = took else {
+            continue;
+        };
+        let to = if job.pack > 0 {
+            Place::Packed(cat_e)
+        } else {
+            Place::Worn(cat_e)
+        };
+        shift(
+            &mut things,
+            Place::Floor(x, y),
+            to,
+            job.item,
+            n,
+            Pick::Freshest,
+        );
         if job.pack > 0 {
-            let n = job.pack.min(stack.count);
-            stack.count -= n;
-            if stack.count <= 0 {
-                commands.entity(job.pile).despawn();
-            }
-            shift(
-                &mut things,
-                Place::Floor(pile_pos.x, pile_pos.y),
-                Place::Packed(cat_e),
-                job.item,
-                n,
-                Pick::Freshest,
-            );
             let mut packed = pack.cloned().unwrap_or_default();
             packed.put(job.item, n);
             commands.entity(cat_e).insert(packed);
             continue;
         }
-        stack.count -= 1;
-        if stack.count <= 0 {
-            commands.entity(job.pile).despawn();
-        }
-        shift(
-            &mut things,
-            Place::Floor(pile_pos.x, pile_pos.y),
-            Place::Worn(cat_e),
-            job.item,
-            1,
-            Pick::Freshest,
-        );
         // Компонент переписывается целиком: «надетого сверх приписки» не бывает,
         // и собрать список заново дешевле, чем править его на месте.
         let mut worn = gear.map(|g| g.0.clone()).unwrap_or_default();

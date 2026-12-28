@@ -189,13 +189,7 @@ impl Sim {
     /// Вернёт false, если кота нет или ворота закрыты.
     pub fn set_outfit(&mut self, unit_id: &str, item: usize, on: bool) -> bool {
         note(&mut self.world, format!("set_outfit {unit_id} {item} {on}"));
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         if item >= self.world.resource::<ItemRules>().0.len() {
@@ -255,13 +249,7 @@ impl Sim {
             &mut self.world,
             format!("set_kit {unit_id} {slot} {item} {count}"),
         );
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         let slots = self.world.resource::<FieldRules>().pack;

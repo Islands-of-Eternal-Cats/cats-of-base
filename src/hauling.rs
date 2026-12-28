@@ -1668,6 +1668,37 @@ fn hand_over(
     keep_rest(commands, cat, load.item, load.count - given);
 }
 
+/// Взять до `want` штук `item` из кучи себе — съесть, надеть, уложить в рюкзак:
+/// сколько взято и откуда. `hands` — клетки, до которых кот дотягивается
+/// (`worked_cells`, §12.142): со стеллажа берут с прохода.
+///
+/// `None` — законный промах: кучу разобрали или она уехала, пока кот шёл, либо
+/// предмет обещан покупателю (`booked`, §12.50).
+pub(crate) fn pick_up(
+    commands: &mut Commands,
+    stacks: &mut Query<(&Position, &mut Stack)>,
+    booked: &[(usize, i32)],
+    hands: &[(i32, i32)],
+    pile: Entity,
+    item: usize,
+    want: i32,
+) -> Option<(i32, (i32, i32))> {
+    let (pos, mut stack) = stacks.get_mut(pile).ok()?;
+    let at = (pos.x, pos.y);
+    if !hands.contains(&at) || stack.item != item || stack.count <= 0 {
+        return None;
+    }
+    if booked.iter().any(|&(i, _)| i == item) {
+        return None;
+    }
+    let n = want.min(stack.count);
+    stack.count -= n;
+    if stack.count <= 0 {
+        commands.entity(pile).despawn();
+    }
+    Some((n, at))
+}
+
 /// Взять из конкретной кучи, если она ещё есть и лежит там, докуда кот
 /// дотягивается. Кучи может уже не быть — её разобрали раньше; это штатный
 /// конец задачи, а не ошибка.

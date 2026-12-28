@@ -28,6 +28,7 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
+use crate::hauling::pick_up;
 use crate::jobs::{work_spot, worked_cells};
 use crate::map::BaseMap;
 use crate::path::Reach;
@@ -208,23 +209,18 @@ pub(crate) fn work_eat(
     for (cat_e, pos, job, mut fed) in &mut cats {
         commands.entity(cat_e).remove::<Eating>();
 
-        let Ok((pile_pos, mut stack)) = stacks.get_mut(job.pile) else {
-            continue; // кучи больше нет
-        };
-        // Дотягивается ли кот до кучи: своя клетка или заставленный сосед
-        // (§12.142) — паёк со стеллажа берут с прохода.
-        if !worked_cells(&map, &tiles, (pos.x, pos.y)).contains(&(pile_pos.x, pile_pos.y))
-            || stack.item != job.item
-            || stack.count <= 0
-        {
-            continue; // куча уехала или опустела, пока кот шёл
-        }
-        if booked.iter().any(|&(item, _)| item == job.item) {
-            continue; // паёк обещан покупателю
-        }
-        stack.count -= 1;
-        if stack.count <= 0 {
-            commands.entity(job.pile).despawn();
+        let hands = worked_cells(&map, &tiles, (pos.x, pos.y));
+        let took = pick_up(
+            &mut commands,
+            &mut stacks,
+            &booked,
+            &hands,
+            job.pile,
+            job.item,
+            1,
+        );
+        if took.is_none() {
+            continue;
         }
         fed.0 = (fed.0 + items.nutrition_of(job.item, &techs)).min(food.max);
     }

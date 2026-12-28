@@ -89,11 +89,18 @@ impl Sim {
         self.world.resource_mut::<AutoRest>().0 = on;
     }
 
-    pub(crate) fn unit_on_base(&mut self, unit_id: &str) -> Option<Entity> {
-        let mut q = self.world.query::<(Entity, &UnitId, Option<&Away>)>();
+    /// Кот по имени, где бы он ни был.
+    pub(crate) fn unit(&mut self, unit_id: &str) -> Option<Entity> {
+        let mut q = self.world.query::<(Entity, &UnitId)>();
         q.iter(&self.world)
-            .find(|(_, id, away)| id.0 == unit_id && away.is_none())
-            .map(|(e, ..)| e)
+            .find(|(_, id)| id.0 == unit_id)
+            .map(|(e, _)| e)
+    }
+
+    /// Кот по имени, если он на базе.
+    pub(crate) fn unit_on_base(&mut self, unit_id: &str) -> Option<Entity> {
+        self.unit(unit_id)
+            .filter(|&e| self.world.get::<Away>(e).is_none())
     }
 
     /// Приказ коту `unit_id` идти в тайл (x, y). Отменяет его джоб постройки, если был.
@@ -269,11 +276,7 @@ impl Sim {
         if !self.world.resource::<TileRules>().is_gate(tile) {
             return None;
         }
-        let mut q = self.world.query::<(Entity, &UnitId)>();
-        let cat = q
-            .iter(&self.world)
-            .find(|(_, id)| id.0 == unit_id)
-            .map(|(e, _)| e)?;
+        let cat = self.unit(unit_id)?;
         if self.world.get::<Away>(cat).is_some() {
             return None;
         }
@@ -434,12 +437,7 @@ impl Sim {
 
     fn give_hand(&mut self, unit_id: &str, x: i32, y: i32, verb: HandVerb) -> bool {
         note(&mut self.world, format!("hand {unit_id} {x} {y}"));
-        let mut cats = self.world.query::<(Entity, &UnitId)>();
-        let Some(cat) = cats
-            .iter(&self.world)
-            .find(|(_, id)| id.0 == unit_id)
-            .map(|(e, _)| e)
-        else {
+        let Some(cat) = self.unit(unit_id) else {
             return false;
         };
         let (to, steps) = match verb {

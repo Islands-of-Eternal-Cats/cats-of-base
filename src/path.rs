@@ -142,3 +142,28 @@ pub(crate) fn find_path(
 ) -> Option<Vec<(i32, i32)>> {
     Reach::to(map, rules, start, goal).path_to(goal.0, goal.1)
 }
+
+/// Занятое место и маршрут к нему.
+pub(crate) type Claim = ((i32, i32), Vec<(i32, i32)>);
+
+/// Забрать из `free` ближайшее достижимое место и маршрут к нему; `None` —
+/// свободных не осталось или ни до одного не дойти. Одно на койку и лежанку:
+/// выбор по расстоянию — общее правило раздачи (§12.14, §12.20).
+pub(crate) fn claim_nearest(
+    map: &BaseMap,
+    rules: &TileRules,
+    free: &mut Vec<(i32, i32)>,
+    from: (i32, i32),
+) -> Option<Claim> {
+    if free.is_empty() {
+        return None;
+    }
+    let reach = Reach::all(map, rules, from);
+    let (i, cell, _) = free
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(x, y))| reach.dist_at(x, y).map(|d| (i, (x, y), d)))
+        .min_by_key(|&(_, _, d)| d)?;
+    free.remove(i);
+    Some((cell, reach.path_to(cell.0, cell.1).unwrap_or_default()))
+}

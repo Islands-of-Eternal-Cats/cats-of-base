@@ -40,7 +40,7 @@ use crate::components::*;
 use crate::hauling::{plan_spend, storage_order};
 use crate::map::{BaseMap, DIRS};
 use crate::needs::release_work;
-use crate::path::Reach;
+use crate::path::{Reach, claim_nearest};
 use crate::skills::{SKILL_MEDIC, level_of};
 
 /// Сколько здоровья добавляет пришедший медик сверх заживления, на нулевом
@@ -134,7 +134,7 @@ pub(crate) fn assign_heal(
         );
         // Койка вешается строго после освобождения задачи: `release_work`
         // снимает `Path`, а команды применяются в порядке добавления.
-        let ward = claim_ward(&map, &tiles, &mut free, at);
+        let ward = claim_nearest(&map, &tiles, &mut free, at);
         let (spot, path) = match ward {
             Some((cell, path)) => (Some(cell), path),
             None => (None, Vec::new()),
@@ -166,7 +166,7 @@ pub(crate) fn assign_heal(
     let moves: Vec<(Entity, (i32, i32), Vec<(i32, i32)>)> = floored
         .into_iter()
         .filter_map(|(_, cat_e, at)| {
-            claim_ward(&map, &tiles, &mut free, at).map(|(cell, path)| (cat_e, cell, path))
+            claim_nearest(&map, &tiles, &mut free, at).map(|(cell, path)| (cat_e, cell, path))
         })
         .collect();
     for (cat_e, cell, path) in moves {
@@ -175,31 +175,6 @@ pub(crate) fn assign_heal(
         }
         commands.entity(cat_e).insert(Path { steps: path });
     }
-}
-
-/// Занятая котом койка и маршрут к ней.
-type Ward = ((i32, i32), Vec<(i32, i32)>);
-
-/// Забрать из `free` ближайшую достижимую койку и маршрут к ней; `None` —
-/// свободных не осталось или ни до одной не дойти. Близнец `claim_bed`
-/// (§12.20): выбор по расстоянию — общее правило раздачи (§12.14).
-fn claim_ward(
-    map: &BaseMap,
-    rules: &TileRules,
-    free: &mut Vec<(i32, i32)>,
-    from: (i32, i32),
-) -> Option<Ward> {
-    if free.is_empty() {
-        return None;
-    }
-    let reach = Reach::all(map, rules, from);
-    let (i, cell, _) = free
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &(x, y))| reach.dist_at(x, y).map(|d| (i, (x, y), d)))
-        .min_by_key(|&(_, _, d)| d)?;
-    free.remove(i);
-    Some((cell, reach.path_to(cell.0, cell.1).unwrap_or_default()))
 }
 
 /// Ставит свободных котов лечить раненых.

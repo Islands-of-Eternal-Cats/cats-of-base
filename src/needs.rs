@@ -31,7 +31,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 use crate::map::BaseMap;
 use crate::movement::{Busy, JOB_NAP, JOB_REST};
-use crate::path::Reach;
+use crate::path::{Claim, claim_nearest};
 use crate::skills::class_sizes;
 use crate::slots::owners_of;
 
@@ -355,7 +355,7 @@ pub(crate) fn assign_rest(
             continue;
         }
         put.push(cat_e);
-        match claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) {
+        match claim_nearest(&map, &rules, &mut free, (pos.x, pos.y)) {
             Some(bed) => {
                 commands.entity(cat_e).remove::<Stride>();
                 lie_down(&mut commands, cat_e, bed);
@@ -379,7 +379,7 @@ pub(crate) fn assign_rest(
             if energy.0 > needs.critical || free.is_empty() || put.contains(&cat_e) {
                 continue;
             }
-            let Some(bed) = claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) else {
+            let Some(bed) = claim_nearest(&map, &rules, &mut free, (pos.x, pos.y)) else {
                 continue; // до свободной лежанки не добраться — работает дальше
             };
             release_work(
@@ -401,7 +401,7 @@ pub(crate) fn assign_rest(
         if energy.0 > needs.tired || free.is_empty() {
             continue;
         }
-        if let Some(bed) = claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) {
+        if let Some(bed) = claim_nearest(&map, &rules, &mut free, (pos.x, pos.y)) {
             lie_down(&mut commands, cat_e, bed);
         }
     }
@@ -419,38 +419,15 @@ pub(crate) fn assign_rest(
         if rules.rest_of(map.tile_at(pos.x, pos.y)) > 0 {
             continue; // упал прямо на лежанку — переезжать некуда и незачем
         }
-        if let Some(bed) = claim_bed(&map, &rules, &mut free, (pos.x, pos.y)) {
+        if let Some(bed) = claim_nearest(&map, &rules, &mut free, (pos.x, pos.y)) {
             lie_down(&mut commands, cat_e, bed);
         }
     }
 }
 
-/// Занятая котом лежанка и маршрут к ней.
-type Bed = ((i32, i32), Vec<(i32, i32)>);
-
-/// Забрать из `free` ближайшую достижимую лежанку и маршрут к ней; `None` —
-/// свободных не осталось или ни до одной не дойти.
-///
-/// Выбор по расстоянию — то же правило, что у любого раздатчика (§12.14).
-fn claim_bed(
-    map: &BaseMap,
-    rules: &TileRules,
-    free: &mut Vec<(i32, i32)>,
-    from: (i32, i32),
-) -> Option<Bed> {
-    let reach = Reach::all(map, rules, from);
-    let (i, cell, _) = free
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &(x, y))| reach.dist_at(x, y).map(|d| (i, (x, y), d)))
-        .min_by_key(|&(_, _, d)| d)?;
-    free.remove(i);
-    Some((cell, reach.path_to(cell.0, cell.1).unwrap_or_default()))
-}
-
 /// Отправить кота к занятой им лежанке. Пустой маршрут значит «кот уже на
 /// месте»; снимет его `move_units`, и со следующего тика кот спит.
-fn lie_down(commands: &mut Commands, cat_e: Entity, bed: Bed) {
+fn lie_down(commands: &mut Commands, cat_e: Entity, bed: Claim) {
     let (cell, path) = bed;
     commands
         .entity(cat_e)
@@ -541,7 +518,7 @@ pub(crate) fn assign_nap(
         // тика, а третий уходит на то, чтобы получить следующий, — раздача
         // видит кота только после прибытия. Это цена пошаговой ходьбы, и она
         // читается по месту: к лежанке кот плетётся, а не бежит.
-        let Some((_, path)) = claim_bed(&map, &rules, &mut free, at) else {
+        let Some((_, path)) = claim_nearest(&map, &rules, &mut free, at) else {
             continue;
         };
         // ...но **останавливаться там, где стоять нельзя, нельзя и на шаг**:

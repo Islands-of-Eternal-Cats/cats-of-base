@@ -134,6 +134,13 @@ impl Sim {
         if lectern.is_some() && self.tutor_of(cat_e, skill, lectern) != Tutor::Comes {
             return self.enqueue_study(unit_id, skill);
         }
+        self.sit_down(cat_e, skill, spot);
+        true
+    }
+
+    /// Посадить кота учеником за парту `spot`: с дела и из собирающегося отряда
+    /// он снят, записан и идёт. Одно на обе команды — «Учить» и клик по парте.
+    fn sit_down(&mut self, cat_e: Entity, skill: usize, spot: (i32, i32)) {
         let from = self
             .world
             .get::<Position>(cat_e)
@@ -163,7 +170,6 @@ impl Sim {
             },
             Path { steps: path },
         ));
-        true
     }
 
     /// Записать кота в очередь к партам (§12.325): свободной нет, но до них
@@ -181,13 +187,7 @@ impl Sim {
     /// Записать можно и ушедшего (§12.343): `Study` с него снят на уходе, а
     /// `assign_study` посадит его, когда вернётся.
     fn enqueue_study(&mut self, unit_id: &str, skill: usize) -> bool {
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         let other_lesson = self
@@ -302,31 +302,7 @@ impl Sim {
         let id = unit_id.to_string();
         note(&mut self.world, format!("teach_at {id} {x} {y}"));
 
-        let from = self
-            .world
-            .get::<Position>(cat_e)
-            .map_or((0, 0), |p| (p.x, p.y));
-        self.release_task(cat_e);
-        if let Some(mission_e) = self.world.get::<Squad>(cat_e).map(|s| s.0) {
-            self.disband(mission_e);
-        }
-        let path = find_path(
-            self.world.resource::<BaseMap>(),
-            self.world.resource::<TileRules>(),
-            from,
-            (x, y),
-        )
-        .unwrap_or_default();
-        self.world.entity_mut(cat_e).remove::<Order>().insert((
-            Enrolled { skill },
-            Study {
-                skill,
-                spot: (x, y),
-                teacher: false,
-                auto: false,
-            },
-            Path { steps: path },
-        ));
+        self.sit_down(cat_e, skill, (x, y));
         true
     }
 
@@ -346,13 +322,7 @@ impl Sim {
     /// Вернёт false, если кота нет или он ничему не приписан.
     pub fn unteach(&mut self, unit_id: &str) -> bool {
         note(&mut self.world, format!("unteach {unit_id}"));
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         if self.world.get::<Enrolled>(cat_e).is_none() {
@@ -390,13 +360,7 @@ impl Sim {
                 return false;
             }
         }
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         let mut own = self

@@ -494,13 +494,7 @@ impl Sim {
     /// Вернёт false, если кота нет или он ни в каком отряде не числился.
     pub fn dismiss(&mut self, unit_id: &str) -> bool {
         note(&mut self.world, format!("dismiss {unit_id}"));
-        let found = {
-            let mut q = self.world.query::<(Entity, &UnitId)>();
-            q.iter(&self.world)
-                .find(|(_, id)| id.0 == unit_id)
-                .map(|(e, _)| e)
-        };
-        let Some(cat_e) = found else {
+        let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
         // Радист тоже член отряда (§12.354): вычеркнутый уходит из отряда
