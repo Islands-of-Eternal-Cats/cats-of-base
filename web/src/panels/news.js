@@ -22,7 +22,7 @@ import { onPanelClick, orderChildren } from "../ui/dom.js";
 import { wikiMark } from "../ui/wikimark.js";
 import { newsToldByWiki } from "../windows/wiki.js";
 import { soundQuiet } from "../state.js";
-import { openNewsTarget } from "../late.js";
+import { openNewsTarget } from "../toolbar/doors.js";
 
 const newsEl = document.getElementById("news");
 

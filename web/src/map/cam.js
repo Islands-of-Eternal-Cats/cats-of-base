@@ -4,7 +4,8 @@ import { meta, mode } from "../state.js";
 import { TILE } from "./const.js";
 import { app, stageEl, world } from "./stage.js";
 import { hoverAt } from "./pick.js";
-import { stepOutOfBuild, updateHover } from "../late.js";
+import { stepOutOfBuild } from "../toolbar/mode.js";
+import { updateHover } from "../input/hover.js";
 import {
   WHEEL_GAP,
   setWheelGesture,

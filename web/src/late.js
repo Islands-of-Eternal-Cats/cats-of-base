@@ -5,34 +5,18 @@
 // Список обязан только убывать: уехала функция из `main.js` в свой модуль —
 // импортируем её оттуда, а строку здесь стираем.
 
-export let selectUnit;
-export let openOnly;
-export let selectCursor;
 export let syncRadioPop;
 export let slotHost;
 export let syncDossier;
-export let setSpeed;
-export let cellIsArmed;
-export let openNewsTarget;
-export let toggleToolDoor;
-export let updateHover;
-export let stepOutOfBuild;
-export let syncLightStats;
+export let showMainMenu;
+export let pickSaveFile;
 
 export function bindLate(fns) {
   ({
-    selectUnit,
-    openOnly,
-    selectCursor,
     syncRadioPop,
     slotHost,
     syncDossier,
-    setSpeed,
-    cellIsArmed,
-    openNewsTarget,
-    toggleToolDoor,
-    updateHover,
-    stepOutOfBuild,
-    syncLightStats,
+    showMainMenu,
+    pickSaveFile,
   } = fns);
 }

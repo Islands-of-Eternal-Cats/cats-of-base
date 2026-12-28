@@ -35,7 +35,7 @@ import {
   siteHexPx,
   siteSpots,
 } from "./state.js";
-import { setSpeed } from "../late.js";
+import { setSpeed } from "../toolbar/speed.js";
 import { costChips } from "../ui/glyph.js";
 import { esc, plural } from "../ui/text.js";
 import { SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";

@@ -31,7 +31,7 @@ import { hideLiveTip, liveTitle } from "../ui/livetip.js";
 import { readNews, ruleDefsAt } from "../news.js";
 import { autoOpen, lastSnap, meta, selectedUnits } from "../state.js";
 import { mkWindow } from "../ui/window.js";
-import { selectUnit } from "../late.js";
+import { selectUnit } from "../input/click.js";
 import { jobLabel } from "../hq/raids.js";
 import { openRaidWindow } from "../hq/window.js";
 import { esc, plural } from "../ui/text.js";

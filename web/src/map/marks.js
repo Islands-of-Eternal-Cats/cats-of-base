@@ -17,7 +17,7 @@ import {
   ruinMarks,
 } from "./stage.js";
 import { units } from "./cats.js";
-import { cellIsArmed } from "../late.js";
+import { cellIsArmed } from "../input/click.js";
 import { Graphics } from "pixi.js";
 import { ruinGlyphContext } from "./glyphs.js";
 

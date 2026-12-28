@@ -2,7 +2,8 @@
 // модуль, а он о них — нет, иначе импорт замкнулся бы в кольцо (§12.567).
 
 import { mode, openSection } from "../state.js";
-import { openOnly, selectCursor } from "../late.js";
+import { openOnly } from "../toolbar/sections.js";
+import { selectCursor } from "../toolbar/mode.js";
 import { closeSlotPop } from "./slots.js";
 import { play } from "../sound.js";
 

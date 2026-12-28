@@ -5,7 +5,7 @@ import { esc, plural } from "../ui/text.js";
 import { topicLabel } from "../labels.js";
 import { onPanelClick } from "../ui/dom.js";
 import { topWindow } from "../windows/manager.js";
-import { toggleToolDoor } from "../late.js";
+import { toggleToolDoor } from "../toolbar/sections.js";
 import { updateSelectionOverlay } from "../map/marks.js";
 
 const watchEl = document.getElementById("watch");

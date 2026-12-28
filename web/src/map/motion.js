@@ -1,6 +1,6 @@
 // Движение котов между снимками: шаг, брод, стук, разговор.
 
-import { syncLightStats } from "../late.js";
+import { syncLightStats } from "../toolbar/settings.js";
 import { speed } from "../state.js";
 import { units } from "./cats.js";
 import { workNodes } from "./work.js";
