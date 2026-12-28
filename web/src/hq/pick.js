@@ -29,7 +29,7 @@ import {
 } from "./raids.js";
 import { renderRaidWindow } from "./window.js";
 import { nodeAt } from "../labels.js";
-import { aimTrip, clearMapPick } from "./aim.js";
+import { clearMapPick, dropMapPick } from "./aim.js";
 import { tripFold } from "./roster.js";
 import { tripPoint } from "./trips.js";
 import { plural } from "../ui/text.js";
@@ -147,6 +147,7 @@ export function toggleStay(id, n) {
 }
 
 // Выбрать отряд в деле — с карты, из списка или из полоски; повторно — снять.
+// Места его задания это не выбирает: щёлкнули по отряду — ответ о нём (§12.582).
 export function pickTrip(m) {
   if (sceneRaid(m)) return;
   const key = tripFold(m);
@@ -161,7 +162,7 @@ export function pickTrip(m) {
     clearMapPick();
     return;
   }
-  aimTrip(m);
+  dropMapPick();
   setRosterView({ k: "trip", key });
   setViewPlace(placeKey());
   setTripReveal(tripPoint(m));

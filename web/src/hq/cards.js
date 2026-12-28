@@ -55,7 +55,7 @@ import {
   squadBounds,
   tablesBusyWhy,
   tripPhase,
-  tripPlace,
+  tripWhere,
   untrustedRaid,
 } from "./raids.js";
 import {
@@ -726,9 +726,10 @@ function quitWarn(m) {
   );
 }
 
-// Идущая вылазка — той же карточкой, что заказ (§12.556): место и стадия, кто
-// работает, чем кончится. Вместо «Отправить» — вернуть их.
-function tripCard(m) {
+// Отряд в деле. Выбран он сам — карточка о нём: где, что делает, когда вернётся
+// и что несёт. Выбрано место задания (`task`) — та же форма, что у заказа
+// (§12.556): кто работает и чем кончится. Итог у идущих домой — уже их (§12.582).
+function tripCard(m, task) {
   const def = rankedDef(m.def, m.spot);
   // Собираются просто дойти (§12.565): заказа нет, и меряться силой не с чем.
   const walk = !m.away && !meta?.missions?.[m.def];
@@ -739,6 +740,7 @@ function tripCard(m) {
   const works = m.workers?.length ? m.workers : m.squad;
   const waits = m.squad.filter((id) => !works.includes(id));
   const road = live || m.phase !== "work";
+  const back = m.away && m.phase === "back";
   const link = !m.away
     ? (lastSnap?.entities ?? []).find(
         (e) => e.post_lent && e.post_x === m.x && e.post_y === m.y,
@@ -768,6 +770,18 @@ function tripCard(m) {
           reserve && `Запас хода ${reserve}`,
         ],
         ["Добыча", carried],
+      ]
+    : !task
+    ? [
+        [
+          m.away ? "Вернутся" : "Срок",
+          `${m.away ? "через " : ""}${hoursText(m.away ? m.left : m.total)}`,
+          [linkText],
+          reserve && `Запас хода ${reserve}`,
+        ],
+        ...(back
+          ? [["Добыча", got.loot], ["Образцы", got.gather], sidesFact(def, m.fame)]
+          : [["Добыча", carried]]),
       ]
     : [
         forceFact(m.strength, m.danger, m.danger_base, m.guide),
@@ -814,16 +828,20 @@ function tripCard(m) {
         })
       : cardStop("Уже отправлены");
   return cardHtml({
-    title: esc(live ? who : def.label || def.id || ""),
-    verdict: live
+    title: esc(live || !task ? who : def.label || def.id || ""),
+    verdict: live || (!task && !back)
       ? ""
       : verdictHtml(m.failed, m.rescue && !m.failed ? 100 : m.share),
-    sub: live ? capital(tripPhase(m)) : `${who}: ${tripPhase(m)}`,
+    sub: live
+      ? capital(tripPhase(m))
+      : task
+        ? `${who}: ${tripPhase(m)}`
+        : capital(tripWhere(m)),
     alert:
       m.field?.turned && m.field.goal === "home"
         ? cardWarn("Повернули домой: кончается запас")
         : "",
-    crew: live
+    crew: live || !task
       ? pipsRow(m.squad, (id) => facePip(id, []))
       : crewRows({
           works,
@@ -922,7 +940,7 @@ export function syncRaidCards(raid, node) {
         ? [chosen]
         : [];
   for (const m of trips)
-    want.push([`trip${m.def}@${m.x},${m.y},${m.squad[0] ?? ""}`, tripCard(m)]);
+    want.push([`trip${m.def}@${m.x},${m.y},${m.squad[0] ?? ""}`, tripCard(m, !!place)]);
   if (place) {
     for (const i of open) {
       want.push([String(i), raidCard(i, node)]);
@@ -944,11 +962,7 @@ export function syncRaidCards(raid, node) {
     const trust = trustLines(node, here);
     if (trust) want.push(["trust", trust]);
   }
-  const where = place
-    ? [place.name]
-    : trips.length
-      ? [tripPlace(trips[0])]
-      : [];
+  const where = place ? [place.name] : [];
   if (want.length)
     want.unshift([
       "where",

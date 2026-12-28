@@ -41,17 +41,6 @@ import { missionLabel } from "../labels.js";
 import { readNews } from "../news.js";
 import { worker } from "../command.js";
 
-// Навести карту на место вылазки: её гекс, участок или База. Идут домой — места
-// у них нет: оттуда уже ушли (§12.562).
-export function aimTrip(m) {
-  dropMapPick();
-  if (m.phase === "back") return;
-  if (m.field?.live && m.field.goal !== "work") return;
-  if (m.site >= 0) setMapPick(m.site);
-  else if (m.spot >= 0) setMapSpot(m.spot);
-  else if (meta?.missions?.[m.def]?.nearby) setMapHome(true);
-}
-
 // Идёт ли вылазка на выбранное место.
 export function tripPicked(m) {
   if (sceneRaid(m) || (m.field?.live && m.field.goal !== "work")) return false;

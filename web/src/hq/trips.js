@@ -90,6 +90,12 @@ function tripAhead(m) {
     : back
       ? trailFrom([...trail].reverse(), 1 - way)
       : trailFrom(trail, way);
+  // Туда линия кончается в точке задания, а не вдоль дороги за ней (§12.582) —
+  // так же, как до отправки. Отряд, вышедший на дорогу, идёт без линии.
+  if (!fieldTrail && !back && walks && m.site >= 0) {
+    const road = trail.length - siteApproaches[m.site].length;
+    ahead.length = Math.max(1, ahead.length - road);
+  }
   return { ahead, fieldTrail };
 }
 
