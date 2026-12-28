@@ -50,6 +50,9 @@ pub(crate) struct SiteRules(pub(crate) Vec<SiteRule>, pub(crate) Hex);
 pub(crate) struct SiteRule {
     /// Гекс участка на карте штаба, осевые координаты (§12.491).
     pub(crate) at: Hex,
+    /// Гексы дороги за ним (§12.292); пусто — участок точка. Срок дороги уже в
+    /// заказе (`lay_roads`), здесь — где на ней отряд (`missions::trail`).
+    pub(crate) road: Vec<Hex>,
 }
 
 /// Логова рейдеров: правила из `lairs:` рулсета (§12.552). Пустой ресурс =

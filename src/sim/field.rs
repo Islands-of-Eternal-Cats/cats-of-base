@@ -7,8 +7,8 @@ use crate::hex::{Hex, board, on_board, spot_code, spot_of};
 use crate::map::BaseMap;
 use crate::missions::{
     FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_road,
-    field_route, field_stay, field_way, field_work, gather_squad, order_hex, order_spur, outcome,
-    readiness, stamina_of, take_order, turn_home, way_back,
+    field_route, field_stay, field_trail, field_way, field_work, gather_squad, order_hex,
+    order_spur, outcome, readiness, stamina_of, take_order, turn_home, way_back,
 };
 use crate::relay::road_boost;
 use crate::save::note;
@@ -945,7 +945,7 @@ impl Sim {
             snap.beside = to != aim;
             snap.here = field.at == to && !field.moving();
             let (way, road) = field_way(pace, &field, to, 0);
-            snap.route = std::iter::once(way.at).chain(way.route).collect();
+            snap.route = field_trail(&way, pace, self.world.resource::<SiteRules>()).hexes;
             snap.crew = self.names_of(&cats);
             snap.crew.sort_unstable();
             snap.trails = self.traits_of(&cats).road_cut;
@@ -1240,11 +1240,6 @@ impl Sim {
             .map_or_else(Vec::new, |m| m.got.clone());
         let snap = FieldSnap {
             live,
-            at: field.at,
-            code: spot_code(field.at),
-            route: field.route.clone(),
-            step: field.step,
-            pace,
             goal: field.goal.tag().to_string(),
             work,
             carried: field.carried.clone(),

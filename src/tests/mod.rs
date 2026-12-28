@@ -2700,7 +2700,10 @@ impl Sim {
     fn set_site(&mut self, label: &str, at: (i32, i32)) -> usize {
         let _ = label; // подпись — подача, ядро её не читает
         let mut rules = self.world.resource_mut::<SiteRules>();
-        rules.0.push(SiteRule { at: [at.0, at.1] });
+        rules.0.push(SiteRule {
+            at: [at.0, at.1],
+            road: Vec::new(),
+        });
         self.world.resource::<SiteRules>().0.len() - 1
     }
 
@@ -3663,15 +3666,18 @@ impl Sim {
         crate::missions::field_phase(&m.field).map(|p| p.tag())
     }
 
-    /// Докуда отряд дошёл по пути к месту, в тысячных (§12.292) — тем же
-    /// выражением, каким значок ставит снимок. `None` — миссии нет или отряд
-    /// ещё не ушёл.
-    fn mission_way(&mut self) -> Option<i32> {
-        let (pace, home) = self.field_scale();
+    /// Где отряд на карте (§12.599) — тем же выражением, что в снимке. `None` —
+    /// вылазки нет.
+    fn mission_trail(&mut self) -> Option<crate::missions::Trail> {
+        let (pace, _) = self.field_scale();
         let mut q = self.world.query::<&Mission>();
-        let m = q.iter(&self.world).next().filter(|m| m.gone)?;
+        let m = q.iter(&self.world).next()?;
         let len = crate::missions::hex_len(pace, m.cut);
-        Some(crate::missions::way(m, len, home))
+        Some(crate::missions::trail(
+            m,
+            len,
+            self.world.resource::<SiteRules>(),
+        ))
     }
 
     /// Место брифинга миссии; `None` — миссии нет.

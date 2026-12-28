@@ -155,7 +155,13 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     world.insert_resource(rules::perk_rules(ids));
     // Участок в правилах — его гекс (§12.494): по гексам ползёт очаг.
     world.insert_resource(SiteRules(
-        rs.sites.iter().map(|s| SiteRule { at: s.at }).collect(),
+        rs.sites
+            .iter()
+            .map(|s| SiteRule {
+                at: s.at,
+                road: s.road.clone(),
+            })
+            .collect(),
         rs.outskirts.home,
     ));
     // Шаг по гексу для полевого отряда (§12.498, §12.530).

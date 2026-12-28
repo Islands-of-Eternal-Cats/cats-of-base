@@ -4,7 +4,7 @@ use crate::components::*;
 use crate::hex::{Hex, spot_code};
 use crate::missions::{
     Crew, crew_danger, crew_force, crew_traits, duration, field_phase, guide_of, guide_value,
-    hex_len, outcome, squad_label, trip_left, way,
+    hex_len, outcome, squad_label, trail, trip_left,
 };
 use crate::relay::road_boost;
 use crate::sim::Sim;
@@ -136,7 +136,10 @@ impl Sim {
                 0 => rule.map_or(0, |r| duration(r, hands().count(), traits)),
                 frozen => frozen,
             };
-            let len = hex_len(field_rules.step(), m.cut);
+            // Шаг — по составу, как у самой ходьбы (`field_step`): у вышедших без
+            // заказа `Mission::cut` ещё пуст.
+            let len = hex_len(field_rules.step(), road_cut);
+            let road = trail(m, len, sites);
             // С §12.277 связь в силу не входит: она режет дорогу, и
             // в снимок едет числом уже срезанных тиков (`comms`).
             let comms = m.saved;
@@ -178,10 +181,6 @@ impl Sim {
                 // карта в штабе метит участок. `-1` — заказ без места.
                 site: m.site.map_or(-1, |s| s as i32),
                 spot: m.spot.map_or(-1, spot_code),
-                spot_route: m
-                    .spot
-                    .map(|c| crate::hex::hex_line(home, c))
-                    .unwrap_or_default(),
                 // Стадия — только у ушедшего отряда: пока он собирается у
                 // шлюза, никакой дороги ещё нет, а «идут к месту» под
                 // стоящей на базе бригадой читается как поломка — ровно та
@@ -191,11 +190,10 @@ impl Sim {
                     true => field_phase(&m.field).map_or("", |p| p.tag()),
                     false => "",
                 },
-                // Где отряд на карте (§12.292): доля пути от базы к месту.
-                way: match m.gone {
-                    true => way(m, len, home),
-                    false => 0,
-                },
+                trail: road.hexes,
+                step: road.step,
+                pace: len,
+                along: road.along,
                 // Докуда сделана работа (§12.397).
                 work: match m.gone {
                     true => crate::missions::field_done(m),

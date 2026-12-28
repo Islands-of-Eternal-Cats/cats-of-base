@@ -16,7 +16,6 @@ import {
   siteApproaches,
   siteHexPx,
   siteHome,
-  siteTrails,
 } from "./state.js";
 import { liveTitle } from "../ui/livetip.js";
 import {
@@ -33,67 +32,21 @@ import { esc } from "../ui/text.js";
 import { portraitUrl } from "../ui/portrait.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
-import { sameHex } from "./places.js";
-
-// Остаток ломаной от доли `f` её длины (0…1) до конца: первая точка — где
-// стоит значок отряда, дальше — что ему ещё идти (§12.532).
-function trailFrom(trail, f) {
-  const seg = trail
-    .slice(1)
-    .map((p, k) => Math.hypot(p[0] - trail[k][0], p[1] - trail[k][1]));
-  let left = Math.max(0, Math.min(1, f)) * seg.reduce((a, b) => a + b, 0);
-  for (let k = 0; k < seg.length; k++) {
-    if (left <= seg[k] || k === seg.length - 1) {
-      const t = seg[k] > 0 ? Math.min(1, left / seg[k]) : 0;
-      const [a, b] = [trail[k], trail[k + 1]];
-      return [
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-        ...trail.slice(k + 1),
-      ];
-    }
-    left -= seg[k];
-  }
-  return trail;
-}
+import { hexOfCode, sameHex } from "./places.js";
 
 // Путь отряда на карте штаба, который ещё впереди (§12.532): первая точка — где
-// отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Пусто —
-// рисовать нечего.
+// отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Гексы и
+// остаток шага считает ядро (`MissionSnap::trail`, §12.599) — одни на вылазку с
+// базы и на приказ снаружи; здесь только сглаживание. Пусто — карты ещё нет.
 function tripAhead(m) {
-  // Вдоль дороги участка идёт только **его собственный** заказ — тот, чью
-  // дорогу пишет участок (`lay_roads`). Зачистка очага (§12.198)
-  // приходит на участок со своей дорогой и работает в кружке (§12.322).
-  const walks = ownsSite(m);
-  // Зачистка на гекс без участка (§12.495) идёт путём из ядра
-  // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
-  // Полевой отряд (§12.498) идёт по гексам из ядра: от своего гекса через
-  // оставшийся путь; где он внутри шага — доля `step` от `pace`.
-  const fieldTrail =
-    m.field?.live && siteHexPx
-      ? [m.field.at, ...(m.field.route ?? [])].map(siteHexPx)
-      : null;
-  const trail =
-    fieldTrail ??
-    (m.site >= 0
-      ? (walks ? siteTrails : siteApproaches)[m.site]
-      : spotTrail(m));
-  if (!trail) return null;
-  // Рисуется только путь впереди (§12.532): пройденное ни на что не отвечает.
-  // `way` мерит от базы, поэтому на обратной дороге ломаная идёт с конца.
-  const back = m.phase === "back";
-  const way = (m.way ?? 0) / 1000;
-  const ahead = fieldTrail
-    ? [fieldPoint(m.field, fieldTrail), ...fieldTrail.slice(1)]
-    : back
-      ? trailFrom([...trail].reverse(), 1 - way)
-      : trailFrom(trail, way);
+  if (!siteHexPx || !m.trail.length) return null;
+  const [a, b, ...rest] = m.trail.map(siteHexPx);
+  if (!b) return [a];
+  const t = Math.min(1, Math.max(0, 1 - m.step / m.pace));
+  const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   // Туда линия кончается в точке задания, а не вдоль дороги за ней (§12.582) —
   // так же, как до отправки. Отряд, вышедший на дорогу, идёт без линии.
-  if (!fieldTrail && !back && walks && m.site >= 0) {
-    const road = trail.length - siteApproaches[m.site].length;
-    ahead.length = Math.max(1, ahead.length - road);
-  }
-  return ahead;
+  return m.along ? [at] : smoothTrail([at, b, ...rest]);
 }
 
 // Центр участка на карте: туда приходит подход к нему.
@@ -104,8 +57,8 @@ const sitePoint = (i) => siteApproaches[i]?.at(-1) ?? null;
 function workPlace(m) {
   if (m.site >= 0)
     return { key: `s${m.site}`, at: sitePoint(m.site), kind: "site" };
-  const spot = spotTrail(m)?.at(-1);
-  if (spot) return { key: `c${m.spot}`, at: spot, kind: "site" };
+  if (m.spot >= 0)
+    return { key: `c${m.spot}`, at: siteHexPx(hexOfCode(m.spot)), kind: "site" };
   return { key: "home", at: siteHome, kind: "home" };
 }
 
@@ -115,11 +68,11 @@ function workPlace(m) {
 // `ahead`. Вдоль дороги участка работают на ходу, стопкой (§12.292).
 function tripStand(m) {
   const ahead = tripAhead(m);
-  if (m.away && m.phase === "work" && !walksRoad(m)) {
+  if (m.away && m.phase === "work" && !m.along) {
     const place = workPlace(m);
     return { how: "ring", at: place.at, place, ahead };
   }
-  const out = !!ahead && (m.field?.live || m.way > 0);
+  const out = !!ahead && m.away;
   return { how: out ? "pile" : "base", at: out ? ahead[0] : null, ahead };
 }
 
@@ -128,8 +81,7 @@ export const tripPoint = (m) => tripStand(m).at;
 
 // Значки ушедших отрядов на карте штаба (§12.292, §12.397): пунктир пути
 // впереди (§12.532) и в его начале **стопка портретов** отряда там, где он сейчас. Где стоять, считает
-// ядро (`MissionSnap::way`, тем же разложением срока, что и стадия, —
-// инвариант 14); здесь только длина ломаной. Узлы живут по отряду и правятся
+// ядро (`MissionSnap::trail`, инвариант 14). Узлы живут по отряду и правятся
 // на месте, как всё в штабе (§12.118): пересборка съедала бы клик по соседу и
 // сбивала бы анимацию.
 export function syncRaidTrips() {
@@ -212,15 +164,6 @@ function markTrip(el, m) {
   el.style.setProperty("--squad", tripOn(m) ? "#e2c46a" : tripTag(m).tint);
 }
 
-// Где полевой отряд внутри шага (§12.498): от своего гекса к следующему на
-// долю шага, прошедшую из `pace` (числа из ядра).
-function fieldPoint(f, trail) {
-  if (trail.length < 2 || !(f.pace > 0)) return trail[0];
-  const t = Math.min(1, Math.max(0, 1 - f.step / f.pace));
-  const [a, b] = trail;
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-}
-
 // Куда пойдёт отряд, пока цель только выбрана (§12.511): тот же пунктир, что
 // у ушедшего (`syncRaidTrips`), — сглаженный, но золотой, как сам выбор: цвет
 // отряда линия берёт, когда он вышел (§12.556). Путь один на гекс и на задание
@@ -261,21 +204,6 @@ function syncPlanPath() {
   layer.dataset.key = points;
   layer.querySelector(".map-plan-path").setAttribute("points", points);
 }
-
-// Путь до гекса-цели зачистки без участка (§12.495): клетки из ядра,
-// сглаженные как подход к участку. `null` — у вылазки нет такой цели.
-function spotTrail(m) {
-  if (!(m.spot >= 0) || !m.spot_route?.length || !siteHexPx) return null;
-  return smoothTrail(m.spot_route.map(siteHexPx));
-}
-
-// Собственный заказ участка — тот, чью дорогу участок пишет (`lay_roads`).
-const ownsSite = (m) =>
-  (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
-
-// Заказ идёт вдоль дороги участка и работает на ней, а не в кружке (§12.292).
-const walksRoad = (m) =>
-  ownsSite(m) && (meta?.sites?.[m.site]?.road ?? []).length > 0;
 
 // Портрет кота на карте (§12.396, §12.397): круг в рамке. Картинка обрезается
 // одним `clipPath` в долях рамки, поэтому годится любого размера.

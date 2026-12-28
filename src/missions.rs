@@ -1396,20 +1396,77 @@ pub(crate) fn field_done(m: &Mission) -> i32 {
     }
 }
 
-/// Докуда отряд дошёл по пути к месту заказа, в тысячных (§12.292): 0 — у
-/// шлюза, 1000 — на месте; назад убывает. По ней стоит значок вылазки с базы.
-pub(crate) fn way(m: &Mission, len: i32, home: Hex) -> i32 {
-    let field = &m.field;
-    let rest = units_left(len, field);
-    let share = |leg: i32| (rest * 1000 / leg.max(1)).clamp(0, 1000);
-    match field_phase(field) {
-        Some(Phase::Work) => 1000,
-        Some(Phase::Travel) => {
-            let at = field.route.last().copied().unwrap_or(field.at);
-            1000 - share(crate::hex::hex_distance(home, at) * len + field.spur)
-        }
-        Some(Phase::Back) => share(m.leg),
-        None => 0,
+/// Где отряд на карте штаба и что ему ещё идти (§12.599) — одно выражение на
+/// вылазку с базы и на приказ снаружи.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Trail {
+    /// Гексы: из которого отряд вышел, следующий и дальше до цели. Один — стоит.
+    pub(crate) hexes: Vec<Hex>,
+    /// Остаток шага до второго гекса, в сотых тика.
+    pub(crate) step: i32,
+    /// Отряд на дороге участка (`SiteRule::road`): работает на ходу.
+    pub(crate) along: bool,
+}
+
+/// Путь вылазки на карте: `field_trail`, а у собирающейся с заказом — дорога,
+/// какой она пойдёт: маршрут ей дадут на уходе.
+pub(crate) fn trail(m: &Mission, len: i32, sites: &SiteRules) -> Trail {
+    if m.gone || m.def == NO_ORDER {
+        return field_trail(&m.field, len, sites);
+    }
+    Trail {
+        hexes: crate::hex::hex_line(sites.1, order_hex(sites, m.site, m.spot)),
+        step: len,
+        along: false,
+    }
+}
+
+/// Дорога участка на карте видна, а в `Field` она — подход (`spur`), без гексов:
+/// здесь пройденная часть подхода (`off`) раскладывается обратно по её гексам,
+/// туда и назад. У заказа без такой дороги подход не рисуется: отряд стоит в
+/// гексе заказа. Ею же строится пунктир до отправки (`GoSnap::route`).
+pub(crate) fn field_trail(field: &Field, len: i32, sites: &SiteRules) -> Trail {
+    let road = match field.off {
+        0 => None,
+        _ => sites
+            .0
+            .iter()
+            .find(|s| s.at == field.at && !s.road.is_empty()),
+    };
+    let Some(road) = road else {
+        return Trail {
+            hexes: std::iter::once(field.at)
+                .chain(field.route.iter().copied())
+                .collect(),
+            step: field.step,
+            along: false,
+        };
+    };
+    let road: Vec<Hex> = std::iter::once(road.at)
+        .chain(road.road.iter().copied())
+        .collect();
+    let last = road.len() - 1;
+    let off = field.off.clamp(0, last as i32 * len);
+    if field.route.is_empty() && field.off <= field.spur {
+        let k = (off / len) as usize;
+        let moving = field.moving() && k < last;
+        return Trail {
+            hexes: road[k..=(if moving { last } else { k })].to_vec(),
+            step: if moving { len - off % len } else { 0 },
+            along: true,
+        };
+    }
+    // Назад: к началу дороги и дальше по гексам.
+    let k = ((off + len - 1) / len) as usize;
+    Trail {
+        hexes: road[..=k]
+            .iter()
+            .rev()
+            .copied()
+            .chain(field.route.iter().copied())
+            .collect(),
+        step: off - (k as i32 - 1) * len,
+        along: false,
     }
 }
 
