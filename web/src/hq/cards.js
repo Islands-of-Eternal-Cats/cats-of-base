@@ -25,7 +25,6 @@ import { facePip, fieldShortText, pipLack } from "../ui/portrait.js";
 import {
   goAim,
   homeReport,
-  mapSpot,
   nearbyPick,
   raidDone,
   raidSeenDefs,
@@ -65,12 +64,11 @@ import {
   goSite,
   lairAt,
   lairLabel,
+  openOrders,
+  pickedHex,
   pickedPlace,
-  pickedSite,
   pickedTarget,
-  raidAtSite,
-  raidAtSpot,
-  raidPlaceless,
+  raidHere,
   rankedDef,
   shownLairs,
   siteWhy,
@@ -876,14 +874,6 @@ export function syncRaidCards(raid, node) {
     col.hidden = true;
     return;
   }
-  // Заказ, на который уже ушли, вторым заказом не стоит (§12.389, §12.486).
-  const going = (i) =>
-    missionsOut.some(
-      (t) =>
-        t.def === i &&
-        !raidDone(t) &&
-        raidKey(i, t.spot) === raidKey(i, aimedRaid(i) ? pickedTarget(i) : -1),
-    );
   const place = pickedPlace();
   // Отряд, выбранный без места: идёт домой или стоит снаружи. У автоповтора и
   // ушедших без стола `raid` пуст — их помнит выбор в списке.
@@ -893,45 +883,18 @@ export function syncRaidCards(raid, node) {
       ? missionsOut.find((m) => tripFold(m) === rosterView.key)
       : null);
   const base = atHome();
-  const spot = !base && mapSpot >= 0;
-  const pick = base || spot ? -1 : goAim() ? goSite() : pickedSite();
-  // Заказ без места — вылазка за своим: стоит там, где держат пленного.
-  const held = (lastSnap?.entities ?? []).some(
-    (e) => e.captive && e.held_at === pick,
-  );
-  // Отряду снаружи заказов у Базы нет (§12.559): туда он возвращается, а рядом
-  // шарят те, кто выходит с базы. Ворота — в ядре (`field_gate`, тег `base`).
-  const here = (i) =>
-    meta.missions[i]?.nearby
-      ? base && !raid?.field
-      : raidPlaceless(i)
-        ? base || (pick >= 0 && held)
-        : spot
-          ? raidAtSpot(i, mapSpot)
-          : pick >= 0 && raidAtSite(i, pick);
+  const hex = place ? pickedHex() : null;
+  const here = (i) => raidHere(i, hex, raid);
   const want = [];
   // На месте с запасом работают вместе (§12.564): отряду, которого там нет,
   // стоит заказ, а кто уже там, видно на карте. Выбран один из них — его
   // карточка, и только она.
   const onSpot = place ? missionsOut.filter(tripPicked) : [];
   const mine = onSpot.includes(chosen);
-  const someone =
-    !!raid || (node?.nearby ? nearbyPick.size > 0 : !!node?.crew?.length);
-  const joins = (i) => someone && !mine && raidShared(i);
   const fresh = newlyOpen("raid");
-  const open = !place
-    ? []
-    : (meta.missions ?? [])
-        .map((_, i) => i)
-        .filter(
-          (i) =>
-            here(i) &&
-            !hiddenRaid(i) &&
-            !untrustedRaid(i) &&
-            !ruledByOther(i, node) &&
-            (!going(i) || joins(i)),
-        )
-        .sort((a, b) => fresh.has(b) - fresh.has(a) || a - b);
+  const open = openOrders(hex, node, chosen).sort(
+    (a, b) => fresh.has(b) - fresh.has(a) || a - b,
+  );
   const trips = mine
     ? [chosen]
     : place

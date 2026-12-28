@@ -71,7 +71,7 @@ import {
   crewDragStart,
   crewDropAt,
 } from "./drag.js";
-import { clearMapPick, scrollToSiteCard } from "./aim.js";
+import { aimAt, clearMapPick } from "./aim.js";
 import { setSkillPin, skillPin, skillShow } from "./crewline.js";
 import { hideLiveTip } from "../ui/livetip.js";
 import { nodeSite } from "./places.js";
@@ -525,12 +525,8 @@ export function initHqClicks() {
     const y = Number(b.dataset.y);
     setRaidWinAt({ x, y });
     const at = nodeSite(x, y);
-    if (at >= 0) {
-      setMapPick(at);
-      setMapSpot(-1);
-    }
+    if (at >= 0) aimAt(meta.sites[at].at);
     renderRaidWindow();
-    if (at >= 0) scrollToSiteCard(at);
   });
   onPanelClick(raidWinEl, ".raidwin-close", () => closeRaidWindow());
   // Клик по затемнению — тот же выход, что и Escape: окно модальное, и промах

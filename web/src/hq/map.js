@@ -10,22 +10,16 @@ import {
   speed,
 } from "../state.js";
 import {
-  cardNode,
   goAim,
   homeReport,
   homeRevealDue,
-  mapGo,
   mapPick,
-  mapSpot,
   raidHome,
   raidUi,
   raidWinAt,
   setHomeReport,
   setHomeRevealDue,
-  setMapGo,
-  setMapHome,
   setMapPick,
-  setMapSpot,
   setSiteApproaches,
   setSiteHexPx,
   setSiteHome,
@@ -40,25 +34,23 @@ import { costChips } from "../ui/glyph.js";
 import { esc, plural } from "../ui/text.js";
 import { SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";
 import {
-  cellWords,
-  goSite,
+  hasTasks,
+  hexOfCode,
+  homeHex,
   huntDef,
-  lairAt,
   lairCamp,
   lairLabel,
-  pickedSite,
-  raidAtSite,
-  raidAtSpot,
+  pickedHex,
+  placeTip,
+  raidHere,
+  sameHex,
   shownLairs,
-  siteBusy,
   siteIndexOf,
   siteLine,
-  tasksAt,
 } from "./places.js";
-import { newlyOpen, readNews } from "../news.js";
+import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
-  atHome,
   fieldOfNode,
   mapUnmet,
   pickAt,
@@ -67,20 +59,12 @@ import {
   shownRaid,
 } from "./raids.js";
 import { liveTitle } from "../ui/livetip.js";
-import {
-  aimGo,
-  aimLair,
-  clearMapPick,
-  pickSite,
-  rushMap,
-  rushTip,
-} from "./aim.js";
+import { aimAt, clearMapPick, pickPlace, rushMap } from "./aim.js";
 import { syncRaidTrips, tripTag } from "./trips.js";
 import { buildSiteCam, leadCam } from "./cam.js";
 import { SITE_GLYPHS } from "../glyphs.js";
 import { tripFold } from "./roster.js";
 import { pickTrip } from "./pick.js";
-import { renderRaidWindow } from "./window.js";
 
 // Реплика доклада по заказу — подача, ядро о ней не знает (§12.46).
 const AUTO_REPORT = {
@@ -146,14 +130,13 @@ function syncCells() {
   const onSite = new Set(sites.map((st) => st.code));
   // Гекс базы кнопкой не становится (§12.497): клик по нему — это база, и
   // «Расчистить вход» стоит в её колонке. Красным его кроет контур области.
-  const home = meta?.outskirts?.home ?? [0, 0];
   const list = blightCells.filter(
-    (c) => !onSite.has(c.code) && !(c.at[0] === home[0] && c.at[1] === home[1]),
+    (c) => !onSite.has(c.code) && !sameHex(c.at, homeHex()),
   );
   const key =
     list
       .map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`)
-      .join(";") + `|${mapSpot}`;
+      .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
@@ -164,10 +147,9 @@ function syncCells() {
         "map-cell",
         c.root ? "root" : "",
         c.cut ? "cut" : "",
-        c.code === mapSpot ? "on" : "",
       ].join(" ");
       return (
-        `<path class="${cls}" data-code="${c.code}" data-tip="${esc(cellWords(c))}" ` +
+        `<path class="${cls}" data-hex="${c.at}" ` +
         `transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
       );
     })
@@ -183,16 +165,12 @@ function syncLairs() {
   if (!layer || !siteHexPx) return;
   const fresh = new Set([...newlyOpen("lair"), ...newlyOpen("lair_found")]);
   const open = newlyOpen("raid").has(huntDef());
-  const aim = goAim();
   const list = shownLairs().map((l) => ({
     ...l,
-    on: aim
-      ? aim[0] === l.at[0] && aim[1] === l.at[1]
-      : mapPick < 0 && mapSpot === l.code,
     fresh: fresh.has(lairCamp(l)) || (l.known && open),
   }));
   const key = list
-    .map((l) => [l.code, l.known, l.rank, l.held, l.on, l.fresh].join(":"))
+    .map((l) => [l.code, l.known, l.rank, l.held, l.fresh].join(":"))
     .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -203,11 +181,10 @@ function syncLairs() {
         "map-lair",
         l.known ? "" : "unknown",
         l.held ? "held" : "",
-        l.on ? "on" : "",
         l.fresh ? "fresh" : "",
       ].join(" ");
       return (
-        `<g class="${cls}" data-code="${l.code}" style="--tint:${l.known ? LAIR_RED : LAIR_TINT}"` +
+        `<g class="${cls}" data-hex="${l.at}" style="--tint:${l.known ? LAIR_RED : LAIR_TINT}"` +
         ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})">` +
         `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
         (l.known
@@ -215,6 +192,7 @@ function syncLairs() {
             siteGlyph("lair", SITE_R * 0.84) +
             siteName(lairLabel(l), SITE_R + 18, `ступень ${l.rank}`)
           : `<text class="map-lair-mark" y="7">?</text>`) +
+        CLAIM +
         "</g>"
       );
     })
@@ -324,7 +302,7 @@ export function syncReach() {
   const fm = fieldOfNode(node);
   // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
   // ухода по Shift — клик достаётся полю и выбирает задания.
-  const list = (fm?.field?.reach ?? []).filter(([at]) => !tasksAt(at));
+  const list = (fm?.field?.reach ?? []).filter(([at]) => !hasTasks(at));
   const key = fm
     ? `${fm.x},${fm.y}|${fm.field.code}|${list.map(([, c]) => c).join(",")}`
     : "";
@@ -337,18 +315,48 @@ export function syncReach() {
   // обычной вылазки портреты едут по дороге, и обводка вставала мимо них.
   layer.innerHTML = list
     .filter(([, code]) => code !== fm.field.code)
-    .map(([at, code]) => {
+    .map(([at]) => {
       const [x, y] = siteHexPx(at);
-      const here = false;
       return (
-        `<path class="map-reach-cell${here ? " here" : ""}" data-code="${code}"` +
-        ` data-q="${at[0]}" data-r="${at[1]}"` +
-        ` data-tip="${here ? "Отряд здесь" : "Дойти сюда; Shift — сразу"}"` +
+        `<path class="map-reach-cell" data-hex="${at}" data-tip="${esc(placeTip(at))}"` +
         ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
       );
     })
     .join("");
 }
+
+// Одинаковое у всех мест (§12.583): выбор, подсказка и плашка идущих сюда отрядов.
+// Новый вид места получает их сам — довольно `data-hex` на узле.
+function syncPlaces(going) {
+  const picked = pickedHex();
+  for (const g of raidUi.mapCol.querySelectorAll(
+    "[data-hex]:not(.map-reach-cell)",
+  )) {
+    const hex = hexOf(g);
+    g.classList.toggle("on", sameHex(hex, picked));
+    liveTitle(g, placeTip(hex));
+    // Место занято с самой заявки, а не с ухода (§12.292, §12.543).
+    const claim = g.querySelector(".map-claim");
+    if (!claim) continue;
+    const tags = going.get(String(hex)) ?? [];
+    claim.style.display = tags.length ? "" : "none";
+    const html = tagsSvg(tags);
+    if (claim._html !== html) {
+      claim._html = html;
+      claim.innerHTML = html;
+    }
+    liveTitle(
+      claim,
+      tags.length
+        ? `${tags.map((t) => t.full).join(" · ")} — назначены сюда`
+        : "",
+    );
+  }
+}
+
+const hexOf = (el) => el.dataset.hex.split(",").map(Number);
+
+const CLAIM = `<g class="map-claim" transform="translate(${SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none"></g>`;
 
 // Перекрасить карту под нынешний снимок. Узлы уже стоят (`buildSiteGraph`),
 // меняются только заливка, ступень, метка отряда и подпись под графом.
@@ -380,25 +388,10 @@ export function syncRaidMap() {
   // Выбор мира из прошлой партии сюда не доедет: `ready` сбрасывает `mapPick`
   // в «не выбран», а число за пределами палитры значило бы чужое место.
   if (mapPick >= raidUi.marks.length) setMapPick(-1);
-  // Метку «?», на которую смотрит игрок, раскрыли (§12.552) — выбор становится
-  // целью заказа сам: второй клик по тому же месту был бы лишним.
-  const found = goAim()
-    ? shownLairs().find(
-        (l) => l.known && l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
-      )
-    : null;
-  if (found) aimLair(found);
-  // Дело на участке кончилось или появилось, пока он выбран (§12.565): выбор
-  // места остаётся, меняется карточка — заказ или «Дойти сюда».
-  if (mapPick >= 0 && mapSpot < 0 && !siteBusy(mapPick)) {
-    setMapGo(meta.sites[mapPick].at);
-    setMapPick(-1);
-    setMapHome(false);
-  } else if (goSite() >= 0 && siteBusy(goSite())) {
-    setMapPick(goSite());
-    setMapGo(null);
-  }
-  const pick = Math.max(pickedSite(), goSite());
+  // Место изменилось, пока на него смотрят (§12.552, §12.565): «?» раскрыли, дело
+  // появилось или кончилось. Гекс остаётся, меняется карточка.
+  const picked = pickedHex();
+  if (picked) aimAt(picked);
   // Кто куда идёт: цель вылазки заморожена в заявке (§12.22), и по ней участок
   // метится пунктирным кольцом, а сам отряд стоит значком на пути
   // (`syncRaidTrips`, §12.292).
@@ -412,9 +405,11 @@ export function syncRaidMap() {
   missionsOut.forEach((m) => {
     // На работе отряд стоит у участка кругом портретов (§12.397), и плашка
     // «назначен» рядом с ним говорила бы второй раз то же самое.
-    if (m.site >= 0 && m.phase !== "back" && m.phase !== "work") {
-      if (!going.has(m.site)) going.set(m.site, []);
-      going.get(m.site).push({ ...tripTag(m), phase: m.phase });
+    const hex = meta.sites[m.site]?.at ?? hexOfCode(m.spot);
+    if (hex && m.phase !== "back" && m.phase !== "work") {
+      const key = String(hex);
+      if (!going.has(key)) going.set(key, []);
+      going.get(key).push({ ...tripTag(m), phase: m.phase });
     }
   });
 
@@ -434,17 +429,10 @@ export function syncRaidMap() {
   // (`siteLine`, §12.556): на самом значке чисел нет.
   const fresh = newlyOpen("raid");
   const defs = (meta?.missions ?? []).map((_, k) => k);
-  const homeMark = raidUi.mapCol.querySelector(".map-home");
-  if (homeMark)
-    liveTitle(
-      homeMark,
-      fieldOfNode(cardNode)
-        ? "Shift — сразу домой"
-        : rushTip((k) => meta.missions[k].nearby),
-    );
   raidUi.marks.forEach((g, i) => {
     const st = sites[i] ?? {};
-    liveTitle(g, st.met === false ? "" : rushTip((k) => raidAtSite(k, i)));
+    const hex = meta.sites[i].at;
+    const busy = going.has(String(hex));
     const lit = st.blight != null;
     // Туман (§12.320): участок, о котором база ещё ничего не знает, стоит
     // силуэтом — место и рёбра есть, имени, знака и дороги нет. Разведку
@@ -456,28 +444,8 @@ export function syncRaidMap() {
         ?.querySelector(`.map-road[data-site="${i}"]`)
         ?.style.setProperty("display", fog ? "none" : "");
     }
-    // В «Окрестностях» участок выбирается так же (§12.349): по нему
-    // фильтруется колонка заказов свободных котов.
-    g.classList.toggle("on", i === pick && !atHome() && mapSpot < 0);
     g.classList.toggle("hot", lit);
-    g.classList.toggle("mine", going.has(i));
-    // Участок занят отрядом — плашкой у кружка (§12.292, §12.543),
-    // с самой заявки, а не с ухода: занят он уже тогда, и второй отряд туда не
-    // пойдёт (двух вылазок по одному заказу не бывает).
-    const claim = g.querySelector(".map-claim");
-    const tags = going.get(i) ?? [];
-    claim.style.display = tags.length ? "" : "none";
-    const chtml = tagsSvg(tags);
-    if (claim._html !== chtml) {
-      claim._html = chtml;
-      claim.innerHTML = chtml;
-    }
-    liveTitle(
-      claim,
-      tags.length
-        ? `${tags.map((t) => t.full).join(" · ")} — назначены сюда`
-        : "",
-    );
+    g.classList.toggle("mine", busy);
     // Правило автовылазки — полой плашкой в другом углу (§12.294): «назначен»
     // — разовое решение и залито, правило — повторяющееся и контуром. На паузе
     // (§12.77) плашка тусклая: правило помнится, но отряд по нему не уходит.
@@ -494,7 +462,7 @@ export function syncRaidMap() {
         )
         .join(" · "),
     );
-    const here = defs.filter((k) => shownRaid(k) && raidAtSite(k, i));
+    const here = defs.filter((k) => shownRaid(k) && raidHere(k, hex));
     g.classList.toggle(
       "fresh",
       here.some((k) => fresh.has(k)),
@@ -505,14 +473,14 @@ export function syncRaidMap() {
     // заказ на нём ещё откроется — тот же довод, что у тусклой двери (§12.151).
     g.classList.toggle(
       "idle",
-      !lit && !here.length && !going.has(i) && !rs.length,
+      !lit && !here.length && !busy && !rs.length,
     );
   });
 
   syncArea();
+  syncPlaces(going);
   syncSpreads();
   syncRaidTrips();
-  raidUi.home?.classList.toggle("on", atHome());
   // Туман над базой (§12.422): до выполненного `outskirts.raided` значок
   // базы — «?». Кликается по-прежнему: за ним и стоит сам осмотр.
   if (raidUi.home) {
@@ -776,7 +744,7 @@ export function buildSiteGraph(holder) {
     `<g class="map-spreads"></g>` +
     // Логова рейдеров (§12.552): над дорогами, под Базой и участками.
     `<g class="map-lairs"></g>` +
-    `<g class="map-home" transform="translate(${hx},${hy})">` +
+    `<g class="map-home" data-hex="${homeHex()}" transform="translate(${hx},${hy})">` +
     `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
     siteGlyph("home", SITE_R * 0.84) +
     siteName("База", SITE_R + 18) +
@@ -787,14 +755,14 @@ export function buildSiteGraph(holder) {
     all
       .map(
         (s, i) =>
-          `<g class="map-site" data-site="${i}" transform="translate(${px(i)},${py(i)})">` +
+          `<g class="map-site" data-hex="${s.at}" transform="translate(${px(i)},${py(i)})">` +
           `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
           `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
           siteGlyph(s.id, SITE_R * 0.84) +
           siteName(s.label || s.id, SITE_R + 18) +
           // Неразведанный участок (§12.320) — знак вопроса вместо глифа и имени.
           `<text class="map-fog-mark" y="6">?</text>` +
-          `<g class="map-claim" transform="translate(${SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none"></g>` +
+          CLAIM +
           `<g class="map-rule rule-tag" transform="translate(${-SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none">` +
           `<rect x="-9" y="-9" width="18" height="18" rx="4"/><text y="4">↻</text></g>` +
           "</g>",
@@ -818,66 +786,17 @@ export function buildSiteGraph(holder) {
       landY + (SITE_LAND[1] + SITE_WILD.bottom) * landK - world.y - world.h,
   });
   const marks = [...holder.querySelectorAll(".map-site")];
-  // База — вход в окрестности (§12.349): «Пошарить рядом» участка не имеет,
-  // окрестности — то, что вокруг самой базы. Осмотр, мимо `sendAction`.
-  const homeMark = holder.querySelector(".map-home");
-  if (homeMark && (meta?.missions ?? []).some((m) => m.nearby)) {
-    homeMark.classList.add("pick");
-    // Выбор отряда клик не снимает (§12.407): База — место, а не «без
-    // отряда» (§12.355), и «Пошарить рядом» с §12.363 ходят и отряды.
-    homeMark.onmousedown = () => {
-      if (atHome()) {
-        clearMapPick();
-        return;
-      }
-      setMapHome(true);
-      setMapPick(-1);
-      setMapSpot(-1);
-      // База — тоже гекс (§12.509): у отряда дома «встать у порога», у
-      // отряда снаружи «Домой».
-      setMapGo(meta?.outskirts?.home ?? [0, 0]);
-      renderRaidWindow();
-    };
-  }
-  // Клик по красному гексу — выбор цели зачистки (§12.495), как клик по
-  // кружку: осмотр, а не отправка. Слушатель один на слой: узлы гексов
-  // пересобираются по набору (`syncCells`).
-  // Досягаемые гексы отряда снаружи (§12.498): клик выбирает гекс, слой рисует
-  // только то, что пропустит ядро.
-  const reachLayer = holder.querySelector(".map-reach");
-  if (reachLayer) {
-    reachLayer.onmousedown = (e) => {
-      const cell = e.target.closest?.(".map-reach-cell");
-      if (!cell) return;
-      // Клик выбирает, а решает карточка «Дойти сюда» с прогнозом (§12.509).
-      e.stopPropagation();
-      aimGo([Number(cell.dataset.q), Number(cell.dataset.r)]);
-    };
-  }
-  // Клик по любому гексу без участка и очага — «Дойти сюда» (§12.509):
-  // выбор, а не отправка; решает карточка в колонке. Свои слои (участки,
-  // красные гексы, База, досягаемое) ловят клик сами и сюда его не пускают.
+  // Клик по карте — одно место на всё (§12.583): значок знает свой гекс, мимо
+  // значка его даёт точка. Портреты выбирают отряд, а не место.
   const svg = holder.querySelector(".map-svg");
-  if (svg) {
-    // Shift — раньше слоёв: выбирают место они сами. Портреты — выбор отряда.
-    svg.addEventListener(
-      "mousedown",
-      (e) => {
-        if (e.shiftKey && e.siteTap && !e.target.closest?.("[data-trip]"))
-          rushMap();
-      },
-      true,
-    );
-    svg.addEventListener("mousedown", (e) => {
-      if (e.button !== 0 || !sitePxHex) return;
-      if (
-        e.target.closest?.(
-          ".map-site, .map-cell, .map-lair, .map-reach-cell, .map-home, .map-trip, .map-trips g, .near-orbit",
-        )
-      )
-        return;
+  svg.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest?.(".map-trip, .map-trips g, .near-orbit")) return;
+    const mark = e.target.closest?.("[data-hex]");
+    let hex = mark && hexOf(mark);
+    if (!hex) {
       const ctm = svg.getScreenCTM();
-      if (!ctm) return;
+      if (!ctm || !sitePxHex) return;
       const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
         ctm.inverse(),
       );
@@ -889,9 +808,11 @@ export function buildSiteGraph(holder) {
         pt.y > world.y + world.h
       )
         return clearMapPick();
-      aimGo(sitePxHex([pt.x, pt.y]));
-    });
-  }
+      hex = sitePxHex([pt.x, pt.y]);
+    }
+    if (e.shiftKey && e.siteTap) rushMap();
+    pickPlace(hex);
+  });
   // Клик по портретам отряда выбирает его (§12.557) — как плашка в списке.
   for (const cls of [".map-trips", ".map-orbits"])
     holder.querySelector(cls).onmousedown = (e) => {
@@ -899,68 +820,6 @@ export function buildSiteGraph(holder) {
       const m = key && missionsOut.find((o) => tripFold(o) === key);
       if (m) pickTrip(m);
     };
-  const cellLayer = holder.querySelector(".map-cells");
-  if (cellLayer) {
-    cellLayer.onmousedown = (e) => {
-      const cell = e.target.closest?.(".map-cell");
-      if (!cell) return;
-      if (mapSpot === Number(cell.dataset.code)) {
-        clearMapPick();
-        return;
-      }
-      setMapSpot(Number(cell.dataset.code));
-      setMapPick(-1);
-      setMapHome(false);
-      setMapGo(null);
-      renderRaidWindow();
-      const cure = (meta?.missions ?? []).findIndex((_, k) =>
-        raidAtSpot(k, mapSpot),
-      );
-      const el = cure >= 0 ? raidUi?.cardEls.get(String(cure)) : null;
-      if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
-    };
-  }
-  const lairLayer = holder.querySelector(".map-lairs");
-  if (lairLayer) {
-    lairLayer.onmousedown = (e) => {
-      const code = Number(e.target.closest?.(".map-lair")?.dataset.code ?? -1);
-      const l = lairAt(code);
-      if (!l) return;
-      const aim = goAim();
-      if (
-        aim
-          ? aim[0] === l.at[0] && aim[1] === l.at[1]
-          : mapPick < 0 && mapSpot === code
-      ) {
-        clearMapPick();
-        return;
-      }
-      aimLair(l);
-      readNews("lair", [lairCamp(l)]);
-      readNews("lair_found", [lairCamp(l)]);
-      if (l.known) readNews("raid", [huntDef()]);
-      renderRaidWindow();
-      const el = l.known ? raidUi?.cardEls.get(String(huntDef())) : null;
-      if (el && !el.hidden) el.scrollIntoView({ block: "nearest" });
-    };
-  }
-  // Клик по кружку — **выбор цели, а не отправка** (§12.75, §12.199): он
-  // подсвечивает участок, прокручивает к его заказу и становится целью для
-  // зачистки. Сама отправка остаётся кнопкой в карточке, где рядом написана
-  // цена. `mousedown`, а не `click`, — по общему правилу проекта (§12.84).
-  // Клик по кружку заодно **гасит новости его заказов** (§12.245, дословно
-  // §12.224 у кнопки палитры): игрок явно пошёл смотреть этот участок, и
-  // акцентное число на нём после клика говорило бы «не читано» про то, что
-  // стоит в колонке справа. Закрытие окна остаётся вторыми воротами — для
-  // участка, на который игрок не кликал, но чью карточку видел.
-  marks.forEach((g, i) => {
-    g.onmousedown = () => {
-      // Дела на участке нет или он не разведан — туда можно просто дойти, как
-      // на любой гекс (§12.565).
-      if (siteBusy(i)) pickSite(i);
-      else aimGo(meta.sites[i].at);
-    };
-  });
   return marks;
 }
 

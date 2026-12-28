@@ -7,9 +7,7 @@ import {
   camEdges,
   camLeads,
   crewDrag,
-  mapGo,
   mapPick,
-  mapSpot,
   placeKey,
   raidUi,
   raidWinEl,
@@ -25,7 +23,7 @@ import {
 } from "./state.js";
 import { wheelKind } from "../wheel.js";
 import { LAIR_TINT, SITE_LAND } from "./map.js";
-import { cellOf, shownLairs } from "./places.js";
+import { pickedHex, shownLairs } from "./places.js";
 import { atHome } from "./raids.js";
 import { onPanelClick } from "../ui/dom.js";
 import { hideLiveTip } from "../ui/livetip.js";
@@ -159,7 +157,7 @@ function drawSiteMini(ctx, world) {
 let ledPick = "";
 
 export function leadCam() {
-  const spot = mapSpot >= 0 ? cellOf(mapSpot)?.at : null;
+  const hex = pickedHex();
   const key = placeKey();
   const trip = tripReveal;
   setTripReveal(null);
@@ -169,24 +167,13 @@ export function leadCam() {
   if (!siteView) return;
   if (!camLeads()) {
     // Выбранное под панелью карта подвигает сама (§12.557).
-    const at =
-      trip ??
-      (mapPick >= 0
-        ? siteSpots[mapPick]
-        : spot
-          ? siteHexPx(spot)
-          : atHome()
-            ? siteHome
-            : mapGo
-              ? siteHexPx(mapGo)
-              : null);
+    const at = trip ?? (hex && siteHexPx(hex));
     if (at) siteView.reveal(at);
     return;
   }
   if (mapPick >= 0) siteView.lead(siteTrails[mapPick]);
-  else if (spot) siteView.lead([siteHome, siteHexPx(spot)]);
-  else if (mapGo && !atHome()) siteView.lead([siteHome, siteHexPx(mapGo)]);
   else if (atHome()) siteView.lead([siteHome]);
+  else if (hex) siteView.lead([siteHome, siteHexPx(hex)]);
   else siteView.all();
 }
 

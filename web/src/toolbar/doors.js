@@ -39,7 +39,7 @@ import {
   openStockWindow,
   stockWinOpen,
 } from "../windows/stock.js";
-import { aimLair, aimRaid } from "../hq/aim.js";
+import { aimAt, aimRaid } from "../hq/aim.js";
 import { lairCamp, shownLairs } from "../hq/places.js";
 import { openRaidWindow } from "../hq/window.js";
 import {
@@ -88,7 +88,7 @@ export function openNewsTarget(kind, def) {
     openRaidWindow(null, null, null, () => aimRaid(def));
   } else if (kind === "lair" || kind === "lair_found") {
     const l = shownLairs().find((o) => lairCamp(o) === def);
-    openRaidWindow(null, null, null, () => l && aimLair(l));
+    openRaidWindow(null, null, null, () => l && aimAt(l.at));
   }
   else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его

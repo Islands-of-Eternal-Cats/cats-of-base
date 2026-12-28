@@ -414,7 +414,7 @@ export function goneRaid(i) {
 // (§12.79), но карточка ничего не предлагала: ни кнопки, ни состава, — а
 // колонка от неё росла. Ответ на «куда делся заказ» — сама карта: участок
 // горит, а в колонке по нему (§12.243) стоит одна карточка зачистки
-// (`cardForSite`) — она же дорога к возвращению.
+// — она же дорога к возвращению.
 export function hiddenRaid(i) {
   // «Пошарить рядом» с §12.363 ходят и отряды: карточка стоит у всех, а где
   // именно — решает колонка (`here` в `syncRaidCards`: только у Базы).
@@ -549,6 +549,10 @@ export function fieldOfNode(node) {
     missionsOut.find((m) => m.field && missionHolds(m, node.x, node.y)) ?? null
   );
 }
+
+// Есть ли кому идти: группа с котами или отмеченные свободные.
+export const hasGoers = (node) =>
+  node?.nearby ? nearbyPick.size > 0 : !!node?.crew?.length;
 
 // Кого отправляет кнопка: группа и сколько с ней, у одних свободных — имена.
 export function goersName(node) {

@@ -12,16 +12,28 @@ import {
   sites,
 } from "../state.js";
 import {
+  cardNode,
   goAim,
   mapGo,
   mapPick,
   mapSpot,
   raidDone,
+  raidShared,
   setMapSpot,
 } from "./state.js";
-import { aimedRaid, atHome, hiddenRaid, shownRaid } from "./raids.js";
+import {
+  aimedRaid,
+  atHome,
+  fieldOfNode,
+  hasGoers,
+  hiddenRaid,
+  raidKey,
+  ruledByOther,
+  sceneRaid,
+  shownRaid,
+} from "./raids.js";
 import { hoursText, plural, spanText } from "../ui/text.js";
-import { nodeAt } from "../labels.js";
+import { missionLabel, nodeAt } from "../labels.js";
 
 // Подпись, координаты и соседей вид берёт из палитры (`meta.sites`), состояние
 // очага — из снимка (`snap.sites`). Прогноз («станет ступенью 3 через 240»,
@@ -93,26 +105,149 @@ export function goSite() {
     : -1;
 }
 
-// Гекс выбранного места — чем бы оно ни было: пустой гекс, участок, очаг или логово.
-// По нему ядро считает путь отряда (§12.581). `null` — не выбрано ничего.
+export const homeHex = () => meta?.outskirts?.home ?? [0, 0];
+
+export const sameHex = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
+
+// Что стоит на гексе. **Место на карте — это гекс** (§12.583): участок, логово,
+// очаг, База и пустой гекс отличаются только тем, что здесь нашлось. Выбор,
+// подсказка, заказы и занятость спрашивают место отсюда, а не по его виду.
+// `code` — ключ цели для зачистки и логова; у «?» его нет: цели там ещё нет.
+export function placeAt(hex) {
+  if (!hex) return null;
+  const at = (o) => sameHex(o.at, hex);
+  const home = sameHex(hex, homeHex());
+  const site = home ? -1 : (meta?.sites ?? []).findIndex(at);
+  const cell = home ? null : (blightCells.find(at) ?? null);
+  const lair = home ? null : (shownLairs().find(at) ?? null);
+  const code =
+    sites[site]?.code ?? cell?.code ?? (lair?.known ? lair.code : -1);
+  return { hex, home, site, cell, lair, code };
+}
+
+// Гекс по ключу цели; `null` — цели на карте уже нет.
+export function hexOfCode(code) {
+  if (!(code >= 0)) return null;
+  const site = sites.findIndex((st) => st.code === code);
+  return (
+    (lairAt(code) ?? cellOf(code))?.at ?? meta?.sites?.[site]?.at ?? null
+  );
+}
+
+// Гекс выбранного места — чем бы оно ни было. По нему ядро считает путь отряда
+// (§12.581). `null` — не выбрано ничего.
 export function pickedHex() {
-  if (mapSpot >= 0) return (lairAt(mapSpot) ?? cellOf(mapSpot))?.at ?? null;
+  if (atHome()) return homeHex();
+  if (mapSpot >= 0) return hexOfCode(mapSpot);
   if (mapPick >= 0) return meta?.sites?.[mapPick]?.at ?? null;
   return goAim();
+}
+
+// Где стоит заказ: гекс его места или первой цели; `null` — нигде.
+export function hexOfRaid(i) {
+  const m = meta?.missions?.[i];
+  if (!m) return null;
+  if (m.nearby || m.home) return homeHex();
+  if (m.site) return meta?.sites?.[siteIndexOf(m.site)]?.at ?? null;
+  return aimedRaid(i) ? hexOfCode(raids[i]?.targets?.[0] ?? -1) : null;
+}
+
+// Стоит ли заказ на этом гексе. `trip` — выбранный отряд снаружи: «Пошарить
+// рядом» ему у Базы не предлагают (§12.559; ворота — в ядре, `field_gate`).
+export function raidHere(i, hex, trip = null) {
+  const m = meta?.missions?.[i];
+  const p = placeAt(hex);
+  if (!m || !p) return false;
+  if (m.nearby) return p.home && !trip?.field;
+  if (m.home) return p.home;
+  if (m.site) return p.site >= 0 && siteIndexOf(m.site) === p.site;
+  // Цели считает **ядро** (`RaidSnap::targets`, инвариант 14).
+  if (aimedRaid(i))
+    return p.code >= 0 && (raids[i]?.targets ?? []).includes(p.code);
+  // Без места — вылазка за своим: у Базы и там, где держат пленного.
+  return p.home || (p.site >= 0 && heldAt(p.site));
+}
+
+const heldAt = (site) =>
+  (lastSnap?.entities ?? []).some((e) => e.captive && e.held_at === site);
+
+// Есть ли на гексе задания: выбираем их, а не «Дойти сюда» (§12.558). «?» логова
+// — не задание: к нему идут на разведку.
+export const hasTasks = (hex) =>
+  (meta?.missions ?? []).some((_, i) => shownRaid(i) && raidHere(i, hex));
+
+// Идёт ли вылазка на этот гекс или работает на нём.
+export function tripAt(m, hex) {
+  const p = placeAt(hex);
+  if (!p || sceneRaid(m) || (m.field?.live && m.field.goal !== "work"))
+    return false;
+  // Отработали и ушли: на месте их нет, а заказ свободен (§12.563).
+  if (raidDone(m)) return false;
+  const def = meta?.missions?.[m.def];
+  if (p.home) return !!(def?.nearby || def?.home);
+  if (p.site >= 0) return m.site === p.site;
+  return p.code >= 0 && m.spot === p.code;
+}
+
+// Занят ли заказ на этом гексе другой вылазкой (§12.389, §12.486): у зачистки и
+// логова занята только эта цель.
+function raidTaken(i, hex) {
+  const key = raidKey(i, targetAt(i, hex));
+  return missionsOut.some(
+    (t) => t.def === i && !raidDone(t) && raidKey(i, t.spot) === key,
+  );
+}
+
+// Заказы гекса, которые предложит карточка, — одно выражение на неё и на
+// подсказку Shift. Занятый стоит, только если на нём работают вместе
+// (§12.564), и тому, кого там ещё нет.
+export function openOrders(hex, node, trip) {
+  const joins = (trip || hasGoers(node)) && !(trip && tripAt(trip, hex));
+  return (meta?.missions ?? [])
+    .map((_, i) => i)
+    .filter(
+      (i) =>
+        raidHere(i, hex, trip) &&
+        shownRaid(i) &&
+        !ruledByOther(i, node) &&
+        (!raidTaken(i, hex) || (joins && raidShared(i))),
+    );
+}
+
+// Подсказка места, какое бы оно ни было: что там, если имени на карте нет, и что
+// сделает Shift, пока есть кому идти (§12.560).
+export function placeTip(hex) {
+  const p = placeAt(hex);
+  const words = p.site < 0 && !p.lair ? cellWords(p.cell) : "";
+  return [words, rushTip(p)].filter(Boolean).join(" · ");
+}
+
+function rushTip({ hex, home, site }) {
+  const node = cardNode;
+  const trip = fieldOfNode(node);
+  if (!node || (!trip && (node.busy || !hasGoers(node)))) return "";
+  if (trip && home) return "Shift — сразу домой";
+  if (hasTasks(hex)) {
+    // Имени неразведанного места подсказка не выдаёт (§12.320).
+    if (sites[site]?.met === false) return "";
+    const open = openOrders(hex, node, trip);
+    return open.length === 1 ? `Shift — сразу: ${missionLabel(open[0])}` : "";
+  }
+  return "Дойти сюда; Shift — сразу";
 }
 
 // Есть ли на участке дело: заказ (закрытый доверием тоже), отряд в деле или
 // пленный. Дела нет — место выбирается гексом под «Дойти сюда» (§12.565).
 export function siteBusy(i) {
   return (
-    (meta?.missions ?? []).some((_, k) => !hiddenRaid(k) && raidAtSite(k, i)) ||
+    (meta?.missions ?? []).some((_, k) => !hiddenRaid(k) && raidHere(k, meta.sites[i].at)) ||
     missionsOut.some(
       (m) =>
         m.site === i &&
         !raidDone(m) &&
         !(m.field?.live && m.field.goal !== "work"),
     ) ||
-    (lastSnap?.entities ?? []).some((e) => e.captive && e.held_at === i)
+    heldAt(i)
   );
 }
 
@@ -143,18 +278,15 @@ export function entranceLabel() {
 //
 // С §12.495 цель — **гекс**, ключом из ядра: выбранный красный гекс без
 // участка (`mapSpot`) или гекс выбранного участка (`SiteSnap::code`).
-export function pickedTarget(def) {
+export const pickedTarget = (def) => targetAt(def, pickedHex());
+
+function targetAt(def, hex) {
   const targets = raids[def]?.targets ?? [];
   // Зачистка входа (§12.497): цель у неё одна — гекс базы, и выбирать её на
   // карте незачем: заказ стоит у самой базы.
   if (meta?.missions?.[def]?.home) return targets[0] ?? null;
-  const at = mapSpot >= 0 ? mapSpot : (sites[pickedSite()]?.code ?? -1);
+  const at = placeAt(hex)?.code ?? -1;
   return targets.includes(at) ? at : null;
-}
-
-// Заказ стоит на выбранном гексе: зачистка (§12.495) или логово (§12.552).
-export function raidAtSpot(i, code) {
-  return aimedRaid(i) && (raids[i]?.targets ?? []).includes(code);
 }
 
 // Заказ на логова — из палитры; `-1` — в рулсете его нет.
@@ -243,43 +375,13 @@ export function cellWords(c) {
   return `${blightLabel(c.blight)} · ${kind} · ступень ${c.stage}`;
 }
 
-// Про этот ли участок заказ (§12.243). У заказа с местом — его `site`; у
-// зачистки — любой участок из списка целей, который считает **ядро**
-// (`RaidSnap::targets`, инвариант 14): «Выжечь очаг» стоит там, где горит, и
-// нигде больше. Заказ без места (за своим) не про участок вовсе — `placeless`.
-export function raidAtSite(i, site) {
-  const m = (meta?.missions ?? [])[i];
-  if (!m) return false;
-  if (m.site) return siteIndexOf(m.site) === site;
-  if (aimedRaid(i))
-    return (raids[i]?.targets ?? []).includes(sites[site]?.code);
-  return false;
-}
-
 // Сколько ещё лежит на участке (§12.546): запас открытого заказа, который здесь
 // стоит. `null` — считать нечего или заказ игроку ещё не показан.
 function siteReserve(site) {
   const k = (meta?.missions ?? []).findIndex(
-    (m, i) => m.reserve > 0 && raidAtSite(i, site),
+    (m, i) => m.reserve > 0 && raidHere(i, meta.sites[site].at),
   );
   return k >= 0 && raids[k]?.unlocked ? raids[k].reserve : null;
-}
-
-export function raidPlaceless(i) {
-  const m = (meta?.missions ?? [])[i];
-  return !!m && !m.site && !aimedRaid(i);
-}
-
-// Куда на карте ведёт заказ: своё место, у зачистки — первая цель. `-1` — никуда.
-export function siteOfRaid(i) {
-  const m = (meta?.missions ?? [])[i];
-  if (!m) return -1;
-  if (m.site) return siteIndexOf(m.site);
-  if (aimedRaid(i)) {
-    const first = (raids[i]?.targets ?? [])[0];
-    return sites.findIndex((st) => st.code === first);
-  }
-  return -1;
 }
 
 // Участок, где у отряда дело (§12.318): цель идущей вылазки — она заморожена в
@@ -293,28 +395,6 @@ export function nodeSite(x, y) {
   const auto = nodeAt(x, y)?.auto ?? -1;
   if (auto < 0) return -1;
   return siteIndexOf(meta?.missions?.[auto]?.site) ?? -1;
-}
-
-// На гексе есть задания — выбираем их, а не «Дойти сюда» (§12.558): значок
-// места меньше гекса, и клик мимо значка открывал другую карточку. «?» логова
-// — не задание: к нему идут на разведку.
-//
-// Что за задания на гексе: участок, гекс цели или База; `null` — заданий нет.
-// Одно выражение на клик и на слой досягаемых гексов (`syncReach`).
-export function tasksAt([q, r]) {
-  const at = (h) => !!h && h[0] === q && h[1] === r;
-  const some = (here) =>
-    (meta?.missions ?? []).some((_, i) => shownRaid(i) && here(i));
-  const site = (meta?.sites ?? []).findIndex((s) => at(s.at));
-  if (site >= 0 && some((i) => raidAtSite(i, site))) return { site };
-  const code = (
-    blightCells.find((c) => at(c.at)) ??
-    shownLairs().find((l) => l.known && at(l.at))
-  )?.code;
-  if (code !== undefined && some((i) => raidAtSpot(i, code))) return { code };
-  if (at(meta?.outskirts?.home) && some((i) => meta.missions[i].nearby))
-    return { home: true };
-  return null;
 }
 
 // Что происходит на участке — одной строкой (§12.198, §12.546): очаг и его
@@ -335,7 +415,7 @@ export function siteLine(i) {
   const rest = siteReserve(i);
   if (sites[i]?.blight == null && rest?.share > 0) return `лежит ${rest.share} %`;
   const n = (meta?.missions ?? []).filter(
-    (_, k) => shownRaid(k) && raidAtSite(k, i),
+    (_, k) => shownRaid(k) && raidHere(k, meta.sites[i].at),
   ).length;
   return (
     siteAbout(i) || (n ? plural(n, "заказ", "заказа", "заказов") : "заказов нет")
