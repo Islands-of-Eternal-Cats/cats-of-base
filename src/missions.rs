@@ -1408,14 +1408,18 @@ pub(crate) struct Trail {
     pub(crate) along: bool,
 }
 
-/// Путь вылазки на карте: `field_trail`, а у собирающейся с заказом — дорога,
-/// какой она пойдёт: маршрут ей дадут на уходе.
+/// Путь вылазки на карте: `field_trail`, а у собирающейся — вся дорога, какой она
+/// пойдёт, от самой базы: маршрут заказу и первый шаг заводит уход.
 pub(crate) fn trail(m: &Mission, len: i32, sites: &SiteRules) -> Trail {
-    if m.gone || m.def == NO_ORDER {
+    if m.gone {
         return field_trail(&m.field, len, sites);
     }
+    let to = match m.def {
+        NO_ORDER => m.field.route.last().copied().unwrap_or(m.field.at),
+        _ => order_hex(sites, m.site, m.spot),
+    };
     Trail {
-        hexes: crate::hex::hex_line(sites.1, order_hex(sites, m.site, m.spot)),
+        hexes: crate::hex::hex_line(sites.1, to),
         step: len,
         along: false,
     }

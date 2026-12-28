@@ -1514,3 +1514,27 @@ fn a_launched_raid_walks_the_same_road_on_the_map() {
     assert_eq!(follow(&mut sim, 12 * PACE as usize), 5.0);
     assert!(!sim.is_away("a"), "и домой");
 }
+
+/// Собирающийся на гекс показан путём от самой базы, как и собирающийся на заказ:
+/// первого шага у него ещё нет, и пунктир не должен начинаться за гекс от неё.
+#[test]
+fn a_gathering_squad_shows_its_way_from_the_base() {
+    let (mut sim, near, _) = field_world();
+    let from_base = |sim: &mut Sim| {
+        let t = sim.mission_trail().expect("собираются");
+        assert_eq!(t.hexes, [[0, 0], [1, 0], [2, 0]]);
+        assert_eq!(t.step, PACE * STRIDE, "первый шаг ещё впереди");
+    };
+    assert!(sim.enlist("a", GATE.0, GATE.1));
+    assert!(sim.sortie(vec![GATE.0, GATE.1], Vec::new(), spot_code([2, 0])));
+    while !sim.is_away("a") {
+        from_base(&mut sim);
+        sim.tick();
+    }
+    let (mut sim, ..) = field_world();
+    assert!(sim.launch(near, vec!["a".into(), "b".into()]));
+    while !sim.is_away("a") {
+        from_base(&mut sim);
+        sim.tick();
+    }
+}
