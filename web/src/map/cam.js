@@ -1,6 +1,6 @@
 // Камера карты базы: вписать, зум, сдвиг.
 
-import { meta, mode } from "../state.js";
+import { mapCells, meta, mode } from "../state.js";
 import { TILE } from "./const.js";
 import { app, stageEl, world } from "./stage.js";
 import { hoverAt } from "./pick.js";
@@ -20,6 +20,30 @@ import { siteView } from "../hq/state.js";
 // создания и без поправки на масштаб мылится.
 export let worldScale = 1;
 
+const FRAME = 2; // клеток скалы вокруг застройки в стартовом кадре
+
+// Застройка с полем вокруг, в клетках: её вписывает стартовый вид. Пустая
+// карта — вся целиком.
+function builtBox() {
+  const W = meta.width;
+  const H = meta.height;
+  let [x0, y0, x1, y1] = [W, H, -1, -1];
+  for (let i = 0; i < (mapCells?.length ?? 0); i++) {
+    if (mapCells[i] < 0) continue;
+    const x = i % W;
+    const y = (i - x) / W;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  if (x1 < 0) return { x: 0, y: 0, w: W, h: H };
+  x0 = Math.max(0, x0 - FRAME);
+  y0 = Math.max(0, y0 - FRAME);
+  x1 = Math.min(W - 1, x1 + FRAME);
+  y1 = Math.min(H - 1, y1 + FRAME);
+  return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
 
 // Карта вписывается в отведённое ей место **масштабом контейнера**, а не
 // пересчётом `TILE`. Довод не в лени: `TILE` ходит по полусотне мест — по
@@ -31,9 +55,8 @@ export let worldScale = 1;
 // Ввод от этого не страдает: `tileAt` считает клетку через `world.toLocal()`,
 // который масштаб уже учитывает. Второго места, знающего про масштаб, нет.
 //
-// До этого карта 24×16 занимала треть отведённой площади и стояла крошечным
-// пятном посреди пустоты: `TILE` подобран под самый маленький экран, а растёт
-// окно, а не тайл.
+// Вписывается при старте не вся карта, а **застройка** (`builtBox`, §12.603):
+// карта вдвое шире и выше базы, и целиком она показала бы пустую скалу.
 export function layout(keep = false) {
   if (!meta) return;
   // В виде 3/4 стена над верхним рядом пола встаёт **над** картой: лицо и верх
@@ -82,16 +105,17 @@ export function layout(keep = false) {
   };
   zoomMin = Math.max(ZOOM_FLOOR, Math.min(1, fit));
   if (!cam) {
-    worldScale = Math.max(1, fit);
-    // Влезла — центрируем в полосе между панелями; не влезла — прижимаем к
-    // левому краю полосы: дальше игрок двигает её сам, и стартовый вид обязан
-    // показывать клетки, а не прятать их под тулбар (§12.321).
-    const put = (drawn, pad, avail) =>
-      drawn <= avail ? pad + Math.floor((avail - drawn) / 2) : pad;
+    const box = builtBox();
+    const bw = box.w * TILE;
+    const bh = box.h * TILE + rise;
+    const s = Math.min(ZOOM_CEIL, Math.max(1, Math.min(availW / bw, availH / bh)));
+    worldScale = s;
+    // Застройка — посередине полосы между панелями; не влезла по высоте — видно
+    // её верх, где шлюз. За край карты вид не выпустит `clampCam`.
     cam = {
-      s: worldScale,
-      x: put(w * worldScale, padLeft, availW),
-      y: put(h * worldScale, padTop, availH) + rise * worldScale,
+      s,
+      x: padLeft + (availW - bw * s) / 2 - box.x * TILE * s,
+      y: padTop + Math.max(0, availH - bh * s) / 2 + (rise - box.y * TILE) * s,
       fit: true,
     };
   } else if (cam.fit && !keep) {

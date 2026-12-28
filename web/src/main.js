@@ -6,6 +6,7 @@ import {
   autoOpen,
   autoTidy,
   mapCells,
+  setMapCells,
   meta,
   mode,
   openSection,
@@ -343,6 +344,7 @@ worker.onmessage = (e) => {
     // пересоберутся вместе с каркасом штаба.
     setPickedHex(null);
     buildToolbar();
+    setMapCells(m.map.cells); // вид вписывает застройку, ей нужны клетки (§12.603)
     setCam(null); // карта нового мира своя — вписываем заново (§12.321)
     layout();
     drawMap(m.map);

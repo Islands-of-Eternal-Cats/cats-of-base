@@ -14,21 +14,21 @@ fn start() -> Sim {
 }
 
 /// Разобрать путь к сломанному шлюзу (§12.372, §12.376, §12.460): коридор из
-/// правой верхней комнатки по `y = 3`, затем шахта по `x = 11` до верха.
+/// правой верхней комнатки по `y = 3`, затем шахта по `x = 23` до верха.
 /// Кончается, когда верх шахты разобран и к руине можно подойти.
 fn dig_to_ruin(sim: &mut Sim) {
     assert!(
-        sim.plan_demolish_rect(12, 3, 2, 1),
+        sim.plan_demolish_rect(24, 3, 2, 1),
         "коридор размечен на разбор"
     );
     assert!(
-        sim.plan_demolish_rect(11, 1, 1, 3),
+        sim.plan_demolish_rect(23, 1, 1, 3),
         "шахта размечена на разбор"
     );
     let rubble = sim.tile_index("rubble").expect("завал");
     let dug = (0..3000).any(|_| {
         sim.tick_n(1);
-        sim.tile(11, 1) != rubble
+        sim.tile(23, 1) != rubble
     });
     assert!(dug, "докопались до сломанного шлюза");
 }
@@ -38,23 +38,23 @@ fn dig_to_ruin(sim: &mut Sim) {
 /// за ними открыты (§12.460). Ящик пустой и назначен на детали, а детали —
 /// кучкой в правой средней комнатке; без них шлюз не чинится (§12.417).
 fn dig_to_bin(sim: &mut Sim) {
-    assert!(sim.plan_demolish_rect(11, 4, 1, 5), "шахта вниз размечена");
+    assert!(sim.plan_demolish_rect(23, 4, 1, 5), "шахта вниз размечена");
     assert!(
-        sim.plan_demolish_rect(9, 8, 2, 1),
+        sim.plan_demolish_rect(21, 8, 2, 1),
         "коридор к ящику размечен"
     );
     assert!(
-        sim.plan_demolish_rect(12, 8, 2, 1),
+        sim.plan_demolish_rect(24, 8, 2, 1),
         "коридор к деталям размечен"
     );
-    assert!(sim.fix_at(8, 7), "ящик размечен на исследование");
-    assert!(sim.fix_at(15, 8), "кучка размечена на исследование");
+    assert!(sim.fix_at(20, 7), "ящик размечен на исследование");
+    assert!(sim.fix_at(27, 8), "кучка размечена на исследование");
 }
 
 /// Первый лом партии (§12.460): комнатки открыты, и лом даёт только завал
 /// коридора — ближняя к коту клетка у выхода из комнатки портала.
 fn dig_scrap(sim: &mut Sim) {
-    assert!(sim.plan_demolish_rect(13, 3, 1, 1), "коридор размечен");
+    assert!(sim.plan_demolish_rect(25, 3, 1, 1), "коридор размечен");
     // Именно лом: у лежанки лежат пайки (§12.461), а `scrap_total` считает
     // все предметы.
     let scrap = sim.item_index("scrap").expect("лом");
@@ -81,20 +81,20 @@ fn until_tile(sim: &mut Sim, x: i32, y: i32, id: &str, ticks: usize) -> bool {
 fn dig(sim: &mut Sim) {
     dig_to_ruin(sim);
     dig_to_bin(sim);
-    assert!(sim.fix_at(11, 0), "шлюз размечен на исследование");
+    assert!(sim.fix_at(23, 0), "шлюз размечен на исследование");
     assert!(
-        until_tile(sim, 11, 0, "gate_ruin", 3000),
+        until_tile(sim, 23, 0, "gate_ruin", 3000),
         "исследовали — сломанный шлюз"
     );
     // Без детали ремонт не размечается (§12.419): ждём, пока ящик откопают.
     assert!(
         (0..6000).any(|_| {
             sim.tick_n(1);
-            sim.fix_why(11, 0).is_empty()
+            sim.fix_why(23, 0).is_empty()
         }),
         "детали на ремонт достали"
     );
-    assert!(sim.fix_at(11, 0), "шлюз размечен на ремонт");
+    assert!(sim.fix_at(23, 0), "шлюз размечен на ремонт");
     let open = (0..6000).any(|_| {
         sim.tick_n(1);
         sim.exit_open()
@@ -120,7 +120,7 @@ fn the_shipped_ruleset_starts_with_one_cat_behind_rubble() {
     assert!(!sim.exit_open(), "к шлюзу не дойти");
     let rubble = sim.tile_index("rubble").expect("завал в палитре");
     assert!(
-        !sim.add_blueprint(5, 4, i32::from(rubble)),
+        !sim.add_blueprint(17, 4, i32::from(rubble)),
         "завал не строится — его можно только разобрать"
     );
 }
@@ -191,7 +191,7 @@ fn the_shipped_ruleset_repairs_the_first_squad_with_a_map() {
         .tile_index("unknown_table")
         .expect("неисследованный стол");
     assert_eq!(
-        sim.tile(7, 3),
+        sim.tile(19, 3),
         hidden,
         "посреди левой верхней — неисследованная ячейка"
     );
@@ -207,40 +207,40 @@ fn the_shipped_ruleset_repairs_the_first_squad_with_a_map() {
     assert_eq!(sim.item_total(map), 1, "принесли карту");
 
     // Комнатка открыта (§12.460), завален только коридор к ней от шахты.
-    assert!(sim.plan_demolish_rect(9, 3, 2, 1), "коридор размечен");
-    assert!(sim.fix_at(7, 3), "находка размечена на исследование");
+    assert!(sim.plan_demolish_rect(21, 3, 2, 1), "коридор размечен");
+    assert!(sim.fix_at(19, 3), "находка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 7, 3, "dusty_table", 20000),
+        until_tile(&mut sim, 19, 3, "dusty_table", 20000),
         "обследовали — пыльный стол"
     );
-    assert!(!sim.add_blueprint(7, 3, -1), "пыльный стол не сносится");
+    assert!(!sim.add_blueprint(19, 3, -1), "пыльный стол не сносится");
     assert!(
         sim.node_cells_of().is_empty(),
         "обследованный стол без карты — ещё не отряд"
     );
-    assert!(sim.fix_at(7, 3), "пыльный стол размечен на ремонт");
+    assert!(sim.fix_at(19, 3), "пыльный стол размечен на ремонт");
     assert!(
-        until_tile(&mut sim, 7, 3, "briefing_table", 20000),
+        until_tile(&mut sim, 19, 3, "briefing_table", 20000),
         "стол починили"
     );
     assert_eq!(sim.item_total(map), 0, "карта ушла в стол");
-    assert_eq!(sim.node_cells_of(), vec![(7, 3)], "стол стал отрядом");
+    assert_eq!(sim.node_cells_of(), vec![(19, 3)], "стол стал отрядом");
     assert!(sim.structure_is_open(muster), "место брифинга в палитре");
     let junkyard = sim.mission_index("junkyard").expect("свалка");
     assert!(
         sim.raid_gates(junkyard).unlocked,
         "починенный стол открывает Свалку (§12.421)"
     );
-    assert!(!sim.add_blueprint(7, 3, -1), "починенный стол не сносится");
+    assert!(!sim.add_blueprint(19, 3, -1), "починенный стол не сносится");
 
     // Раскопанный и починенный стол — всё тот же объект (§12.420): разбор
     // завала и ремонт растят клетку штампа, а не разбирают его. Иначе стол
     // остаётся без мест вокруг, и вылазка распускается тем же тиком.
     for cat in ["excellent", "sp2", "sp3"] {
-        assert!(sim.enlist(cat, 7, 3), "{cat} записан в отряд");
+        assert!(sim.enlist(cat, 19, 3), "{cat} записан в отряд");
     }
     let scavenge = sim.mission_index("scavenge").expect("пошарить");
-    assert!(sim.launch_node(scavenge, 7, 3, -1), "заявка принята");
+    assert!(sim.launch_node(scavenge, 19, 3, -1), "заявка принята");
     sim.tick_n(5);
     assert!(sim.in_squad("excellent"), "отряд не распустился");
     assert!(
@@ -315,14 +315,14 @@ fn the_shipped_ruleset_starts_in_an_open_room() {
     let floor = sim.tile_index("floor").expect("пол");
     assert_eq!(
         sim.pos_of("excellent"),
-        (15, 3),
+        (27, 3),
         "кот в правой верхней комнатке"
     );
     sim.tick_n(1);
     assert!(!sim.stuck_of("excellent"), "комнатка открыта");
-    let mut blocked: Vec<(i32, i32)> = (1..15).map(|y| (11, y)).collect();
+    let mut blocked: Vec<(i32, i32)> = (1..15).map(|y| (23, y)).collect();
     for row in [3, 8, 13] {
-        blocked.extend([(9, row), (10, row), (12, row), (13, row)]);
+        blocked.extend([(21, row), (22, row), (24, row), (25, row)]);
     }
     for (x, y) in &blocked {
         assert_eq!(sim.tile(*x, *y), rubble, "завалено: ({x}, {y})");
@@ -331,25 +331,25 @@ fn the_shipped_ruleset_starts_in_an_open_room() {
     // (§12.404), пыльный стол (§12.418), сломанная лежанка и старый склад в
     // комнатке портала (§12.423).
     let hidden = sim.tile_index("unknown_bin").expect("неисследованный ящик");
-    assert_eq!(sim.tile(8, 7), hidden, "над входом в левую среднюю — ящик");
+    assert_eq!(sim.tile(20, 7), hidden, "над входом в левую среднюю — ящик");
     let dusty = sim
         .tile_index("unknown_table")
         .expect("неисследованный стол");
-    assert_eq!(sim.tile(7, 3), dusty, "посреди левой верхней — стол");
+    assert_eq!(sim.tile(19, 3), dusty, "посреди левой верхней — стол");
     let bed = sim
         .tile_index("unknown_bed")
         .expect("неисследованная лежанка");
     let store = sim
         .tile_index("unknown_storage")
         .expect("неисследованный склад");
-    assert_eq!(sim.tile(16, 2), bed, "в углу комнатки портала — лежанка");
-    assert_eq!(sim.tile(14, 4), store, "в другом углу — склад");
+    assert_eq!(sim.tile(28, 2), bed, "в углу комнатки портала — лежанка");
+    assert_eq!(sim.tile(26, 4), store, "в другом углу — склад");
     let pile = sim
         .tile_index("unknown_pile")
         .expect("неисследованная кучка");
-    assert_eq!(sim.tile(15, 8), pile, "посреди правой средней — кучка");
-    let finds = [(8, 7), (7, 3), (16, 2), (14, 4), (15, 8)];
-    for left in [6, 14] {
+    assert_eq!(sim.tile(27, 8), pile, "посреди правой средней — кучка");
+    let finds = [(20, 7), (19, 3), (28, 2), (26, 4), (27, 8)];
+    for left in [18, 26] {
         for top in [2, 7, 12] {
             for (x, y) in rect_cells(left, top, 3, 3) {
                 if !finds.contains(&(x, y)) {
@@ -370,7 +370,7 @@ fn the_shipped_ruleset_starts_in_an_open_room() {
     assert_eq!(piles, 26);
     let ruin = sim.tile_index("broken_gate").expect("неисследованный шлюз");
     assert_eq!(
-        sim.tile(11, 0),
+        sim.tile(23, 0),
         ruin,
         "над шахтой — неисследованный шлюз без завала"
     );
@@ -413,20 +413,20 @@ fn the_shipped_ruleset_builds_nothing_before_the_entrance_is_inspected() {
         );
     }
 
-    assert!(sim.fix_at(14, 4), "склад размечен на исследование");
-    assert!(sim.fix_at(16, 2), "лежанка размечена на исследование");
+    assert!(sim.fix_at(26, 4), "склад размечен на исследование");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 14, 4, "storage", 3000),
+        until_tile(&mut sim, 26, 4, "storage", 3000),
         "склад обследован"
     );
     assert!(open_of(&mut sim, "storage"), "склад не открылся находкой");
     assert!(!open_of(&mut sim, "bed"), "лежанка открылась до починки");
     assert!(
-        until_tile(&mut sim, 16, 2, "broken_bed", 3000),
+        until_tile(&mut sim, 28, 2, "broken_bed", 3000),
         "сломанная лежанка обследована"
     );
-    assert!(sim.fix_at(16, 2), "лежанка размечена на ремонт");
-    assert!(until_tile(&mut sim, 16, 2, "bed", 3000), "лежанка починена");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на ремонт");
+    assert!(until_tile(&mut sim, 28, 2, "bed", 3000), "лежанка починена");
     assert!(open_of(&mut sim, "bed"), "лежанка не открылась починкой");
 }
 
@@ -437,19 +437,19 @@ fn the_shipped_ruleset_builds_nothing_before_the_entrance_is_inspected() {
 #[test]
 fn the_shipped_ruleset_returns_the_part_spent_before_the_gate() {
     let mut sim = start();
-    assert!(sim.fix_at(16, 2), "лежанка размечена на исследование");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 16, 2, "broken_bed", 3000),
+        until_tile(&mut sim, 28, 2, "broken_bed", 3000),
         "сломанная лежанка обследована"
     );
     dig_scrap(&mut sim);
-    assert!(sim.fix_at(16, 2), "лежанка размечена на ремонт");
-    assert!(until_tile(&mut sim, 16, 2, "bed", 3000), "лежанка починена");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на ремонт");
+    assert!(until_tile(&mut sim, 28, 2, "bed", 3000), "лежанка починена");
     dig_to_ruin(&mut sim);
     dig_to_bin(&mut sim);
-    assert!(sim.fix_at(11, 0), "шлюз размечен на исследование");
+    assert!(sim.fix_at(23, 0), "шлюз размечен на исследование");
     assert!(
-        until_tile(&mut sim, 11, 0, "gate_ruin", 3000),
+        until_tile(&mut sim, 23, 0, "gate_ruin", 3000),
         "под завалом нашли сломанный шлюз"
     );
     let part = sim.item_index("part").expect("деталь");
@@ -485,7 +485,7 @@ fn the_shipped_ruleset_returns_the_part_spent_before_the_gate() {
 
     // Все три детали (§12.461) — в новые лежанки, мимо шлюза.
     let bed = sim.tile_index("bed").expect("лежанка");
-    let beds = [(16, 4), (16, 3), (15, 2)];
+    let beds = [(28, 4), (28, 3), (27, 2)];
     for (x, y) in beds {
         assert!(
             sim.add_blueprint(x, y, i32::from(bed)),
@@ -501,23 +501,23 @@ fn the_shipped_ruleset_returns_the_part_spent_before_the_gate() {
     sim.tick_n(1);
     assert_eq!(sim.item_total(part), 0, "детали ушли в лежанки");
     assert_eq!(
-        sim.fix_why(11, 0),
+        sim.fix_why(23, 0),
         "built",
         "отказ говорит, что деталь в постройке"
     );
-    assert_eq!(sim.hand_tag("excellent", 11, 0), "built");
-    assert!(!sim.fix_at(11, 0), "без детали ремонт не размечается");
+    assert_eq!(sim.hand_tag("excellent", 23, 0), "built");
+    assert!(!sim.fix_at(23, 0), "без детали ремонт не размечается");
 
     // Снос одной возвращает деталь, и шлюз чинится.
-    assert!(sim.add_blueprint(16, 4, -1), "лежанку сносят");
+    assert!(sim.add_blueprint(28, 4, -1), "лежанку сносят");
     assert!(
         (0..6000).any(|_| {
             sim.tick_n(1);
-            sim.fix_why(11, 0).is_empty()
+            sim.fix_why(23, 0).is_empty()
         }),
         "снос вернул деталь на ремонт"
     );
-    assert!(sim.fix_at(11, 0), "шлюз размечен на ремонт");
+    assert!(sim.fix_at(23, 0), "шлюз размечен на ремонт");
     assert!(
         (0..6000).any(|_| {
             sim.tick_n(1);
@@ -533,17 +533,17 @@ fn the_shipped_ruleset_returns_the_part_spent_before_the_gate() {
 #[test]
 fn the_shipped_ruleset_dismantles_only_rubble_at_the_start() {
     let mut sim = start();
-    assert!(!sim.add_blueprint(15, 3, -1), "пол у портала разобран");
-    assert!(sim.add_blueprint(13, 3, -1), "завал не разбирается");
+    assert!(!sim.add_blueprint(27, 3, -1), "пол у портала разобран");
+    assert!(sim.add_blueprint(25, 3, -1), "завал не разбирается");
     assert!(
-        !sim.add_blueprint(11, 0, -1),
+        !sim.add_blueprint(23, 0, -1),
         "неисследованный шлюз разбирается (§12.426)"
     );
     let mask = sim.buildable(-1, 0, 0, 0, 0);
     let w = sim.world.resource::<BaseMap>().width;
     let at = |x: i32, y: i32| mask[(y * w + x) as usize];
-    assert_eq!(at(15, 3), 0, "маска зовёт разобрать пол");
-    assert_eq!(at(13, 3), 1, "маска не даёт разобрать завал");
+    assert_eq!(at(27, 3), 0, "маска зовёт разобрать пол");
+    assert_eq!(at(25, 3), 1, "маска не даёт разобрать завал");
 }
 
 /// Сломанный шлюз (§12.376, §12.418): верх шахты засыпан, и шлюз
@@ -556,24 +556,24 @@ fn the_shipped_ruleset_uncovers_then_repairs_the_broken_gate() {
     let garage = sim.tile_index("garage").expect("шлюз");
     let ruin = sim.tile_index("gate_ruin").expect("сломанный шлюз");
     assert!(
-        !sim.add_blueprint(11, 0, i32::from(garage)),
+        !sim.add_blueprint(23, 0, i32::from(garage)),
         "шлюз ставится палитрой"
     );
     // Исследование размечается и за завалом шахты — работа ждёт прокопа
     // (§12.426: над самим шлюзом завала нет).
     assert!(
-        !sim.plan_demolish(11, 0),
+        !sim.plan_demolish(23, 0),
         "неисследованный шлюз разбирается"
     );
-    assert!(sim.fix_at(11, 0), "шлюз не размечается на исследование");
+    assert!(sim.fix_at(23, 0), "шлюз не размечается на исследование");
     dig_to_ruin(&mut sim);
     assert!(
-        until_tile(&mut sim, 11, 0, "gate_ruin", 3000),
+        until_tile(&mut sim, 23, 0, "gate_ruin", 3000),
         "исследовали — сломанный шлюз"
     );
     assert!(!sim.exit_open(), "руина — не дверь");
     assert!(
-        !sim.add_blueprint(11, 0, i32::from(garage)),
+        !sim.add_blueprint(23, 0, i32::from(garage)),
         "и после разбора шлюз не в палитре"
     );
 
@@ -583,12 +583,12 @@ fn the_shipped_ruleset_uncovers_then_repairs_the_broken_gate() {
     // его не откопали, «Починить» не размечается вовсе (§12.419) — ни кнопкой,
     // ни приказом коту, и причина едет тегом. Детали база ещё не видела, а
     // лом видела (§12.426): кнопка погашена, деталь в цене — «??».
-    assert_eq!(sim.fix_why(11, 0), "unknown");
-    assert_eq!(sim.hand_tag("excellent", 11, 0), "unknown");
-    assert!(!sim.fix_at(11, 0), "шлюз размечен на ремонт без детали");
+    assert_eq!(sim.fix_why(23, 0), "unknown");
+    assert_eq!(sim.hand_tag("excellent", 23, 0), "unknown");
+    assert!(!sim.fix_at(23, 0), "шлюз размечен на ремонт без детали");
     sim.tick_n(300);
     assert_eq!(
-        sim.tile(11, 0),
+        sim.tile(23, 0),
         ruin,
         "руина стоит, пока детали не откопаны"
     );
@@ -601,22 +601,22 @@ fn the_shipped_ruleset_uncovers_then_repairs_the_broken_gate() {
         }),
         "из-под завала достали детали"
     );
-    assert_eq!(sim.fix_why(11, 0), "", "деталь есть — чинить можно");
-    assert_eq!(sim.hand_tag("excellent", 11, 0), "repair");
-    assert!(sim.fix_at(11, 0), "шлюз размечен на ремонт");
+    assert_eq!(sim.fix_why(23, 0), "", "деталь есть — чинить можно");
+    assert_eq!(sim.hand_tag("excellent", 23, 0), "repair");
+    assert!(sim.fix_at(23, 0), "шлюз размечен на ремонт");
     let open = (0..6000).any(|_| {
         sim.tick_n(1);
         sim.exit_open()
     });
     assert!(open, "шлюз починен, выход открыт");
-    assert_eq!(sim.tile(11, 0), garage);
+    assert_eq!(sim.tile(23, 0), garage);
     sim.tick_n(300);
     assert_eq!(
         sim.item_total(part),
         2,
         "на шлюз ушла одна деталь из трёх (§12.461)"
     );
-    assert!(!sim.fix_at(11, 0), "целый шлюз чинить нечего");
+    assert!(!sim.fix_at(23, 0), "целый шлюз чинить нечего");
     assert!(
         sim.world.resource::<TileRules>().is_internal(garage),
         "шлюз в палитру не идёт"
@@ -632,10 +632,10 @@ fn the_shipped_ruleset_never_loses_its_way_up() {
     let mut sim = start();
     dig(&mut sim);
     let garage = sim.tile_index("garage").expect("шлюз");
-    assert!(!sim.add_blueprint(11, 0, -1), "шлюз разбирается");
-    assert!(!sim.plan_demolish(11, 0), "шлюз сносится кликом");
+    assert!(!sim.add_blueprint(23, 0, -1), "шлюз разбирается");
+    assert!(!sim.plan_demolish(23, 0), "шлюз сносится кликом");
     sim.tick_n(500);
-    assert_eq!(sim.tile(11, 0), garage, "шлюз на месте");
+    assert_eq!(sim.tile(23, 0), garage, "шлюз на месте");
     assert!(sim.exit_open(), "выход открыт");
 }
 
@@ -680,7 +680,7 @@ fn the_caravan_leaves_its_cargo_at_the_broken_gate() {
     let at = 600;
     sim.set_event(at, &[], &[(part, 4)], 0, 0);
     sim.tick_n(at as usize + 1);
-    assert!(sim.item_at(11, 0, part) > 0, "груз каравана лежит на руине");
+    assert!(sim.item_at(23, 0, part) > 0, "груз каравана лежит на руине");
 }
 
 /// Приказ выбранному коту по завалу (§12.395): второй клик по клетке завала
@@ -689,18 +689,18 @@ fn the_caravan_leaves_its_cargo_at_the_broken_gate() {
 fn an_ordered_cat_clears_the_rubble_itself() {
     let mut sim = start();
     let rubble = sim.tile_index("rubble").expect("завал");
-    assert_eq!(sim.tile(13, 3), rubble, "у выхода из комнатки завал");
-    assert_eq!(sim.hand_tag("excellent", 13, 3), "dismantle");
+    assert_eq!(sim.tile(25, 3), rubble, "у выхода из комнатки завал");
+    assert_eq!(sim.hand_tag("excellent", 25, 3), "dismantle");
     assert_eq!(
-        sim.hand_tag("excellent", 15, 3),
+        sim.hand_tag("excellent", 27, 3),
         "",
         "пол — обычное «иди туда»"
     );
-    assert!(sim.command_at("excellent", 13, 3), "приказ принят");
+    assert!(sim.command_at("excellent", 25, 3), "приказ принят");
     assert!(sim.has_assignment("excellent"), "разбор взял названный кот");
     let cleared = (0..3000).any(|_| {
         sim.tick_n(1);
-        sim.tile(13, 3) != rubble
+        sim.tile(25, 3) != rubble
     });
     assert!(cleared, "завал разобран");
     assert!(sim.scrap_total() > 0, "разбор дал лом");
@@ -713,9 +713,9 @@ fn an_ordered_cat_clears_the_rubble_itself() {
 fn the_first_rubble_clearing_opens_the_clearing_tool() {
     let mut sim = start();
     assert!(!sim.rubble_met(), "на старте завал не разбирали");
-    assert!(sim.plan_demolish(13, 3), "разбор размечен кнопкой клетки");
+    assert!(sim.plan_demolish(25, 3), "разбор размечен кнопкой клетки");
     assert!(sim.rubble_met(), "первый разбор открыл инструмент");
-    assert!(sim.plan_demolish(13, 3), "разметка снята тем же кликом");
+    assert!(sim.plan_demolish(25, 3), "разметка снята тем же кликом");
     assert!(sim.rubble_met(), "снятая разметка инструмент не прячет");
     let saved = sim.save().expect("снимок");
     let loaded = Sim::load(CORE, &saved).expect("загрузка");
@@ -726,7 +726,7 @@ fn the_first_rubble_clearing_opens_the_clearing_tool() {
 #[test]
 fn an_ordered_clearing_opens_the_clearing_tool_too() {
     let mut sim = start();
-    assert!(sim.command_at("excellent", 13, 3), "приказ принят");
+    assert!(sim.command_at("excellent", 25, 3), "приказ принят");
     assert!(sim.rubble_met(), "приказ по завалу открыл инструмент");
 }
 
@@ -735,10 +735,10 @@ fn an_ordered_clearing_opens_the_clearing_tool_too() {
 #[test]
 fn an_order_keeps_a_planned_rubble_clearing() {
     let mut sim = start();
-    assert!(sim.plan_demolish(13, 3), "разбор размечен кнопкой");
-    assert!(sim.command_at("excellent", 13, 3), "приказ принят");
+    assert!(sim.plan_demolish(25, 3), "разбор размечен кнопкой");
+    assert!(sim.command_at("excellent", 25, 3), "приказ принят");
     assert!(sim.has_assignment("excellent"), "кот при деле");
-    assert!(sim.command_at("excellent", 13, 3), "второй приказ тоже");
+    assert!(sim.command_at("excellent", 25, 3), "второй приказ тоже");
     assert!(sim.has_assignment("excellent"), "разбор не снят");
 }
 
@@ -764,12 +764,12 @@ fn the_shipped_ruleset_finds_a_small_bin_by_examining() {
             }
         }
     }
-    assert!(!sim.plan_demolish(8, 7), "находку не разбирают");
-    assert_eq!(sim.hand_tag("excellent", 8, 7), "examine");
-    assert!(sim.fix_at(8, 7), "находка размечена на исследование");
+    assert!(!sim.plan_demolish(20, 7), "находку не разбирают");
+    assert_eq!(sim.hand_tag("excellent", 20, 7), "examine");
+    assert!(sim.fix_at(20, 7), "находка размечена на исследование");
     let found = (0..2000).any(|_| {
         sim.tick_n(1);
-        sim.tile(8, 7) == bin
+        sim.tile(20, 7) == bin
     });
     assert!(found, "обследовали, а ящика так и нет");
 
@@ -777,43 +777,43 @@ fn the_shipped_ruleset_finds_a_small_bin_by_examining() {
     // нет, и база их пока не знает.
     let part = sim.item_index("part").expect("деталь");
     sim.tick_n(1);
-    assert_eq!(sim.item_at(8, 7, part), 0, "найденный ящик пуст");
-    assert_eq!(sim.bin_of(8, 7), vec![part], "ящик назначен на детали");
+    assert_eq!(sim.item_at(20, 7, part), 0, "найденный ящик пуст");
+    assert_eq!(sim.bin_of(20, 7), vec![part], "ящик назначен на детали");
     assert!(!sim.seen(part), "пустой ящик с деталью не знакомит");
 
     // Кучка деталей — отдельной находкой через шахту (§12.461): кот сам
     // несёт их в ящик, склада для этого не нужно (§12.413).
     let floor_t = floor;
-    assert!(sim.fix_at(15, 8), "кучка размечена на исследование");
+    assert!(sim.fix_at(27, 8), "кучка размечена на исследование");
     assert!(
         (0..2000).any(|_| {
             sim.tick_n(1);
-            sim.tile(15, 8) == floor_t
+            sim.tile(27, 8) == floor_t
         }),
         "кучку обследовали"
     );
     assert!(sim.seen(part), "кучка знакомит базу с деталью");
-    assert_eq!(sim.bin_of(15, 8), Vec::<usize>::new(), "пол ящиком не стал");
+    assert_eq!(sim.bin_of(27, 8), Vec::<usize>::new(), "пол ящиком не стал");
     let filled = (0..3000).any(|_| {
         sim.tick_n(1);
-        sim.item_at(8, 7, part) == 3
+        sim.item_at(20, 7, part) == 3
     });
     assert!(filled, "кот не наполнил ящик деталями");
-    assert_eq!(sim.item_at(15, 8, part), 0, "на полу деталей не осталось");
+    assert_eq!(sim.item_at(27, 8, part), 0, "на полу деталей не осталось");
     sim.tick_n(300);
     assert_eq!(
-        sim.item_at(8, 7, part),
+        sim.item_at(20, 7, part),
         3,
         "детали из ящика никто не выносит"
     );
 
     assert!(
-        !sim.add_blueprint(8, 7, -1),
+        !sim.add_blueprint(20, 7, -1),
         "найденный ящик до темы разобран ластиком"
     );
     let scrap = sim.item_index("scrap").expect("лом");
     assert!(
-        sim.set_bin(8, 7, scrap, true),
+        sim.set_bin(20, 7, scrap, true),
         "а назначить его можно сразу"
     );
 }
@@ -834,10 +834,10 @@ fn the_shipped_ruleset_erases_all_rubble_with_one_rect() {
         .filter(|&(x, y)| sim.tile(x, y) == rubble && sim.planned_tile(x, y) != Some(-1))
         .collect();
     assert!(missed.is_empty(), "завал без пометки: {missed:?}");
-    assert_eq!(sim.planned_tile(8, 7), None, "ящик рамка не трогает");
-    assert_eq!(sim.planned_tile(7, 3), None, "и стол тоже");
+    assert_eq!(sim.planned_tile(20, 7), None, "ящик рамка не трогает");
+    assert_eq!(sim.planned_tile(19, 3), None, "и стол тоже");
     assert_eq!(
-        sim.planned_tile(11, 0),
+        sim.planned_tile(23, 0),
         None,
         "шлюз рамка не трогает (§12.426: завала над ним нет)"
     );
@@ -856,8 +856,8 @@ fn examining_the_ruin_trains_science() {
     let broken = sim
         .tile_index("broken_gate")
         .expect("необследованная руина");
-    sim.force_tile(11, 0, broken);
-    assert!(sim.fix_at(11, 0));
+    sim.force_tile(23, 0, broken);
+    assert!(sim.fix_at(23, 0));
     dig_to_ruin(&mut sim);
     let (sci0, build0) = (
         sim.xp_of("excellent", science),
@@ -865,7 +865,7 @@ fn examining_the_ruin_trains_science() {
     );
     assert!(build0 > 0, "прокоп растил стройку");
     assert!(
-        until_tile(&mut sim, 11, 0, "gate_ruin", 3000),
+        until_tile(&mut sim, 23, 0, "gate_ruin", 3000),
         "обследовали"
     );
     assert!(
@@ -899,15 +899,15 @@ fn a_rect_eraser_leaves_the_gate_alone() {
         (map.width, map.height)
     };
     assert!(sim.plan_demolish_rect(0, 0, w, h), "рамка что-то разметила");
-    assert_eq!(sim.planned_tile(11, 0), None, "шлюз рамкой не тронут");
+    assert_eq!(sim.planned_tile(23, 0), None, "шлюз рамкой не тронут");
     let left_rubble = (0..w)
         .flat_map(|x| (0..h).map(move |y| (x, y)))
         .find(|&(x, y)| sim.tile(x, y) == rubble);
     if let Some((x, y)) = left_rubble {
         assert_eq!(sim.planned_tile(x, y), Some(-1), "завал рамкой размечен");
     }
-    assert!(!sim.plan_demolish(11, 0), "одной клеткой — сносится");
-    assert_eq!(sim.planned_tile(11, 0), None);
+    assert!(!sim.plan_demolish(23, 0), "одной клеткой — сносится");
+    assert_eq!(sim.planned_tile(23, 0), None);
 }
 
 /// В комнатке портала — сломанная лежанка (§12.423, §12.433: находят её
@@ -918,9 +918,9 @@ fn a_rect_eraser_leaves_the_gate_alone() {
 #[test]
 fn the_shipped_ruleset_repairs_the_broken_bed_with_scrap() {
     let mut sim = start();
-    assert!(sim.fix_at(16, 2), "находка размечена на исследование");
+    assert!(sim.fix_at(28, 2), "находка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 16, 2, "broken_bed", 3000),
+        until_tile(&mut sim, 28, 2, "broken_bed", 3000),
         "обследовали — сломанная лежанка"
     );
     let broken = sim.tile_index("broken_bed").expect("сломанная лежанка");
@@ -932,21 +932,21 @@ fn the_shipped_ruleset_repairs_the_broken_bed_with_scrap() {
 
     // Комнатка открыта (§12.460), и лома база ещё не видела: «Починить» нет
     // вовсе, пока не разобран коридор. Детали нет, и ремонт её не просит.
-    assert_eq!(sim.fix_why(16, 2), "unseen", "лома ещё не видели");
+    assert_eq!(sim.fix_why(28, 2), "unseen", "лома ещё не видели");
     dig_scrap(&mut sim);
     let part = sim.item_index("part").expect("деталь");
     assert_eq!(sim.item_total(part), 0, "детали на базе нет");
-    assert_eq!(sim.fix_why(16, 2), "", "лома на ремонт хватает");
-    assert_eq!(sim.hand_tag("excellent", 16, 2), "repair");
-    assert!(sim.fix_at(16, 2), "лежанка размечена на ремонт");
+    assert_eq!(sim.fix_why(28, 2), "", "лома на ремонт хватает");
+    assert_eq!(sim.hand_tag("excellent", 28, 2), "repair");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на ремонт");
     assert!(
-        until_tile(&mut sim, 16, 2, "bed", 3000),
+        until_tile(&mut sim, 28, 2, "bed", 3000),
         "починили — стала обычной лежанкой"
     );
 
-    assert!(sim.add_blueprint(16, 2, -1), "лежанку можно снести");
+    assert!(sim.add_blueprint(28, 2, -1), "лежанку можно снести");
     assert!(
-        until_tile(&mut sim, 16, 2, "floor", 3000),
+        until_tile(&mut sim, 28, 2, "floor", 3000),
         "снос оставляет пол"
     );
     assert!(
@@ -966,21 +966,21 @@ fn the_shipped_ruleset_repairs_the_broken_bed_with_scrap() {
 fn the_shipped_ruleset_finds_a_storage_that_fills_itself() {
     let mut sim = start();
     let science = sim.skill_index("science").expect("наука");
-    assert!(sim.fix_at(14, 4), "находка размечена на исследование");
+    assert!(sim.fix_at(26, 4), "находка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 14, 4, "storage", 3000),
+        until_tile(&mut sim, 26, 4, "storage", 3000),
         "обследовали — склад"
     );
     assert!(
         sim.xp_of("excellent", science) > 0,
         "обследование растит науку"
     );
-    assert!(sim.plan_demolish_rect(13, 3, 1, 1), "клетка коридора — лом");
+    assert!(sim.plan_demolish_rect(25, 3, 1, 1), "клетка коридора — лом");
     let scrap = sim.item_index("scrap").expect("лом");
     assert!(
         (0..3000).any(|_| {
             sim.tick_n(1);
-            sim.item_at(14, 4, scrap) > 0
+            sim.item_at(26, 4, scrap) > 0
         }),
         "лом с раскопа доехал на склад сам"
     );
@@ -994,31 +994,31 @@ fn the_shipped_ruleset_finds_a_storage_that_fills_itself() {
 fn the_shipped_ruleset_hides_the_repair_until_its_price_is_seen() {
     let mut sim = start();
     let ruin = sim.tile_index("gate_ruin").expect("сломанный шлюз");
-    sim.force_tile(11, 0, ruin);
+    sim.force_tile(23, 0, ruin);
     let scrap = sim.item_index("scrap").expect("лом");
     let part = sim.item_index("part").expect("деталь");
     assert!(
         !sim.seen(scrap) && !sim.seen(part),
         "на старте база не видела ничего"
     );
-    assert_eq!(sim.fix_why(11, 0), "unseen");
-    assert!(!sim.fix_at(11, 0), "чинят тем, чего не видели");
+    assert_eq!(sim.fix_why(23, 0), "unseen");
+    assert!(!sim.fix_at(23, 0), "чинят тем, чего не видели");
 
-    sim.put_item(15, 3, scrap, 5);
+    sim.put_item(27, 3, scrap, 5);
     sim.tick_n(1);
     assert!(sim.seen(scrap));
-    assert_eq!(sim.fix_why(11, 0), "unknown", "деталь ещё незнакома");
+    assert_eq!(sim.fix_why(23, 0), "unknown", "деталь ещё незнакома");
 
-    sim.put_item(15, 3, part, 1);
+    sim.put_item(27, 3, part, 1);
     sim.tick_n(1);
-    sim.take_item(15, 3, part);
+    sim.take_item(27, 3, part);
     assert_eq!(sim.item_total(part), 0, "деталь унесли");
     sim.tick_n(1);
     assert!(
         sim.seen(part),
         "деталь знакома и после того, как её не стало"
     );
-    assert_eq!(sim.fix_why(11, 0), "lacks", "знакомо всё, но детали нет");
+    assert_eq!(sim.fix_why(23, 0), "lacks", "знакомо всё, но детали нет");
 }
 
 /// Знак ремонта гаснет над руиной, с которой ничего не сделать (§12.427):
@@ -1028,13 +1028,13 @@ fn the_shipped_ruleset_hides_the_repair_until_its_price_is_seen() {
 fn the_shipped_ruleset_mutes_ruins_it_cannot_repair_yet() {
     let mut sim = start();
     let dusty = sim.tile_index("dusty_table").expect("пыльный стол");
-    sim.force_tile(7, 3, dusty);
+    sim.force_tile(19, 3, dusty);
     let w = sim.world.resource::<BaseMap>().width;
-    let cell = (3 * w + 7) as u32;
+    let cell = (3 * w + 19) as u32;
     assert!(sim.ruins_mute().contains(&cell), "стол до карты молчит");
 
     let map = sim.item_index("map").expect("карта");
-    sim.put_item(15, 3, map, 1);
+    sim.put_item(27, 3, map, 1);
     sim.tick_n(1);
     assert!(sim.seen(map));
     assert!(
@@ -1050,23 +1050,23 @@ fn the_shipped_ruleset_mutes_ruins_it_cannot_repair_yet() {
 fn the_shipped_ruleset_mutes_the_gate_until_its_part_is_seen() {
     let mut sim = start();
     let ruin = sim.tile_index("gate_ruin").expect("сломанный шлюз");
-    sim.force_tile(11, 0, ruin);
-    let cell = 11u32; // (11, 0): верхний ряд, индекс row-major — это x
+    sim.force_tile(23, 0, ruin);
+    let cell = 23u32; // (23, 0): верхний ряд, индекс row-major — это x
     let scrap = sim.item_index("scrap").expect("лом");
     let part = sim.item_index("part").expect("деталь");
-    sim.put_item(15, 3, scrap, 5);
+    sim.put_item(27, 3, scrap, 5);
     sim.tick_n(1);
-    assert_eq!(sim.fix_why(11, 0), "unknown");
+    assert_eq!(sim.fix_why(23, 0), "unknown");
     assert!(
         sim.ruins_mute().contains(&cell),
         "деталь незнакома — знака нет"
     );
 
-    sim.put_item(15, 3, part, 1);
+    sim.put_item(27, 3, part, 1);
     sim.tick_n(1);
-    sim.take_item(15, 3, part);
+    sim.take_item(27, 3, part);
     sim.tick_n(1);
-    assert_eq!(sim.fix_why(11, 0), "lacks");
+    assert_eq!(sim.fix_why(23, 0), "lacks");
     assert!(
         !sim.ruins_mute().contains(&cell),
         "деталь знакома — знак есть"
@@ -1084,17 +1084,17 @@ fn the_shipped_ruleset_keeps_far_ruins_out_of_reach() {
     let w = sim.world.resource::<BaseMap>().width;
     let at = |x: i32, y: i32| (y * w + x) as u32;
     let far = sim.cells_far();
-    assert!(!far.contains(&at(16, 2)), "«?» в своей комнатке — по лапе");
-    assert!(!far.contains(&at(13, 3)), "завал коридора — по лапе");
-    assert!(far.contains(&at(11, 0)), "шлюз за шахтой не достать");
-    assert!(far.contains(&at(8, 7)), "дальний ящик не достать");
-    assert!(far.contains(&at(7, 3)), "пыльный стол не достать");
+    assert!(!far.contains(&at(28, 2)), "«?» в своей комнатке — по лапе");
+    assert!(!far.contains(&at(25, 3)), "завал коридора — по лапе");
+    assert!(far.contains(&at(23, 0)), "шлюз за шахтой не достать");
+    assert!(far.contains(&at(20, 7)), "дальний ящик не достать");
+    assert!(far.contains(&at(19, 3)), "пыльный стол не достать");
     assert!(!far.contains(&at(0, 0)), "пустота не в списке");
 
     dig_to_ruin(&mut sim);
     for _ in 0..2000 {
         sim.tick_n(1);
-        if !sim.cells_far().contains(&at(11, 0)) {
+        if !sim.cells_far().contains(&at(23, 0)) {
             return;
         }
     }
@@ -1109,19 +1109,19 @@ fn the_shipped_ruleset_keeps_far_ruins_out_of_reach() {
 fn the_shipped_ruleset_clears_only_rubble_with_the_rubble_tool() {
     let mut sim = start();
     let w = sim.world.resource::<BaseMap>().width;
-    assert_eq!(sim.rubble_mask()[(3 * w + 13) as usize], 1);
-    assert!(sim.clear_rubble_rect(12, 2, 3, 3));
-    for (x, y) in rect_cells(12, 2, 3, 3) {
-        let rubble = [(12, 3), (13, 3)].contains(&(x, y));
+    assert_eq!(sim.rubble_mask()[(3 * w + 25) as usize], 1);
+    assert!(sim.clear_rubble_rect(24, 2, 3, 3));
+    for (x, y) in rect_cells(24, 2, 3, 3) {
+        let rubble = [(24, 3), (25, 3)].contains(&(x, y));
         assert_eq!(sim.demolish_planned(x, y), rubble, "({x}, {y})");
     }
     assert_eq!(
-        sim.rubble_mask()[(3 * w + 13) as usize],
+        sim.rubble_mask()[(3 * w + 25) as usize],
         0,
         "размеченное гаснет"
     );
-    assert!(sim.clear_rubble_rect(12, 2, 3, 3), "вторая рамка снимает");
-    assert!(!sim.demolish_planned(13, 3));
+    assert!(sim.clear_rubble_rect(24, 2, 3, 3), "вторая рамка снимает");
+    assert!(!sim.demolish_planned(25, 3));
 }
 
 /// Постройку «Разбором завала» не снести (§12.432): рамка во всю открытую
@@ -1226,24 +1226,24 @@ fn the_shipped_ruleset_finds_rations_by_the_broken_bed() {
     let mut sim = start();
     let ration = sim.item_index("ration").expect("паёк");
     assert!(!sim.seen(ration), "до обследования пайков база не знает");
-    assert!(sim.fix_at(16, 2), "лежанка размечена на исследование");
+    assert!(sim.fix_at(28, 2), "лежанка размечена на исследование");
     assert!(
-        until_tile(&mut sim, 16, 2, "broken_bed", 3000),
+        until_tile(&mut sim, 28, 2, "broken_bed", 3000),
         "сломанная лежанка обследована"
     );
     sim.tick_n(1);
     assert!(sim.seen(ration), "находка знакомит базу с пайком");
     assert_eq!(sim.item_total(ration), 2, "у лежанки два пайка");
-    assert_eq!(sim.bin_of(16, 2), Vec::<usize>::new(), "лежанка не ящик");
+    assert_eq!(sim.bin_of(28, 2), Vec::<usize>::new(), "лежанка не ящик");
 
-    assert!(sim.fix_at(14, 4), "склад размечен на исследование");
+    assert!(sim.fix_at(26, 4), "склад размечен на исследование");
     assert!(
-        until_tile(&mut sim, 14, 4, "storage", 3000),
+        until_tile(&mut sim, 26, 4, "storage", 3000),
         "склад обследован"
     );
     let stored = (0..3000).any(|_| {
         sim.tick_n(1);
-        sim.item_at(14, 4, ration) > 0
+        sim.item_at(26, 4, ration) > 0
     });
     assert!(stored, "склад не принял пайки");
 }
