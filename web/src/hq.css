@@ -262,7 +262,7 @@
   height: 37px;
 }
 /* Значки мест: цвет — что тут сейчас (дело, очаг, База, пусто), а не что это за
-   место; выбранное — золотое. */
+   место. Выбор значка не перекрашивает: золотятся рамка и подпись (§12.580). */
 .hq .map-plate {
   fill: rgba(10, 14, 18, 0.85);
 }
@@ -307,29 +307,24 @@
 .hq .map-home .map-glyph {
   fill: var(--ice);
 }
-.hq .map-site.on,
-.hq .map-lair.on {
-  --tint: var(--gold) !important;
-}
 .hq .map-site.on .map-ring,
 .hq .map-home.on .map-hex,
-.hq .map-lair.on .map-hex {
+.hq .map-lair.on :is(.map-ring, .map-hex) {
   stroke: var(--gold);
+  stroke-width: 3;
 }
-.hq .map-home.on .map-glyph {
-  fill: var(--gold);
-}
-.hq .map-home.on .map-name,
-.hq .map-site.on .map-name {
+.hq :is(.map-site, .map-home, .map-lair).on .map-name {
   fill: var(--gold);
 }
 .map-site .map-ring,
 .map-site .map-hex,
 .map-site .map-glyph,
+.map-lair .map-ring,
+.map-lair .map-hex,
 .map-home .map-hex {
   transition: scale 0.15s;
 }
-.map-site:is(:hover, .on) :is(.map-ring, .map-hex),
+:is(.map-site, .map-lair):is(:hover, .on) :is(.map-ring, .map-hex),
 .map-home:is(:hover, .on) .map-hex {
   scale: 1.12;
 }
