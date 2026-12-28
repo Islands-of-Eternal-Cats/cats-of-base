@@ -53,8 +53,9 @@ cargo fmt
 | `save` · `snapshot` | партия на диск · DTO для вида |
 | `sim` | фасад `#[wasm_bindgen]` |
 
-**Фасад** (§12.576): в `src/sim.rs` — только `Sim` и `tick`, методы — в `src/sim/` по темам: `init` (`Sim::new`) ·
-`party` (сохранение, обжитая база) · `snapshot` (собирает снимок; DTO — в `src/snapshot.rs`) · `gates` (что открыто) · `watch`
+**Фасад** (§12.576): в `src/sim.rs` — только `Sim` и `tick`, методы — в `src/sim/` по темам: `init` (`Sim::new`;
+рулсет → правила — `init/rules.rs`) · `party` (сохранение, обжитая база) · `snapshot` (собирает снимок из частей `snapshot/*`; DTO — в
+`src/snapshot.rs`) · `gates` (что открыто) · `watch`
 (новости, цели, тревоги) · `stock` · `build` · `orders` · `squads` · `raids` (заявка, `launch_at`) · `forecast` (`node_snap`, `unfit_of`) ·
 `field` · `repeat` (автовылазки) · `relay` · `cats` (`spawn_cat`, найм) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод
 кладут в модуль по теме. Команда игроку — `pub fn` под `#[wasm_bindgen] impl Sim`, помощник соседям — `pub(super)`.
