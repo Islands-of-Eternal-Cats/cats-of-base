@@ -295,7 +295,9 @@ export function syncReach() {
   // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
   // ухода по Shift — клик достаётся полю и выбирает задания.
   const list = (lastSnap?.reach ?? []).filter(([at]) => !hasTasks(at));
-  const key = list.map(([, code]) => code).join(",");
+  // Подсказка меняется и при том же наборе: отряд сел за стол — Shift уже не
+  // отправит (§12.593).
+  const key = `${list.map(([, code]) => code)}|${list.length ? placeTip(list[0][0]) : ""}`;
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const r = (SITE_STEP / Math.sqrt(3)) * 0.92;

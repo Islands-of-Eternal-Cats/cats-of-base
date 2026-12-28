@@ -729,29 +729,40 @@ impl Sim {
         Some((cats, why))
     }
 
+    /// Кого спрашивают «куда дойдёте» — одно на подсветку и карточку: коты, где
+    /// отряд, если он снаружи (`None` — дома, и пока рассаживается за столом
+    /// тоже), и ворота тегом. `None` — некого или приказов не слушает.
+    fn go_who(&mut self, at: (i32, i32)) -> Option<(Vec<Entity>, Option<Field>, &'static str)> {
+        let Some(mission_e) = self.mission_at(at.0, at.1) else {
+            return self.go_crew(at).map(|(cats, why)| (cats, None, why));
+        };
+        let (field, why) = match self.field_of(mission_e) {
+            Ok(f) if self.field_ruled(mission_e) => (Some(f), "auto"),
+            Ok(f) => (Some(f), ""),
+            Err("home") => (None, "gathering"),
+            Err(_) => return None,
+        };
+        let cats = self.crew_of(mission_e).into_iter().map(|(e, _)| e);
+        Some((cats.collect(), field, why))
+    }
+
     /// Гексы, куда выбранные дойдут и вернутся (§12.586): гекс и его ключ
     /// (`spot_code`). Дома отряд или снаружи — вопрос один, и отвечает на него
     /// тот же `go_fit`, что примет приказ. Свой гекс не входит (§12.512); пусто
-    /// — никто не выбран или приказать им нельзя.
+    /// — никто не выбран или отряд снаружи приказов не слушает.
     pub(crate) fn go_reach(&mut self) -> Vec<([i32; 2], i32)> {
         let Some((at, _)) = self.go_aim else {
             return Vec::new();
         };
-        let (cats, field) = if let Some(mission_e) = self.mission_at(at.0, at.1) {
-            let Ok(field) = self.field_of(mission_e) else {
-                return Vec::new();
-            };
-            if self.field_ruled(mission_e) {
-                return Vec::new();
-            }
-            let cats = self.crew_of(mission_e).into_iter().map(|(e, _)| e);
-            (cats.collect::<Vec<Entity>>(), Some(field))
-        } else {
-            match self.go_crew(at) {
-                Some((cats, "")) => (cats, None),
-                _ => return Vec::new(),
-            }
+        // Ворота выхода (отряд рассаживается, столы заняты) подсветку не гасят
+        // (§12.593): выбран отряд — видно, куда он дойдёт, а почему сейчас
+        // нельзя, скажет карточка.
+        let Some((cats, field, _)) = self.go_who(at) else {
+            return Vec::new();
         };
+        if cats.is_empty() {
+            return Vec::new();
+        }
         let pace = self.hex_pace(&cats);
         let crew = self.stamina_of_cats(&cats);
         let from = field
@@ -795,18 +806,14 @@ impl Sim {
             home: to == home,
             ..GoSnap::default()
         };
-        if let Some(mission_e) = self.mission_at(x, y) {
-            let field = match self.field_of(mission_e) {
-                Ok(f) => f,
-                Err("home") => {
-                    snap.why = "gathering".to_string();
-                    return Some(snap);
-                }
-                Err(why) => {
-                    snap.why = why.to_string();
-                    return Some(snap);
-                }
-            };
+        let mission = self.mission_at(x, y);
+        let Some((cats, field, gate)) = self.go_who((x, y)) else {
+            // Снаружи без стола: приказов не слушает (`field_of`).
+            let mission_e = mission?;
+            snap.why = self.field_of(mission_e).err().unwrap_or_default().into();
+            return Some(snap);
+        };
+        if let (Some(mission_e), Some(field)) = (mission, field) {
             snap.field = true;
             // Путь — от точки на ребре (§12.514): тем же `field_way`, каким
             // отряд пойдёт.
@@ -817,11 +824,6 @@ impl Sim {
             snap.here = field.at == to && !field.moving();
             let (way, road) = field_way(pace, &field, to, 0);
             snap.route = std::iter::once(way.at).chain(way.route).collect();
-            let cats: Vec<Entity> = self
-                .crew_of(mission_e)
-                .into_iter()
-                .map(|(e, _)| e)
-                .collect();
             snap.crew = self.names_of(&cats);
             snap.crew.sort_unstable();
             snap.trails = self.traits_of(&cats).road_cut;
@@ -838,10 +840,9 @@ impl Sim {
                 snap.road = road;
                 snap.road_toll = walk_rate * snap.road;
                 snap.link();
-                snap.why = match self.field_ruled(mission_e) {
-                    true => "auto",
-                    false if field.goal == Goal::Home => "going",
-                    false => "",
+                snap.why = match gate {
+                    "" if field.goal == Goal::Home => "going",
+                    why => why,
                 }
                 .to_string();
                 return Some(snap);
@@ -856,7 +857,6 @@ impl Sim {
             return Some(snap);
         }
         // Дома: ворота словом, состав — тот же, что уйдёт.
-        let (cats, gate) = self.go_crew((x, y))?;
         let aim = to;
         let to = self.go_stop(None, aim);
         snap.beside = to != aim;

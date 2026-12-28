@@ -908,7 +908,19 @@ fn the_reach_agrees_with_the_go_card_at_home_and_outside() {
 
     assert!(sim.sortie(vec![GATE.0, GATE.1], cats(&["b"]), spot_code([2, 0])));
     sim.set_go_aim(GATE.0, GATE.1, i32::MIN, 0);
-    assert!(sim.go_reach().is_empty(), "собираются — приказать нельзя");
+    assert!(!sim.is_away("a"), "ещё рассаживаются");
+    assert_eq!(
+        sim.go_reach().len(),
+        home,
+        "подсветка та же, что до приказа"
+    );
+    sim.set_go_aim(GATE.0, GATE.1, 2, 0);
+    let go = sim.go_snap().expect("карточка");
+    assert_eq!(
+        go.why, "gathering",
+        "приказать нельзя — причина на карточке"
+    );
+    assert_eq!(go.crew, ["a", "b"], "и видно, кто идёт");
     sim.tick_until_away("a");
     sim.tick_n(3 * PACE as usize);
     assert!(agrees(&mut sim) > 0, "снаружи — тем же набором");
