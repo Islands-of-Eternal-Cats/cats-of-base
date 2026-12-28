@@ -2,7 +2,7 @@
 
 import { itemLabel, missionLabel, nodeAt, recipeLabel } from "../labels.js";
 import { esc } from "../ui/text.js";
-import { gatherWord, ledRaidOf, raidName, roadCutWord } from "../hq/raids.js";
+import { ledRaidOf, raidName, roadCutWord, tripPhase } from "../hq/raids.js";
 import { topicLabel } from "../labels.js";
 import { meta } from "../state.js";
 
@@ -72,7 +72,7 @@ export function cellWork(snap, x, y, def) {
       out.push(
         raid.away
           ? `«${esc(label)}» · вернутся через ${raid.left}`
-          : `«${esc(label)}» — ${gatherWord(raid)}`,
+          : `«${esc(label)}» — ${tripPhase(raid)}`,
       );
     }
   }

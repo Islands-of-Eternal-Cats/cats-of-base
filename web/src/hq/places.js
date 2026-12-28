@@ -17,6 +17,7 @@ import {
   fieldOfNode,
   hasGoers,
   hiddenRaid,
+  onTask,
   raidKey,
   ruledByOther,
   sceneRaid,
@@ -160,8 +161,7 @@ export const hasTasks = (hex) =>
 // Идёт ли вылазка на этот гекс или работает на нём.
 export function tripAt(m, hex) {
   const p = placeAt(hex);
-  if (!p || sceneRaid(m) || (m.field?.live && m.field.goal !== "work"))
-    return false;
+  if (!p || sceneRaid(m) || !onTask(m)) return false;
   // Отработали и ушли: на месте их нет, а заказ свободен (§12.563).
   if (raidDone(m)) return false;
   const def = meta?.missions?.[m.def];
@@ -220,14 +220,10 @@ function rushTip({ hex, home, site }) {
 // Есть ли на участке дело: заказ (закрытый доверием тоже), отряд в деле или
 // пленный. Дела нет — место выбирается гексом под «Дойти сюда» (§12.565).
 export function siteBusy(i) {
+  const { at } = meta.sites[i];
   return (
-    (meta?.missions ?? []).some((_, k) => !hiddenRaid(k) && raidHere(k, meta.sites[i].at)) ||
-    missionsOut.some(
-      (m) =>
-        m.site === i &&
-        !raidDone(m) &&
-        !(m.field?.live && m.field.goal !== "work"),
-    ) ||
+    meta.missions.some((_, k) => !hiddenRaid(k) && raidHere(k, at)) ||
+    missionsOut.some((m) => tripAt(m, at)) ||
     heldAt(i)
   );
 }

@@ -37,17 +37,17 @@ import {
   atHome,
   fieldOfNode,
   gateHint,
-  gatherWord,
   goersName,
   hiddenRaid,
   linkSourceOf,
   lootShare,
   missionHolds,
+  onTask,
   raidHead,
   raidKey,
   roadCut,
-  ruleOfRaid,
   ruledByOther,
+  ruleOfRaid,
   sceneRaid,
   shownRaid,
   squadBounds,
@@ -259,7 +259,7 @@ export function raidGate(i, node) {
       : `группа в деле: ${esc(missionLabel(mine.def))}` +
         (mine.away
           ? ` — вернутся через ${mine.left}`
-          : ` — ${gatherWord(mine)}`);
+          : ` — ${tripPhase(mine)}`);
   // Отряд на автомиссии расписан (§12.400): на чужой заказ ядро его не
   // отпустит (`AutoRaids::of` в `launch_node` — тот же `auto`), пока игрок
   // сам не снимет правило. Причина
@@ -728,7 +728,7 @@ function tripCard(m, task) {
   const def = rankedDef(m.def, m.spot);
   // Собираются просто дойти (§12.565): заказа нет, и меряться силой не с чем.
   const walk = !m.away && !meta?.missions?.[m.def];
-  const live = walk || (m.field?.live && m.field.goal !== "work");
+  const live = walk || !onTask(m);
   // У отряда снаружи заголовок — он сам: заказа нет, а «Без заказа» отвечало на
   // вопрос, которого никто не задавал.
   const who = raidHead(m).name;
@@ -794,11 +794,7 @@ function tripCard(m, task) {
         sidesFact(def, m.fame),
       ];
   const at = { x: m.x, y: m.y };
-  const home = walk
-    ? false
-    : live
-    ? m.field.goal !== "home"
-    : m.field && (m.phase === "travel" || m.phase === "work");
+  const home = m.away && !!m.field && m.phase !== "back";
   const rule = ruleOfRaid(m);
   const act = !m.away
     ? cardButton({

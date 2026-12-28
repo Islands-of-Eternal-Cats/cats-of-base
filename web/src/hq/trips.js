@@ -20,13 +20,11 @@ import {
 } from "./state.js";
 import { liveTitle } from "../ui/livetip.js";
 import {
-  FIELD_GOAL,
-  fieldGoal,
   fieldOfNode,
   leadNode,
   lootShare,
-  RAID_PHASE,
   raidHead,
+  tripTitle,
 } from "./raids.js";
 import { smoothTrail, syncGoMark, syncReach } from "./map.js";
 import { tripFold, tripOn } from "./roster.js";
@@ -169,14 +167,7 @@ export function syncRaidTrips() {
     const there = m.phase === "work" && !walksRoad(m);
     const show = there || !(fieldTrail || m.way > 0) ? "none" : "";
     if (mark.style.display !== show) mark.style.display = show;
-    const what = (meta?.missions ?? [])[m.def]?.label ?? "";
-    const who = tag.full;
-    liveTitle(
-      mark,
-      fieldTrail
-        ? `${who} — ${FIELD_GOAL[fieldGoal(m.field)] ?? ""}${what ? `: ${what}` : ""}`
-        : `${who} — ${RAID_PHASE[m.phase] ?? "сбор"}: ${what}`,
-    );
+    liveTitle(mark, tripTitle(m, tag.full));
   });
   syncReach();
   syncGoMark();
@@ -437,8 +428,7 @@ function syncOrbits() {
         g.style.animationDelay = delay;
         g.querySelector(".near-face").style.animationDelay = delay;
       }
-      const what = (meta?.missions ?? [])[m.def]?.label ?? "";
-      liveTitle(g, `${id} — ${RAID_PHASE[m.phase] ?? "сбор"}: ${what}`);
+      liveTitle(g, tripTitle(m, id));
     });
     for (const g of [...cats.children]) if (!mine.has(g.dataset.id)) g.remove();
   }

@@ -39,7 +39,6 @@ import {
   mapUnmet,
   missionHolds,
   ORDERS_TIP,
-  RAID_PHASE,
   raidHead,
   raidName,
   raidOpen,
@@ -51,6 +50,7 @@ import {
   sceneRaid,
   squadRuled,
   takesOrders,
+  tripPhase,
   tripWhere,
 } from "./raids.js";
 import { tripPicked } from "./aim.js";
@@ -228,7 +228,7 @@ function syncRail() {
         return (
           `<button class="rail-btn out${tripOn(m) ? " on" : ""}" style="--t:${tripTag(m).tint}"` +
           ` data-key="rail-${esc(key)}" data-rail="trip" data-at="${esc(key)}"` +
-          ` data-tip="${esc(`${raidHead(m).name}: ${RAID_PHASE[m.phase] ?? "сбор"}`)}">${m.strength}</button>`
+          ` data-tip="${esc(`${raidHead(m).name}: ${tripPhase(m)}`)}">${m.strength}</button>`
         );
       })
       .join("") +

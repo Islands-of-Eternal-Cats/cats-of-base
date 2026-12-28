@@ -188,14 +188,46 @@ export function sceneRaid(m) {
   return !!meta?.missions?.[m?.def]?.auto;
 }
 
-/// Слово по тегу стадии из ядра (§12.168). Тегов три, и больше их не станет
-/// без правки `missions::field_phase`: словарь закрыт с обеих сторон, поэтому запись
-/// без пары здесь заметна сразу.
-export const RAID_PHASE = {
-  travel: "в пути",
-  work: "работают",
-  back: "возвращаются",
+// Стадии отряда (§12.585): полное слово — плашке, карточке и подсказкам, короткое —
+// строке панели «Вылазки». Других слов про стадию в виде нет.
+const STAGE = {
+  sit: ["рассаживаются за столом", "сбор"],
+  doorless: ["сели за стол, а шлюза нет", "сбор"],
+  brief: ["брифинг за столом", "брифинг"],
+  march: ["идут к шлюзу", "к шлюзу"],
+  travel: ["в пути к цели", "в пути"],
+  walk: ["идут к гексу", "идут"],
+  stand: ["стоят снаружи, ждут приказа", "стоят"],
+  camp: ["привал", "привал"],
+  work: ["работают на месте", "работают"],
+  back: ["идут домой", "домой"],
 };
+
+// Что отряд делает — одним тегом: сбор, пока не ушёл (§12.279), снаружи — стадия
+// из ядра (`MissionSnap::phase`, §12.168). Вид её только называет.
+function tripStage(m) {
+  if (!m.away) {
+    if (m.march) return "march";
+    if (m.briefing) return "brief";
+    return exits === 0 ? "doorless" : "sit";
+  }
+  if (m.field?.camp) return "camp";
+  if (m.phase === "travel" && !onTask(m)) return "walk";
+  return m.phase || "stand";
+}
+
+export const tripPhase = (m) => STAGE[tripStage(m)][0];
+
+export const tripMark = (m) => STAGE[tripStage(m)][1];
+
+// Занят ли отряд заказом: стоит снаружи, идёт к гексу или домой по приказу — нет.
+export const onTask = (m) => !m.field?.live || m.field.goal === "work";
+
+// Подсказка портрета: кто, что делает и по какому делу. На пути домой дела уже нет.
+export function tripTitle(m, who) {
+  const def = onTask(m) && m.phase !== "back" && meta?.missions?.[m.def];
+  return `${who} — ${tripPhase(m)}${def ? `: ${def.label ?? ""}` : ""}`;
+}
 
 // Кто ведёт вылазку (§12.469): отряд по имени первой группы; правило
 // и клик в штаб — у ведущего отряда, а у вылазки без отрядов — по её ключу.
@@ -295,31 +327,6 @@ export function ruleName(r) {
 export const RULED_TIP =
   "Группа на автомиссии: её отряд водит правило, вручную его не отправить. " +
   "Чтобы выбрать группу, снимите правило (×)";
-
-// Короткое слово «чем отряд занят» (§12.173): одно на строку панели «Отряды»
-// и вкладку штаба (§12.337). У ушедших — стадия из ядра (§12.168), у
-// собирающихся — где они в сборе, у отряда дома — «дома». Вкладка до §12.337
-// писала «в поле» по `node.busy`, то есть с самого «Отправить», — и отряд,
-// слушающий брифинг за столом, числился ушедшим.
-export function squadMark(m) {
-  if (!m) return "дома";
-  if (m.field?.live) return FIELD_MARK[fieldGoal(m.field)] ?? "в поле";
-  if (m.away) return RAID_PHASE[m.phase] ?? "в поле";
-  if (m.march) return "к шлюзу";
-  if (m.briefing) return "брифинг";
-  return "сбор";
-}
-
-// Чем занят отряд, который ещё не ушёл (§12.279): рассаживается за столом,
-// сел и идёт к шлюзу — или сел, а двери нет. Одно выражение на строку отряда,
-// штаб и карточку идущей вылазки: три разных слова про одно состояние
-// разошлись бы на первой же правке.
-export function gatherWord(m) {
-  if (m.march) return "идут к шлюзу";
-  if (m.briefing) return "брифинг за столом";
-  if (exits === 0) return "сели за стол, а шлюза нет";
-  return "рассаживаются за столом";
-}
 
 // Вилка состава заказа: `squad` в рулсете — либо число (минимум = предел), либо
 // пара `[минимум, предел]` (§12.70). Одно место чтения на весь вид: разобрать
@@ -522,23 +529,8 @@ export function outskirtsNode() {
   };
 }
 
-// Где отряд и что делает — строкой его плашки и карточки (§12.556). Стадию
-// считает ядро (§12.168), вид её только называет.
-const TRIP_PHASE = {
-  travel: "в пути к цели",
-  work: "работают на месте",
-  back: "идут домой",
-};
-
-export function tripPhase(m) {
-  if (m.field?.live && !(m.field.goal === "work" && m.field.work > 0))
-    return m.field.camp ? "привал" : (FIELD_GOAL[fieldGoal(m.field)] ?? "");
-  return m.away ? (TRIP_PHASE[m.phase] ?? "") : gatherWord(m);
-}
-
-export function tripPlace(m) {
-  if (m.phase === "back" || (m.field?.live && m.field.goal !== "work"))
-    return "";
+function tripPlace(m) {
+  if (m.phase === "back" || !onTask(m)) return "";
   if (m.site >= 0) return siteLabel(m.site);
   if (m.spot >= 0) {
     const l = lairAt(m.spot);
@@ -549,6 +541,7 @@ export function tripPlace(m) {
   return def.nearby ? "База" : missionLabel(m.def);
 }
 
+// Где отряд и что делает — строкой его плашки и карточки (§12.556).
 export const tripWhere = (m) => [tripPlace(m), tripPhase(m)].filter(Boolean).join(" · ");
 
 // Полевой отряд (§12.498): вылазка выбранного отряда, которой можно
@@ -574,26 +567,6 @@ export function goersName(node) {
   const more = (node.crew ?? []).filter((id) => !own.has(id)).length;
   return (node.name ?? "") + (more && own.size ? ` +${more}` : "");
 }
-
-// Короткое слово стадии полевого отряда в заголовке группы (§12.498).
-const FIELD_MARK = {
-  stand: "стоят",
-  walk: "идут",
-  work: "на заказе",
-  home: "домой",
-};
-
-// Стадия полевого отряда словом: «стоять» у идущего к гексу — это «идут».
-export function fieldGoal(f) {
-  return f.goal === "stand" && f.route?.length ? "walk" : f.goal;
-}
-
-export const FIELD_GOAL = {
-  stand: "стоят снаружи, ждут приказа",
-  walk: "идут к гексу",
-  work: "идут на заказ",
-  home: "идут домой",
-};
 
 // Почему связи у этой вылазки не будет (§12.515, §12.518): дежурный спит,
 // ранен или ведёт другую группу — её он не бросит, — либо заняты все рации.
