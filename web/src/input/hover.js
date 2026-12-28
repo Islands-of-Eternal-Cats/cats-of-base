@@ -338,6 +338,13 @@ export function updateHover(global) {
   }
 }
 
+// Инструмент положили, а мышь стоит: рамку прежнего инструмента снимаем сами.
+// Ждать маску нельзя — `askBuildMask` её уже стёр, ответ ядра (тоже пусто) с
+// ней совпадёт, и рамка висела бы до следующего движения мыши.
+export function redrawHover() {
+  if (hoverAt) updateHover(hoverAt);
+}
+
 export function setLastHover(v) {
   lastHover = v;
 }

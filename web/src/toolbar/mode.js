@@ -17,7 +17,7 @@ import { COLORS, paletteColors } from "../map/const.js";
 import { drawPlaceable } from "../map/place.js";
 import { stageEl } from "../map/stage.js";
 import { syncWallsDown } from "../map/view.js";
-import { askBuildMask } from "../input/hover.js";
+import { askBuildMask, redrawHover } from "../input/hover.js";
 import { isRubble } from "../panels/cell.js";
 import { rubbleBtn } from "./build.js";
 import { openOnly } from "./sections.js";
@@ -139,6 +139,7 @@ export function selectCursor() {
   activate(null);
   applyModeChrome();
   askBuildMask(null);
+  redrawHover();
 }
 
 // Режим стройки без инструмента: раздел «Постройка» раскрыт, а тайл ещё не
@@ -151,6 +152,7 @@ export function selectBuildIdle() {
   activate(null);
   applyModeChrome();
   askBuildMask(null);
+  redrawHover();
 }
 
 // Плоская кнопка разбора (§12.448): сворачивает «Постройку» (`openOnly` кладёт
