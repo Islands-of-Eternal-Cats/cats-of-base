@@ -62,8 +62,7 @@ function tripAhead(m) {
   // Вдоль дороги участка идёт только **его собственный** заказ — тот, чью
   // дорогу пишет участок (`lay_roads`). Зачистка очага (§12.198)
   // приходит на участок со своей дорогой и работает в кружке (§12.322).
-  const walks =
-    (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
+  const walks = ownsSite(m);
   // Зачистка на гекс без участка (§12.495) идёт путём из ядра
   // (`MissionSnap::spot_route`) — теми же клетками, что видит карта.
   // Полевой отряд (§12.498) идёт по гексам из ядра: от своего гекса через
@@ -77,7 +76,7 @@ function tripAhead(m) {
     (m.site >= 0
       ? (walks ? siteTrails : siteApproaches)[m.site]
       : spotTrail(m));
-  if (!trail) return { ahead: null, fieldTrail: null };
+  if (!trail) return null;
   // Рисуется только путь впереди (§12.532): пройденное ни на что не отвечает.
   // `way` мерит от базы, поэтому на обратной дороге ломаная идёт с конца.
   const back = m.phase === "back";
@@ -93,8 +92,38 @@ function tripAhead(m) {
     const road = trail.length - siteApproaches[m.site].length;
     ahead.length = Math.max(1, ahead.length - road);
   }
-  return { ahead, fieldTrail };
+  return ahead;
 }
+
+// Центр участка на карте: туда приходит подход к нему.
+const sitePoint = (i) => siteApproaches[i]?.at(-1) ?? null;
+
+// Где отряд работает: участок, гекс-цель зачистки (§12.495) или база. `key` — одно
+// место на всех, кто работает тут же; у базы шестигранник крупнее (`kind`).
+function workPlace(m) {
+  if (m.site >= 0)
+    return { key: `s${m.site}`, at: sitePoint(m.site), kind: "site" };
+  const spot = spotTrail(m)?.at(-1);
+  if (spot) return { key: `c${m.spot}`, at: spot, kind: "site" };
+  return { key: "home", at: siteHome, kind: "home" };
+}
+
+// Где отряд на карте и как он там стоит (§12.587) — одно выражение на стопку,
+// круг работающих, вспышку и наводку камеры. `how`: `base` — ещё на базе, не
+// рисуется; `ring` — работает кругом у `place`; `pile` — стопкой в начале пути
+// `ahead`. Вдоль дороги участка работают на ходу, стопкой (§12.292).
+function tripStand(m) {
+  const ahead = tripAhead(m);
+  if (m.away && m.phase === "work" && !walksRoad(m)) {
+    const place = workPlace(m);
+    return { how: "ring", at: place.at, place, ahead };
+  }
+  const out = !!ahead && (m.field?.live || m.way > 0);
+  return { how: out ? "pile" : "base", at: out ? ahead[0] : null, ahead };
+}
+
+// Где отряд нарисован сейчас; `null` — ещё на базе.
+export const tripPoint = (m) => tripStand(m).at;
 
 // Значки ушедших отрядов на карте штаба (§12.292, §12.397): пунктир пути
 // впереди (§12.532) и в его начале **стопка портретов** отряда там, где он сейчас. Где стоять, считает
@@ -110,7 +139,7 @@ export function syncRaidTrips() {
   layer.ownerSVGElement?.classList.toggle("paused", speed === 0);
   const seen = new Set();
   missionsOut.forEach((m) => {
-    const { ahead, fieldTrail } = tripAhead(m);
+    const { how, ahead } = tripStand(m);
     // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
     if (!ahead) return;
     const key = `${m.x},${m.y}`;
@@ -160,12 +189,9 @@ export function syncRaidTrips() {
     const [x, y] = ahead[0];
     const at = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     if (mark.style.transform !== at) mark.style.transform = at;
-    // На работе отряд стоит кругом у участка (`syncOrbits`), а не стопкой на
-    // пути; у участка-дороги конец пути — не кружок, там стопка остаётся.
-    // Отряд ещё на базе (собирается) не рисуется: где он, и так ясно, а цель
-    // названа плашкой у кружка и пунктиром пути.
-    const there = m.phase === "work" && !walksRoad(m);
-    const show = there || !(fieldTrail || m.way > 0) ? "none" : "";
+    // Кругом у места работы рисует `syncOrbits`. Отряд ещё на базе не рисуется:
+    // где он, и так ясно, а цель названа плашкой у кружка и пунктиром пути.
+    const show = how === "pile" ? "" : "none";
     if (mark.style.display !== show) mark.style.display = show;
     liveTitle(mark, tripTitle(m, tag.full));
   });
@@ -183,16 +209,6 @@ function markTrip(el, m) {
   const key = tripFold(m);
   if (el.dataset.trip !== key) el.dataset.trip = key;
   el.style.setProperty("--squad", tripOn(m) ? "#e2c46a" : tripTag(m).tint);
-}
-
-// Где отряд нарисован сейчас; `null` — ещё на базе.
-export function tripPoint(m) {
-  if (m.phase === "work" && !walksRoad(m)) {
-    if (m.site >= 0) return siteApproaches[m.site]?.at(-1) ?? null;
-    return spotTrail(m)?.at(-1) ?? siteHome;
-  }
-  const { ahead, fieldTrail } = tripAhead(m);
-  return ahead && (fieldTrail || m.way > 0) ? ahead[0] : null;
 }
 
 // Где полевой отряд внутри шага (§12.498): от своего гекса к следующему на
@@ -229,7 +245,7 @@ function plannedTrail() {
   const line = route.map(siteHexPx);
   // Отряд снаружи стоит между гексами, и линия идёт от него самого (§12.534),
   // а не от центра гекса, где он числится: та выходила мимо портретов.
-  const from = out && tripAhead(out).ahead?.[0];
+  const from = out && tripPoint(out);
   if (from) line[0] = from;
   return smoothTrail(line);
 }
@@ -252,14 +268,13 @@ function spotTrail(m) {
   return smoothTrail(m.spot_route.map(siteHexPx));
 }
 
+// Собственный заказ участка — тот, чью дорогу участок пишет (`lay_roads`).
+const ownsSite = (m) =>
+  (meta?.missions ?? [])[m.def]?.site === meta?.sites?.[m.site]?.id;
+
 // Заказ идёт вдоль дороги участка и работает на ней, а не в кружке (§12.292).
-function walksRoad(m) {
-  const site = meta?.sites?.[m.site];
-  return (
-    (meta?.missions ?? [])[m.def]?.site === site?.id &&
-    (site?.road ?? []).length > 0
-  );
-}
+const walksRoad = (m) =>
+  ownsSite(m) && (meta?.sites?.[m.site]?.road ?? []).length > 0;
 
 // Портрет кота на карте (§12.396, §12.397): круг в рамке. Картинка обрезается
 // одним `clipPath` в долях рамки, поэтому годится любого размера.
@@ -348,20 +363,9 @@ function syncOrbits() {
   if (!layer || !siteHome) return;
   const spots = new Map();
   missionsOut.forEach((m) => {
-    if (!m.away || m.phase !== "work") return;
-    let key, at, kind;
-    const toSpot = m.site < 0 ? spotTrail(m) : null;
-    if (toSpot) {
-      // Работают у красного гекса (§12.495), кругом, как у участка.
-      [key, at, kind] = [`c${m.spot}`, toSpot[toSpot.length - 1], "site"];
-    } else if (m.site < 0) {
-      [key, at, kind] = ["home", siteHome, "home"];
-    } else {
-      if (walksRoad(m)) return; // на дороге работают стопкой (`syncRaidTrips`)
-      const trail = siteApproaches[m.site];
-      if (!trail) return;
-      [key, at, kind] = [`s${m.site}`, trail[trail.length - 1], "site"];
-    }
+    const { how, place } = tripStand(m);
+    if (how !== "ring" || !place.at) return;
+    const { key, at, kind } = place;
     if (!spots.has(key)) spots.set(key, { at, kind, trips: [] });
     spots.get(key).trips.push(m);
   });
@@ -449,9 +453,9 @@ function syncHeld() {
   }
   const html = [...bySite]
     .map(([site, ids]) => {
-      const trail = siteApproaches[site];
-      if (!trail) return "";
-      const [x, y] = trail[trail.length - 1];
+      const at = sitePoint(site);
+      if (!at) return "";
+      const [x, y] = at;
       return ids
         .map((id, k) => {
           // Снаружи круга работающих (`ORBIT_AT.site`) и **по ту сторону
@@ -492,18 +496,8 @@ function syncFlashes() {
     const phase = m.away ? m.phase : "";
     now.set(key, phase);
     if (!was.has(key) || was.get(key) === phase) continue;
-    const prev = was.get(key);
-    const end =
-      m.site >= 0
-        ? (siteApproaches[m.site]?.at(-1) ?? siteHome)
-        : (spotTrail(m)?.at(-1) ?? siteHome);
-    // Полевой отряд (§12.529) меняет стадию там, где стоит, а не у базы.
-    const at =
-      m.field?.live && siteHexPx
-        ? siteHexPx(m.field.at)
-        : prev === "" || phase === ""
-          ? siteHome
-          : end;
+    // Там, где отряд нарисован; у вышедшего и вернувшегося — на базе.
+    const at = tripPoint(m) ?? siteHome;
     const ring = document.createElementNS(
       "http://www.w3.org/2000/svg",
       "circle",
