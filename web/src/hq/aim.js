@@ -4,23 +4,19 @@ import { meta } from "../state.js";
 import {
   goAimSent,
   lead,
+  pickedHex,
   raidUi,
   setGoAimSent,
   setLead,
-  setMapGo,
-  setMapHome,
-  setMapPick,
-  setMapSpot,
+  setPickedHex,
 } from "./state.js";
 import { shownRaid } from "./raids.js";
 import {
   hexOfRaid,
   lairCamp,
-  pickedHex,
   placeAt,
   raidHere,
   sameHex,
-  siteBusy,
   tripAt,
 } from "./places.js";
 import { renderRaidWindow } from "./window.js";
@@ -28,37 +24,21 @@ import { readNews } from "../news.js";
 import { worker } from "../command.js";
 
 // Идёт ли вылазка на выбранное место.
-export const tripPicked = (m) => tripAt(m, pickedHex());
-
-// Навести карту на гекс — чем бы он ни был (§12.583): единственное место, где
-// выбор раскладывается по виду. Участок без дела и «?» логова — гексы под «Дойти
-// сюда» (§12.565).
-export function aimAt(hex) {
-  const p = placeAt(hex);
-  dropMapPick();
-  if (!p) return;
-  if (p.site >= 0 && siteBusy(p.site)) setMapPick(p.site);
-  else if (p.site < 0 && p.code >= 0) setMapSpot(p.code);
-  else {
-    setMapGo(hex);
-    setMapHome(p.home);
-  }
-}
+export const tripPicked = (m) => tripAt(m, pickedHex);
 
 // Навести карту на заказ — откуда бы ни пришли.
 export function aimRaid(i) {
-  const hex = hexOfRaid(i);
-  if (hex) aimAt(hex);
+  setPickedHex(hexOfRaid(i));
 }
 
 // Клик по месту: выбор, а не отправка — решает карточка (§12.509). Повторный
 // снимает (§12.512). Отряд и отметки котов не трогает (§12.488). Заодно гаснут
 // новости места: игрок пошёл смотреть именно его (§12.245).
 export function pickPlace(hex) {
-  if (sameHex(pickedHex(), hex)) return clearMapPick();
+  if (sameHex(pickedHex, hex)) return clearMapPick();
   // Отряд, которому не приказать, место отпускает: идти туда не ему.
   if (lead?.trip != null) setLead(null);
-  aimAt(hex);
+  setPickedHex(hex);
   const { lair } = placeAt(hex);
   if (lair)
     for (const kind of ["lair", "lair_found"]) readNews(kind, [lairCamp(lair)]);
@@ -72,17 +52,10 @@ export function pickPlace(hex) {
   raidUi?.cards.firstElementChild?.scrollIntoView({ block: "nearest" });
 }
 
-// Снять выбор на карте штаба (§12.512): ни участка, ни гекса, ни Базы.
+// Снять выбор на карте штаба (§12.512).
 export function clearMapPick() {
-  dropMapPick();
+  setPickedHex(null);
   renderRaidWindow();
-}
-
-export function dropMapPick() {
-  setMapPick(-1);
-  setMapSpot(-1);
-  setMapHome(false);
-  setMapGo(null);
 }
 
 // Shift + клик по карте — отправить сразу (§12.560): место выбирается обычным
@@ -92,7 +65,7 @@ export function dropMapPick() {
 let rushTill = 0;
 
 export function rushMap() {
-  dropMapPick();
+  setPickedHex(null);
   rushTill = performance.now() + 2000;
 }
 

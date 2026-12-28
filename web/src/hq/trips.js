@@ -10,6 +10,7 @@ import {
 } from "../state.js";
 import {
   goAimSent,
+  pickedHex,
   raidShared,
   raidUi,
   siteApproaches,
@@ -30,10 +31,10 @@ import {
 import { smoothTrail, syncGoMark, syncReach } from "./map.js";
 import { tripFold, tripOn } from "./roster.js";
 import { tripPicked } from "./aim.js";
-import { pickedHex } from "./places.js";
 import { esc } from "../ui/text.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
+import { sameHex } from "./places.js";
 
 // Остаток ломаной от доли `f` её длины (0…1) до конца: первая точка — где
 // стоит значок отряда, дальше — что ему ещё идти (§12.532).
@@ -219,11 +220,11 @@ function fieldPoint(f, trail) {
 // отряд нарисован (§12.534). Никто не выбран — пути нет. Прямую в JS не считаем:
 // она разошлась бы с ходом отряда.
 function plannedTrail() {
-  const aim = pickedHex();
+  const aim = pickedHex;
   const go = lastSnap?.go;
   if (!aim || !go || go.here || !go.crew.length) return [];
   if (`${go.x},${go.y},${go.at.join(",")}` !== goAimSent) return [];
-  if (go.at[0] !== aim[0] || go.at[1] !== aim[1]) return [];
+  if (!sameHex(go.at, aim)) return [];
   const out = fieldOfNode(leadNode());
   // Уже идёт туда — его путь на карте есть. Место занял другой — идти незачем,
   // если вдвоём там не работают (§12.564).

@@ -11,19 +11,9 @@ import {
   raids,
   sites,
 } from "../state.js";
-import {
-  cardNode,
-  goAim,
-  mapGo,
-  mapPick,
-  mapSpot,
-  raidDone,
-  raidShared,
-  setMapSpot,
-} from "./state.js";
+import { cardNode, pickedHex, raidDone, raidShared } from "./state.js";
 import {
   aimedRaid,
-  atHome,
   fieldOfNode,
   hasGoers,
   hiddenRaid,
@@ -33,7 +23,7 @@ import {
   shownRaid,
 } from "./raids.js";
 import { hoursText, plural, spanText } from "../ui/text.js";
-import { missionLabel, nodeAt } from "../labels.js";
+import { missionLabel } from "../labels.js";
 
 // Подпись, координаты и соседей вид берёт из палитры (`meta.sites`), состояние
 // очага — из снимка (`snap.sites`). Прогноз («станет ступенью 3 через 240»,
@@ -89,20 +79,11 @@ function stepWords(i) {
   if (st.step === "creep") {
     // Следующий гекс — сама база (§12.497): это не «соседний гекс», а вход.
     const to = st.step_path?.[1];
-    const home = meta?.outskirts?.home ?? [0, 0];
-    if (to && to[0] === home[0] && to[1] === home[1])
+    if (sameHex(to, homeHex()))
       return `через ${st.step_in} очаг зарастит вход базы`;
     return `через ${st.step_in} очаг расползётся на соседний гекс`;
   }
   return `через ${st.step_in} станет ступенью ${st.stage + 1}`;
-}
-
-// Участок, на гексе которого стоит выбор «Дойти сюда» (§12.565); `-1` — гекс пуст.
-export function goSite() {
-  const aim = goAim();
-  return aim
-    ? (meta?.sites ?? []).findIndex((s) => s.at[0] === aim[0] && s.at[1] === aim[1])
-    : -1;
 }
 
 export const homeHex = () => meta?.outskirts?.home ?? [0, 0];
@@ -134,13 +115,13 @@ export function hexOfCode(code) {
   );
 }
 
-// Гекс выбранного места — чем бы оно ни было. По нему ядро считает путь отряда
-// (§12.581). `null` — не выбрано ничего.
-export function pickedHex() {
-  if (atHome()) return homeHex();
-  if (mapSpot >= 0) return hexOfCode(mapSpot);
-  if (mapPick >= 0) return meta?.sites?.[mapPick]?.at ?? null;
-  return goAim();
+// Выбранный гекс, на котором дела нет: туда можно только дойти (§12.565) —
+// пустой, «?» логова, тихий участок, порог Базы. Иначе `null`.
+export function goAim() {
+  const p = placeAt(pickedHex);
+  if (!p) return null;
+  const task = p.site >= 0 ? siteBusy(p.site) : p.code >= 0;
+  return p.home || !task ? pickedHex : null;
 }
 
 // Где стоит заказ: гекс его места или первой цели; `null` — нигде.
@@ -251,17 +232,9 @@ export function siteBusy(i) {
   );
 }
 
-// Какой участок выбран прямо сейчас; `-1` — никакого (§12.553). Одно выражение на
-// карту, на кнопку заказа и на прокрутку — иначе кружок подсветится один, а
-// отряд уйдёт на другой.
-export function pickedSite() {
-  return mapPick;
-}
-
 // Зарос ли вход (§12.497): гекс базы в области очагов, которую считает ядро.
 export function entranceOvergrown() {
-  const home = meta?.outskirts?.home ?? [0, 0];
-  return blightArea.some((c) => c[0] === home[0] && c[1] === home[1]);
+  return blightArea.some((c) => sameHex(c, homeHex()));
 }
 
 // Имя заказа на заросший вход (§12.497) — из палитры, а не строкой в коде.
@@ -277,8 +250,8 @@ export function entranceLabel() {
 // каким заявка выберет цель, — здесь только сверяемся с выбором (инвариант 14).
 //
 // С §12.495 цель — **гекс**, ключом из ядра: выбранный красный гекс без
-// участка (`mapSpot`) или гекс выбранного участка (`SiteSnap::code`).
-export const pickedTarget = (def) => targetAt(def, pickedHex());
+// участка или гекс выбранного участка (`SiteSnap::code`).
+export const pickedTarget = (def) => targetAt(def, pickedHex);
 
 function targetAt(def, hex) {
   const targets = raids[def]?.targets ?? [];
@@ -314,9 +287,7 @@ export function lairLabel(l) {
 
 // Стоянка логова в палитре: по ней помечена новость «видели рейдеров».
 export function lairCamp(l) {
-  return (meta?.lairs?.camps ?? []).findIndex(
-    (c) => c[0] === l.at[0] && c[1] === l.at[1],
-  );
+  return (meta?.lairs?.camps ?? []).findIndex((c) => sameHex(c, l.at));
 }
 
 // Что логово сделает дальше — словом; шаг и срок считает ядро
@@ -384,19 +355,6 @@ function siteReserve(site) {
   return k >= 0 && raids[k]?.unlocked ? raids[k].reserve : null;
 }
 
-// Участок, где у отряда дело (§12.318): цель идущей вылазки — она заморожена в
-// заявке (§12.22) и едет из ядра (`MissionSnap::site`), — иначе участок заказа
-// его правила автовылазки (§12.294) — тем же выражением, каким правило метится
-// на карте: у зачистки цель выбирают при отправке (§12.199), и заранее места
-// у неё нет. `-1` — дела нет, и выбор на карте не трогают.
-export function nodeSite(x, y) {
-  const m = missionsOut.find((o) => o.x === x && o.y === y);
-  if (m) return m.site ?? -1;
-  const auto = nodeAt(x, y)?.auto ?? -1;
-  if (auto < 0) return -1;
-  return siteIndexOf(meta?.missions?.[auto]?.site) ?? -1;
-}
-
 // Что происходит на участке — одной строкой (§12.198, §12.546): очаг и его
 // следующий шаг или остаток места. Всё из ядра. Пусто — сказать нечего.
 function siteAbout(i) {
@@ -425,37 +383,25 @@ export function siteLine(i) {
 // Выбранное на карте место словом — шапка карточки: где это и что там сейчас.
 // `null` — не выбрано ничего.
 export function pickedPlace() {
-  if (atHome())
+  const p = placeAt(pickedHex);
+  if (!p) return null;
+  const { site, lair, cell } = p;
+  if (p.home)
     return {
       name: "База",
-      about: entranceOvergrown()
-        ? `вход зарос — «${entranceLabel()}»`
-        : "",
+      about: entranceOvergrown() ? `вход зарос — «${entranceLabel()}»` : "",
       tip: lullLine(),
     };
-  if (goAim()) {
-    const seen = shownLairs().find(
-      (l) => l.at[0] === mapGo[0] && l.at[1] === mapGo[1],
-    );
-    if (seen)
-      return { name: lairLabel(seen), about: `${hoursText(seen.seen)} назад` };
-    const i = goSite();
-    if (i < 0) return { name: "Гекс", about: "" };
-    return sites[i]?.met === false
+  if (site >= 0)
+    return sites[site]?.met === false
       ? { name: "Неизвестное место", about: "" }
-      : { name: siteLabel(i), about: siteAbout(i) };
-  }
-  if (mapSpot >= 0) {
-    const l = lairAt(mapSpot);
-    if (l) return { name: lairLabel(l), about: lairStepWords(l) };
-    // Выжгли, пока смотрели, — выбор снимается сам.
-    const c = cellOf(mapSpot);
-    if (!c) {
-      setMapSpot(-1);
-      return null;
-    }
-    return { name: c.root ? "Корень очага" : "Гекс очага", about: cellWords(c) };
-  }
-  const i = pickedSite();
-  return i >= 0 ? { name: siteLabel(i), about: siteAbout(i) } : null;
+      : { name: siteLabel(site), about: siteAbout(site) };
+  if (lair)
+    return {
+      name: lairLabel(lair),
+      about: lair.known ? lairStepWords(lair) : `${hoursText(lair.seen)} назад`,
+    };
+  if (cell)
+    return { name: cell.root ? "Корень очага" : "Гекс очага", about: cellWords(cell) };
+  return { name: "Гекс", about: "" };
 }

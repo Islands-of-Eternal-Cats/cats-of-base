@@ -5,18 +5,14 @@ import {
   crewEdit,
   crewStay,
   HIDE_SQUAD_RADIO,
-  mapGo,
-  mapHome,
-  mapPick,
-  mapSpot,
   NEARBY_X,
   nearbyPick,
+  pickedHex,
   raidWinEl,
   rosterView,
   setCrewDrag,
   setCrewEdit,
-  setMapGo,
-  setMapHome,
+  setPickedHex,
   setRosterView,
   squadJoin,
 } from "./state.js";
@@ -286,7 +282,7 @@ export function initHqClicks() {
   });
   // «×» карточки: снять выбор места, а нет его — отряда, чья карточка открыта.
   onPanelClick(raidWinEl, ".card-x", () => {
-    if (mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo) pickLead(null);
+    if (!pickedHex) pickLead(null);
     clearMapPick();
   });
   raidWinEl.addEventListener("mouseover", (e) =>
@@ -460,8 +456,7 @@ export function initHqClicks() {
       squadJoin.clear();
       syncNearbyPick();
     }
-    setMapGo(null);
-    setMapHome(false);
+    setPickedHex(null);
     renderRaidWindow();
   });
   // «↻» — повторять **этим** отрядом (§12.525): группы, взятые в вылазку, и

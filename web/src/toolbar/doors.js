@@ -39,7 +39,7 @@ import {
   openStockWindow,
   stockWinOpen,
 } from "../windows/stock.js";
-import { aimAt, aimRaid } from "../hq/aim.js";
+import { aimRaid } from "../hq/aim.js";
 import { lairCamp, shownLairs } from "../hq/places.js";
 import { openRaidWindow } from "../hq/window.js";
 import {
@@ -62,7 +62,7 @@ import { liveTitle } from "../ui/livetip.js";
 import { buyWinOpen, closeBuyWindow } from "../windows/buy.js";
 import { whenWikiFree } from "../windows/wiki.js";
 import { gateHint } from "../hq/raids.js";
-import { setHomeRevealDue } from "../hq/state.js";
+import { setHomeRevealDue, setPickedHex } from "../hq/state.js";
 
 // База на карте штаба (§12.422): `home_met` из ядра, как видел его вид.
 // Переход `false → true` — осмотр входа выполнен, и значок базы проявляется
@@ -88,7 +88,7 @@ export function openNewsTarget(kind, def) {
     openRaidWindow(null, null, null, () => aimRaid(def));
   } else if (kind === "lair" || kind === "lair_found") {
     const l = shownLairs().find((o) => lairCamp(o) === def);
-    openRaidWindow(null, null, null, () => l && aimAt(l.at));
+    openRaidWindow(null, null, null, () => l && setPickedHex(l.at));
   }
   else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его

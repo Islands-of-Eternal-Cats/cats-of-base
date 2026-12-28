@@ -23,6 +23,7 @@ import {
   NEARBY_X,
   NEARBY_Y,
   nearbyPick,
+  pickedHex,
   raidSeenDefs,
   raidUi,
   raidWinEl,
@@ -31,8 +32,8 @@ import {
   setCardNode,
   setCrewEdit,
   setLead,
-  setMapHome,
   setNearbyPick,
+  setPickedHex,
   setRaidUi,
   setRaidWinOpen,
   setRenameDue,
@@ -42,9 +43,9 @@ import {
   squadEdit,
   squadJoin,
 } from "./state.js";
-import { pickedHex } from "./places.js";
+import { homeHex } from "./places.js";
 import { closeOtherWindows } from "../windows/manager.js";
-import { dropMapPick, settleRush, syncGoAim } from "./aim.js";
+import { settleRush, syncGoAim } from "./aim.js";
 import {
   applyJoinFocus,
   crewEditing,
@@ -115,8 +116,8 @@ export function openRaidWindow(x, y, pick = null, aim = null) {
   // Штаб открывается без выбора на карте (§12.553): участок с прошлого визита
   // читался бы подставленным. Место называет только тот, кто привёл сюда:
   // «Пошарить рядом» — Базу, новость — свой заказ.
-  dropMapPick();
-  if (pick != null) setMapHome(true);
+  setPickedHex(null);
+  if (pick != null) setPickedHex(homeHex());
   aim?.();
   // Кот на базе один и свободен — он и выбран (§12.373): выбирать не из кого,
   // и лишний клик перед первой же вылазкой был бы чистой формальностью.
@@ -392,7 +393,7 @@ export function renderRaidWindow() {
       : [],
   );
   // Гекс любого выбранного места: по нему же рисуется путь до задания (§12.581).
-  const aimHex = pickedHex();
+  const aimHex = pickedHex;
   // Без отряда идут отмеченные свободные (§12.523) — адрес у них заглушка.
   const goAt = sel ?? (nearbyPick.size ? { x: NEARBY_X, y: NEARBY_Y } : null);
   syncGoAim(goAt && aimHex ? [goAt.x, goAt.y, ...aimHex] : null);

@@ -7,7 +7,7 @@ import {
   camEdges,
   camLeads,
   crewDrag,
-  mapPick,
+  pickedHex,
   placeKey,
   raidUi,
   raidWinEl,
@@ -23,7 +23,7 @@ import {
 } from "./state.js";
 import { wheelKind } from "../wheel.js";
 import { LAIR_TINT, SITE_LAND } from "./map.js";
-import { pickedHex, shownLairs } from "./places.js";
+import { placeAt, shownLairs } from "./places.js";
 import { atHome } from "./raids.js";
 import { onPanelClick } from "../ui/dom.js";
 import { hideLiveTip } from "../ui/livetip.js";
@@ -157,7 +157,7 @@ function drawSiteMini(ctx, world) {
 let ledPick = "";
 
 export function leadCam() {
-  const hex = pickedHex();
+  const hex = pickedHex;
   const key = placeKey();
   const trip = tripReveal;
   setTripReveal(null);
@@ -171,7 +171,8 @@ export function leadCam() {
     if (at) siteView.reveal(at);
     return;
   }
-  if (mapPick >= 0) siteView.lead(siteTrails[mapPick]);
+  const site = placeAt(hex)?.site ?? -1;
+  if (site >= 0) siteView.lead(siteTrails[site]);
   else if (atHome()) siteView.lead([siteHome]);
   else if (hex) siteView.lead([siteHome, siteHexPx(hex)]);
   else siteView.all();

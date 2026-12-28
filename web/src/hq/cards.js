@@ -23,9 +23,9 @@ import {
 import { trustGap } from "../market.js";
 import { facePip, fieldShortText, pipLack } from "../ui/portrait.js";
 import {
-  goAim,
   homeReport,
   nearbyPick,
+  pickedHex,
   raidDone,
   raidSeenDefs,
   raidShared,
@@ -60,16 +60,16 @@ import {
   cellOf,
   entranceLabel,
   entranceOvergrown,
-  goSite,
+  goAim,
   lairAt,
   lairLabel,
   openOrders,
-  pickedHex,
   pickedPlace,
   pickedTarget,
+  placeAt,
   raidHere,
   rankedDef,
-  shownLairs,
+  sameHex,
   siteWhy,
 } from "./places.js";
 import {
@@ -610,9 +610,9 @@ function goCrewHtml(go, node) {
 
 // Зачем идти на гекс (§12.565): к следу рейдеров и на «?» — на разведку.
 function goTitle(aim) {
-  if (shownLairs().some((l) => !l.known && l.at[0] === aim[0] && l.at[1] === aim[1]))
-    return "Подойти и разведать";
-  return sites[goSite()]?.met === false ? "Дойти и разведать" : "Дойти сюда";
+  const { lair, site } = placeAt(aim);
+  if (lair && !lair.known) return "Подойти и разведать";
+  return sites[site]?.met === false ? "Дойти и разведать" : "Дойти сюда";
 }
 
 // Гекс выбран, а идти некому (§12.565): тот же вопрос, что у заказа.
@@ -636,10 +636,8 @@ function goCard(raid, node, bare = false) {
     go &&
     go.x === node.x &&
     go.y === node.y &&
-    go.at[0] === aim[0] &&
-    go.at[1] === aim[1];
-  const homeHex = meta?.outskirts?.home ?? [0, 0];
-  const atBase = aim[0] === homeHex[0] && aim[1] === homeHex[1];
+    sameHex(go.at, aim);
+  const atBase = atHome();
   const outside = fresh ? go.field : !!raid?.field;
   const title = atBase
     ? outside
@@ -875,7 +873,7 @@ export function syncRaidCards(chosen, node) {
   }
   const place = pickedPlace();
   const base = atHome();
-  const hex = place ? pickedHex() : null;
+  const hex = place ? pickedHex : null;
   const here = (i) => raidHere(i, hex, chosen);
   const want = [];
   // На месте с запасом работают вместе (§12.564): отряду, которого там нет,

@@ -10,14 +10,12 @@ import {
   speed,
 } from "../state.js";
 import {
-  goAim,
   homeReport,
   homeRevealDue,
-  mapPick,
+  pickedHex,
   raidUi,
   setHomeReport,
   setHomeRevealDue,
-  setMapPick,
   setSiteApproaches,
   setSiteHexPx,
   setSiteHome,
@@ -32,13 +30,13 @@ import { costChips } from "../ui/glyph.js";
 import { esc, plural } from "../ui/text.js";
 import { SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";
 import {
+  goAim,
   hasTasks,
   hexOfCode,
   homeHex,
   huntDef,
   lairCamp,
   lairLabel,
-  pickedHex,
   placeTip,
   raidHere,
   sameHex,
@@ -57,7 +55,7 @@ import {
   shownRaid,
 } from "./raids.js";
 import { liveTitle } from "../ui/livetip.js";
-import { aimAt, clearMapPick, pickPlace, rushMap } from "./aim.js";
+import { clearMapPick, pickPlace, rushMap } from "./aim.js";
 import { syncRaidTrips, tripTag } from "./trips.js";
 import { buildSiteCam, leadCam } from "./cam.js";
 import { SITE_GLYPHS } from "../glyphs.js";
@@ -325,7 +323,7 @@ export function syncReach() {
 // Одинаковое у всех мест (§12.583): выбор, подсказка и плашка идущих сюда отрядов.
 // Новый вид места получает их сам — довольно `data-hex` на узле.
 function syncPlaces(going) {
-  const picked = pickedHex();
+  const picked = pickedHex;
   for (const g of raidUi.mapCol.querySelectorAll(
     "[data-hex]:not(.map-reach-cell)",
   )) {
@@ -382,13 +380,6 @@ export function syncRaidMap() {
     }
     return;
   }
-  // Выбор мира из прошлой партии сюда не доедет: `ready` сбрасывает `mapPick`
-  // в «не выбран», а число за пределами палитры значило бы чужое место.
-  if (mapPick >= raidUi.marks.length) setMapPick(-1);
-  // Место изменилось, пока на него смотрят (§12.552, §12.565): «?» раскрыли, дело
-  // появилось или кончилось. Гекс остаётся, меняется карточка.
-  const picked = pickedHex();
-  if (picked) aimAt(picked);
   // Кто куда идёт: цель вылазки заморожена в заявке (§12.22), и по ней участок
   // метится пунктирным кольцом, а сам отряд стоит значком на пути
   // (`syncRaidTrips`, §12.292).
@@ -593,7 +584,7 @@ export function buildSiteGraph(holder) {
   // `[q, r]`, а дорогу по ним считает ядро (`Ruleset::lay_roads`). Вид только
   // переводит гекс в точку полотна: шаг между центрами соседей — единица, то
   // есть `pace` пути в один конец. Рамка полотна — по всем гексам карты.
-  const home = hexXY(meta?.outskirts?.home ?? [0, 0]);
+  const home = hexXY(homeHex());
   const at = (s) => hexXY(s.at ?? [0, 0]);
   const pts = [
     home,
@@ -619,7 +610,7 @@ export function buildSiteGraph(holder) {
   const routeOf = (s) =>
     (s.route?.length
       ? s.route
-      : [meta?.outskirts?.home ?? [0, 0], s.at ?? [0, 0]]
+      : [homeHex(), s.at ?? [0, 0]]
     )
       .map(hexXY)
       .map(P);

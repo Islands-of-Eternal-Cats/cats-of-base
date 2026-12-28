@@ -21,16 +21,13 @@ import { orders } from "../state.js";
 import {
   autoOutSeen,
   lead,
-  mapGo,
-  mapHome,
-  mapPick,
-  mapSpot,
   NEARBY_X,
   NEARBY_Y,
   nearbyPick,
+  pickedHex,
   raidShared,
 } from "./state.js";
-import { lairAt, lairLabel, siteLabel } from "./places.js";
+import { homeHex, lairAt, lairLabel, sameHex, siteLabel } from "./places.js";
 import { tripFold } from "./roster.js";
 
 // Вылазка, которую кот сейчас собирает: боец — по составу, радист — по столу
@@ -461,13 +458,8 @@ export function missionHolds(m, x, y) {
   );
 }
 
-// База на карте — одно выражение на подсветку, подпись и колонку заказов.
-export function atHome() {
-  // Пустой гекс «Дойти сюда» (§12.509) — не База, даже без выбранного отряда.
-  const home = meta?.outskirts?.home ?? [0, 0];
-  const away = mapGo && (mapGo[0] !== home[0] || mapGo[1] !== home[1]);
-  return mapPick < 0 && mapSpot < 0 && !away && mapHome;
-}
+// Выбрана ли на карте База — одно выражение на список и колонку заказов.
+export const atHome = () => sameHex(pickedHex, homeHex());
 
 // Вылазка без отрядов (§12.523) в форме узла: отряда у неё нет, а выбрать её
 // и приказать ей снаружи можно. Адрес — её стол (`MissionSnap::x`, `y`), тот

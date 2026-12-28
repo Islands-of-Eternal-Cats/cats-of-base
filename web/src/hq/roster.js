@@ -15,14 +15,12 @@ import {
   crewStay,
   HIDE_SQUAD_RADIO,
   homeReport,
-  mapGo,
-  mapHome,
-  mapPick,
-  mapSpot,
   nearbyPick,
+  pickedHex,
   placeKey,
   raidUi,
   rosterView,
+  setPickedHex,
   setRosterView,
   setViewPlace,
   squadEdit,
@@ -55,8 +53,7 @@ import {
   takesOrders,
   tripWhere,
 } from "./raids.js";
-import { dropMapPick, tripPicked } from "./aim.js";
-import { pickedPlace } from "./places.js";
+import { tripPicked } from "./aim.js";
 import { capital, esc } from "../ui/text.js";
 import { crewEditing, squadPicked } from "./pick.js";
 import { tripTag } from "./trips.js";
@@ -192,9 +189,8 @@ export function settleRosterView() {
   const place = placeKey();
   if (place !== viewPlace) {
     setViewPlace(place);
-    const none = mapPick < 0 && mapSpot < 0 && !mapHome && !mapGo;
     if (atHome() && !fieldOfNode(leadNode())) setRosterView({ k: "home" });
-    else if (none && rosterView?.k === "home") setRosterView(null);
+    else if (!pickedHex && rosterView?.k === "home") setRosterView(null);
   }
   const { k, key } = rosterView ?? {};
   if (k === "group" && !homeGroups().some((g) => g.key === key))
@@ -209,9 +205,9 @@ let placeHeld = null;
 export function settleTripPlace() {
   const m = leadTrip();
   const held =
-    m && pickedPlace() && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
+    m && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
   if (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`) {
-    dropMapPick();
+    setPickedHex(null);
     setRosterView(null);
     setViewPlace(placeKey());
   }

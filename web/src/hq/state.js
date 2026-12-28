@@ -112,26 +112,12 @@ export let workDrag = null;
 // остаются в колонке, клик прокручивает к нужному. Фильтр прятал бы закрытые
 // заказы, а §12.79 держит их видимыми ровно потому, что это цель, к которой
 // игрок идёт.
-// Выбранный участок; `-1` — не выбран. Ставит его только игрок (§12.553): сама
-// карта не подставляет ни горящий участок, ни первый по палитре — подставленная
-// «Свалка» читалась выбором, которого никто не делал.
-export let mapPick = -1;
-
-// Выбранный на карте красный гекс без участка (§12.495) — ключом `code` из
-// ядра (`CellSnap::code`). `-1` — не выбран: тогда целью служит выбранный
-// участок. Ставится кликом по гексу и снимается любым другим выбором.
-export let mapSpot = -1;
-
-// Гекс карты штаба, выбранный под «Дойти сюда» (§12.509): осевые `[q, r]`,
-// `null` — не выбран. Ставит клик по любому гексу без участка и без очага (и
-// по Базе — там это «встать у порога» или «Домой»), снимает выбор участка или
-// красного гекса. Ключ гекса вид не считает: его везёт `Snapshot::go`.
-export let mapGo = null;
-
-// Выбранный гекс «Дойти сюда», пока его не перебил выбор участка или очага.
-export function goAim() {
-  return mapGo && mapPick < 0 && mapSpot < 0 ? mapGo : null;
-}
+// Выбранное место — гекс `[q, r]`, каким бы оно ни было: участок, логово, очаг,
+// База, пустой гекс (§12.583); `null` — не выбрано ничего. Что на нём стоит,
+// отвечает `placeAt`. Ставит его только игрок (§12.553): сама карта не
+// подставляет ни горящий участок, ни первый по палитре. Место меняется, пока на
+// него смотрят, — гекс остаётся, меняется карточка (§12.552, §12.565).
+export let pickedHex = null;
 
 // Путь от базы к каждому участку в координатах полотна (§12.292): база, `at`
 // и изгибы дороги. Собирается вместе с графом (`buildSiteGraph`), читается
@@ -181,11 +167,6 @@ export let renameDue = null;
 // закрытие штаба снимают его сами (`renderRaidWindow`).
 export let crewEdit = null;
 
-// На карте выбрана База (§12.355). Отдельно от `lead` («отряд не выбран»):
-// раньше одно значило другое, и выбор отряда молча уводил карту с Базы.
-// С §12.553 и без отряда База сама не встаёт: её, как участок, выбирает игрок.
-export let mapHome = false;
-
 // Правка имени отряда (§12.300): поле на месте имени в шапке штаба, дословно
 // подпись порога (`startNumEdit`, §12.92). Конец набора называет игрок —
 // Enter или уход из поля, — и имя уходит командой один раз. Ворота имени
@@ -203,7 +184,7 @@ export const camLeads = () => localStorage.getItem("sp-cam-lead") === "1";
 
 export const camEdges = () => localStorage.getItem("sp-cam-edge") !== "0";
 
-export const placeKey = () => `${mapPick}|${mapSpot}|${mapHome}|${mapGo ?? ""}`;
+export const placeKey = () => String(pickedHex ?? "");
 
 export function setCrewDrag(v) {
   crewDrag = v;
@@ -253,16 +234,8 @@ export function setWorkDrag(v) {
   workDrag = v;
 }
 
-export function setMapPick(v) {
-  mapPick = v;
-}
-
-export function setMapSpot(v) {
-  mapSpot = v;
-}
-
-export function setMapGo(v) {
-  mapGo = v;
+export function setPickedHex(v) {
+  pickedHex = v;
 }
 
 export function setSiteTrails(v) {
@@ -299,10 +272,6 @@ export function setRenameDue(v) {
 
 export function setCrewEdit(v) {
   crewEdit = v;
-}
-
-export function setMapHome(v) {
-  mapHome = v;
 }
 
 export function setSquadEdit(v) {

@@ -208,7 +208,6 @@ import {
   resetWiki,
   wikiOpen,
 } from "./windows/wiki.js";
-import { dropMapPick } from "./hq/aim.js";
 import { initHqCam } from "./hq/cam.js";
 import { initHqClicks } from "./hq/clicks.js";
 import { initHqMap } from "./hq/map.js";
@@ -220,6 +219,7 @@ import {
   setAutoOutSeen,
   setHomeReport,
   setHomeRevealDue,
+  setPickedHex,
   siteView,
 } from "./hq/state.js";
 import {
@@ -341,7 +341,7 @@ worker.onmessage = (e) => {
     // ...и выбранный на карте участок: палитра участков у нового мира своя, и
     // индекс от прошлого указал бы на чужое место (§12.198). Сами узлы графа
     // пересоберутся вместе с каркасом штаба.
-    dropMapPick();
+    setPickedHex(null);
     buildToolbar();
     setCam(null); // карта нового мира своя — вписываем заново (§12.321)
     layout();

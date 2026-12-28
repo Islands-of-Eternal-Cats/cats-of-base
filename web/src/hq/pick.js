@@ -6,10 +6,12 @@ import {
   crewStay,
   lead,
   nearbyPick,
+  pickedHex,
   placeKey,
   raidUi,
   setCrewEdit,
   setLead,
+  setPickedHex,
   setRenameDue,
   setRosterView,
   setTripReveal,
@@ -28,11 +30,9 @@ import {
 } from "./raids.js";
 import { renderRaidWindow } from "./window.js";
 import { nodeAt } from "../labels.js";
-import { dropMapPick } from "./aim.js";
 import { tripFold } from "./roster.js";
 import { tripPoint } from "./trips.js";
 import { plural } from "../ui/text.js";
-import { pickedHex } from "./places.js";
 
 // «+» — зачислить в отряд, который правят (свободного или из соседнего
 // отряда: `enlist` сам снимает прежнюю приписку, §12.61); «−» — исключить.
@@ -146,9 +146,9 @@ export function toggleStay(id, n) {
 export function pickTrip(m) {
   if (sceneRaid(m)) return;
   const key = tripFold(m);
-  const off = leadTrip() === m && !pickedHex();
+  const off = leadTrip() === m && !pickedHex;
   const n = pickAt(m.x, m.y);
-  dropMapPick();
+  setPickedHex(null);
   setRosterView(null);
   setViewPlace(placeKey());
   setCrewEdit(null);
