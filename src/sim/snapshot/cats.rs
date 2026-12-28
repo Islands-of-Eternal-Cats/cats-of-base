@@ -53,9 +53,6 @@ impl Sim {
         // лежат только значения, и длину списка задаёт рулсет (§12.42).
         let stat_count = self.stats.len();
         let mut entities = Vec::new();
-        // Задачи кота собраны вложенным кортежем: их ровно столько, сколько
-        // берёт `Busy::of`, и растут они вместе — а плоский запрос упёрся бы
-        // в предел арности `QueryData`.
         let mut q = self.world.query::<(
             &UnitId,
             &Renderable,
@@ -71,23 +68,7 @@ impl Sim {
             Option<&Health>,
             Option<&Captive>,
             Option<&Posted>,
-            (
-                Option<&Order>,
-                Option<&Path>,
-                Option<&Assignment>,
-                Option<&Haul>,
-                Option<&Rest>,
-                Option<&Study>,
-                Option<&Researching>,
-                Option<&Crafting>,
-                Option<&Equipping>,
-                Option<&Eating>,
-                Option<&Healing>,
-                Option<&Treating>,
-                Option<&Squad>,
-                Option<&OnDuty>,
-                Option<&Away>,
-            ),
+            Doing,
         )>();
         let CatFacts {
             sites,
@@ -148,23 +129,6 @@ impl Sim {
             tasks,
         ) in q.iter(&self.world)
         {
-            let (
-                order,
-                path,
-                assignment,
-                haul,
-                rest,
-                study,
-                researching,
-                crafting,
-                equipping,
-                eating,
-                healing,
-                treating,
-                squad,
-                duty,
-                away,
-            ) = tasks;
             let outfit: Vec<usize> = outfits
                 .iter()
                 .find(|(who, _)| who == &id.0)
@@ -183,24 +147,15 @@ impl Sim {
             // сила ниже сложилась **из них**, а не рядом с ними.
             let raid_skill = raid.map_or(0, |s| level_of(rules, skills, s));
             let gear_force = items.force_of_gear(gear);
-            let busy = Busy::of(
+            let busy = Busy::of(&tasks, bed);
+            let DoingItem {
                 order,
-                path,
                 assignment,
-                haul,
-                rest,
                 study,
-                researching,
-                crafting,
-                equipping,
-                eating,
-                healing,
-                treating,
-                squad,
                 duty,
                 away,
-                bed,
-            );
+                ..
+            } = tasks;
             // Шаг ищется по `id` тем же перебором, что и отряд ниже: котов
             // на базе десяток, и словарь ради этого не заводится.
             let stride = strides

@@ -719,16 +719,7 @@ pub(crate) fn assign_tutor(
         (Without<Rest>, Without<Healing>, Without<Away>),
     >,
     cats: Query<
-        (
-            Entity,
-            &UnitId,
-            &Position,
-            Option<&Skills>,
-            Option<&Assignment>,
-            Option<&Haul>,
-            Option<&Researching>,
-            Option<&Crafting>,
-        ),
+        (Entity, &UnitId, &Position, Option<&Skills>),
         (
             Without<Rest>,
             Without<Study>,
@@ -741,9 +732,6 @@ pub(crate) fn assign_tutor(
             Without<Away>,
         ),
     >,
-    mut blueprints: Query<&mut Blueprint>,
-    mut topics: Query<&mut Research>,
-    mut orders: Query<&mut Craft>,
 ) {
     let owners = owners_of(&map, &structures, &placed);
     let seated: Vec<(i32, i32)> = desks
@@ -795,7 +783,7 @@ pub(crate) fn assign_tutor(
         let free = cats
             .iter()
             .filter(|(e, ..)| !taken.contains(e))
-            .map(|(e, id, p, skills, ..)| (false, e, id, p, skills));
+            .map(|(e, id, p, skills)| (false, e, id, p, skills));
         let idle = pupils
             .iter()
             .filter(|(e, _, _, s, _)| {
@@ -818,29 +806,17 @@ pub(crate) fn assign_tutor(
         };
         taken.push(cat_e);
         manned.push(lectern);
-        if let Ok((.., assignment, haul, researching, crafting)) = cats.get(cat_e) {
-            release_work(
-                &mut commands,
-                cat_e,
-                (assignment, haul, researching, crafting, None),
-                &mut blueprints,
-                &mut topics,
-                &mut orders,
-            );
-        }
+        commands.queue(move |w: &mut World| release_work(w, cat_e));
         let path = find_path(&map, &tiles, at, lectern).unwrap_or_default();
-        commands
-            .entity(cat_e)
-            .remove::<(Assignment, Haul, Researching, Crafting, Stride)>()
-            .insert((
-                Study {
-                    skill,
-                    spot: lectern,
-                    teacher: true,
-                    auto: false,
-                },
-                Path { steps: path },
-            ));
+        commands.entity(cat_e).insert((
+            Study {
+                skill,
+                spot: lectern,
+                teacher: true,
+                auto: false,
+            },
+            Path { steps: path },
+        ));
     }
 }
 

@@ -102,7 +102,7 @@ cargo fmt
 отказа считаются **одной функцией** на команду, систему и снимок. Второго экземпляра не заводить ни в Rust, ни в JS:
 вид покажет живую кнопку, которую фасад отклонит. Прежде чем писать условие, найди существующее:
 `may_build` · `tile_is_open` · `work_spot`/`worked_cells` · `outcome` · `order_take` · `duration` · `field_lack` · `quote` · `craft_room` · `free_to_spend` ·
-`desk_gate` · `outfit_gate` · `kit_gate` · `role_gate` · `unfit_of` · `workers_of` · `node_snap` · `topic_is_open` · `raid_is_open`.
+`go_who` · `desk_gate` · `outfit_gate` · `kit_gate` · `role_gate` · `unfit_of` · `workers_of` · `node_snap` · `topic_is_open` · `raid_is_open`.
 
 **5. Приказ не срывает начатую работу**, а кот с *невыполнимым* приказом считается свободным — иначе он не
 построит себе выход. `Order::tried_version` отмечает **провал** маршрута, а не попытку: иначе приказ после сна или раны
@@ -110,8 +110,8 @@ cargo fmt
 
 **6. Занятость кота — набор фильтров, а не флаг.** Задачи: `Assignment` · `Haul` · `Rest` · `Study` · `Researching` · `Crafting` · `Equipping` ·
 `Eating` · `Healing` · `Treating` · `Squad` · `OnDuty`. Список один — `tasks!` в `components/tasks.rs` (§12.591): раздатчики фильтруют по
-`Free`, своего перечня `Without<…>` не заводить — забытый не падает, а тихо перехватывает кота. Новую задачу дописывают туда, в `Busy::of` и в оба
-места, где задачу отбирают (`release_task`, `release_work`). Приписки (`Enlisted`, `Posted`, `Enrolled`, `Outfit`, `Kit`, `Role`, `SelfStudy`) — это
+`Free`, своего перечня `Without<…>` не заводить — забытый не падает, а тихо перехватывает кота. Новую задачу дописывают туда и словом в `Busy::of`;
+занятость спрашивают запросом `Doing`, работу отбирает только `release_work` (§12.595). Приписки (`Enlisted`, `Posted`, `Enrolled`, `Outfit`, `Kit`, `Role`, `SelfStudy`) — это
 конфигурация, в фильтрах занятости их нет. «Нет на базе» — это `Away`, а не `Squad`: пленный — `Away` без `Squad`.
 
 **7. Кот числится в клетке, пока не дошёл** (§12.140). `Position` переставляется на прибытии, клетка снимается с

@@ -140,34 +140,13 @@ pub(crate) fn class_load(needs: &NeedRules, pupils: usize) -> i32 {
 /// а не случившееся. Ушедшего с базы истощение не берёт: вне базы он не устаёт.
 pub(crate) fn collapse_exhausted(
     mut commands: Commands,
-    cats: Query<
-        (
-            Entity,
-            &Energy,
-            Option<&Assignment>,
-            Option<&Haul>,
-            Option<&Researching>,
-            Option<&Crafting>,
-            Option<&Treating>,
-        ),
-        (With<UnitId>, Without<Rest>, Without<Away>),
-    >,
-    mut blueprints: Query<&mut Blueprint>,
-    mut topics: Query<&mut Research>,
-    mut orders: Query<&mut Craft>,
+    cats: Query<(Entity, &Energy), (With<UnitId>, Without<Rest>, Without<Away>)>,
 ) {
-    for (cat_e, energy, assignment, haul, researching, crafting, treating) in &cats {
+    for (cat_e, energy) in &cats {
         if energy.0 > 0 {
             continue;
         }
-        release_work(
-            &mut commands,
-            cat_e,
-            (assignment, haul, researching, crafting, treating),
-            &mut blueprints,
-            &mut topics,
-            &mut orders,
-        );
+        commands.queue(move |w: &mut World| release_work(w, cat_e));
         // Лежанку упавший не занимает — падает где стоит, а не идёт к месту.
         commands.entity(cat_e).insert(Rest { spot: None });
     }
@@ -175,78 +154,44 @@ pub(crate) fn collapse_exhausted(
 
 /// Отпустить всё, за что кот держался: чертёж, тему, заказ и парту.
 ///
-/// Одна на два случая, когда усталость забирает кота с работы, —
-/// `collapse_exhausted` (ноль бодрости) и критический порог в `assign_rest`
-/// (§12.33). Две копии этой арифметики разошлись бы на первой же новой задаче,
-/// а площадка молча осталась бы за спящим.
+/// Одна на всех, кто отбирает у кота работу (§12.595): приказ игрока и заявка
+/// (`Sim::release_task`), ноль бодрости и критический порог (§12.33), рана и
+/// вызов за кафедру. Забыть освободить чертёж можно ровно однажды, и площадка
+/// после этого навсегда останется за спящим.
 ///
-/// Груз кот не роняет: донесёт, когда выспится (§12.15). Парту, наоборот,
-/// отпускает — занятость держит сам `Study`, и уснувший ученик держал бы её
-/// вечно (§12.18). Оплаченная штука заказа не пропадает: `paid` живёт у
-/// заказа, а не у кота (§12.30).
+/// Из системы её ставят в очередь: `commands.queue(move |w| release_work(w,
+/// cat))`. `Rest`, `Healing` и маршрут вешает **вызывающий, после** этого
+/// вызова: команды применяются по порядку, а `Path` здесь снимается.
 ///
-/// `Rest` и маршрут к лежанке вешает **вызывающий, после** этого вызова:
-/// команды применяются в порядке добавления, и `remove::<Path>` отсюда снёс бы
-/// только что выданный маршрут.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn release_work(
-    commands: &mut Commands,
-    cat_e: Entity,
-    work: (
-        Option<&Assignment>,
-        Option<&Haul>,
-        Option<&Researching>,
-        Option<&Crafting>,
-        Option<&Treating>,
-    ),
-    blueprints: &mut Query<&mut Blueprint>,
-    topics: &mut Query<&mut Research>,
-    orders: &mut Query<&mut Craft>,
-) {
-    // Подвоз (`_haul`) освобождать нечего: сколько котов везут к адресату, видно
-    // по ним самим, и снятого ниже `Haul` достаточно — claim'а, который надо
-    // гасить, у площадки, сделки и кучи больше нет (§12.48). Груз при этом
-    // остаётся в лапах: донесёт следующей ходкой (§12.15).
-    let (assignment, _haul, researching, crafting, _treating) = work;
-    if let Some(bp_e) = assignment.map(|a| a.0)
-        && let Ok(mut bp) = blueprints.get_mut(bp_e)
+/// Груз кот не роняет: донесёт, когда снова возьмётся за доставку (§12.15).
+/// Приписки (`Posted`, `Enrolled`) не трогаются — это конфигурация, и раздатчик
+/// вернёт кота сам (§12.60, §12.84).
+pub(crate) fn release_work(world: &mut World, cat: Entity) {
+    if let Some(bp_e) = world.get::<Assignment>(cat).map(|a| a.0)
+        && let Some(mut bp) = world.get_mut::<Blueprint>(bp_e)
     {
         bp.assignee = None;
     }
+    // Подвоз освобождать нечего: носильщики записаны у себя, а не у адресата
+    // (§12.48). Пациента — тоже: пропажу `Treating` заметит `assign_treat`
+    // (§12.37).
+    //
     // У темы гасим **только своего исполнителя**: ячейка лаборатории принадлежит
-    // самой теме, а не задаче кота (§12.132) — дословно как ячейка станка у
-    // заказа, — а места заняты другими учёными, которых сон этого не касается
-    // (§12.163).
-    if let Some(mut topic) = researching.and_then(|r| topics.get_mut(r.0).ok()) {
-        topic.assignees.retain(|&e| e != cat_e);
+    // теме (§12.132), а места заняты другими учёными (§12.163).
+    if let Some(topic_e) = world.get::<Researching>(cat).map(|r| r.0)
+        && let Some(mut topic) = world.get_mut::<Research>(topic_e)
+    {
+        topic.assignees.retain(|&e| e != cat);
     }
-    // У заказа гасим **только исполнителя**: ячейка станка принадлежит самому
-    // заказу, а не задаче кота (§12.96). Снятая здесь, она стоила бы заказу
-    // станка и оплаченной штуки — а сон и рана работу отбирают, но не сжигают.
-    if let Some(mut order) = crafting.and_then(|c| orders.get_mut(c.0).ok()) {
+    // У заказа — **только исполнителя**: ячейка станка принадлежит самому
+    // заказу (§12.96). Снятая здесь, она стоила бы ему станка и оплаченной
+    // штуки (§12.30).
+    if let Some(order_e) = world.get::<Crafting>(cat).map(|c| c.0)
+        && let Some(mut order) = world.get_mut::<Craft>(order_e)
+    {
         order.assignee = None;
     }
-    // Пациента освобождать не нужно: `Healing::medic` — claim, который чинит
-    // сам `assign_treat`, заметив, что `Treating` у медика больше нет (§12.37).
-    // Одно место починки вместо освобождения в каждом, кто снимает работу.
-    // `OnDuty` снимается вместе со всеми: голод и усталость уводят дежурного от
-    // рации, как увели бы от чертежа. Связь на этом просто перестаёт копиться —
-    // накопленное не отнимается (§12.60). Приписку (`Posted`) не трогаем: она
-    // конфигурация, а не задача, и раздатчик вернёт кота на узел сам — иначе
-    // повторилась бы дыра парты, где поевший ученик не возвращается никогда.
-    commands.entity(cat_e).remove::<(
-        Assignment,
-        Haul,
-        Study,
-        Researching,
-        Crafting,
-        Equipping,
-        Eating,
-        Treating,
-        OnDuty,
-        Path,
-        Stride,
-    )>();
+    world.entity_mut(cat).remove::<(Work, Path, Stride)>();
 }
 
 /// Отправляет уставших котов к ближайшей лежанке — тремя проходами по одному
@@ -288,16 +233,7 @@ pub(crate) fn assign_rest(
     // или маршрут. Два непересекающихся множества, поэтому кота не разберут
     // дважды — иначе первый проход выдал бы ему лежанку, а второй вторую.
     busy_cats: Query<
-        (
-            Entity,
-            &Position,
-            &Energy,
-            Option<&Assignment>,
-            Option<&Haul>,
-            Option<&Researching>,
-            Option<&Crafting>,
-            Option<&Treating>,
-        ),
+        (Entity, &Position, &Energy),
         (
             With<UnitId>,
             Without<Rest>,
@@ -312,9 +248,6 @@ pub(crate) fn assign_rest(
         (Entity, &Position, &Energy, &Rest),
         (With<UnitId>, Without<Path>, Without<Away>, Without<Healing>),
     >,
-    mut blueprints: Query<&mut Blueprint>,
-    mut topics: Query<&mut Research>,
-    mut orders: Query<&mut Craft>,
     // Отряд на сборе (§12.514): кому сперва выспаться, решил `run_missions`
     // (`Mission::rest`). Кто ест, одевается или лежит раненым — ляжет потом.
     missions: Query<&Mission>,
@@ -375,21 +308,14 @@ pub(crate) fn assign_rest(
     // 1. Критический порог: кот бросает начатое, но только если ему есть куда
     // лечь. Выключатель игрока отменяет ровно это — второй порог, а не сон.
     if auto.0 && needs.critical > 0 {
-        for (cat_e, pos, energy, assignment, haul, researching, crafting, treating) in &busy_cats {
+        for (cat_e, pos, energy) in &busy_cats {
             if energy.0 > needs.critical || free.is_empty() || put.contains(&cat_e) {
                 continue;
             }
             let Some(bed) = claim_nearest(&map, &rules, &mut free, (pos.x, pos.y)) else {
                 continue; // до свободной лежанки не добраться — работает дальше
             };
-            release_work(
-                &mut commands,
-                cat_e,
-                (assignment, haul, researching, crafting, treating),
-                &mut blueprints,
-                &mut topics,
-                &mut orders,
-            );
+            commands.queue(move |w: &mut World| release_work(w, cat_e));
             // Маршрут вешается строго после освобождения задачи: `release_work`
             // снимает `Path`, а команды применяются в порядке добавления.
             lie_down(&mut commands, cat_e, bed);
@@ -643,10 +569,6 @@ pub(crate) fn doze(
 /// бы как простой (§12.52, инвариант 7). Заодно механика получается видимой без
 /// единой новой цифры в панели: игрок читает слово, которым она и посчитана.
 ///
-/// Запрос собран **вложенным кортежем** по той же причине, что и в снапшоте:
-/// задач ровно столько, сколько берёт `Busy::of`, и плоский упёрся бы в предел
-/// арности `QueryData`.
-///
 /// **На пустой желудок бодрость горит в `starve` раз быстрее** (§12.36). Это
 /// вся цена голода: он стоит сил, а не жизни, — и берёт их существующей шкалой,
 /// а не второй полоской рядом. Отсюда же и отсутствие у голода второго порога:
@@ -671,28 +593,7 @@ pub(crate) fn tire(
     needs: Res<NeedRules>,
     stats: Res<StatRules>,
     mut cats: Query<
-        (
-            &Position,
-            &mut Energy,
-            Option<&Fed>,
-            Option<&Stats>,
-            (
-                Option<&Order>,
-                Option<&Path>,
-                Option<&Assignment>,
-                Option<&Haul>,
-                Option<&Rest>,
-                Option<&Study>,
-                Option<&Researching>,
-                Option<&Crafting>,
-                Option<&Equipping>,
-                Option<&Eating>,
-                Option<&Healing>,
-                Option<&Treating>,
-                Option<&Squad>,
-                Option<&OnDuty>,
-            ),
-        ),
+        (&Position, &mut Energy, Option<&Fed>, Option<&Stats>, Doing),
         (With<UnitId>, Without<Away>),
     >,
 ) {
@@ -700,10 +601,9 @@ pub(crate) fn tire(
     // у каждого места учителя.
     let seated: Vec<(i32, i32)> = cats
         .iter()
-        .filter_map(|(pos, _, _, _, tasks)| {
-            let (_, path, _, _, _, study, ..) = tasks;
-            let study = study.filter(|s| !s.teacher)?;
-            (path.is_none() && (pos.x, pos.y) == study.spot).then_some(study.spot)
+        .filter_map(|(pos, _, _, _, doing)| {
+            let study = doing.study.filter(|s| !s.teacher)?;
+            (doing.path.is_none() && (pos.x, pos.y) == study.spot).then_some(study.spot)
         })
         .collect();
     let classes = if seated.is_empty() {
@@ -716,51 +616,18 @@ pub(crate) fn tire(
             &seated,
         )
     };
-    for (pos, mut energy, fed, cat, tasks) in &mut cats {
-        let (
-            order,
-            path,
-            assignment,
-            haul,
-            rest,
-            study,
-            researching,
-            crafting,
-            equipping,
-            eating,
-            healing,
-            treating,
-            squad,
-            duty,
-        ) = tasks;
+    for (pos, mut energy, fed, cat, doing) in &mut cats {
         // Дремлет тот, у кого нет ничего, а под лапами место для сна (§12.52).
         // Карта и правила тайлов в `Busy` не ходят, поэтому признак считает
         // вызывающий — ровно как в снапшоте.
         let bed = rules.rest_of(map.tile_at(pos.x, pos.y)) > 0;
-        let busy = Busy::of(
-            order,
-            path,
-            assignment,
-            haul,
-            rest,
-            study,
-            researching,
-            crafting,
-            equipping,
-            eating,
-            healing,
-            treating,
-            squad,
-            duty,
-            None, // `Away` отсечён фильтром запроса: вне базы усталости нет
-            bed,
-        );
+        let busy = Busy::of(&doing, bed);
         let starving = fed.is_some_and(|f| f.0 <= 0);
         let toil = Toil::of(&busy);
         let rate =
             tire_rate(&needs, &stats, cat, toil) * if starving { food.starve.max(1) } else { 1 };
         // Учитель на своём месте платит за весь класс (§12.287).
-        let load = match study {
+        let load = match doing.study {
             Some(s) if s.teacher && toil == Toil::Working && (pos.x, pos.y) == s.spot => classes
                 .iter()
                 .find(|(at, _)| *at == s.spot)

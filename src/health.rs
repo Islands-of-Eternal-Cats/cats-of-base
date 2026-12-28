@@ -72,24 +72,9 @@ pub(crate) fn assign_heal(
     mut commands: Commands,
     mut lying: Query<(Entity, &UnitId, &Position, &mut Healing)>,
     wounded: Query<
-        (
-            Entity,
-            &UnitId,
-            &Position,
-            &Health,
-            (
-                Option<&Assignment>,
-                Option<&Haul>,
-                Option<&Researching>,
-                Option<&Crafting>,
-                Option<&Treating>,
-            ),
-        ),
+        (Entity, &UnitId, &Position, &Health),
         (With<UnitId>, Without<Healing>, Without<Away>),
     >,
-    mut blueprints: Query<&mut Blueprint>,
-    mut topics: Query<&mut Research>,
-    mut orders: Query<&mut Craft>,
 ) {
     if rules.max <= 0 {
         return; // ранений в мире нет
@@ -116,22 +101,12 @@ pub(crate) fn assign_heal(
     // (§11, §12.24).
     let mut hurt: Vec<(&str, Entity, (i32, i32))> = wounded
         .iter()
-        .filter(|(_, _, _, health, _)| health.0 <= rules.hurt)
+        .filter(|(_, _, _, health)| health.0 <= rules.hurt)
         .map(|(cat_e, id, pos, ..)| (id.0.as_str(), cat_e, (pos.x, pos.y)))
         .collect();
     hurt.sort_unstable_by_key(|&(id, ..)| id);
     for (_, cat_e, at) in hurt {
-        let Ok((.., work)) = wounded.get(cat_e) else {
-            continue;
-        };
-        release_work(
-            &mut commands,
-            cat_e,
-            work,
-            &mut blueprints,
-            &mut topics,
-            &mut orders,
-        );
+        commands.queue(move |w: &mut World| release_work(w, cat_e));
         // Койка вешается строго после освобождения задачи: `release_work`
         // снимает `Path`, а команды применяются в порядке добавления.
         let ward = claim_nearest(&map, &tiles, &mut free, at);

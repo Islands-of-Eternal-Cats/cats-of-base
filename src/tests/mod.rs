@@ -362,85 +362,31 @@ impl Sim {
     }
 
     fn stuck_of(&mut self, unit: &str) -> bool {
-        // Задачи собраны вложенным кортежем: их ровно столько, сколько берёт
-        // `Busy::of`, а плоский запрос упёрся бы в предел арности `QueryData`.
-        let mut q = self.world.query::<(
-            &UnitId,
-            &Position,
-            (
-                Option<&Order>,
-                Option<&Path>,
-                Option<&Assignment>,
-                Option<&Haul>,
-                Option<&Rest>,
-                Option<&Study>,
-                Option<&Researching>,
-                Option<&Crafting>,
-                Option<&Equipping>,
-                Option<&Eating>,
-                Option<&Healing>,
-                Option<&Treating>,
-                Option<&Squad>,
-                Option<&OnDuty>,
-                Option<&Away>,
-            ),
-        )>();
+        let mut q = self.world.query::<(&UnitId, &Position, Doing)>();
         let rules = self.world.resource::<TileRules>();
         let map = self.world.resource::<BaseMap>();
         q.iter(&self.world)
             .find(|(id, ..)| id.0 == unit)
             .map(|(_, p, tasks)| {
-                let (o, path, a, h, r, st, re, cr, eq, ea, he, tr, s, du, away) = tasks;
                 // Дремота на `stuck` не влияет: она только подписывает занятие
                 // и задачей не является (§12.52).
-                is_stuck(
-                    map,
-                    rules,
-                    p,
-                    Busy::of(
-                        o, path, a, h, r, st, re, cr, eq, ea, he, tr, s, du, away, false,
-                    ),
-                )
+                is_stuck(map, rules, p, Busy::of(&tasks, false))
             })
             .expect("кот не найден")
     }
 
     /// Чем кот занят и в пути ли он — ровно то, что уходит в панель (§12.41).
-    /// Тот же вложенный кортеж и по той же причине, что у `stuck_of`.
     fn job_of(&mut self, unit: &str) -> (&'static str, bool) {
-        let mut q = self.world.query::<(
-            &UnitId,
-            &Position,
-            (
-                Option<&Order>,
-                Option<&Path>,
-                Option<&Assignment>,
-                Option<&Haul>,
-                Option<&Rest>,
-                Option<&Study>,
-                Option<&Researching>,
-                Option<&Crafting>,
-                Option<&Equipping>,
-                Option<&Eating>,
-                Option<&Healing>,
-                Option<&Treating>,
-                Option<&Squad>,
-                Option<&OnDuty>,
-                Option<&Away>,
-            ),
-        )>();
+        let mut q = self.world.query::<(&UnitId, &Position, Doing)>();
         let map = self.world.resource::<BaseMap>();
         let tiles = self.world.resource::<TileRules>();
         q.iter(&self.world)
             .find(|(id, ..)| id.0 == unit)
             .map(|(_, p, tasks)| {
-                let (o, path, a, h, r, st, re, cr, eq, ea, he, tr, s, du, away) = tasks;
                 // Дремота считается ровно так же, как в снапшоте: место для сна
                 // под лапами (§12.52).
                 let bed = tiles.rest_of(map.tile_at(p.x, p.y)) > 0;
-                let busy = Busy::of(
-                    o, path, a, h, r, st, re, cr, eq, ea, he, tr, s, du, away, bed,
-                );
+                let busy = Busy::of(&tasks, bed);
                 (busy.job, busy.moving)
             })
             .expect("кот не найден")

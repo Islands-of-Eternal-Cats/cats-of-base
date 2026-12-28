@@ -5,6 +5,7 @@ use crate::components::*;
 use crate::hauling::{HAND_HOLD, free_space, stock_grid};
 use crate::jobs::{build_spot, work_spot};
 use crate::map::BaseMap;
+use crate::needs::release_work;
 use crate::path::{Reach, find_path};
 use crate::save::note;
 use bevy_ecs::prelude::*;
@@ -27,54 +28,12 @@ impl Sim {
     /// вылазку. Забыть освободить чертёж можно ровно однажды, и площадка после
     /// этого навсегда останется за котом, который давно занят другим (§12.15).
     pub(crate) fn release_task(&mut self, cat: Entity) {
-        if let Some(bp_e) = self.world.get::<Assignment>(cat).map(|a| a.0)
-            && let Some(mut bp) = self.world.get_mut::<Blueprint>(bp_e)
-        {
-            bp.assignee = None;
-        }
-        // Подвоз освобождать нечего: носильщиков у адресата столько, сколько
-        // котов к нему идёт, и записаны они у себя, а не у него (§12.48). Снять
-        // с кота `Haul` (ниже) — и есть всё освобождение.
-        if let Some(topic_e) = self.world.get::<Researching>(cat).map(|r| r.0)
-            && let Some(mut topic) = self.world.get_mut::<Research>(topic_e)
-        {
-            topic.assignees.retain(|&e| e != cat);
-        }
-        // У заказа освобождаем **только исполнителя**: ячейка станка — свойство
-        // самого заказа, а не задачи кота (§12.96), и снятая здесь потеряла бы
-        // станок вместе с оплаченным материалом.
-        if let Some(order_e) = self.world.get::<Crafting>(cat).map(|c| c.0)
-            && let Some(mut order) = self.world.get_mut::<Craft>(order_e)
-        {
-            order.assignee = None;
-        }
-        // Груз кот при этом не бросает: донесёт, когда снова возьмётся за
-        // доставку (§12.15). Сон и учёба снимаются — это осознанные действия
-        // (§12.20, §12.18); парту при этом отпускает сам снятый `Study`, а
-        // пациента — `assign_treat`, заметив пропажу `Treating` (§12.37).
-        //
-        // А вот **лечение приказом не отменяется**: раненый не «занят делом»,
-        // которое можно бросить, он не может работать. Игрок волен увести его
-        // куда угодно — лечиться кот будет и там, просто без койки (§12.37).
-        // `OnDuty` снимается приказом наравне со всеми: «иди туда» уводит кота
-        // и от рации. **Приписку (`Posted`) приказ не снимает** (§12.60) — она
-        // конфигурация, и кот вернётся на узел, как только освободится, ровно
-        // как тема исследования переживает уход учёного спать. Без отдельной
-        // команды отмены это дало бы кота-йо-йо, поэтому она и есть (`unpost`).
-        self.world.entity_mut(cat).remove::<(
-            Assignment,
-            Haul,
-            Rest,
-            Study,
-            Researching,
-            Crafting,
-            Equipping,
-            Eating,
-            Treating,
-            OnDuty,
-            Path,
-            Stride,
-        )>();
+        // **Лечение приказом не отменяется**: раненый не «занят делом», которое
+        // можно бросить, он не может работать. Игрок волен увести его куда
+        // угодно — лечиться кот будет и там, просто без койки (§12.37). Сон же
+        // снимается: приказ — осознанное действие (§12.20).
+        release_work(&mut self.world, cat);
+        self.world.entity_mut(cat).remove::<Rest>();
     }
 
     /// Бросает ли кот начатое, когда бодрость ушла ниже критического порога

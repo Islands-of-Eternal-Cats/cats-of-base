@@ -422,23 +422,8 @@ pub(crate) struct Busy {
 }
 
 impl Busy {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn of(
-        order: Option<&Order>,
-        path: Option<&Path>,
-        assignment: Option<&Assignment>,
-        haul: Option<&Haul>,
-        rest: Option<&Rest>,
-        study: Option<&Study>,
-        researching: Option<&Researching>,
-        crafting: Option<&Crafting>,
-        equipping: Option<&Equipping>,
-        eating: Option<&Eating>,
-        healing: Option<&Healing>,
-        treating: Option<&Treating>,
-        squad: Option<&Squad>,
-        duty: Option<&OnDuty>,
-        away: Option<&Away>,
+        doing: &DoingItem,
         // Место для сна под лапами и бодрость не полная — всё, что нужно знать
         // о дремоте снаружи (§12.52). Компонента у неё нет и не должно быть,
         // поэтому приходит она признаком от вызывающего: карта и рулсет сюда
@@ -450,43 +435,43 @@ impl Busy {
         // где всё-таки есть (кот в отряде идёт одеваться, §12.34), показать надо
         // то же, что решила симуляция. `away` первым: ушедшего с базы не
         // касается ни одна задача, а `Squad` у пленного и вовсе нет (§12.40).
-        let job = if away.is_some() {
+        let job = if doing.away.is_some() {
             "away"
-        } else if healing.is_some() {
+        } else if doing.healing.is_some() {
             "heal"
-        } else if eating.is_some() {
+        } else if doing.eating.is_some() {
             "eat"
-        } else if rest.is_some() {
+        } else if doing.rest.is_some() {
             JOB_REST
-        } else if treating.is_some() {
+        } else if doing.treating.is_some() {
             "treat"
-        } else if equipping.is_some() {
+        } else if doing.equipping.is_some() {
             "equip"
-        } else if squad.is_some() {
+        } else if doing.squad.is_some() {
             "squad"
-        } else if haul.is_some() {
+        } else if doing.haul.is_some() {
             "haul"
-        } else if researching.is_some() {
+        } else if doing.researching.is_some() {
             "research"
-        } else if crafting.is_some() {
+        } else if doing.crafting.is_some() {
             "craft"
-        } else if study.is_some_and(|s| s.teacher) {
+        } else if doing.study.is_some_and(|s| s.teacher) {
             // Учитель за партой (§12.258): та же задача, но другое дело —
             // «учится» про него было бы враньём.
             "teach"
-        } else if study.is_some() {
+        } else if doing.study.is_some() {
             "study"
-        } else if duty.is_some() {
+        } else if doing.duty.is_some() {
             // Ниже работ и выше приказа: дежурство раздаётся предпоследним, и
             // порядок разбора повторяет порядок раздатчиков (§12.60).
             "relay"
-        } else if assignment.is_some() {
+        } else if doing.assignment.is_some() {
             // Снос от стройки здесь не отличить: `Busy` знает, какая задача, а
             // не во что она обернулась, — чертёж читает снапшот (§12.41).
             "build"
-        } else if order.is_some() {
+        } else if doing.order.is_some() {
             "order"
-        } else if bed && path.is_none() {
+        } else if bed && doing.path.is_none() {
             // Последней: дремлет тот, у кого не нашлось вообще ничего, — сюда
             // разбор доходит, только перебрав все задачи. Маршрут исключаем
             // явно: идущий по своим делам кот проходит мимо лежанки, а не
@@ -496,22 +481,11 @@ impl Busy {
             ""
         };
         Busy {
-            ordered: order.is_some() && path.is_none(),
-            idle: assignment.is_none()
-                && haul.is_none()
-                && rest.is_none()
-                && study.is_none()
-                && researching.is_none()
-                && crafting.is_none()
-                && equipping.is_none()
-                && eating.is_none()
-                && healing.is_none()
-                && treating.is_none()
-                && squad.is_none()
-                && duty.is_none(),
-            away: away.is_some(),
+            ordered: doing.order.is_some() && doing.path.is_none(),
+            idle: doing.idle(),
+            away: doing.away.is_some(),
             job,
-            moving: path.is_some(),
+            moving: doing.path.is_some(),
         }
     }
 }
