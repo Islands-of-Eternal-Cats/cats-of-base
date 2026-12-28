@@ -305,18 +305,7 @@ pub(crate) fn assign_rest(
             // Раненого сюда не пускаем: он уже лежит, и увести его на лежанку
             // значит отменить лечение ради сна (§12.37).
             Without<Healing>,
-            Or<(
-                With<Assignment>,
-                With<Haul>,
-                With<Study>,
-                With<Researching>,
-                With<Crafting>,
-                With<Equipping>,
-                With<Eating>,
-                With<Treating>,
-                With<Squad>,
-                With<Path>,
-            )>,
+            Or<(Tasked, With<Path>)>,
         ),
     >,
     fallen: Query<

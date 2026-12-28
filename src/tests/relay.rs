@@ -1362,3 +1362,25 @@ fn a_loose_nearby_raid_is_promised_no_link() {
     let far = near - 1;
     assert!(node.linked_spans[far] < node.spans[far]);
 }
+
+/// Критический порог поднимает от рации, как от любой работы (§12.33, §12.591):
+/// иначе дежурный сидел бы до нуля и падал у приёмника.
+#[test]
+fn a_critical_operator_leaves_the_radio_for_a_bed() {
+    let (mut sim, m) = sim_with_comms(2, 400);
+    sim.set_rest(4, 5);
+    sim.force_tile(5, 2, 4);
+    sim.set_needs(1000, 300, 1);
+    sim.set_critical(50);
+    off_call(&mut sim, &["b", "c"]);
+    assert!(sim.post_relay("b", 2, 1));
+    sim.launch(m, squad(&["a"]));
+    sim.tick_n(20);
+    assert!(sim.duty_of("b").is_some(), "сидит у рации");
+
+    sim.set_energy("b", 40);
+    sim.tick_n(2);
+    assert_eq!(sim.duty_of("b"), None, "встал");
+    assert_eq!(sim.rest_spot_of("b"), Some((5, 2)), "и занял лежанку");
+    assert_eq!(sim.post_of("b"), Some((2, 1)), "приписка цела");
+}

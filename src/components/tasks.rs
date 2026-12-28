@@ -8,13 +8,16 @@ use super::{
     Assignment, Away, Crafting, Eating, Equipping, Haul, Healing, OnDuty, Path, Researching, Rest,
     Squad, Study, Treating,
 };
-use bevy_ecs::prelude::Without;
+use bevy_ecs::prelude::{Or, With, Without};
 
 macro_rules! tasks {
     ($($task:ident),+ $(,)?) => {
         /// Ни одного дела **на базе**. Отряд сюда не входит: боец на сборе
         /// ещё вправе одеться (§12.34), и в своей клетке он стоит законно.
         pub(crate) type NoWork = ($(Without<$task>,)+);
+
+        /// Занят хоть чем-то: дополнение к [`NoTask`].
+        pub(crate) type Tasked = Or<($(With<$task>,)+ With<Squad>)>;
 
         /// Все задачи поимённо — сторожу в `tests/tasks.rs`.
         #[cfg(test)]
