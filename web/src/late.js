@@ -8,29 +8,31 @@
 export let selectUnit;
 export let openOnly;
 export let selectCursor;
-export let updateSelectionOverlay;
 export let syncRadioPop;
 export let slotHost;
 export let syncDossier;
 export let setSpeed;
-export let unitsAt;
 export let cellIsArmed;
 export let openNewsTarget;
 export let toggleToolDoor;
+export let updateHover;
+export let stepOutOfBuild;
+export let syncLightStats;
 
 export function bindLate(fns) {
   ({
     selectUnit,
     openOnly,
     selectCursor,
-    updateSelectionOverlay,
     syncRadioPop,
     slotHost,
     syncDossier,
     setSpeed,
-    unitsAt,
     cellIsArmed,
     openNewsTarget,
     toggleToolDoor,
+    updateHover,
+    stepOutOfBuild,
+    syncLightStats,
   } = fns);
 }

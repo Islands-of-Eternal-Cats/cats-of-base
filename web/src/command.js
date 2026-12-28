@@ -1,7 +1,7 @@
 // Дорога к ядру: воркер и команда, меняющая мир (§12.57).
 
 import { setSelectedCell } from "./state.js";
-import { updateSelectionOverlay } from "./late.js";
+import { updateSelectionOverlay } from "./map/marks.js";
 
 export let worker = null;
 

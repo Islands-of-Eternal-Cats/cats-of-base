@@ -12,7 +12,9 @@ import {
   selectedUnits,
   setSelectedCell,
 } from "../state.js";
-import { cellIsArmed, unitsAt, updateSelectionOverlay } from "../late.js";
+import { cellIsArmed } from "../late.js";
+import { unitsAt } from "../map/pick.js";
+import { updateSelectionOverlay } from "../map/marks.js";
 import { openBinWindow } from "../windows/bin.js";
 import { openRaidWindow } from "../hq/window.js";
 import { atStudy, itemLabel } from "../labels.js";

@@ -3,7 +3,7 @@
 import { onPanelClick } from "../ui/dom.js";
 import { openDossier } from "../windows/dossier.js";
 import { meta, selectedUnits, setSelectedUnits } from "../state.js";
-import { updateSelectionOverlay } from "../late.js";
+import { updateSelectionOverlay } from "../map/marks.js";
 import { openRaidWindow } from "../hq/window.js";
 import {
   JOB_TIPS,
