@@ -253,66 +253,38 @@ pub(crate) fn assign_hauls(
             })
         })
         .collect();
-    // **Заказ на продажу — третий адресат подвоза** (§12.44), и снабжается он
-    // ровно как площадка: игрок разметил, куда деть товар, а несёт его любой
-    // свободный кот (§12.16). Отдельного механизма для продажи не заводится —
-    // разница только в том, что на месте товар не укладывается в тайл, а
-    // превращается в счётчик контейнера, а деньги за него платит `run_trade`
-    // по отгрузке (§12.68).
+    // **Продажа, заказ мастерской и тема-вскрытие** (§12.44, §12.102, §12.133)
+    // снабжаются ровно как площадка: игрок разметил, куда деть добро, а несёт
+    // его любой свободный кот (§12.16). Отдельной раздачи у них нет, и друг от
+    // друга они отличаются только тем, чего не хватает (§12.592). Возят к ним
+    // **только со складских куч** (§12.69, §12.130).
+    let sales = deals.iter().filter(|(_, d)| !d.buying).map(|(e, d)| {
+        let miss = vec![(d.item, d.count - d.delivered)];
+        (e, d.cell, miss, Dest::Sale)
+    });
+    let shops = crafts
+        .iter()
+        .map(|(e, o)| (e, o.cell, craft_missing(&recipes, o), Dest::Shop));
+    let labs = topics
+        .iter()
+        .map(|(e, t)| (e, t.cell, topic_missing(&topics_rules, t), Dest::Lab));
     needy.extend(
-        deals
-            .iter()
-            .filter(|(_, d)| !d.buying)
-            .filter_map(|(e, d)| {
-                let mut miss = vec![(d.item, d.count - d.delivered)];
-                less_incoming(&mut miss, &brought(e));
+        sales
+            .chain(shops)
+            .chain(labs)
+            .filter_map(|(target, at, mut miss, dest)| {
+                less_incoming(&mut miss, &brought(target));
                 (!miss.is_empty()).then(|| Needy {
-                    target: e,
-                    at: d.cell,
-                    tile: map.tile_at(d.cell.0, d.cell.1),
+                    target,
+                    at,
+                    tile: map.tile_at(at.0, at.1),
                     miss,
-                    dest: Dest::Sale,
+                    dest,
                     committed: true,
                     budget: 0,
                 })
             }),
     );
-    // **Заказ мастерской — четвёртый адресат подвоза** (§12.102), и снабжается
-    // он ровно как площадка: игрок разметил работу, а материал несёт любой
-    // свободный кот (§12.16). Отдельной раздачи снова не заводится — только
-    // ветка в общем списке. Разницы с продажей с §12.130 нет вовсе: к обоим
-    // возят **только со складских куч** — заказ есть трата запаса, и платят за
-    // него тем же учтённым, чем за найм, науку и аптечку (§12.69).
-    needy.extend(crafts.iter().filter_map(|(e, order)| {
-        let mut miss = craft_missing(&recipes, order);
-        less_incoming(&mut miss, &brought(e));
-        (!miss.is_empty()).then(|| Needy {
-            target: e,
-            at: order.cell,
-            tile: map.tile_at(order.cell.0, order.cell.1),
-            miss,
-            dest: Dest::Shop,
-            committed: true,
-            budget: 0,
-        })
-    }));
-    // **Тема-вскрытие — пятый адресат подвоза** (§12.133), и снабжается она
-    // ровно как заказ мастерской: образец везут со склада ногами, а до его
-    // приезда тема просто ждёт. Отдельной раздачи снова не заводится — только
-    // ветка в общем списке.
-    needy.extend(topics.iter().filter_map(|(e, topic)| {
-        let mut miss = topic_missing(&topics_rules, topic);
-        less_incoming(&mut miss, &brought(e));
-        (!miss.is_empty()).then(|| Needy {
-            target: e,
-            at: topic.cell,
-            tile: map.tile_at(topic.cell.0, topic.cell.1),
-            miss,
-            dest: Dest::Lab,
-            committed: true,
-            budget: 0,
-        })
-    }));
     // Теперь обещания идущих налегке: каждый увезёт не больше лап, не больше
     // необещанного в куче и не больше, чем адресату нужно этого типа (§12.49).
     // Заодно копится, сколько из кучи расписано, — по этому остатку раздача
@@ -1017,6 +989,22 @@ pub(crate) fn work_hauls(
             .map(|&(_, item, count)| (item, count))
             .collect()
     };
+    // Забронированное под продажу — не наше (§12.50): с момента заявки товаром
+    // распоряжается сделка, а базе остаётся свободный остаток.
+    let less_booked = |miss: &mut Vec<(usize, i32)>,
+                       stacks: &Query<(Entity, &Position, &mut Stack)>,
+                       deals: &Query<&mut Deal>| {
+        for slot in miss.iter_mut() {
+            let free = crate::trade::free_to_spend(
+                stacks.iter().map(|(_, _, s)| s),
+                deals.iter(),
+                cats.iter().filter_map(|(_, _, h, l, ..)| l.map(|l| (h, l))),
+                slot.0,
+            );
+            slot.1 = slot.1.min(free.max(0));
+        }
+        miss.retain(|&(_, n)| n > 0);
+    };
     // Кого сгонять нельзя (§12.103): сдающий груз выбирает клетку тем же
     // `build_spot`, что и строитель.
     let held = held_cells(standing.iter());
@@ -1092,19 +1080,7 @@ pub(crate) fn work_hauls(
                     // Чужой груз в пути вычитается: везут его уже без нас.
                     let mut left = miss.clone();
                     less_incoming(&mut left, &brought(bp_e));
-                    // И забронированное под продажу — тоже не наше (§12.50):
-                    // с момента заявки товаром распоряжается сделка, а базе
-                    // остаётся свободный остаток.
-                    for slot in left.iter_mut() {
-                        let free = crate::trade::free_to_spend(
-                            stacks.iter().map(|(_, _, s)| s),
-                            deals.iter(),
-                            cats.iter().filter_map(|(_, _, h, l, ..)| l.map(|l| (h, l))),
-                            slot.0,
-                        );
-                        slot.1 = slot.1.min(free.max(0));
-                    }
-                    left.retain(|&(_, n)| n > 0);
+                    less_booked(&mut left, &stacks, &deals);
                     let worked = worked_cells(&map, &rules, (pos.x, pos.y));
                     // Сколько было в лапах до этой остановки: своё в `brought`
                     // уже вычтено из недостачи.
@@ -1168,29 +1144,8 @@ pub(crate) fn work_hauls(
                         ));
                         continue;
                     }
-                    match build_spot(&map, &rules, &reach, (bp.x, bp.y), bp.tile, None, &held) {
-                        Some((spot, _)) => {
-                            let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
-                            // Наводка отработала: дальше кота считают по грузу,
-                            // и оставленная она посчиталась бы вторым разом.
-                            commands.entity(cat_e).insert((
-                                Haul {
-                                    to: haul.to,
-                                    aim: None,
-                                },
-                                Carrying { item, count: taken },
-                                Path { steps: path },
-                            ));
-                        }
-                        // Площадка стала недостижима, пока кот шёл за грузом:
-                        // груз при нём, задача отпущена.
-                        None => {
-                            commands
-                                .entity(cat_e)
-                                .insert(Carrying { item, count: taken })
-                                .remove::<Haul>();
-                        }
-                    }
+                    let spot = build_spot(&map, &rules, &reach, (bp.x, bp.y), bp.tile, None, &held);
+                    carry_on(&mut commands, cat_e, haul.to, (item, taken), &reach, spot);
                     continue;
                 }
                 let Some(load) = load else {
@@ -1199,56 +1154,41 @@ pub(crate) fn work_hauls(
 
                 // Пришёл на площадку — сдаём груз (излишек уносит с собой).
                 if (pos.x - bp.x).abs() + (pos.y - bp.y).abs() <= 1 {
-                    let need = miss
-                        .iter()
-                        .find(|&&(i, _)| i == load.item)
-                        .map_or(0, |&(_, n)| n);
-                    let given = load.count.min(need);
+                    let given = load.count.min(need_of(&miss, load.item));
                     add_delivered(&mut bp.delivered, load.item, given);
-                    shift(
-                        &mut things,
-                        Place::Paws(cat_e),
-                        Place::Held(bp_e),
-                        load.item,
-                        given,
-                        Pick::Spent,
-                    );
-                    keep_rest(&mut commands, cat_e, load.item, load.count - given);
+                    hand_over(&mut commands, &mut things, cat_e, bp_e, load, given);
                 }
                 commands.entity(cat_e).remove::<Haul>();
             }
-            // Мастерская — зеркало площадки, и отличие ровно одно: недостачу
-            // считает `craft_missing` (цена рецепта на все оставшиеся штуки), а
-            // не цена тайла (§12.102). Даже адрес тот же: `build_spot` ведёт к
-            // соседней клетке, потому что на станке стоять незачем.
-            HaulTo::Shop(order_e) => {
-                // Заказ отменили или станок снесли, пока кот был в пути.
-                let Ok(mut order) = crafts.get_mut(order_e) else {
+            // Станок и лаборатория — зеркало площадки (§12.102, §12.133), и друг
+            // от друга отличаются только недостачей: у станка это цена рецепта
+            // на все оставшиеся штуки, у темы — образец (§12.592). Даже адрес
+            // тот же: `build_spot` ведёт к соседней клетке, потому что на
+            // станке стоять незачем.
+            HaulTo::Shop(target) | HaulTo::Lab(target) => {
+                let order = crafts
+                    .get(target)
+                    .map(|o| (o.cell, craft_missing(&recipes, o)));
+                let topic = topics
+                    .get(target)
+                    .map(|t| (t.cell, topic_missing(&topics_rules, t)));
+                // Заказ отменили, тему бросили или ячейку снесли, пока кот был
+                // в пути.
+                let Ok((cell, miss)) = order.or(topic) else {
                     commands.entity(cat_e).remove::<Haul>();
                     continue;
                 };
                 if path.is_some() {
                     continue; // ещё в дороге
                 }
-                let miss = craft_missing(&recipes, &order);
-                let cell = order.cell;
 
                 let Some(load) = load else {
-                    // Пришёл к куче — берём то, чего станку не хватает. Чужой
-                    // груз в пути вычитается (§12.48), забронированное под
-                    // продажу — тоже не наше (§12.50).
-                    let mut left = miss.clone();
-                    less_incoming(&mut left, &brought(order_e));
-                    for slot in left.iter_mut() {
-                        let free = crate::trade::free_to_spend(
-                            stacks.iter().map(|(_, _, s)| s),
-                            deals.iter(),
-                            cats.iter().filter_map(|(_, _, h, l, ..)| l.map(|l| (h, l))),
-                            slot.0,
-                        );
-                        slot.1 = slot.1.min(free.max(0));
-                    }
-                    left.retain(|&(_, n)| n > 0);
+                    // Пришёл к куче — берём то, чего не хватает. Чужой груз в
+                    // пути вычитается (§12.48), забронированное под продажу —
+                    // тоже не наше (§12.50).
+                    let mut left = miss;
+                    less_incoming(&mut left, &brought(target));
+                    less_booked(&mut left, &stacks, &deals);
                     let taken = take_needed(
                         &mut commands,
                         &mut stacks,
@@ -1258,141 +1198,26 @@ pub(crate) fn work_hauls(
                         &left,
                         carry,
                     );
-                    let Some((item, taken)) = taken else {
+                    let Some(taken) = taken else {
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
                     };
-
                     let reach = Reach::all(&map, &rules, (pos.x, pos.y));
                     let tile = map.tile_at(cell.0, cell.1);
-                    match build_spot(&map, &rules, &reach, cell, tile, None, &held) {
-                        Some((spot, _)) => {
-                            let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
-                            commands.entity(cat_e).insert((
-                                Haul {
-                                    to: haul.to,
-                                    aim: None,
-                                },
-                                Carrying { item, count: taken },
-                                Path { steps: path },
-                            ));
-                        }
-                        None => {
-                            commands
-                                .entity(cat_e)
-                                .insert(Carrying { item, count: taken })
-                                .remove::<Haul>();
-                        }
-                    }
+                    let spot = build_spot(&map, &rules, &reach, cell, tile, None, &held);
+                    carry_on(&mut commands, cat_e, haul.to, taken, &reach, spot);
                     continue;
                 };
 
-                // Пришёл к станку — сдаём груз (излишек уносит с собой).
+                // Пришёл — сдаём груз (излишек уносит с собой).
                 if (pos.x - cell.0).abs() + (pos.y - cell.1).abs() <= 1 {
-                    let need = miss
-                        .iter()
-                        .find(|&&(i, _)| i == load.item)
-                        .map_or(0, |&(_, n)| n);
-                    let given = load.count.min(need);
-                    add_delivered(&mut order.delivered, load.item, given);
-                    shift(
-                        &mut things,
-                        Place::Paws(cat_e),
-                        Place::Held(order_e),
-                        load.item,
-                        given,
-                        Pick::Spent,
-                    );
-                    keep_rest(&mut commands, cat_e, load.item, load.count - given);
-                }
-                commands.entity(cat_e).remove::<Haul>();
-            }
-            // Лаборатория — зеркало мастерской (§12.133), и отличие ровно
-            // одно: недостачу считает `topic_missing` (образец темы), а не
-            // цена рецепта. Тема одноразова, поэтому множителя штук у неё нет.
-            HaulTo::Lab(topic_e) => {
-                // Тему бросили или лабораторию снесли, пока кот был в пути.
-                let Ok(mut topic) = topics.get_mut(topic_e) else {
-                    commands.entity(cat_e).remove::<Haul>();
-                    continue;
-                };
-                if path.is_some() {
-                    continue; // ещё в дороге
-                }
-                let miss = topic_missing(&topics_rules, &topic);
-                let cell = topic.cell;
-
-                let Some(load) = load else {
-                    // Пришёл к куче — берём то, чего теме не хватает. Чужой
-                    // груз в пути вычитается (§12.48), забронированное под
-                    // продажу — тоже не наше (§12.50).
-                    let mut left = miss.clone();
-                    less_incoming(&mut left, &brought(topic_e));
-                    for slot in left.iter_mut() {
-                        let free = crate::trade::free_to_spend(
-                            stacks.iter().map(|(_, _, s)| s),
-                            deals.iter(),
-                            cats.iter().filter_map(|(_, _, h, l, ..)| l.map(|l| (h, l))),
-                            slot.0,
-                        );
-                        slot.1 = slot.1.min(free.max(0));
+                    let given = load.count.min(need_of(&miss, load.item));
+                    if let Ok(mut order) = crafts.get_mut(target) {
+                        add_delivered(&mut order.delivered, load.item, given);
+                    } else if let Ok(mut topic) = topics.get_mut(target) {
+                        add_delivered(&mut topic.delivered, load.item, given);
                     }
-                    left.retain(|&(_, n)| n > 0);
-                    let taken = take_needed(
-                        &mut commands,
-                        &mut stacks,
-                        &mut things,
-                        cat_e,
-                        &worked_cells(&map, &rules, (pos.x, pos.y)),
-                        &left,
-                        carry,
-                    );
-                    let Some((item, taken)) = taken else {
-                        commands.entity(cat_e).remove::<Haul>();
-                        continue;
-                    };
-
-                    let reach = Reach::all(&map, &rules, (pos.x, pos.y));
-                    let tile = map.tile_at(cell.0, cell.1);
-                    match build_spot(&map, &rules, &reach, cell, tile, None, &held) {
-                        Some((spot, _)) => {
-                            let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
-                            commands.entity(cat_e).insert((
-                                Haul {
-                                    to: haul.to,
-                                    aim: None,
-                                },
-                                Carrying { item, count: taken },
-                                Path { steps: path },
-                            ));
-                        }
-                        None => {
-                            commands
-                                .entity(cat_e)
-                                .insert(Carrying { item, count: taken })
-                                .remove::<Haul>();
-                        }
-                    }
-                    continue;
-                };
-
-                // Пришёл в лабораторию — сдаём образец (излишек уносит с собой).
-                if (pos.x - cell.0).abs() + (pos.y - cell.1).abs() <= 1 {
-                    let need = miss
-                        .iter()
-                        .find(|&&(i, _)| i == load.item)
-                        .map_or(0, |&(_, n)| n);
-                    let given = load.count.min(need);
-                    add_delivered(&mut topic.delivered, load.item, given);
-                    shift(
-                        &mut things,
-                        Place::Paws(cat_e),
-                        Place::Held(topic_e),
-                        load.item,
-                        given,
-                        Pick::Spent,
-                    );
-                    keep_rest(&mut commands, cat_e, load.item, load.count - given);
+                    hand_over(&mut commands, &mut things, cat_e, target, load, given);
                 }
                 commands.entity(cat_e).remove::<Haul>();
             }
@@ -1421,31 +1246,14 @@ pub(crate) fn work_hauls(
                         &miss,
                         carry,
                     );
-                    let Some((item, taken)) = taken else {
+                    let Some(taken) = taken else {
                         commands.entity(cat_e).remove::<Haul>();
                         continue;
                     };
                     let reach = Reach::all(&map, &rules, (pos.x, pos.y));
                     let tile = map.tile_at(deal.cell.0, deal.cell.1);
-                    match build_spot(&map, &rules, &reach, deal.cell, tile, None, &held) {
-                        Some((spot, _)) => {
-                            let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
-                            commands.entity(cat_e).insert((
-                                Haul {
-                                    to: haul.to,
-                                    aim: None,
-                                },
-                                Carrying { item, count: taken },
-                                Path { steps: path },
-                            ));
-                        }
-                        None => {
-                            commands
-                                .entity(cat_e)
-                                .insert(Carrying { item, count: taken })
-                                .remove::<Haul>();
-                        }
-                    }
+                    let spot = build_spot(&map, &rules, &reach, deal.cell, tile, None, &held);
+                    carry_on(&mut commands, cat_e, haul.to, taken, &reach, spot);
                     continue;
                 };
 
@@ -1461,15 +1269,7 @@ pub(crate) fn work_hauls(
                     let given = load.count.min(left).max(0);
                     if load.item == deal.item {
                         deal.delivered += given;
-                        shift(
-                            &mut things,
-                            Place::Paws(cat_e),
-                            Place::Held(deal_e),
-                            load.item,
-                            given,
-                            Pick::Spent,
-                        );
-                        keep_rest(&mut commands, cat_e, load.item, load.count - given);
+                        hand_over(&mut commands, &mut things, cat_e, deal_e, load, given);
                     }
                 }
                 // Сделка здесь **не закрывается**: набитый контейнер ещё должен
@@ -1821,6 +1621,51 @@ fn keep_rest(commands: &mut Commands, cat: Entity, item: usize, left: i32) {
     } else {
         commands.entity(cat).remove::<Carrying>();
     }
+}
+
+/// Груз взят — нести его к адресату: в клетку `spot`, откуда сдают. Наводка на
+/// кучу отработала: оставленная, она посчиталась бы вторым разом. Адресат стал
+/// недостижим, пока кот шёл за грузом, — груз при нём, задача отпущена.
+fn carry_on(
+    commands: &mut Commands,
+    cat: Entity,
+    to: HaulTo,
+    (item, count): (usize, i32),
+    reach: &Reach,
+    spot: Option<((i32, i32), i32)>,
+) {
+    let mut cat = commands.entity(cat);
+    cat.insert(Carrying { item, count });
+    match spot {
+        Some((at, _)) => cat.insert((
+            Haul { to, aim: None },
+            Path {
+                steps: reach.path_to(at.0, at.1).unwrap_or_default(),
+            },
+        )),
+        None => cat.remove::<Haul>(),
+    };
+}
+
+/// Сдать адресату `given` штук груза: вещи уезжают со своим состоянием
+/// (§12.317), излишек кот уносит с собой. Счёт сданного ведёт сам адресат.
+fn hand_over(
+    commands: &mut Commands,
+    things: &mut ThingsMut,
+    cat: Entity,
+    target: Entity,
+    load: &Carrying,
+    given: i32,
+) {
+    shift(
+        things,
+        Place::Paws(cat),
+        Place::Held(target),
+        load.item,
+        given,
+        Pick::Spent,
+    );
+    keep_rest(commands, cat, load.item, load.count - given);
 }
 
 /// Взять из конкретной кучи, если она ещё есть и лежит там, докуда кот
