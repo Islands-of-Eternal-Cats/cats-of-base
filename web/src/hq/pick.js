@@ -320,12 +320,31 @@ export function crewEditing(x, y) {
   return crewEdit === `${x},${y}`;
 }
 
+// Остаток ушедшей группы (§12.616): в группе, но на вылазку свободен.
+export const isSpare = (id) =>
+  (lastSnap?.free ?? []).includes(id) &&
+  (lastSnap?.entities ?? []).some((e) => e.id === id && e.crew_x !== -1);
+
+// Шапка остатка: взять всех, кто свободен, повторно — снять.
+export function pickRest(x, y) {
+  const ids = (nodeAt(x, y)?.crew ?? []).filter(isSpare);
+  if (!ids.length) return;
+  const now = leadNode();
+  if (!now || now.busy) pickLead(null);
+  setCrewEdit(null);
+  const all = ids.every((id) => nearbyPick.has(id));
+  for (const id of ids) all ? nearbyPick.delete(id) : nearbyPick.add(id);
+  syncNearbyPick();
+  renderRaidWindow();
+}
+
 // Что сделает «+ Отряд» сейчас (§12.504): `new` — отряд из отмеченных
 // свободных, `join` — влить их в выбранный отряд дома, `off` — причина словом.
 // Одно выражение на подпись, подсказку и клик.
 export function squadNewPlan() {
   const free = new Set(lastSnap?.free ?? []);
-  const cats = [...nearbyPick].filter((id) => free.has(id));
+  // Остаток группы (§12.616) уже в группе: переводит его правка состава.
+  const cats = [...nearbyPick].filter((id) => free.has(id) && !isSpare(id));
   const named = leadNode();
   const sel = named && !named.busy ? named : null;
   const joins = [...squadJoin].filter((k) => {

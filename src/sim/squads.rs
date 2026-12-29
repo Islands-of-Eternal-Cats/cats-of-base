@@ -251,14 +251,72 @@ impl Sim {
             let mut q = self.world.query::<&Mission>();
             q.iter(&self.world).any(|m| m.carries(key))
         };
+        // Кто где: в вылазке, которую ведёт эта группа, или в другой (§12.616).
+        let gone: Vec<(String, bool)> = {
+            let mut q = self.world.query::<(&UnitId, &Squad)>();
+            q.iter(&self.world)
+                .map(|(id, s)| {
+                    let m = self.world.get::<Mission>(s.0);
+                    (id.0.clone(), m.is_some_and(|m| m.carries(key)))
+                })
+                .collect()
+        };
         if out {
-            let mut q = self.world.query_filtered::<&UnitId, With<Squad>>();
-            let gone: Vec<String> = q.iter(&self.world).map(|id| id.0.clone()).collect();
-            crew.retain(|id| gone.contains(id));
+            crew.retain(|id| gone.iter().any(|(g, own)| g == id && *own));
         } else {
-            crew.retain(|id| !self.stay_pick.contains(id));
+            // Ушедший вторым отрядом с вернувшейся группой не идёт.
+            let away = |id: &String| !viewed && gone.iter().any(|(g, _)| g == id);
+            crew.retain(|id| !self.stay_pick.contains(id) && !away(id));
         }
         crew
+    }
+
+    /// Остатки ушедших групп (§12.616): группа в деле, а кот дома. На одну
+    /// вылазку он свободен, из группы при этом не выходит. Группа на автоповторе
+    /// не в счёт: её отряд расписан целиком (§12.525).
+    fn spare_cats(&mut self) -> Vec<String> {
+        let out: Vec<(i32, i32)> = {
+            let mut q = self.world.query::<&Mission>();
+            q.iter(&self.world)
+                .flat_map(|m| m.crew.into_iter().chain(m.joined.iter().copied()))
+                .collect()
+        };
+        let rules = self.world.resource::<AutoRaids>();
+        let out: Vec<_> = out
+            .into_iter()
+            .filter(|&(x, y)| rules.of(x, y).is_none())
+            .collect();
+        let mut q = self
+            .world
+            .query_filtered::<(&UnitId, &Enlisted), (Without<Squad>, Without<Away>, Without<Posted>)>();
+        q.iter(&self.world)
+            .filter(|(_, e)| out.contains(&e.spot))
+            .map(|(id, _)| id.0.clone())
+            .collect()
+    }
+
+    /// Чей это остаток (§12.616): группа котов, ушедших не с ней, и наименьший
+    /// свободный номер. Из нескольких групп — старшая. `None` — все свободные.
+    pub(super) fn part_of(&mut self, cats: &[Entity]) -> Option<((i32, i32), u32)> {
+        let team = cats
+            .iter()
+            .filter_map(|&e| self.world.get::<Enlisted>(e))
+            .map(|e| e.spot)
+            .min_by_key(|s| (s.1, s.0))?;
+        let mut q = self.world.query::<&Mission>();
+        let mut taken: Vec<u32> = q
+            .iter(&self.world)
+            .filter_map(|m| m.part)
+            .filter(|p| p.0 == team)
+            .map(|p| p.1)
+            .collect();
+        let next = |taken: &[u32]| (1..).find(|n| !taken.contains(n)).unwrap_or(1);
+        // Отряд, который группа ведёт сама, тоже с номером — его считает вид
+        // (`partNo`): наименьший, не занятый остатками.
+        if q.iter(&self.world).any(|m| m.crew == Some(team)) {
+            taken.push(next(&taken));
+        }
+        Some((team, next(&taken)))
     }
 
     /// Постоянный состав отряда этого узла, по `id` (§12.61).
@@ -284,9 +342,19 @@ impl Sim {
         crew
     }
 
-    /// Свободные коты на базе (§12.349) — не в отряде, не на вылазке, по `id`.
-    /// Те же, кого пускает заявка без стола (`launch_at`).
+    /// Кого игрок может послать без группы, по `id`: свободные (`loose_cats`) и
+    /// остатки ушедших групп (§12.616). Одно выражение на прогноз, заявку,
+    /// «Дойти сюда» и снимок.
     pub(crate) fn free_cats(&mut self) -> Vec<String> {
+        let mut ids = self.loose_cats();
+        ids.extend(self.spare_cats());
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Свободные коты на базе (§12.349) — не в группе, не на вылазке, по `id`.
+    /// Ими же обходится автоматика: остаток группы посылает только игрок.
+    pub(crate) fn loose_cats(&mut self) -> Vec<String> {
         let mut q = self.world.query::<(
             Entity,
             &UnitId,

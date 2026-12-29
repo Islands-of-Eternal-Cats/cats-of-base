@@ -27,6 +27,7 @@ import {
   focusOnJoin,
   joinedCells,
   pickLead,
+  pickRest,
   pickSquad,
   pickTrip,
   squadNewPlan,
@@ -269,6 +270,7 @@ export function initHqClicks() {
   // бывает сколько угодно — первый взятый отряд ведущий (`launch_nodes`).
   onPanelClick(raidWinEl, ".squad-sel", (b) => {
     const [x, y] = [Number(b.dataset.x), Number(b.dataset.y)];
+    if (b.dataset.rest) return pickRest(x, y);
     // Плашка отряда в деле показывает его место на карте (§12.556) — и у того,
     // кого не выбрать: на автоповторе или ушедшего без стола.
     if (b.classList.contains("away")) {

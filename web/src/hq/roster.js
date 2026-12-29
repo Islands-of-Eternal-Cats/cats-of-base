@@ -28,6 +28,7 @@ import {
   viewPlace,
 } from "./state.js";
 import {
+  apartRaid,
   atHome,
   fieldOfNode,
   gateHint,
@@ -55,7 +56,7 @@ import {
 } from "./raids.js";
 import { tripPicked } from "./aim.js";
 import { capital, esc } from "../ui/text.js";
-import { crewEditing, squadPicked } from "./pick.js";
+import { crewEditing, isSpare, squadPicked } from "./pick.js";
 import { tripTag } from "./trips.js";
 import { statGlyph } from "../ui/glyph.js";
 import {
@@ -162,7 +163,8 @@ function homeGroups() {
         ? [{ n, key: `${n.x},${n.y}`, force: n.force ?? 0 }]
         : [];
     const home = cats.filter(
-      (e) => n.crew.includes(e.id) && !raid.squad.includes(e.id),
+      (e) =>
+        n.crew.includes(e.id) && !raid.squad.includes(e.id) && !apartRaid(e),
     );
     if (!home.length) return [];
     const force = home.reduce((a, e) => a + (e.raid_force ?? 0), 0);
@@ -328,14 +330,18 @@ function squadHeadHtml(title, raid, node, picked = false) {
   // Сколько идёт или сколько дома — при имени (§12.556); у отряда в деле вместо
   // этого строка «место · что делают».
   const away = new Set(
-    (lastSnap?.entities ?? []).filter((e) => e.away).map((e) => e.id),
+    (lastSnap?.entities ?? [])
+      .filter((e) => e.away || apartRaid(e))
+      .map((e) => e.id),
   );
   const all = node.crew.length;
   const here = node.home?.length ?? node.crew.filter((id) =>
-    picked ? !crewStay.has(id) : !away.has(id),
+    !away.has(id) && !(picked && crewStay.has(id)),
   ).length;
-  const count =
-    out || (all && here === all)
+  const some = out ? raidHead(raid).some : "";
+  const count = some
+    ? `<small data-tip="Группа ушла не вся">${some}</small>`
+    : out || (all && here === all)
       ? ""
       : `<small>${all ? `${picked ? "идут" : "дома"} ${here} из ${all}` : "пусто"}</small>`;
   const lost =
@@ -402,8 +408,11 @@ function squadStats(away, raid, node, guide) {
 }
 
 // Остаток группы, чей отряд ушёл без него: шапка с тем, кто дома, и их строки.
-// Править и выбирать группу до возвращения нельзя (§12.22) — только свернуть.
-function homeRest(n, ids, rows) {
+// Они свободны на одну вылазку (§12.616): шапка берёт всех, строка — одного.
+function homeRest(n, stays, rows) {
+  const picks = stays.filter((id) => nearbyPick.has(id));
+  const on = picks.length > 0;
+  const ids = on ? picks : stays;
   const cats = (lastSnap?.entities ?? []).filter((e) => ids.includes(e.id));
   const force = cats.reduce((a, e) => a + (e.raid_force ?? 0), 0);
   const [lead] = cats
@@ -427,13 +436,13 @@ function homeRest(n, ids, rows) {
     sel: {
       x: n.x,
       y: n.y,
-      on: false,
-      busy: true,
+      on,
       raid: true,
-      still: true,
+      rest: true,
+      still: !stays.some(isSpare),
       foldKey: key,
       folded,
-      html: squadHeadHtml(esc(n.name), null, node),
+      html: squadHeadHtml(esc(n.name), null, node, on),
     },
     rows: [],
   };
@@ -546,6 +555,8 @@ function crewGroups(sel) {
       ? [plate]
       : [plate, { key: `${foldKey}:rows`, head: "", inner: true, rows }];
   };
+  // Остатки ушедших групп: строки у них — как у свободных, `rowOf` ниже.
+  const rests = [];
   for (const n of nodes) {
     const groups = [];
     // Взят в вылазку — ведущий или добавленный (§12.489): одна рамка на обоих.
@@ -580,7 +591,10 @@ function crewGroups(sel) {
     // под своими шапками.
     for (const g of crewList(lastSnap, n.x, n.y)) {
       if (g.head === "" || g.op) {
-        const rows = g.rows.map((r) => ({
+        // Ушедшие вторым отрядом стоят под его плашкой (§12.616).
+        const apart = (r) =>
+          (lastSnap?.entities ?? []).some((e) => e.id === r.id && apartRaid(e));
+        const rows = g.rows.filter((r) => g.op || !apart(r)).map((r) => ({
           id: `${n.x},${n.y}:${r.id}`,
           html: r.html,
         }));
@@ -592,11 +606,14 @@ function crewGroups(sel) {
         }
         // Ушли не все: оставшиеся стоят на базе той же группой (§12.556).
         const stays = raid && !g.op
-          ? n.crew.filter((id) => !raid.squad.includes(id))
+          ? n.crew.filter((id) => !raid.squad.includes(id) && !apart({ id }))
           : [];
         if (stays.length) {
           const mine = (r) => stays.some((id) => r.id === `${n.x},${n.y}:${id}`);
-          idle.push(homeRest(n, stays, rows.filter(mine)));
+          const slot = [];
+          idle.push(slot);
+          // Порядок строк — как в группе (`crewList`).
+          rests.push({ slot, n, stays: g.rows.map((r) => r.id).filter((id) => stays.includes(id)) });
           for (const r of rows.filter(mine)) rows.splice(rows.indexOf(r), 1);
         }
         groups.push({
@@ -622,7 +639,7 @@ function crewGroups(sel) {
   const cats = (lastSnap?.entities ?? [])
     .filter(
       (e) =>
-        e.crew_x === -1 &&
+        (e.crew_x === -1 || apartRaid(e)) &&
         (e.post_lent || e.post_x === -1 || !nodeAt(e.post_x, e.post_y)),
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -662,6 +679,7 @@ function crewGroups(sel) {
   const freeGroups = [];
   const outskirtsUnfit = new Set(lastSnap?.outskirts?.unfit ?? []);
   const rowOf = (e) => {
+    const home = e.crew_x === -1 ? null : nodeAt(e.crew_x, e.crew_y);
     const note = why(e);
     // Клик по строке всегда отмечает кота идти без отряда (§12.359): зачисляет
     // только «+» в режиме правки. Раньше та же строка при выбранном отряде
@@ -682,7 +700,7 @@ function crewGroups(sel) {
         : sel && !sel.busy
           ? `Отметить: пойдёт вместе с выбранными группами${keeps}`
           : `Отметить: пойдёт без группы${keeps}`
-      : ruleOfCat(e.id)
+      : ruleOfCat(e.id) || (home && squadRuled(home))
         ? "На автомиссии: его водит правило. Вернуть в руки — снять правило (×)"
         : `Не пойдёт: ${note || "занят"}`;
     // Радисту некуда сесть (§12.477) — причина словом, красным, вместо занятия:
@@ -705,7 +723,11 @@ function crewGroups(sel) {
           : e.role && !wounded.has(e.id) && !e.captive
             ? roleLabel(e.role).toLowerCase()
             : trip
-              ? "без группы"
+              ? home
+                ? trip.part
+                  ? ""
+                  : `из «${home.name}»`
+                : "без группы"
               : note;
     // Ушедший свободный кот отмечаться не может, зато его отряду можно
     // приказать (§12.531): клик по строке выбирает вылазку, как у кота группы.
@@ -743,12 +765,19 @@ function crewGroups(sel) {
               : e.post_lent
                 ? "держит связь с отрядом"
                 : "",
+          home?.name,
         );
     return {
       id: `free:${e.id}`,
       html: pick + roleSlot(e) + gearSlots(e) + add,
     };
   };
+  for (const { slot, n, stays } of rests) {
+    const own = stays
+      .map((id) => (lastSnap?.entities ?? []).find((e) => e.id === id))
+      .filter(Boolean);
+    slot.push(...homeRest(n, stays, own.map(rowOf)));
+  }
   const rows = [];
   // Специалисты дома (§12.475, было «Дежурные радисты» §12.472) — своей
   // группой под «Без отряда»: это служба базы, а не свободные руки.
@@ -943,6 +972,7 @@ export function syncCrewRows(sel) {
       b.dataset.key = `sel@${g.key}`;
       b.dataset.x = g.sel.x;
       b.dataset.y = g.sel.y;
+      if (g.sel.rest) b.dataset.rest = "1";
       b.classList.toggle("on", g.sel.on);
       b.classList.toggle("away", !!g.sel.busy);
       b.classList.toggle("field", !!g.sel.field);
@@ -954,8 +984,10 @@ export function syncCrewRows(sel) {
         : g.sel.still
           ? g.sel.tint
             ? "Ушли без стола: приказов снаружи не берут, вернутся сами"
-            : "Остались дома: группу собирают снова, когда вернутся ушедшие"
-          : "";
+            : "Остались дома: сейчас на вылазку никто не свободен"
+          : g.sel.rest
+            ? "Остались дома: клик — послать ещё одним отрядом группы"
+            : "";
       if ((b.dataset.tip ?? "") !== stip) {
         if (stip) b.dataset.tip = stip;
         else delete b.dataset.tip;

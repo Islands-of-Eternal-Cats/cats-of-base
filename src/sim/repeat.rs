@@ -95,7 +95,9 @@ impl Sim {
             self.set_rule_of_raid(def, out.0);
             return true;
         }
-        let free = self.free_cats();
+        // Остаток группы на правило не ставят (§12.616): отряд правила помнит
+        // группы и свободных.
+        let free = self.loose_cats();
         if units.iter().any(|id| !free.contains(id)) || (teams.is_empty() && units.is_empty()) {
             return false;
         }
@@ -275,8 +277,21 @@ impl Sim {
     /// `run_auto_raids` и на снимок (инвариант 14).
     fn rule_node(&mut self, rule: &AutoSquad, plan: &OutfitPlan) -> NodeSnap {
         let busy = self.rule_mission(rule).is_some();
+        // Кто ушёл остатком группы (§12.616), того правило ждёт: сбор полный.
+        let astray: Vec<String> = if busy {
+            Vec::new()
+        } else {
+            let mut q = self
+                .world
+                .query_filtered::<(&UnitId, &Enlisted), With<Squad>>();
+            q.iter(&self.world)
+                .filter(|(id, e)| rule.teams.contains(&e.spot) && !rule.home.contains(&id.0))
+                .map(|(id, _)| id.0.clone())
+                .collect()
+        };
         self.rule_view(rule, |s, teams, units| {
             let mut unfit = s.mixed_unfit(teams, &rule.units);
+            unfit.extend(astray);
             // Уставшего свободного правило ждёт, как бойца группы.
             unfit.extend(s.worn_out(&rule.units));
             unfit.sort_unstable();
@@ -466,7 +481,7 @@ impl Sim {
             // Специалиста автоматика не уводит (§12.480): его роль на базе —
             // решение игрока, и снять её может только явный выбор.
             let hands: Vec<String> = self
-                .free_cats()
+                .loose_cats()
                 .into_iter()
                 .filter(|id| {
                     self.unit_on_base(id)

@@ -55,7 +55,7 @@ pub(crate) const FORMAT: u32 = 72;
 /// Форма снимка, снятая с исходников: `FORMAT` и отпечаток всех типов, которые
 /// он тянет за собой. Новое число называет сам упавший сторож.
 #[cfg(test)]
-pub(crate) const SHAPE: (u32, u64) = (72, 0x4f95_2f71_9776_66cc);
+pub(crate) const SHAPE: (u32, u64) = (72, 0x93dd_243a_9ed4_c037);
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -874,6 +874,10 @@ pub(crate) struct MissionDto {
     /// Присоединённые столы (§12.364). `FORMAT` 52.
     #[serde(default)]
     pub(crate) joined: Vec<(i32, i32)>,
+    /// Остаток группы вторым отрядом (§12.616). Необязательное: у старого
+    /// снимка таких вылазок нет, поэтому `FORMAT` не двигается.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) part: Option<((i32, i32), u32)>,
     /// Ведущий отряд (§12.469); у старого снимка — нет, и `adopt_tables`
     /// узнает его по столу.
     #[serde(default)]
@@ -1104,6 +1108,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                     gather: m.gather,
                     solo: m.solo,
                     joined: m.joined.clone(),
+                    part: m.part,
                     crew: m.crew,
                     workers: m.workers.clone(),
                     drained: m.drained,
@@ -1779,6 +1784,7 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
                 solo: m.solo,
                 crew: m.crew,
                 joined: m.joined.clone(),
+                part: m.part,
                 workers: m.workers.clone(),
                 drained: m.drained,
                 harmed: m.harmed,

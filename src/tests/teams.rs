@@ -273,3 +273,142 @@ fn a_lent_operator_does_not_found_a_squad_on_load() {
     assert_eq!(crew, None, "вылазка осталась без группы");
     assert_eq!(loaded.post_of("sp3"), Some(node), "и дежурный при ней");
 }
+
+/// Группа `a`+`b`, из которой ушёл один `a`, и второй заказ (§12.616).
+fn split() -> (Sim, (i32, i32), usize, usize) {
+    let mut sim = base(3);
+    let first = sim.set_mission(1, 60, &[(0, 5)]);
+    let second = sim.set_mission(1, 200, &[(0, 5)]);
+    let team = key(sim.new_squad());
+    sim.enlist("a", team.0, team.1);
+    sim.enlist("b", team.0, team.1);
+    sim.set_stay_pick(squad(&["b"]));
+    assert!(sim.launch_node(first, team.0, team.1, -1));
+    (sim, team, first, second)
+}
+
+fn part(sim: &mut Sim, def: usize) -> Option<((i32, i32), u32)> {
+    let e = sim.mission_of(def).expect("вылазка");
+    sim.world.get::<Mission>(e).unwrap().part
+}
+
+/// Остаток группы уходит вторым отрядом и из группы не выходит.
+#[test]
+fn the_rest_of_a_busy_group_goes_as_a_second_squad() {
+    let (mut sim, team, first, second) = split();
+    assert_eq!(sim.free_cats(), squad(&["b", "c"]), "b свободен на вылазку");
+    assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));
+    sim.tick_n(30);
+    assert!(sim.is_away("a") && sim.is_away("b"));
+    assert_eq!(sim.raid_count(), 2);
+    assert_eq!(part(&mut sim, first), None);
+    assert_eq!(part(&mut sim, second), Some((team, 2)));
+    assert_eq!(sim.enlisted_at("b"), Some(team));
+    assert_eq!(
+        sim.roster_of(team.0, team.1),
+        squad(&["a"]),
+        "у группы — её отряд"
+    );
+}
+
+/// Без ушедшей группы кот остаётся за ней: один он не свободен.
+#[test]
+fn a_cat_of_a_group_at_home_is_not_free() {
+    let mut sim = base(2);
+    let def = sim.set_mission(1, 60, &[(0, 5)]);
+    let team = key(sim.new_squad());
+    sim.enlist("a", team.0, team.1);
+    assert!(!sim.launch_nodes(def, vec![], squad(&["a"]), -1));
+    assert_eq!(sim.free_cats(), squad(&["b", "c"]));
+}
+
+/// Первый отряд вернулся, второй ещё в поле: группа ходит теми, кто дома.
+#[test]
+fn a_returned_group_goes_without_its_second_squad() {
+    let (mut sim, team, first, second) = split();
+    assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));
+    for _ in 0..400 {
+        sim.tick_n(1);
+        if sim.mission_of(first).is_none() {
+            break;
+        }
+    }
+    assert!(sim.mission_of(first).is_none() && sim.is_away("b"));
+    assert_eq!(sim.roster_of(team.0, team.1), squad(&["a"]));
+    assert!(sim.unfit_of(team.0, team.1).is_empty(), "b сбора не держит");
+    assert!(sim.launch_node(first, team.0, team.1, -1));
+    sim.tick_n(30);
+    assert!(sim.is_away("a"));
+}
+
+/// Рядом с базой и наружу без заказа остаток ходит так же, а номера второго и
+/// третьего отрядов разные.
+#[test]
+fn the_rest_scavenges_and_marches_out() {
+    let (mut sim, team, _, second) = split();
+    sim.enlist("c", team.0, team.1);
+    assert!(sim.sortie(vec![], squad(&["c"]), -1));
+    assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));
+    assert_eq!(part(&mut sim, second), Some((team, 3)));
+
+    let (mut sim, team, _, _) = split();
+    let near = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.set_nearby(near);
+    assert!(sim.scavenge(near, squad(&["b"]), -1));
+    assert_eq!(part(&mut sim, near), Some((team, 2)));
+}
+
+/// Группу увёл чужой отряд — её остаток первый под этим именем, следующий второй.
+#[test]
+fn numbers_start_from_one_when_the_group_follows_another() {
+    let mut sim = sim_from(&["#######", "#abcde#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    for x in 1..4 {
+        sim.force_tile(x, 2, 1);
+    }
+    let defs: Vec<usize> = (0..3).map(|_| sim.set_mission(1, 200, &[(0, 5)])).collect();
+    sim.set_squad_range(defs[0], 1, 5);
+    let claw = key(sim.new_squad());
+    let magic = key(sim.new_squad());
+    sim.enlist("a", claw.0, claw.1);
+    for id in ["b", "c", "d"] {
+        sim.enlist(id, magic.0, magic.1);
+    }
+    sim.set_stay_pick(squad(&["c", "d"]));
+    let both = vec![claw.0, claw.1, magic.0, magic.1];
+    assert!(sim.launch_nodes(defs[0], both, vec![], -1));
+    assert!(sim.launch_nodes(defs[1], vec![], squad(&["c"]), -1));
+    assert!(sim.launch_nodes(defs[2], vec![], squad(&["d"]), -1));
+    assert_eq!(part(&mut sim, defs[1]), Some((magic, 1)));
+    assert_eq!(part(&mut sim, defs[2]), Some((magic, 2)));
+}
+
+/// Номер отряда переживает сохранение.
+#[test]
+fn a_second_squad_survives_a_save() {
+    let (mut sim, team, _, second) = split();
+    assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));
+    let json = sim.save().expect("снимок");
+    let snap: serde_json::Value = serde_json::from_str(&json).expect("разбор");
+    let parts: Vec<_> = snap["entities"]
+        .as_array()
+        .expect("сущности")
+        .iter()
+        .filter_map(|e| e["mission"].get("part"))
+        .collect();
+    assert_eq!(parts, [&serde_json::json!([[team.0, team.1], 2])]);
+}
+
+/// Группа на автоповторе ждёт ушедших вторым отрядом: сбор у правила полный.
+#[test]
+fn a_rule_waits_for_the_second_squad() {
+    let (mut sim, team, first, second) = split();
+    assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));
+    while sim.mission_of(first).is_some() {
+        sim.tick_n(1);
+    }
+    sim.set_auto_raid(first as i32, team.0, team.1);
+    sim.tick_n(5);
+    assert!(sim.is_away("b"));
+    assert!(sim.mission_of(first).is_none(), "ждёт b");
+}

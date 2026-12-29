@@ -445,6 +445,16 @@ impl Sim {
         if units.iter().any(|id| rules.has_unit(id)) {
             return false;
         }
+        // Кот группы ходит с ней, а без неё — только остатком (§12.616).
+        let free = self.free_cats();
+        for id in units.iter().filter(|id| !free.contains(id)) {
+            if self
+                .unit_on_base(id)
+                .is_some_and(|e| self.world.get::<Enlisted>(e).is_some())
+            {
+                return false;
+            }
+        }
         self.launch_at(def, units, None, spot_of(site), true)
     }
 
@@ -851,15 +861,13 @@ impl Sim {
         } else {
             self.ready_crew(units)
         };
-        // Без группы «Пошарить» ходят только **свободные** (§12.349): кот из
-        // группы ходит с ней, кот, уже взятый на вылазку, — на неё. Названный занятый
-        // отклоняет заявку целиком: подрезать список значило бы решать за
+        // Кот, уже взятый на вылазку, идёт на неё (§12.349); кота группы отсеяла
+        // команда (`scavenge`). Названный занятый отклоняет заявку целиком: подрезать список значило бы решать за
         // игрока, кто пойдёт.
         if solo
-            && crew.iter().any(|&(e, _)| {
-                !grouped && self.world.get::<Enlisted>(e).is_some()
-                    || self.world.get::<Squad>(e).is_some()
-            })
+            && crew
+                .iter()
+                .any(|&(e, _)| self.world.get::<Squad>(e).is_some())
         {
             return None;
         }
@@ -974,6 +982,10 @@ impl Sim {
         };
         let workers = self.workers_field(&cats, &workers);
         self.worker_pick.remove(&def);
+        let part = match self.crew_key {
+            Some(_) => None,
+            None => self.part_of(&cats),
+        };
         let mission_e = self.world.spawn(Mission {
             def,
             node,
@@ -997,6 +1009,7 @@ impl Sim {
             solo,
             crew: self.crew_key,
             joined: Vec::new(),
+            part,
             workers,
             drained: 0,
             harmed: 0,

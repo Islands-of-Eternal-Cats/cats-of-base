@@ -696,6 +696,13 @@ impl Sim {
         let sites = self.world.resource::<SiteRules>();
         let home = sites.1;
         let route = to.map_or_else(Vec::new, |to| field_route(&sites.2, home, to));
+        let part = match teams.is_empty() {
+            true => {
+                let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
+                self.part_of(&cats)
+            }
+            false => None,
+        };
         let mission_e = self
             .world
             .spawn(Mission {
@@ -718,6 +725,7 @@ impl Sim {
                 solo: false,
                 crew: teams.first().copied(),
                 joined: teams.iter().skip(1).copied().collect(),
+                part,
                 workers: Vec::new(),
                 drained: 0,
                 harmed: 0,

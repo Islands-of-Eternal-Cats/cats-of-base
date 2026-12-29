@@ -154,7 +154,7 @@ impl Sim {
         }
         let max = self.world.resource::<MissionRules>().0[def].squad_max;
         let mut hands: Vec<String> = self
-            .free_cats()
+            .loose_cats()
             .into_iter()
             .filter(|id| {
                 self.unit_on_base(id)

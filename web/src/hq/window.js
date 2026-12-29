@@ -342,6 +342,12 @@ export function renderRaidWindow() {
   // Отряды и свободные идут вместе (§12.489, отменяет §12.391), но отряд в
   // деле смеси не берёт: ушёл ведущий — выбор остальных снимается.
   if ((!sel || sel.busy) && squadJoin.size) squadJoin.clear();
+  // Кто больше не свободен (ушёл, или его группа вернулась, §12.616), снимается.
+  const gone = [...nearbyPick].filter((id) => !(lastSnap.free ?? []).includes(id));
+  if (gone.length) {
+    for (const id of gone) nearbyPick.delete(id);
+    syncNearbyPick();
+  }
   if (sel?.busy && nearbyPick.size) {
     nearbyPick.clear();
     syncNearbyPick();

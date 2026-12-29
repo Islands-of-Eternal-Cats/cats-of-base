@@ -184,6 +184,7 @@ impl Sim {
                 rescue: rule.is_some_and(|r| r.rescue),
                 solo: m.solo && m.crew.is_none(),
                 joined: m.joined.clone(),
+                part: m.part.map(|((x, y), n)| (x, y, n)),
                 // С §12.277 связь в силу не входит: она режет дорогу, и в
                 // снимок едет числом уже срезанных тиков.
                 comms: m.saved,

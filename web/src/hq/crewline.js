@@ -212,10 +212,8 @@ export function crewList(snap, x, y) {
     // чем он занят, и красить его значило бы обещать, что после пробуждения он
     // куда-то пойдёт.
     const idle = mine && !e.away && unfit.has(e.id);
-    // Остаётся дома (§12.524): его сняли с вылазки, или группа ушла без него.
-    const left = mine && !e.away && !!raid && !raid.squad.includes(e.id);
+    // Остаётся дома (§12.524): его сняли с вылазки.
     const stay =
-      left ||
       (mine && crewStay.has(e.id)) ||
       !!(mine && ruleOfNode(node)?.home.includes(e.id));
     const taken = mine && !node?.busy && squadPicked(x, y);
@@ -239,9 +237,7 @@ export function crewList(snap, x, y) {
       : hurt
       ? "Ранен — на вылазку не берут, пока не заживёт"
       : node?.busy
-        ? left
-          ? "Остался дома: группа ушла без него"
-          : "Группа в деле: состав не меняют, есть только отзыв"
+        ? "Группа в деле: состав не меняют, есть только отзыв"
         : stay
           ? "Останется дома. Клик — взять на вылазку"
           : idle
@@ -285,7 +281,7 @@ export function crewList(snap, x, y) {
     // список ходил гармошкой под курсором (довод §12.172). Иерархия осталась:
     // причины — цветом, занятия про отряд — серым, прочее — бледным.
     // Занятие — мелко при имени (§12.556); что кот на вылазке, говорит плашка.
-    const word = stay && !left
+    const word = stay
       ? "останется дома"
       : e.away && !e.captive && !hurt
         ? node

@@ -56,6 +56,7 @@ import {
   tripWhere,
   untrustedRaid,
 } from "./raids.js";
+import { isSpare } from "./pick.js";
 import {
   cellOf,
   entranceLabel,
@@ -1207,9 +1208,10 @@ function raidCard(i, node) {
         cls,
         data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
       });
-  // Правило автовылазки (§12.67) — на весь собранный отряд (§12.525).
+  // Правило автовылазки (§12.67) — на весь собранный отряд (§12.525); остаток
+  // группы на правило не ставят (§12.616).
   const auto =
-    fm || autoGateHint("raids") || node.loose || !(node.crew ?? []).length
+    fm || autoGateHint("raids") || node.loose || [...nearbyPick].some(isSpare) || !(node.crew ?? []).length
       ? ""
       : `<button class="tool raid-icon raid-auto"` +
         ` data-key="auto${i}@${ax},${ay}" data-def="${i}" data-x="${ax}" data-y="${ay}"` +

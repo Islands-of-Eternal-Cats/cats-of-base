@@ -61,7 +61,7 @@ export function ledRaidOf(e) {
 
 // Имя вылазки: её отряд, а у свободных котов имени нет — тогда заказ.
 export function raidName(m) {
-  return nodeAt(m.x, m.y) ? raidHead(m).name : missionLabel(m.def);
+  return nodeAt(m.x, m.y) || partNode(m) ? raidHead(m).name : missionLabel(m.def);
 }
 
 // Чем кот занят — словами. Ключ считает ядро (`Busy::job`), текст живёт здесь,
@@ -231,6 +231,31 @@ export function tripTitle(m, who) {
   return `${who} — ${tripPhase(m)}${def ? `: ${def.label ?? ""}` : ""}`;
 }
 
+// Группа, чей остаток ушёл этой вылазкой вторым отрядом (§12.616).
+const partNode = (m) => (m.part ? nodeAt(m.part[0], m.part[1]) : null);
+
+// Номер отряда в имени — только когда отрядов с этим именем в деле несколько.
+// Остатку номер дало ядро, отряду самой группы — наименьший свободный.
+function partNo(m, n) {
+  const parts = missionsOut.filter((o) => o !== m && partNode(o) === n);
+  if (partNode(m)) {
+    const led = missionsOut.some((o) => nodeAt(o.x, o.y) === n);
+    return parts.length || led ? `-${m.part[2]}` : "";
+  }
+  if (!parts.length) return "";
+  let no = 1;
+  while (parts.some((o) => o.part[2] === no)) no++;
+  return `-${no}`;
+}
+
+// Вылазка, на которую кот группы ушёл не с ней (§12.616).
+export const apartRaid = (e) =>
+  e.crew_x === -1
+    ? undefined
+    : missionsOut.find(
+        (m) => m.squad.includes(e.id) && !missionHolds(m, e.crew_x, e.crew_y),
+      );
+
 // Кто ведёт вылазку (§12.469): отряд по имени первой группы; правило
 // и клик в штаб — у ведущего отряда, а у вылазки без отрядов — по её ключу.
 export function raidHead(m) {
@@ -240,14 +265,18 @@ export function raidHead(m) {
     ...(m.joined ?? []).map(([x, y]) => nodeAt(x, y)),
   ].filter(Boolean);
   // Имя отряду даёт первая группа, прочие — числом: «Лисы +2» (§12.524).
-  const [first] = teams;
+  const first = teams[0] ?? partNode(m);
   const own = new Set(first?.crew ?? []);
   const more = (m.squad ?? []).filter((id) => !own.has(id)).length;
   const name = first
-    ? first.name + (more ? ` +${more}` : "")
+    ? first.name + partNo(m, first) + (more ? ` +${more}` : "")
     : (m.squad ?? []).join(", ") || "Вылазка";
+  const all = first?.crew.length ?? 0;
+  const went = (m.squad ?? []).length;
   return {
     name,
+    // Неполная группа без чужих — «2 из 4» (§12.616).
+    some: first && !more && went < all ? `${went} из ${all}` : "",
     x: lead ? lead.x : NEARBY_X,
     y: lead ? lead.y : NEARBY_Y,
     auto: ruleOfRaid(m)?.def ?? -1,
@@ -492,7 +521,7 @@ export function looseNode(m) {
     ...(lastSnap?.outskirts ?? {}),
     x: m.x,
     y: m.y,
-    name: "Без группы",
+    name: partNode(m) ? raidHead(m).name : "Без группы",
     crew: m.squad ?? [],
     busy: true,
     loose: true,

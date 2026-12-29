@@ -781,17 +781,7 @@ impl Sim {
     /// `duration`, что замёрзнет на уходе (инвариант 14).
     pub(crate) fn nearby_snaps(&mut self) -> Vec<NearbySnap> {
         let rules = self.world.resource::<MissionRules>().0.clone();
-        let mut free: Vec<String> = {
-            let mut q = self
-                .world
-                .query::<(&UnitId, Has<Enlisted>, Has<Squad>, Has<Away>)>();
-            q.iter(&self.world)
-                .filter(|(_, enlisted, squad, away)| !enlisted && !squad && !away)
-                .map(|(u, ..)| u.0.clone())
-                .filter(|id| !self.world.resource::<AutoRaids>().has_unit(id))
-                .collect()
-        };
-        free.sort_unstable();
+        let free = self.free_cats();
         let mut out = Vec::new();
         for (def, rule) in rules.iter().enumerate().filter(|(_, r)| r.nearby) {
             if !rule.unlocked(
