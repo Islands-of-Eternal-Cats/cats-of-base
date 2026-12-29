@@ -1408,6 +1408,29 @@ fn a_launched_raid_keeps_the_linked_forecast() {
     assert!(linked > 0, "радист сел за рацию");
 }
 
+/// Собирающийся без заказа отряд показывает ту же дорогу, что обещала карточка «Дойти
+/// сюда» (§12.618): заказа нет, но путь есть.
+#[test]
+fn a_launched_sortie_keeps_the_go_card_road() {
+    let (mut sim, _) = sim_with_comms(2, 60);
+    off_call(&mut sim, &["a", "c"]);
+    let at = crate::sim::NEARBY_AT;
+    sim.set_go_aim(at.0, at.1, 4, 0);
+    sim.set_nearby_pick(squad(&["a"]));
+    let go = sim.go_snap().expect("карточка");
+    assert!(go.linked_road > 0 && go.linked_road < go.road);
+
+    assert!(sim.sortie(Vec::new(), squad(&["a"]), go.code));
+    let trip = sim.mission_snaps().remove(0);
+    assert!(!trip.away);
+    assert_eq!(trip.link, go.boost);
+    assert_eq!(
+        (trip.task_left, trip.road_span, trip.back_span),
+        (0, go.linked_road, go.linked_back)
+    );
+    assert_eq!(trip.eta, go.linked_road + go.linked_back);
+}
+
 /// Критический порог поднимает от рации, как от любой работы (§12.33, §12.591):
 /// иначе дежурный сидел бы до нуля и падал у приёмника.
 #[test]

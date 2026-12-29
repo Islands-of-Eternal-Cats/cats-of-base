@@ -268,9 +268,9 @@ pub(crate) fn trail(m: &Mission, len: i32, sites: &SiteRules) -> Trail {
             along: on_road(&m.field),
         };
     }
-    let (to, road) = match m.def {
-        NO_ORDER => (m.field.route.last().copied().unwrap_or(m.field.at), &[][..]),
-        _ => (
+    let (to, road) = match m.heading() {
+        Some(to) => (to, &[][..]),
+        None => (
             order_hex(sites, m.site, m.spot),
             order_road(sites, m.site, m.spot),
         ),

@@ -257,6 +257,12 @@ impl Mission {
         self.verdict.is_some()
     }
 
+    /// Куда собирается или идёт отряд без заказа; `None` — у него заказ.
+    pub(crate) fn heading(&self) -> Option<Hex> {
+        let field = &self.field;
+        (self.def == NO_ORDER).then(|| field.route.last().copied().unwrap_or(field.at))
+    }
+
     /// Работает ли этот кот отряда на заказе (§12.522) — или ждёт рядом.
     pub(crate) fn works(&self, id: &str) -> bool {
         self.workers.is_empty() || self.workers.iter().any(|w| w == id)

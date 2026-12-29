@@ -3,8 +3,9 @@
 use crate::components::*;
 use crate::hex::spot_code;
 use crate::missions::{
-    Crew, crew_danger, crew_force, crew_traits, duration, field_phase, field_work, guide_of,
-    guide_value, hex_len, led_time, linked_span, outcome, road_left, squad_label, trail, trip_left,
+    Crew, crew_danger, crew_force, crew_traits, duration, field_phase, field_road, field_work,
+    guide_of, guide_value, hex_len, led_time, linked_span, outcome, road_left, squad_label, trail,
+    trip_left,
 };
 use crate::relay::road_boost;
 use crate::sim::Sim;
@@ -409,7 +410,13 @@ fn trip_times(
                 linked_span(total - work, total, link),
             )
         }
-        None => (0, 0, total),
+        // Без заказа — дорога до гекса и домой, как в `Sim::go_snap` (§12.618).
+        None => m.heading().map_or((0, 0, total), |to| {
+            let (home, ground) = (sites.1, &sites.2);
+            let linked = |walk| linked_span(walk, walk, link);
+            let there = linked(field_road(ground, len, home, to));
+            (0, there, there + linked(field_road(ground, len, to, home)))
+        }),
     };
     Times {
         left,

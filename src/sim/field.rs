@@ -515,8 +515,7 @@ impl Sim {
 
     /// Куда собирается отряд без заказа; `None` — у него заказ.
     fn heading(&self, mission_e: Entity) -> Option<Hex> {
-        let m = self.world.get::<Mission>(mission_e)?;
-        (m.def == NO_ORDER).then(|| m.field.route.last().copied().unwrap_or(m.field.at))
+        self.world.get::<Mission>(mission_e)?.heading()
     }
 
     /// Приказ отряду: идти к заказу и выполнить его (§12.498). Ещё не вышел —

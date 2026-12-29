@@ -735,8 +735,12 @@ const turnedWarn = (m) =>
 // что несёт. О задании здесь ни слова (§12.582).
 function squadCard(m) {
   const reserve = tripReserve(m);
-  const [label, time] = !m.away
-    ? ["Срок", hoursText(m.eta)]
+  // Без заказа до выхода — та же «Дорога», что обещала «Дойти сюда» (§12.618).
+  const free = !m.away && m.def < 0;
+  const [label, time, tip] = !m.away
+    ? !free
+      ? ["Срок", hoursText(m.eta)]
+      : ["Дорога", hoursText(m.road_span), homeTip(m.back_span)]
     : onTask(m)
       ? ["Вернутся", `через ${hoursText(m.eta)}`]
       : ["До базы", hoursText(m.field.home)];
@@ -746,7 +750,12 @@ function squadCard(m) {
     alert: turnedWarn(m),
     crew: pipsRow(m.squad, (id) => facePip(id, [])),
     facts: [
-      [label, time, [tripLink(m)], reserve && `Запас хода ${reserve}`],
+      (!free || m.road_span > 0) && [
+        label,
+        time,
+        [tripLink(m)],
+        tip || (reserve && `Запас хода ${reserve}`),
+      ],
       // Приказа отряду не отдать — `field` пуст; у отработавших ноша и есть
       // `loot` (§12.546).
       ["Добыча", carriedChips(m.field?.carried ?? (raidDone(m) ? m.loot : []))],
