@@ -4,6 +4,8 @@ use crate::components::*;
 use crate::ground::{Ground, PLAIN_STEP};
 use crate::hex::Hex;
 
+use super::time::linked_span;
+
 /// Гекс, где делается заказ (§12.498): цель зачистки, иначе гекс участка,
 /// иначе гекс базы — заказ без места (вылазка за своим) делают у порога.
 pub(crate) fn order_hex(sites: &SiteRules, site: Option<usize>, spot: Option<Hex>) -> Hex {
@@ -311,8 +313,42 @@ pub(crate) fn trip_left(m: &Mission, len: i32, sites: &SiteRules) -> i32 {
     road_left(m, len, sites) + work
 }
 
+/// Сколько тиков осталось самому заказу у вышедшего отряда (§12.609): работа на
+/// месте и путь с караваном — его связь (`boost`) ускоряет. Дороги до места и домой
+/// здесь нет; ноль — отработали.
+pub(crate) fn task_left(field: &Field, len: i32, boost: i32) -> i32 {
+    if field.goal != Goal::Work {
+        return 0;
+    }
+    if field.working() {
+        return field.work;
+    }
+    let walk = walk_ticks(led_left(field, len));
+    field.work_span + linked_span(walk, walk, boost)
+}
+
+/// Сколько отряду ещё вести караван, в долях тика.
+fn led_left(field: &Field, len: i32) -> i32 {
+    match field.led.min(field.route.len()) as i32 {
+        0 => 0,
+        // Уже ведут: первый шаг пройден частью.
+        led if on_road(field) => field.step + (led - 1) * len,
+        led => led * len,
+    }
+}
+
+/// Сколько тиков вышедшему отряду идти до места заказа (§12.612); ноль — пришёл, ведёт
+/// караван или идёт не к заказу.
+pub(crate) fn road_there(field: &Field, len: i32, sites: &SiteRules, boost: i32) -> i32 {
+    if field.goal != Goal::Work || field.working() || on_road(field) {
+        return 0;
+    }
+    let walk = walk_ticks(units_left(&sites.2, len, field) - led_left(field, len));
+    linked_span(walk, walk, boost)
+}
+
 /// Сколько из `trip_left` — дорога: до места и обратно.
-pub(super) fn road_left(m: &Mission, len: i32, sites: &SiteRules) -> i32 {
+pub(crate) fn road_left(m: &Mission, len: i32, sites: &SiteRules) -> i32 {
     let field = &m.field;
     let there = walk_ticks(units_left(&sites.2, len, field));
     if field.goal == Goal::Home {
@@ -324,7 +360,7 @@ pub(super) fn road_left(m: &Mission, len: i32, sites: &SiteRules) -> i32 {
 
 /// Тик ходьбы (§12.498): `STRIDE` долей пути — сойти с подхода, гексы, новый
 /// подход (§12.530). Перебор идёт в следующий отрезок (§12.514).
-pub(super) fn advance(ground: &Ground, field: &mut Field, len: i32) {
+pub(crate) fn advance(ground: &Ground, field: &mut Field, len: i32) {
     let mut go = STRIDE;
     while go > 0 && field.moving() {
         if field.route.is_empty() {

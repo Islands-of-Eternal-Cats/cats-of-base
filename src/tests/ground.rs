@@ -4,7 +4,9 @@ use super::field::GATE;
 use super::*;
 use crate::ground::{Ground, PLAIN_STEP};
 use crate::hex::{Hex, board, hex_adjacent, hex_distance, hex_line};
-use crate::missions::STRIDE;
+use crate::missions::{
+    Crew, STRIDE, advance, hex_len, on_road, order_time, order_way, road_there, task_left,
+};
 
 const PACE: i32 = 4;
 
@@ -132,6 +134,88 @@ fn turning_back_on_the_road_keeps_the_walked_part() {
         assert_eq!(after.at, before.route[0], "числится в гексе, куда шёл");
         assert_eq!(after.step, half - before.step, "назад — пройденное");
     }
+}
+
+/// До выбора отряда заказ называет только своё время (§12.608): у каравана это путь
+/// с ним, у работы на месте — она одна, и дороги от базы нет ни у кого.
+#[test]
+fn an_order_without_a_squad_counts_only_its_own_time() {
+    let mut sim =
+        opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
+    let rules = sim.world.resource::<MissionRules>().0.clone();
+    let convoy = sim.mission_index("convoy").expect("караван");
+    let road = {
+        let sites = sim.world.resource::<SiteRules>();
+        sites.0[rules[convoy].site.expect("участок")].road.len() as i32
+    };
+    assert_eq!(rules[convoy].work, 0);
+    assert_eq!(sim.raid_gates(convoy).work_slow, road * sim.field_pace());
+    let hangar = sim.mission_index("hangar").expect("ангар");
+    let (work, squad) = (rules[hangar].work, rules[hangar].squad as i32);
+    assert_eq!(sim.raid_gates(hangar).work_slow, (work + squad - 1) / squad);
+}
+
+/// У каравана путь с ним — работа, а дорога — только до начала и домой (§12.610).
+#[test]
+fn leading_a_convoy_is_work_and_not_road() {
+    let mut sim =
+        opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
+    let def = sim.mission_index("convoy").expect("караван");
+    let led = sim.raid_gates(def).work_slow;
+    let span = sim.node_spans(GATE.0, GATE.1)[def];
+    assert!(0 < led && led < span);
+    assert_eq!(sim.node_work_spans(GATE.0, GATE.1)[def], led);
+    let (there, back) = sim.node_road_spans(GATE.0, GATE.1);
+    assert_eq!(there[def] + back[def], span - led);
+    assert!(there[def] < back[def], "начало дороги ближе её конца");
+}
+
+/// Остаток заказа у вышедшего отряда — без дороги к месту и домой (§12.609): стоит,
+/// пока идут, убывает по тику за делом и кончается вместе с ним.
+#[test]
+fn the_time_left_on_a_task_ignores_the_road() {
+    let sim = opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
+    let len = hex_len(sim.field_pace(), 0);
+    let def = sim.mission_index("convoy").expect("караван");
+    let site = sim.world.resource::<MissionRules>().0[def].site;
+    let sites = sim.world.resource::<SiteRules>().clone();
+    let field = Field {
+        at: sites.1,
+        goal: Goal::Work,
+        ..Default::default()
+    };
+    let rule = sim.world.resource::<MissionRules>().0[def].clone();
+    let (mut way, ..) = order_way(&rule, &sites, len, 0, &field, site, None);
+    let whole = order_time(&rule, &sites, sim.field_pace(), rule.squad, Crew::default());
+    let (mut walked, mut last) = (0, i32::MAX);
+    while way.moving() {
+        let left = task_left(&way, len, 0);
+        let there = road_there(&way, len, &sites, 0);
+        if on_road(&way) {
+            walked += 1;
+            assert_eq!(there, 0, "начало пройдено");
+            assert!(left <= whole && left > 0, "ведут: {left} из {whole}");
+        } else {
+            assert_eq!(left, whole, "идут к месту");
+            assert!(there > 0 && there < last, "дорога убывает: {there}");
+            last = there;
+        }
+        advance(&sites.2, &mut way, len);
+    }
+    assert!(
+        (walked - whole).abs() <= 1,
+        "вели {walked} тиков из {whole}"
+    );
+    let mut at_work = Field {
+        goal: Goal::Work,
+        work: 7,
+        work_span: 20,
+        ..Default::default()
+    };
+    assert_eq!(task_left(&at_work, len, 100), 7, "за работой — её остаток");
+    at_work.goal = Goal::Home;
+    at_work.work = 0;
+    assert_eq!(task_left(&at_work, len, 100), 0, "идут домой");
 }
 
 /// Караван идёт обычным шагом даже по дороге, а отпустивший его отряд — быстрым.

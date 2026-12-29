@@ -10,7 +10,6 @@ use crate::missions::{
     field_road, field_route, field_stay, field_way, field_work, gather_squad, on_road, order_way,
     outcome, readiness, stamina_of, take_order, turn_home,
 };
-use crate::relay::road_boost;
 use crate::save::note;
 use crate::sites::{aim_of, spot_danger};
 use crate::skills::{SKILL_RAID, level_of};
@@ -950,14 +949,7 @@ impl Sim {
             snap.crew = self.names_of(&cats);
             snap.crew.sort_unstable();
             snap.trails = self.traits_of(&cats).road_cut;
-            let key = self.world.get::<Mission>(mission_e).map(Mission::key);
-            snap.boost = road_boost(
-                self.links()
-                    .iter()
-                    .filter(|(at, ..)| Some(*at) == key)
-                    .map(|(.., gain)| gain)
-                    .sum(),
-            );
+            snap.boost = self.trip_boost(mission_e);
             if snap.home {
                 // Гекс базы у отряда снаружи — «Домой»: ворота `field_home`.
                 snap.road = road;
@@ -1039,10 +1031,19 @@ impl Sim {
         let traits = self.order_traits(&cats, &workers);
         let take = self.take_of(def, &rule, traits);
         let traits = traits.fielded(rule.abilities, self.abilities_active());
+        // Путь с караваном — это сам заказ, а не дорога к нему (§12.610).
+        let led = match spot {
+            None => crate::missions::led_time(&rule, self.world.resource::<SiteRules>(), pace),
+            Some(_) => 0,
+        };
+        // Со связью — как у заказа дома (§12.611); плата и ворота — без неё, с запасом.
+        let boost = self.order_boost(mission_e, &rule);
+        let linked = |walk| crate::missions::linked_span(walk, walk, boost);
         Some(FieldCast {
-            road,
-            back,
-            work: field_work(&rule, workers.len(), traits),
+            road: linked(road - led),
+            back: linked(back),
+            boost,
+            work: field_work(&rule, workers.len(), traits) + linked(led),
             workers: self.names_of(&workers),
             danger,
             force,
@@ -1054,6 +1055,19 @@ impl Sim {
             gather: take.gather,
             samples: take.samples,
         })
+    }
+
+    /// Связь на новом приказе (§12.611): ещё не вышедшие заведут заявку заново, а
+    /// заказ без стола дежурный не ведёт — то же условие, что у `node_order_boosts`.
+    fn order_boost(&mut self, mission_e: Entity, rule: &MissionRule) -> i32 {
+        let key = self.world.get::<Mission>(mission_e).map(Mission::key);
+        if !rule.needs_table()
+            && self.at_home(mission_e)
+            && key.is_some_and(|(x, y)| self.operator_lent_at(x, y))
+        {
+            return 0;
+        }
+        self.trip_boost(mission_e)
     }
 
     /// Приказ на каждую цель зачистки и каждое логово (§12.552, §12.596): ворота
@@ -1235,6 +1249,8 @@ impl Sim {
             .world
             .get::<Mission>(mission_e)
             .map_or_else(Vec::new, |m| m.got.clone());
+        let way = field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1;
+        let boost = self.trip_boost(mission_e);
         let snap = FieldSnap {
             live,
             goal: field.goal.tag().to_string(),
@@ -1246,7 +1262,7 @@ impl Sim {
             turned: field.turned,
             camp: field.camp,
             reserve,
-            home: field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1,
+            home: crate::missions::linked_span(way, way, boost),
             orders,
             spans,
             shorts,

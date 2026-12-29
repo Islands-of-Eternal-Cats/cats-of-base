@@ -1361,6 +1361,47 @@ fn a_loose_nearby_raid_is_promised_no_link() {
     assert_eq!(node.linked_spans[near], node.spans[near]);
     let far = near - 1;
     assert!(node.linked_spans[far] < node.spans[far]);
+    // Порознь — тот же срок, и короче становится только дорога (§12.610).
+    for def in [near, far] {
+        let (work, road) = (
+            node.work_spans[def],
+            node.road_spans[def] + node.back_spans[def],
+        );
+        assert_eq!(work + road, node.linked_spans[def]);
+        assert_eq!(work, node.spans[def] - node.roads[def]);
+    }
+}
+
+/// Время после отправки — то же, что обещал заказ (§12.611): со связью и у заявки, и
+/// у вышедшего отряда, пока радист в эфире.
+#[test]
+fn a_launched_raid_keeps_the_linked_forecast() {
+    let (mut sim, m) = sim_with_comms(2, 100);
+    sim.world.resource_mut::<MissionRules>().0[m].work = 40;
+    off_call(&mut sim, &["a", "c"]);
+    sim.set_nearby_pick(squad(&["a"]));
+    let node = sim.outskirts_snap();
+    let promised = (node.work_spans[m], node.road_spans[m], node.back_spans[m]);
+    assert!(promised.1 > 0 && promised.2 > 0);
+    assert!(node.linked_spans[m] < node.spans[m], "связь обещана");
+
+    assert!(sim.launch(m, squad(&["a"])));
+    let trip = sim.mission_snaps().remove(0);
+    assert!(!trip.away && trip.link > 0);
+    assert_eq!((trip.task_left, trip.road_span, trip.back_span), promised);
+    assert_eq!(trip.eta, promised.0 + promised.1 + promised.2);
+
+    let mut linked = 0;
+    for _ in 0..60 {
+        sim.tick_n(1);
+        let trip = sim.mission_snaps().remove(0);
+        if trip.away {
+            assert_eq!(trip.link, trip.boost, "вышли — считаем по эфиру");
+            assert_eq!(trip.eta < trip.left, trip.link > 0 && trip.left > 40);
+            linked += i32::from(trip.link > 0);
+        }
+    }
+    assert!(linked > 0, "радист сел за рацию");
 }
 
 /// Критический порог поднимает от рации, как от любой работы (§12.33, §12.591):

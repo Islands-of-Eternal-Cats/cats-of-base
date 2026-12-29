@@ -465,7 +465,7 @@ function crewGroups(sel) {
   const ruleBlocks = new Map(
     rulesOf().map((r) => [r.id, { r, teams: [], cats: [] }]),
   );
-  const eta = (m) => (m.away ? m.left : m.total);
+  const eta = (m) => m.eta;
   // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
   // встают строками под составом этого отряда, а не своей группой с той же
   // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.

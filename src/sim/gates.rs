@@ -5,7 +5,7 @@ use super::Sim;
 use crate::components::*;
 use crate::hex::spot_code;
 use crate::map::BaseMap;
-use crate::missions::{Crew, duration, nearest_exit, travel};
+use crate::missions::{Crew, nearest_exit, order_time};
 use crate::sites::{order_is_clear, targets_of};
 use crate::snapshot::RaidGates;
 use bevy_ecs::prelude::*;
@@ -67,11 +67,13 @@ impl Sim {
                 &rule,
             ),
             targets: targets.into_iter().map(spot_code).collect(),
-            // Медленный край срока — свойство заказа, а не отряда (§12.71): тем
-            // же `duration`, каким срок замёрзнет на уходе. Нужен там, где
-            // отряда ещё нет и считать не на кого.
-            span_slow: duration(&rule, rule.squad, Crew::default()),
-            road: travel(&rule, Crew::default()),
+            work_slow: order_time(
+                &rule,
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<FieldRules>().step(),
+                rule.squad,
+                Crew::default(),
+            ),
             drops: self.raid_drops(def),
             left: rule
                 .yields
@@ -85,7 +87,6 @@ impl Sim {
                 Vec::new()
             },
             room: self.nearby_room(def),
-            road_toll: self.walk_rate() * travel(&rule, Crew::default()),
             shared: self.raid_is_shared(def, &rule, None),
             reserve: self.reserve_snap(def, &rule),
         }

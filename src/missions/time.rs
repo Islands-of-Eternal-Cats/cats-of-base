@@ -3,13 +3,32 @@
 use crate::components::*;
 
 use super::crew::Crew;
-use super::route::{hex_len, leg_units, road_left, trip_left, walk_ticks};
+use super::route::{hex_len, leg_units, order_road, road_left, trip_left, walk_ticks};
 use super::verdict::capped_paws;
 
 /// Тиков работы на месте (§12.498) — та же работа, что `duration` делит на лапы
 /// (§12.70), без дороги. Ноль — исход считается в тик прихода.
 pub(crate) fn field_work(rule: &MissionRule, paws: usize, crew: Crew) -> i32 {
     duration(rule, paws, crew) - travel(rule, crew)
+}
+
+/// Собственное время заказа (§12.608, §12.610): работа на месте и путь с караваном.
+/// Дороги до места и домой здесь нет — она зависит от того, откуда пойдут. `step` —
+/// тиков на обычный гекс.
+pub(crate) fn order_time(
+    rule: &MissionRule,
+    sites: &SiteRules,
+    step: i32,
+    paws: usize,
+    crew: Crew,
+) -> i32 {
+    field_work(rule, paws, crew) + led_time(rule, sites, hex_len(step, crew.road_cut))
+}
+
+/// Сколько тиков ведут караван вдоль дороги участка (§12.601) обычным шагом `len`
+/// (`hex_len`); ноль — заказ делают в одной точке.
+pub(crate) fn led_time(rule: &MissionRule, sites: &SiteRules, len: i32) -> i32 {
+    walk_ticks(order_road(sites, rule.site, None).len() as i32 * len)
 }
 
 /// Дорога отряда в тиках (§12.256): «Знание троп» срезает свой процент. Это
@@ -23,6 +42,12 @@ pub(crate) fn field_work(rule: &MissionRule, paws: usize, crew: Crew) -> i32 {
 pub(crate) fn travel(rule: &MissionRule, crew: Crew) -> i32 {
     let (there, back) = leg_units(rule, crew.road_cut);
     walk_ticks(there) + walk_ticks(back)
+}
+
+/// Сколько из `travel` — путь с базы до места (§12.613), без каравана: вести его — уже
+/// сам заказ. `len` — обычный шаг отряда (`hex_len`).
+pub(crate) fn travel_there(rule: &MissionRule, sites: &SiteRules, len: i32, crew: Crew) -> i32 {
+    walk_ticks(leg_units(rule, crew.road_cut).0) - led_time(rule, sites, len)
 }
 
 /// Работа на месте в очках (§12.256): прибор сбора добавляет свой процент —

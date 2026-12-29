@@ -111,7 +111,8 @@ export function costFacts(def, share, road = 0) {
           `−${scaleText(toll + road, "energy_max")}`,
           [],
           toll > 0
-            ? `работа −${scaleText(toll, "energy_max")} · дорога до −${scaleText(road, "energy_max")}`
+            ? `работа −${scaleText(toll, "energy_max")}` +
+              (road > 0 ? ` · дорога до −${scaleText(road, "energy_max")}` : "")
             : "Дорога туда и домой",
         ]
       : null,

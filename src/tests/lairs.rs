@@ -515,11 +515,11 @@ fn every_lair_has_its_own_forecast() {
     // Дорога карточки — до гекса логова: три шага по пять тиков, туда и назад.
     assert_eq!(sim.node_terms(GATE.0, GATE.1).0[m], 30);
     assert_eq!(sim.node_spans(GATE.0, GATE.1)[m], 60);
+    assert_eq!(sim.node_work_spans(GATE.0, GATE.1)[m], 30);
     let gates = sim.raid_gates(m);
     assert_eq!(
-        (gates.road, gates.span_slow),
-        (30, 60),
-        "и до выбора состава"
+        gates.work_slow, 30,
+        "до выбора состава — одна работа, без дороги"
     );
 }
 

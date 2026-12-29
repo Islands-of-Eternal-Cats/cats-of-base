@@ -258,7 +258,7 @@ export function raidGate(i, node) {
       ? "эта группа её сейчас и ведёт — прогноз и отзыв в карточке выше"
       : `группа в деле: ${esc(missionLabel(mine.def))}` +
         (mine.away
-          ? ` — вернутся через ${mine.left}`
+          ? ` — вернутся через ${mine.eta}`
           : ` — ${tripPhase(mine)}`);
   // Отряд на автомиссии расписан (§12.400): на чужой заказ ядро его не
   // отпустит (`AutoRaids::of` в `launch_node` — тот же `auto`), пока игрок
@@ -419,7 +419,6 @@ export function raidGate(i, node) {
     hands,
     need,
     most,
-    span,
     danger,
     base: def.danger ?? 0,
     guide: lead ?? "",
@@ -602,12 +601,12 @@ function goCard(raid, node, bare = false) {
   return taskCard(
     {
       title,
-      span: road + back > 0 ? road : null,
-      notes: [
+      road,
+      roadNotes: [
         trailsNote(go.trails),
         road + back < go.road + go.back ? linkNote(go.boost) : "",
       ],
-      tip: `${road} туда` + (home ? "" : ` · домой ещё ${back}`),
+      roadTip: home ? "" : homeTip(back),
       stay: home ? null : go.stay,
       roadToll: go.road_toll,
     },
@@ -682,18 +681,21 @@ const linkNote = (boost, who = "") =>
 const trailsNote = (pct) => (pct > 0 ? `дорога −${pct} %: тропы` : "");
 
 // Кто ведёт вылазку по связи: до ухода — кого отдали на брифинг.
-function tripLink(m) {
-  const who = !m.away
-    ? (lastSnap?.entities ?? []).find(
+const tripRadio = (m) =>
+  !m.away
+    ? ((lastSnap?.entities ?? []).find(
         (e) => e.post_lent && e.post_x === m.x && e.post_y === m.y,
-      )?.id
+      )?.id ?? "")
     : m.boost > 0
       ? m.operator
       : "";
-  if (!who) return "";
+
+function tripLink(m) {
+  const who = tripRadio(m);
+  if (!who && !(m.link > 0)) return "";
   // На месте связь ничего не ускоряет.
   const road = !onTask(m) || m.phase !== "work";
-  return m.boost > 0 && road ? linkNote(m.boost, who) : `связь: ${esc(who)}`;
+  return m.link > 0 && road ? linkNote(m.link, who) : `связь: ${esc(who)}`;
 }
 
 const tripReserve = (m) =>
@@ -738,9 +740,9 @@ const turnedWarn = (m) =>
 function squadCard(m) {
   const reserve = tripReserve(m);
   const [label, time] = !m.away
-    ? ["Срок", hoursText(m.total)]
+    ? ["Срок", hoursText(m.eta)]
     : onTask(m)
-      ? ["Вернутся", `через ${hoursText(m.left)}`]
+      ? ["Вернутся", `через ${hoursText(m.eta)}`]
       : ["До базы", hoursText(m.field.home)];
   return cardHtml({
     title: esc(raidHead(m).name),
@@ -764,8 +766,7 @@ function tripCard(m) {
   const def = rankedDef(m.def, m.spot);
   const works = m.workers?.length ? m.workers : m.squad;
   const waits = m.squad.filter((id) => !works.includes(id));
-  const span = m.away ? m.left : m.total;
-  const reserve = tripReserve(m);
+  const begun = m.phase === "work" || m.along;
   const kept = (m.field?.kept ?? [])
     .map(([i, n]) => `${itemLabel(i)} ${n}`)
     .join(", ");
@@ -780,14 +781,11 @@ function tripCard(m) {
       danger: m.danger,
       base: m.danger_base,
       guide: m.guide,
-      span,
-      notes: [tripLink(m)],
-      tip: [
-        m.away ? `вернутся через ${span}` : `займёт ${span}`,
-        reserve && `запас хода ${reserve}`,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      work: m.task_left,
+      begun,
+      road: m.road_span,
+      roadNotes: [tripLink(m)],
+      roadTip: homeTip(m.back_span),
       take: m,
       lootShare: lootShare(m),
       lootTip: kept && `Уже собрали: ${kept}`,
@@ -1051,9 +1049,11 @@ function drainWarns(crew) {
 // чего в нём нет, того нет на экране; считает числа ядро (инвариант 14):
 //   `i`, `def`, `spot` — что за заказ и на каком гексе; без `def` дела на месте
 //   нет, и карточку называет `title`;
-//   `blank` — прогноза нет: идти некому или отряд занят;
+//   `blank` — прогноза нет: идти некому или отряд занят. Откуда пойдут,
+//   неизвестно, поэтому `road` тогда нет (§12.608);
 //   `share`, `failed`, `force`, `danger`, `base`, `guide` — чем кончится и отчего;
-//   `span`, `notes`, `tip` — срок, отчего он такой и разложение;
+//   `work`, `begun`, `workNotes` — время самого заказа, начат ли он, отчего
+//   столько; `road`, `roadNotes`, `roadTip` — дорога, отдельной строкой (§12.610);
 //   `stay` — сколько простоят на месте;
 //   `roadToll` — бодрость за дорогу; нет — цена решения уже принята;
 //   `take`, `lootShare`, `lootTip`, `sent` — добыча (`missionLoot`);
@@ -1071,7 +1071,12 @@ function taskCard(t, rest) {
         : "",
     facts: [
       def && strengthFact(t),
-      t.span != null && ["Срок", hoursText(t.span), t.notes, t.tip],
+      t.work > 0 && [
+        t.begun ? "Осталось" : "Работа",
+        hoursText(t.work),
+        t.workNotes ?? [],
+      ],
+      t.road > 0 && ["Дорога", hoursText(t.road), t.roadNotes, t.roadTip],
       stayFact(t.stay),
       ...(t.roadToll != null
         ? costFacts(def ?? {}, blank ? null : t.share, t.roadToll)
@@ -1096,6 +1101,9 @@ function orderTitle({ def, spot }) {
     (lair ? `: ${esc(lairLabel(lair).toLowerCase())}` : "");
   return wikiMark(`raid:${def.id ?? ""}`, "", name) || name;
 }
+
+// «Дорога» — только до места (§12.613): вернётся ли отряд сразу, решает игрок.
+const homeTip = (back) => (back > 0 ? `Домой ещё ${hoursText(back)}` : "");
 
 // Дойдя, отряд стоит, пока не прикажут или не кончится запас (`GoSnap::stay`).
 const stayFact = (stay) =>
@@ -1145,36 +1153,39 @@ function raidCard(i, node) {
   const force = cast ? cast.force : (node.powers?.[i] ?? node.force ?? 0);
   const next = node.powers_next?.[i] ?? force;
 
-  // Срок: число крупно, отчего он такой — мелко, разложение — в подсказке.
+  // Время: число крупно, отчего оно такое — мелко.
   const terms = !blank && !from && node.roads?.[i] != null;
-  const roadRaw = raids[i]?.road ?? def.travel ?? 0;
-  const roadN = from ? from.road : terms ? node.roads[i] : roadRaw;
-  const work = from ? from.work : terms ? node.works[i] : (def.work ?? 0);
-  const plain = cast
-    ? cast.road + cast.work
-    : hit && !blank
-      ? hit.span
-      : blank
-        ? (hit?.slow ?? raids[i]?.span_slow ?? g.span)
-        : g.span;
+  const workSpan = blank
+    ? (hit?.work_slow ?? raids[i]?.work_slow)
+    : cast
+      ? cast.work
+      : (hit?.work_span ?? node.work_spans?.[i]);
+  const roadSpan = blank ? 0 : from ? from.road : node.road_spans?.[i];
   const linked =
     !blank &&
-    !from &&
+    !cast &&
     node.operator_boost > 0 &&
     node.linked_spans?.[i] != null &&
     node.linked_spans[i] !== node.spans[i];
-  const span = linked ? node.linked_spans[i] : plain;
   const link = cast || blank || def.nearby || linked ? "" : linkSourceOf(node);
-  const notes = [
-    terms && roadN < roadRaw ? trailsNote(node.trails) : "",
-    linked ? linkNote(node.operator_boost, node.operator) : esc(link),
-    terms && work > (def.work ?? 0)
-      ? `работа +${Math.round((100 * (work - def.work)) / Math.max(1, def.work))} %: приборы`
+  // Надбавку приборов меряют в очках, а не в тиках.
+  const extra = terms ? node.works[i] - (def.work ?? 0) : 0;
+  const workNotes = [
+    extra > 0
+      ? `работа +${Math.round((100 * extra) / Math.max(1, def.work))} %: приборы`
       : "",
   ];
-  const roadToll = from
-    ? from.road_toll
-    : (!blank && node.road_tolls?.[i]) || raids[i]?.road_toll || 0;
+  const roadNotes = [
+    terms && node.roads[i] > 0 ? trailsNote(node.trails) : "",
+    cast?.boost > 0
+      ? linkNote(cast.boost, tripRadio(fm))
+      : linked
+        ? linkNote(node.operator_boost, node.operator)
+        : esc(link),
+  ];
+  const roadToll = blank
+    ? 0
+    : ((from ? from.road_toll : node.road_tolls?.[i]) ?? 0);
   // Что принесут: снаружи — по тем, кто снаружи, дома — по группе. Набор один
   // (`missions::order_take`).
   const take = blank
@@ -1241,12 +1252,11 @@ function raidCard(i, node) {
         !blank && !from && next !== force
           ? `Наденут приписанное — станет ${next}`
           : "",
-      span,
-      notes,
-      tip:
-        `${span}: дорога ${roadN}` +
-        (work > 0 ? `, работа ${work}` : "") +
-        (cast ? ` · домой ещё ${cast.back}` : ""),
+      work: workSpan,
+      workNotes,
+      road: roadSpan,
+      roadNotes,
+      roadTip: homeTip(from ? from.back : node.back_spans?.[i]),
       roadToll,
       take,
       lootTip: lootTip(def, i, node, !blank && !from),

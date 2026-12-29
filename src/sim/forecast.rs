@@ -185,6 +185,58 @@ impl Sim {
     /// Срок каждого заказа для отряда этого узла (§12.70) — цена до нажатия.
     /// Тем же выражением, каким срок замёрзнет на уходе.
     pub(crate) fn node_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
+        self.node_times(x, y, duration)
+    }
+
+    /// Сколько из `node_linked_spans` займёт сам заказ, тиками (§12.610): работа и
+    /// путь с караваном — его связь ускоряет, как всякую ходьбу.
+    pub(crate) fn node_work_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
+        let works = self.node_times(x, y, field_work);
+        let boosts = self.node_order_boosts(x, y);
+        let (cats, _) = self.order_crews(x, y);
+        let len = hex_len(
+            self.world.resource::<FieldRules>().step(),
+            self.traits_of(&cats).road_cut,
+        );
+        let sites = self.world.resource::<SiteRules>();
+        let orders = self.orders_now();
+        (works.iter().zip(orders.iter()).zip(boosts))
+            .map(|((work, rule), boost)| {
+                let led = crate::missions::led_time(rule, sites, len);
+                work + crate::missions::linked_span(led, led, boost)
+            })
+            .collect()
+    }
+
+    /// Дорога с базы до места и домой по каждому заказу (§12.613); вместе с
+    /// `node_work_spans` — ровно `node_linked_spans`.
+    pub(crate) fn node_road_spans(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<i32>) {
+        let works = self.node_work_spans(x, y);
+        let spans = self.node_linked_spans(x, y);
+        let boosts = self.node_order_boosts(x, y);
+        let (cats, _) = self.order_crews(x, y);
+        let crew = self.traits_of(&cats);
+        let len = hex_len(self.world.resource::<FieldRules>().step(), crew.road_cut);
+        let sites = self.world.resource::<SiteRules>();
+        let there: Vec<i32> = (self.orders_now().iter().zip(boosts))
+            .map(|(rule, boost)| {
+                let walk = crate::missions::travel_there(rule, sites, len, crew);
+                crate::missions::linked_span(walk, walk, boost)
+            })
+            .collect();
+        let back = (spans.iter().zip(works).zip(&there))
+            .map(|((span, work), there)| span - work - there)
+            .collect();
+        (there, back)
+    }
+
+    /// Время по каждому заказу для состава этого узла: `time` — срок или его часть.
+    fn node_times(
+        &mut self,
+        x: i32,
+        y: i32,
+        time: fn(&MissionRule, usize, Crew) -> i32,
+    ) -> Vec<i32> {
         let (cats, workers) = self.order_crews(x, y);
         let active = self.abilities_active();
         self.orders_now()
@@ -192,15 +244,15 @@ impl Sim {
             .zip(&workers)
             .map(|(r, w)| {
                 let traits = self.order_traits(&cats, w);
-                duration(r, w.len(), traits.fielded(r.abilities, active))
+                time(r, w.len(), traits.fielded(r.abilities, active))
             })
             .collect()
     }
 
     /// Слагаемые срока по каждому заказу для отряда этого узла (§12.256):
     /// `(дорога, работа)` **уже с тропами и сбором** — теми же `travel` и
-    /// `work`, из которых `duration` сложил `spans`. Вид пишет формулу срока, и
-    /// сырые числа рулсета в ней не сходились бы с итогом.
+    /// `work`, из которых `duration` сложил `spans`. ⚠️ Работа здесь в очках, а
+    /// не в тиках: время её — `node_work_spans`.
     pub(crate) fn node_terms(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<i32>) {
         let (cats, workers) = self.order_crews(x, y);
         let all = self.traits_of(&cats);
@@ -502,6 +554,7 @@ impl Sim {
         let rules = self.world.resource::<MissionRules>().0.clone();
         let active = self.abilities_active();
         let rate = self.walk_rate();
+        let boosts = self.node_order_boosts(x, y);
         let mut out = Vec::new();
         for (def, rule) in rules.iter().enumerate() {
             if !rule.targeted() {
@@ -536,16 +589,23 @@ impl Sim {
                 );
                 let crew = traits.fielded(rule.abilities, active);
                 let road = travel(&aimed, crew);
+                let span = duration(&aimed, workers[def].len(), crew);
+                let linked = |span| crate::missions::linked_span(road, span, boosts[def]);
+                let sites = self.world.resource::<SiteRules>();
+                let len = hex_len(self.world.resource::<FieldRules>().step(), crew.road_cut);
+                let there = crate::missions::travel_there(&aimed, sites, len, crew);
+                let there = crate::missions::linked_span(there, there, boosts[def]);
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
                     danger,
                     share: o.share,
                     failed: o.failed,
-                    span: duration(&aimed, workers[def].len(), crew),
-                    road,
-                    work: crate::missions::work(&aimed, crew),
-                    slow: duration(&aimed, rule.squad, Crew::default()),
+                    span: linked(span),
+                    road: there,
+                    back: linked(road) - there,
+                    work_span: field_work(&aimed, workers[def].len(), crew),
+                    work_slow: field_work(&aimed, rule.squad, Crew::default()),
                     road_toll: rate * road,
                 });
             }
@@ -624,6 +684,7 @@ impl Sim {
         // бы с кнопкой на первом же спящем.
         let fit = self.squad_is_fit(x, y);
         let (roads, works) = self.node_terms(x, y);
+        let (road_spans, back_spans) = self.node_road_spans(x, y);
         // Приборы и возможности — работников каждого заказа (§12.522), в шапке
         // отряда — всего состава.
         let (cats, workers) = self.order_crews(x, y);
@@ -669,6 +730,9 @@ impl Sim {
             },
             ready: self.ready_roster_of(x, y),
             spans: self.node_spans(x, y),
+            work_spans: self.node_work_spans(x, y),
+            road_spans,
+            back_spans,
             road_tolls: {
                 let rate = self.walk_rate();
                 roads.iter().map(|&r| rate * r).collect()
@@ -966,29 +1030,30 @@ impl Sim {
 
     /// Сроки заказов для отряда этой рации с её радистом (§12.278).
     fn node_linked_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
-        let boost = self.operator_boost_at(x, y);
+        let boosts = self.node_order_boosts(x, y);
         let spans = self.node_spans(x, y);
         let (roads, _) = self.node_terms(x, y);
+        (spans.iter().zip(roads).zip(boosts))
+            .map(|((&span, road), boost)| crate::missions::linked_span(road, span, boost))
+            .collect()
+    }
+
+    /// Насколько радист этого узла ускорит каждый заказ; ноль — его не ведут.
+    fn node_order_boosts(&mut self, x: i32, y: i32) -> Vec<i32> {
+        let boost = self.operator_boost_at(x, y);
         // Вылазку без стола дежурный не ведёт (§12.468, §12.541) — и обещать ей
         // связь нельзя; свой радист группы ведёт и её. Условие то же, каким
         // заявка решает, что стола не нужно.
         let loose: Option<Vec<String>> = ((x, y) == NEARBY_AT).then(|| self.nearby_pick.clone());
         let lent = self.operator_lent_at(x, y);
         let rules = self.world.resource::<MissionRules>();
-        spans
-            .iter()
-            .zip(roads.iter())
-            .enumerate()
-            .map(|(def, (&span, &road))| {
-                let solo = rules.0.get(def).is_some_and(|rule| match &loose {
+        (rules.0.iter())
+            .map(|rule| {
+                let solo = match &loose {
                     Some(units) => rule.free_may_go(units),
                     None => lent && !rule.needs_table(),
-                });
-                if solo {
-                    span
-                } else {
-                    crate::missions::linked_span(road, span, boost)
-                }
+                };
+                if solo { 0 } else { boost }
             })
             .collect()
     }

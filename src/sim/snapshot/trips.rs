@@ -3,8 +3,8 @@
 use crate::components::*;
 use crate::hex::{Hex, spot_code};
 use crate::missions::{
-    Crew, crew_danger, crew_force, crew_traits, duration, field_phase, guide_of, guide_value,
-    hex_len, outcome, squad_label, trail, trip_left,
+    Crew, crew_danger, crew_force, crew_traits, duration, field_phase, field_work, guide_of,
+    guide_value, hex_len, led_time, linked_span, outcome, road_left, squad_label, trail, trip_left,
 };
 use crate::relay::road_boost;
 use crate::sim::Sim;
@@ -34,7 +34,7 @@ impl Sim {
     }
 
     /// Вылазки — собирающиеся и ушедшие, с прогнозом по нынешнему составу.
-    pub(super) fn mission_snaps(&mut self) -> Vec<MissionSnap> {
+    pub(crate) fn mission_snaps(&mut self) -> Vec<MissionSnap> {
         // Полевой отряд (§12.498) — до основного блока: ворота считают
         // методы фасада, а там живые заёмы ресурсов.
         let fields: Vec<(Entity, Option<FieldSnap>, String)> = {
@@ -42,6 +42,9 @@ impl Sim {
             let all: Vec<Entity> = q.iter(&self.world).collect();
             all.into_iter().map(|e| self.field_snap(e)).collect()
         };
+        let links: Vec<(Entity, i32)> = (fields.iter())
+            .map(|&(e, ..)| (e, self.trip_boost(e)))
+            .collect();
         let mut missions = Vec::new();
         // Надбавка за очаг по каждому участку — снятая **числами**, а не
         // ссылкой: дальше идут `world.query`, а живой заём ресурса не даёт
@@ -155,6 +158,35 @@ impl Sim {
                 out.share = v.share;
                 out.failed = v.failed;
             }
+            // Время самого заказа (§12.609, §12.610): до выхода — всё, дальше — остаток. И
+            // оно, и дорога — со связью (§12.611).
+            let link = links.iter().find(|(l, _)| *l == e).map_or(0, |&(_, b)| b);
+            let left = trip_left(m, len, sites);
+            let (task_left, eta) = match rule {
+                _ if m.gone => {
+                    let task = match m.done() {
+                        true => 0,
+                        false => crate::missions::task_left(&m.field, len, link),
+                    };
+                    (task, linked_span(road_left(m, len, sites), left, link))
+                }
+                Some(r) => {
+                    let work = field_work(r, hands().count(), traits);
+                    let led = led_time(r, sites, len);
+                    let task = work + linked_span(led, led, link);
+                    (task, linked_span(span - work, span, link))
+                }
+                None => (0, span),
+            };
+            let road_span = match rule {
+                _ if m.done() => 0,
+                _ if m.gone => crate::missions::road_there(&m.field, len, sites, link),
+                Some(r) => {
+                    let walk = crate::missions::travel_there(r, sites, len, traits);
+                    linked_span(walk, walk, link)
+                }
+                None => 0,
+            };
             let (field, field_why) = fields
                 .iter()
                 .find(|(f, ..)| *f == e)
@@ -168,8 +200,13 @@ impl Sim {
                 // По нему вид узнаёт вылазку отряда и радиста на брифинге.
                 x: m.key().0,
                 y: m.key().1,
-                left: trip_left(m, len, sites),
+                left,
                 total: span,
+                eta,
+                link,
+                task_left,
+                road_span,
+                back_span: eta - task_left - road_span,
                 squad: mine().map(|(_, id, ..)| id.clone()).collect(),
                 workers: hands().map(|(_, id, ..)| id.clone()).collect(),
                 size: rule.map_or(0, |r| r.squad),

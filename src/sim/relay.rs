@@ -458,6 +458,25 @@ impl Sim {
         )
     }
 
+    /// Насколько связь ускорит дорогу этой вылазки (§12.611) — для прогноза: вышла —
+    /// по тому, кто держит связь сейчас, ещё собирается — по радисту, который сядет.
+    /// Без стола дежурного не зовут, своего радиста группы — зовут (`summon_operators`).
+    pub(crate) fn trip_boost(&mut self, mission_e: Entity) -> i32 {
+        let Some(m) = self.world.get::<Mission>(mission_e) else {
+            return 0;
+        };
+        let (key, gone, solo) = (m.key(), m.gone, m.solo);
+        if gone {
+            let held = self.links();
+            let gains = held.iter().filter(|(at, ..)| *at == key);
+            return road_boost(gains.map(|(.., gain)| gain).sum());
+        }
+        if solo && !self.has_operator(key) {
+            return 0;
+        }
+        self.operator_boost_at(key.0, key.1)
+    }
+
     /// Кто держит связь прямо сейчас, по `id`: ключ вылазки, кот и вклад за тик
     /// (§12.515). Сидит за рацией, без маршрута; стул брифинга — не эфир
     /// (§12.286). Тот же признак и тот же `duty_gain`, по которым копит

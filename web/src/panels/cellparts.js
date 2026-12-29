@@ -72,7 +72,7 @@ export function cellWork(snap, x, y, def) {
       const label = missionLabel(raid.def);
       out.push(
         raid.away
-          ? `«${esc(label)}» · вернутся через ${raid.left}`
+          ? `«${esc(label)}» · вернутся через ${raid.eta}`
           : `«${esc(label)}» — ${tripPhase(raid)}`,
       );
     }
