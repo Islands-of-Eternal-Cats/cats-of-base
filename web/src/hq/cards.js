@@ -1239,8 +1239,7 @@ function raidCard(i, node) {
       take,
       lootTip: lootTip(def, i, node, !blank && !live && !hit),
       standing: part(def.standing ?? 0),
-      // У названной с базы цели известность — её ступени, а не слабейшей.
-      fame: part((hit && !live ? null : take?.fame) ?? def.fame ?? 0),
+      fame: part(take?.fame ?? def.fame ?? 0),
     },
     {
       ...(empty && !quiet ? NOBODY : {}),

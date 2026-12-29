@@ -581,6 +581,7 @@ impl Sim {
                 let len = hex_len(self.world.resource::<FieldRules>().step(), crew.road_cut);
                 let there = crate::missions::travel_there(&aimed, sites, len, crew);
                 let there = crate::missions::linked_span(there, there, boosts[def]);
+                let take = self.take_of(def, &rule, traits);
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
@@ -593,6 +594,10 @@ impl Sim {
                     work: field_work(&aimed, workers[def].len(), crew),
                     work_slow: field_work(&aimed, rule.squad, Crew::default()),
                     road_toll: rate * road,
+                    loot: take.loot,
+                    fame: take.fame,
+                    gather: take.gather,
+                    samples: take.samples,
                 });
             }
         }

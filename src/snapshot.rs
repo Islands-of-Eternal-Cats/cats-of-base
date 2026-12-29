@@ -887,6 +887,12 @@ pub(crate) struct AimSnap {
     pub(crate) work_slow: i32,
     /// Потолок платы бодростью за эту дорогу (§12.507): базовая ставка ходьбы.
     pub(crate) road_toll: i32,
+    /// Что принесут отсюда — как в `Forecast`, но по этой цели (§12.614): у
+    /// логова добыча и известность своей ступени.
+    pub(crate) loot: Vec<(usize, i32)>,
+    pub(crate) fame: i32,
+    pub(crate) gather: i32,
+    pub(crate) samples: i32,
 }
 
 /// Участок внешнего мира и очаг на нём (§12.198).

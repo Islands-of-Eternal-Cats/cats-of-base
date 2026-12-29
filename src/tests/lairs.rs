@@ -523,6 +523,35 @@ fn every_lair_has_its_own_forecast() {
     );
 }
 
+/// Добыча и известность в прогнозе цели — её ступени (§12.614): общий прогноз
+/// заказа — о слабейшем логове, и карточка сильного обещала его образцы.
+#[test]
+fn every_lair_forecasts_its_own_loot() {
+    let (mut sim, m) = lair_world();
+    sim.put_lair(CAMPS[0], 3, true);
+    sim.put_lair(CAMPS[1], 1, true);
+    // Добыча логов — образцы, прибор есть у каждого из трёх.
+    let tool = 1;
+    sim.set_item_traits(0, 0, false, true);
+    sim.set_item_traits(tool, 10, false, false);
+    for id in ["a", "b", "c"] {
+        sim.put_gear(id, &[tool]);
+        assert!(sim.enlist(id, GATE.0, GATE.1));
+    }
+    let take = |sim: &mut Sim, at: Hex| {
+        let aims = sim.node_aims(GATE.0, GATE.1);
+        let a = aims.iter().find(|a| a.def == m && a.spot == spot_code(at));
+        let a = a.expect("прогноз цели");
+        (a.loot.clone(), a.fame, a.gather, a.samples)
+    };
+    assert_eq!(take(&mut sim, CAMPS[0]), (vec![(0, 9)], 20, 100, 10));
+    assert_eq!(take(&mut sim, CAMPS[1]), (vec![(0, 2)], 5, 100, 10));
+    // Прибор у одного из трёх — треть запаса той же ступени.
+    sim.put_gear("b", &[]);
+    sim.put_gear("c", &[]);
+    assert_eq!(take(&mut sim, CAMPS[0]), (vec![(0, 2)], 20, 33, 10));
+}
+
 /// Отряд снаружи видит прогноз каждого логова своим: ворота и числа приказа — по
 /// названной цели, а не по слабейшей.
 #[test]
