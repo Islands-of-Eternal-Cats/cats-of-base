@@ -1181,23 +1181,18 @@ pub(crate) fn work_hauls(
                     let mut left = miss;
                     less_incoming(&mut left, &brought(target));
                     less_booked(&mut left, &stacks, &deals);
-                    let taken = take_needed(
+                    fetch(
                         &mut commands,
                         &mut stacks,
                         &mut things,
-                        cat_e,
-                        &worked_cells(&map, &rules, (pos.x, pos.y)),
+                        &map,
+                        &rules,
+                        &held,
+                        (cat_e, (pos.x, pos.y), carry),
                         &left,
-                        carry,
+                        haul.to,
+                        cell,
                     );
-                    let Some(taken) = taken else {
-                        commands.entity(cat_e).remove::<Haul>();
-                        continue;
-                    };
-                    let reach = Reach::all(&map, &rules, (pos.x, pos.y));
-                    let tile = map.tile_at(cell.0, cell.1);
-                    let spot = build_spot(&map, &rules, &reach, cell, tile, None, &held);
-                    carry_on(&mut commands, cat_e, haul.to, taken, &reach, spot);
                     continue;
                 };
 
@@ -1229,23 +1224,18 @@ pub(crate) fn work_hauls(
                 let Some(load) = load else {
                     let mut miss = vec![(deal.item, left)];
                     less_incoming(&mut miss, &brought(deal_e));
-                    let taken = take_needed(
+                    fetch(
                         &mut commands,
                         &mut stacks,
                         &mut things,
-                        cat_e,
-                        &worked_cells(&map, &rules, (pos.x, pos.y)),
+                        &map,
+                        &rules,
+                        &held,
+                        (cat_e, (pos.x, pos.y), carry),
                         &miss,
-                        carry,
+                        haul.to,
+                        deal.cell,
                     );
-                    let Some(taken) = taken else {
-                        commands.entity(cat_e).remove::<Haul>();
-                        continue;
-                    };
-                    let reach = Reach::all(&map, &rules, (pos.x, pos.y));
-                    let tile = map.tile_at(deal.cell.0, deal.cell.1);
-                    let spot = build_spot(&map, &rules, &reach, deal.cell, tile, None, &held);
-                    carry_on(&mut commands, cat_e, haul.to, taken, &reach, spot);
                     continue;
                 };
 
@@ -1579,6 +1569,33 @@ fn carry_on(
         )),
         None => cat.remove::<Haul>(),
     };
+}
+
+/// Взять из-под лап недостающее (`left`) и понести в ячейку `cell` — станку,
+/// лаборатории или на пост. Нечего взять — задача отпущена. Чужой груз в пути и
+/// бронь вычитает вызвавший: продаже собственная бронь не помеха (§12.50).
+/// Площадка сюда не ходит — она ещё добирает по дороге (§12.466).
+fn fetch(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    things: &mut ThingsMut,
+    map: &BaseMap,
+    rules: &TileRules,
+    held: &[(i32, i32)],
+    (cat, at, carry): (Entity, (i32, i32), Option<&Carry>),
+    left: &[(usize, i32)],
+    to: HaulTo,
+    cell: (i32, i32),
+) {
+    let worked = worked_cells(map, rules, at);
+    let Some(taken) = take_needed(commands, stacks, things, cat, &worked, left, carry) else {
+        commands.entity(cat).remove::<Haul>();
+        return;
+    };
+    let reach = Reach::all(map, rules, at);
+    let tile = map.tile_at(cell.0, cell.1);
+    let spot = build_spot(map, rules, &reach, cell, tile, None, held);
+    carry_on(commands, cat, to, taken, &reach, spot);
 }
 
 /// Поправить заполненность клетки в счёте `work_hauls`: взятое — минусом.
