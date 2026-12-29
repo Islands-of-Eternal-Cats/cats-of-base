@@ -17,7 +17,8 @@ export let wheelGesture = null; // { kind, at }
 
 export function wheelKind(e) {
   if (e.ctrlKey) return "pinch";
-  // Firefox отдаёт колесо мыши строками, трекпад — пикселями.
+  // Firefox отдаёт колесо мыши строками, трекпад — пикселями. Строки он шлёт,
+  // только если `deltaMode` прочли раньше дельт, — порядок здесь значим.
   if (e.deltaMode !== 0) return "mouse";
   // Chrome и Safari: у трекпада устаревший `wheelDeltaY` ровно −3·deltaY, у
   // мыши — кратен 120. Firefox поле тоже знает, но отвечает и на мышь, и на

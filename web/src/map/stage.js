@@ -136,6 +136,10 @@ export async function initStage() {
     resizeTo: stageEl,
     resolution: window.devicePixelRatio || 1,
     autoDensity: true,
+    // Колесо ведёт камера, а не Pixi: его слушатель читает `deltaY` раньше
+    // `deltaMode`, и Firefox отдаёт мышь пикселями — `wheelKind` принял бы её
+    // за трекпад, и карта ехала бы вместо зума (§12.321).
+    eventFeatures: { wheel: false },
   });
   stageEl.appendChild(app.canvas);
   // Отладка вида (только dev): снимок мира крупным планом из консоли.
