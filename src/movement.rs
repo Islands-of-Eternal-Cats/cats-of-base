@@ -131,7 +131,18 @@ fn repath(map: &BaseMap, rules: &TileRules, path: &mut Path, from: (i32, i32)) {
 ///
 /// Задержка ложится на клетку, **в которую** кот шагает: он пробирается через
 /// кучу. Так замедление видно там же, где видна куча.
-pub(crate) fn note_clutter(mut map: ResMut<BaseMap>, stacks: Query<(&Position, &Stack)>) {
+///
+/// Здесь же забываются обходы, если сменились правила тайлов (§12.607): карта о
+/// них не знает, а `solid` решает, где пройти. В партии правила не меняются, их
+/// двигают тесты.
+pub(crate) fn note_clutter(
+    mut map: ResMut<BaseMap>,
+    rules: Res<TileRules>,
+    stacks: Query<(&Position, &Stack)>,
+) {
+    if rules.is_changed() {
+        map.walks.forget();
+    }
     let mut clutter: Vec<((i32, i32), i32)> = Vec::new();
     for (pos, stack) in &stacks {
         if stack.count <= 0 {

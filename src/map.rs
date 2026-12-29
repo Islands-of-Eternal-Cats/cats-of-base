@@ -7,6 +7,7 @@
 use bevy_ecs::prelude::Resource;
 
 use crate::components::TileRules;
+use crate::path::Walks;
 
 /// Порядок обхода соседей. Фиксирован: от него зависит детерминизм выбора
 /// клетки в системах (§11 concept.md).
@@ -61,6 +62,10 @@ pub(crate) struct BaseMap {
     /// (`Reach`), — и оба уже держат `&BaseMap`; вторая выборка куч у одного
     /// из них разошлась бы с первой на тик.
     pub(crate) drag: Vec<u8>,
+    /// Обходы карты, посчитанные с её последней перемены (§12.607). Живут
+    /// здесь, потому что сбрасывать их обязаны ровно те, кто карту меняет:
+    /// `set`, `set_drag` и загрузка партии. В снимок не идут.
+    pub(crate) walks: Walks,
 }
 
 /// Чистый темп шага в тиках: тик, в который кот переставляет лапы, плюс период
@@ -76,6 +81,7 @@ impl BaseMap {
             version: 0,
             ever: Vec::new(),
             drag: vec![0; (width * height) as usize],
+            walks: Walks::default(),
         }
     }
 
@@ -114,18 +120,19 @@ impl BaseMap {
     }
 
     /// Переписать завал целиком: `cells` — пары (клетка, задержка), прочие
-    /// клетки чисты. Версию не трогает намеренно (см. `drag`).
+    /// клетки чисты. Версию не трогает намеренно (см. `drag`), а посчитанные
+    /// обходы забывает, только если завал и вправду другой: зовут её каждый
+    /// тик, и на спокойной базе обходы живут, пока кучи лежат (§12.607).
     pub(crate) fn set_drag(&mut self, cells: impl IntoIterator<Item = ((i32, i32), u8)>) {
-        let n = (self.width * self.height) as usize;
-        if self.drag.len() != n {
-            self.drag = vec![0; n];
-        } else {
-            self.drag.fill(0);
-        }
+        let mut drag = vec![0; (self.width * self.height) as usize];
         for ((x, y), d) in cells {
             if let Some(i) = self.index(x, y) {
-                self.drag[i] = d;
+                drag[i] = d;
             }
+        }
+        if drag != self.drag {
+            self.drag = drag;
+            self.walks.forget();
         }
     }
 
@@ -173,6 +180,7 @@ impl BaseMap {
             Some(i) if self.cells[i] != tile => {
                 self.cells[i] = tile;
                 self.version += 1;
+                self.walks.forget();
                 self.note_erected(tile);
                 true
             }

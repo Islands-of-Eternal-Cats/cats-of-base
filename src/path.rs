@@ -2,7 +2,8 @@
 //! проходимых клеток (Дейкстра; §12.249).
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use crate::components::TileRules;
 use crate::map::{BaseMap, WALK_DIRS};
@@ -25,7 +26,12 @@ use crate::map::{BaseMap, WALK_DIRS};
 /// Проходимость **стартовой** клетки не требуется — на этом свойстве держится
 /// выход кота из ямы (шаг наружу из пустоты) и, с §12.142, сход с полки,
 /// на которой кот остался от старого сохранения. Менять осторожно.
-pub(crate) struct Reach {
+///
+/// Копия дешёвая: дерево общее (`Arc`), его держит и `Walks`.
+#[derive(Clone)]
+pub(crate) struct Reach(Arc<Tree>);
+
+struct Tree {
     width: i32,
     start: usize,
     /// Предыдущая клетка на кратчайшем пути; -1 — клетка не достигнута.
@@ -34,10 +40,46 @@ pub(crate) struct Reach {
     dist: Vec<i32>,
 }
 
+/// Сколько обходов помнить разом. Обход карты 48×32 весит 12 КБ, а стартовых
+/// клеток у идущих котов набирается на всю карту: без предела память росла бы
+/// до первой перемены карты.
+const WALKS_MAX: usize = 256;
+
+/// Полные обходы, посчитанные с последней перемены карты, по стартовой клетке
+/// (§12.607). Одного и того же кота за тик меряют все раздатчики подряд, а
+/// потом ещё снимок, — и ответ им нужен один.
+///
+/// Порядок `HashMap` ни на что не влияет: его спрашивают только по ключу. Что
+/// нашлось и что посчитано заново, даёт одно и то же дерево, поэтому предел
+/// детерминизма не трогает (§11). `Mutex` — ради `Resource`, поток здесь один.
+#[derive(Default)]
+pub(crate) struct Walks(Mutex<HashMap<(i32, i32), Reach>>);
+
+impl Walks {
+    /// Забыть всё: карта, завал или правила тайлов стали другими.
+    pub(crate) fn forget(&mut self) {
+        self.0.get_mut().expect("обходы").clear();
+    }
+
+    fn get_or(&self, start: (i32, i32), walk: impl FnOnce() -> Reach) -> Reach {
+        let mut known = self.0.lock().expect("обходы");
+        if let Some(reach) = known.get(&start) {
+            return reach.clone();
+        }
+        let reach = walk();
+        if known.len() >= WALKS_MAX {
+            known.clear();
+        }
+        known.insert(start, reach.clone());
+        reach
+    }
+}
+
 impl Reach {
-    /// Обход всей достижимой области.
+    /// Обход всей достижимой области. Повторный — из `Walks`.
     pub(crate) fn all(map: &BaseMap, rules: &TileRules, start: (i32, i32)) -> Self {
-        Self::explore(map, rules, start, None)
+        map.walks
+            .get_or(start, || Self::explore(map, rules, start, None))
     }
 
     /// Обход с ранним выходом: как только цель **снята с кучи** (её цена уже
@@ -60,7 +102,7 @@ impl Reach {
         let (w, h) = (map.width, map.height);
         let start_i = (start.1 * w + start.0) as usize;
         let stop_i = stop_at.map(|(x, y)| (y * w + x) as usize);
-        let mut r = Reach {
+        let mut r = Tree {
             width: w,
             start: start_i,
             came: vec![-1; (w * h) as usize],
@@ -69,7 +111,7 @@ impl Reach {
         r.came[start_i] = start_i as i32;
         r.dist[start_i] = 0;
         if stop_i == Some(start_i) {
-            return r;
+            return Reach(Arc::new(r));
         }
 
         // Куча по (цена, индекс): при равной цене первой снимается меньшая
@@ -83,7 +125,7 @@ impl Reach {
             }
             done[ci] = true;
             if stop_i == Some(ci) {
-                return r;
+                return Reach(Arc::new(r));
             }
             let (cx, cy) = ((ci as i32) % w, (ci as i32) / w);
             for (dx, dy) in WALK_DIRS {
@@ -104,16 +146,23 @@ impl Reach {
                 heap.push(Reverse((next, ni)));
             }
         }
-        r
+        Reach(Arc::new(r))
+    }
+
+    /// То же самое дерево, а не равное: обход взят готовым.
+    #[cfg(test)]
+    pub(crate) fn same_walk(&self, other: &Reach) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Тиков пути до клетки; `None` — недостижима (или вне карты).
     pub(crate) fn dist_at(&self, x: i32, y: i32) -> Option<i32> {
-        if x < 0 || y < 0 || x >= self.width {
+        if x < 0 || y < 0 || x >= self.0.width {
             return None;
         }
-        self.dist
-            .get((y * self.width + x) as usize)
+        self.0
+            .dist
+            .get((y * self.0.width + x) as usize)
             .copied()
             .filter(|&d| d >= 0)
     }
@@ -122,11 +171,12 @@ impl Reach {
     /// клетки); для цели, равной старту, — пустой.
     pub(crate) fn path_to(&self, x: i32, y: i32) -> Option<Vec<(i32, i32)>> {
         self.dist_at(x, y)?;
+        let tree = &*self.0;
         let mut path = Vec::new();
-        let mut cur = (y * self.width + x) as usize;
-        while cur != self.start {
-            path.push(((cur as i32) % self.width, (cur as i32) / self.width));
-            cur = self.came[cur] as usize;
+        let mut cur = (y * tree.width + x) as usize;
+        while cur != tree.start {
+            path.push(((cur as i32) % tree.width, (cur as i32) / tree.width));
+            cur = tree.came[cur] as usize;
         }
         Some(path)
     }

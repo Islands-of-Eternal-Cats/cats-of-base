@@ -30,4 +30,6 @@ default-features = false
 features = ["debug"]
 
 [profile.release]
-opt-level = "s"
+# На скорость, а не на размер (§12.607): тик и снимок быстрее на 20–30 %,
+# wasm тяжелее на мегабайт.
+opt-level = 3
