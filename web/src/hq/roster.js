@@ -732,6 +732,13 @@ function crewGroups(sel) {
     // Ушедший свободный кот отмечаться не может, зато его отряду можно
     // приказать (§12.531): клик по строке выбирает вылазку, как у кота группы.
     const orders = !!trip && takesOrders(trip);
+    // Специалист сидит дома, пока его не отметили: «поведёт он» ему не
+    // предлагаем, а реакция и так видна в строке (§12.617).
+    const compass = out
+      ? guideMark(e, Infinity, null, out.guide)
+      : spec && !on
+        ? ""
+        : guideMark(e, led, null, guide);
     const pick =
       (orders
         ? `<button class="tool crew-pick" data-x="${trip.x}" data-y="${trip.y}"`
@@ -741,7 +748,7 @@ function crewGroups(sel) {
       portraitHtml(e.sprite, "crew-face", catFacts(e)) +
       '<span class="crew-text">' +
       `<span class="crew-id"><b>${esc(e.id)}</b>${
-        out ? guideMark(e, Infinity, null, out.guide) : guideMark(e, led, null, guide)
+        compass
       }` +
       (noteText
         ? `<i class="crew-note${stranded || unready || wounded.has(e.id) ? " bad" : ""}"` +
