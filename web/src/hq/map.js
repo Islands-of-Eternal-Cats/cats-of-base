@@ -28,7 +28,7 @@ import {
 import { setSpeed } from "../toolbar/speed.js";
 import { costChips } from "../ui/glyph.js";
 import { esc, plural } from "../ui/text.js";
-import { SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";
+import { HEX_R, SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";
 import {
   goAim,
   hasTasks,
@@ -99,7 +99,7 @@ function syncArea() {
   const key = blightArea.map((c) => c.join(",")).join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
-  const r = SITE_STEP / Math.sqrt(3);
+  const r = HEX_R;
   layer.setAttribute(
     "d",
     blightArea
@@ -133,7 +133,7 @@ function syncCells() {
       .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
-  const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  const r = HEX_R * 0.92;
   layer.innerHTML = list
     .map((c) => {
       const [x, y] = siteHexPx(c.at);
@@ -183,7 +183,7 @@ function syncLairs() {
         `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
         (l.known
           ? `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
-            siteGlyph("lair", SITE_R * 0.84) +
+            siteGlyph("lair", SITE_R * 0.7) +
             siteName(lairLabel(l), SITE_R + 18, `ступень ${l.rank}`)
           : `<text class="map-lair-mark" y="7">?</text>`) +
         CLAIM +
@@ -214,7 +214,7 @@ function syncSpreads() {
     .join(";");
   if (layer.dataset.key !== key) {
     layer.dataset.key = key;
-    const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+    const r = HEX_R * 0.92;
     layer.innerHTML = list
       .map(({ st }) => {
         const [ax, ay] = siteHexPx(st.step_path[0]);
@@ -268,7 +268,7 @@ export function syncGoMark() {
     return;
   }
   const [x, y] = siteHexPx(aim);
-  const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  const r = HEX_R * 0.92;
   layer.innerHTML =
     `<path class="map-go-cell" transform="translate(${x.toFixed(1)},${y.toFixed(1)})"` +
     ` d="${siteHex(r)}"/>`;
@@ -288,7 +288,7 @@ export function syncReach() {
   const key = `${list.map(([, code]) => code)}|${list.length ? placeTip(list[0][0]) : ""}`;
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
-  const r = (SITE_STEP / Math.sqrt(3)) * 0.92;
+  const r = HEX_R * 0.92;
   layer.innerHTML = list
     .map(([at]) => {
       const [x, y] = siteHexPx(at);
@@ -331,7 +331,7 @@ function syncPlaces(going) {
 
 const hexOf = (el) => el.dataset.hex.split(",").map(Number);
 
-const CLAIM = `<g class="map-claim" transform="translate(${SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none"></g>`;
+const CLAIM = `<g class="map-claim" transform="translate(${SITE_R * 0.7},${-SITE_R * 0.7})" style="display:none"></g>`;
 
 // Перекрасить карту под нынешний снимок. Узлы уже стоят (`buildSiteGraph`),
 // меняются только заливка, ступень, метка отряда и подпись под графом.
@@ -643,22 +643,21 @@ export function buildSiteGraph(holder) {
   //
   // Гексы поля даёт ядро (`meta.board`, §12.597): дальше отряд не ходит, и
   // сетки там нет. Поле шире участков: камера ходит по нему свободно (§12.556).
-  const hexR = SITE_STEP / Math.sqrt(3);
   const board = (meta.board ?? []).map((c) => P(hexXY(c)));
   const onBoard = new Set((meta.board ?? []).map(String));
   const [xs, ys] = [board.map((p) => p[0]), board.map((p) => p[1])];
   const world = {
     x: Math.min(...xs) - SITE_STEP / 2,
-    y: Math.min(...ys) - hexR,
+    y: Math.min(...ys) - HEX_R,
   };
   world.w = Math.max(...xs) + SITE_STEP / 2 - world.x;
-  world.h = Math.max(...ys) + hexR - world.y;
+  world.h = Math.max(...ys) + HEX_R - world.y;
   const fieldBox = `x="${world.x}" y="${world.y}" width="${world.w}" height="${world.h}"`;
   const field =
     `<rect class="map-field" ${fieldBox}/>` +
     // Местность — между полем и сеткой (§12.305): клетки масштаба читаются поверх.
     `<image class="map-terrain" href="${terrainTexture(...SITE_LAND)}" ${fieldBox} preserveAspectRatio="xMidYMid slice" pointer-events="none"/>` +
-    `<path class="map-gridline" pointer-events="none" d="${board.map((p) => siteHex(hexR, p)).join(" ")}"/>`;
+    `<path class="map-gridline" pointer-events="none" d="${board.map((p) => siteHex(HEX_R, p)).join(" ")}"/>`;
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">` +
     field +
@@ -676,15 +675,11 @@ export function buildSiteGraph(holder) {
     // Пунктир пути, пока цель только выбрана (§12.511): как у ушедшего отряда.
     `<g class="map-plan"><polyline class="map-plan-path"/></g>` +
     roads +
-    // Куда расползётся очаг (§12.437): над дорогами, под кружками.
-    `<defs><marker id="map-spread-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
-    `<path class="map-spread-head" d="M0 0 L10 5 L0 10 Z"/></marker></defs>` +
-    `<g class="map-spreads"></g>` +
     // Логова рейдеров (§12.552): над дорогами, под Базой и участками.
     `<g class="map-lairs"></g>` +
     `<g class="map-home" data-hex="${homeHex()}" transform="translate(${hx},${hy})">` +
     `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
-    siteGlyph("home", SITE_R * 0.84) +
+    siteGlyph("home", SITE_R * 0.7) +
     siteName("База", SITE_R + 18) +
     // До осмотра входа база — силуэт «?» (§12.422), как неразведанный участок.
     `<text class="map-fog-mark" y="6">?</text>` +
@@ -696,16 +691,21 @@ export function buildSiteGraph(holder) {
           `<g class="map-site" data-hex="${s.at}" transform="translate(${px(i)},${py(i)})">` +
           `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
           `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
-          siteGlyph(s.id, SITE_R * 0.84) +
+          siteGlyph(s.id, SITE_R * 0.7) +
           siteName(s.label || s.id, SITE_R + 18) +
           // Неразведанный участок (§12.320) — знак вопроса вместо глифа и имени.
           `<text class="map-fog-mark" y="6">?</text>` +
           CLAIM +
-          `<g class="map-rule rule-tag" transform="translate(${-SITE_R * 0.95},${-SITE_R * 0.95})" style="display:none">` +
+          `<g class="map-rule rule-tag" transform="translate(${-SITE_R * 0.7},${-SITE_R * 0.7})" style="display:none">` +
           `<rect x="-9" y="-9" width="18" height="18" rx="4"/><text y="4">↻</text></g>` +
           "</g>",
       )
       .join("") +
+    // Куда расползётся очаг (§12.437): над местами — они занимают клетку
+    // целиком и закрыли бы стрелку к соседу (§12.615).
+    `<defs><marker id="map-spread-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
+    `<path class="map-spread-head" d="M0 0 L10 5 L0 10 Z"/></marker></defs>` +
+    `<g class="map-spreads"></g>` +
     `<g class="map-held"></g>` +
     `<g class="map-orbits"></g>` +
     `<g class="map-trips"></g>` +

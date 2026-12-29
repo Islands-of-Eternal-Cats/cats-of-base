@@ -298,12 +298,16 @@ function tripStackSvg(m) {
 }
 
 // Радиус портрета в круге и радиусы круга и дуги работы (§12.396, §12.397).
-// У базы шестигранник крупнее, поэтому и круг шире.
+// Дуги вложены внутрь и не должны резать углы гекса; у базы вылазок бывает больше,
+// поэтому и круг шире.
 const NEAR_FACE = 13;
 
-const ORBIT_AT = { home: SITE_R * 2.9, site: SITE_R * 2.4 };
+const ORBIT_AT = { home: SITE_R + 30, site: SITE_R + 26 };
 
-const ARC_AT = { home: SITE_R * 2.05, site: SITE_R * 1.55 };
+// Вспышка стадии — вокруг портретов отряда, а не вокруг гекса.
+const FLASH_R = 20;
+
+const ARC_AT = { home: SITE_R + 13, site: SITE_R + 9 };
 
 // Период круга — секунды настенных часов: это подача, а не время мира.
 const NEAR_PERIOD = 14;
@@ -461,7 +465,7 @@ function syncFlashes() {
     ring.setAttribute("class", "map-flash");
     ring.setAttribute("cx", at[0].toFixed(1));
     ring.setAttribute("cy", at[1].toFixed(1));
-    ring.setAttribute("r", String(SITE_R));
+    ring.setAttribute("r", String(FLASH_R));
     ring.style.setProperty("--squad", tripTag(m).tint);
     ring.addEventListener("animationend", () => ring.remove());
     layer.appendChild(ring);
