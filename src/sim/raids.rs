@@ -12,6 +12,18 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
 
+/// Состав заявки (`Sim::launch_party`).
+struct Party {
+    /// Все, кого берут, и клетка каждого.
+    crew: Vec<(Entity, (i32, i32))>,
+    /// Кого можно поднять сразу; прочих ждёт сбор.
+    ready: Vec<Entity>,
+    /// `crew` без клеток.
+    cats: Vec<Entity>,
+    /// Кто работает на заказе (§12.522).
+    workers: Vec<Entity>,
+}
+
 #[wasm_bindgen]
 impl Sim {
     /// Сколько вылазок идёт прямо сейчас (§12.59: их столько, сколько узлов
@@ -684,27 +696,13 @@ impl Sim {
         crew
     }
 
-    pub(crate) fn launch_at(
+    /// Куда пойдёт заявка: участок и гекс. `None` — идти некуда.
+    fn launch_aim(
         &mut self,
         def: usize,
-        units: Vec<String>,
-        node: Option<(i32, i32)>,
+        rule: &MissionRule,
         asked: Option<Hex>,
-        solo: bool,
-    ) -> bool {
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
-            return false;
-        };
-        // **Без стола — только рядом с базой** (§12.367): свободные коты идут на
-        // заказы рядом с базой, сюжетный «один» — названный кот; дальние —
-        // только отрядом из-за стола брифинга. И наоборот: на «приходи один»
-        // отряд не ведут.
-        if solo && !rule.free_may_go(&units) {
-            return false;
-        }
-        if !solo && rule.alone.is_some() {
-            return false;
-        }
+    ) -> Option<(Option<usize>, Option<Hex>)> {
         // Куда идём (§12.198). Одно выражение на заявку игрока, на правило
         // автовылазки и на прогноз в панели: «куда пойдёт этот отряд» обязано
         // отвечаться одинаково всем троим (инвариант 14).
@@ -736,18 +734,23 @@ impl Sim {
                 aim = Some((site, Some(spot)));
             }
         }
-        // Ворота места, и их двое — по одному на каждый вид заказа (§12.198).
-        // Заказ на зачистку без цели — это заказ, которого нет: очаг зачистили,
-        // пока отряд собирался, и идти больше некуда. Обычный заказ на
-        // заражённом участке закрыт, и это вся цена бездействия: игрок теряет
-        // возможности, а не котов.
-        let Some((aim, spot)) = aim else {
-            return false;
-        };
+        aim
+    }
+
+    /// Ворота заявки, не зависящие от состава: место, стол, известность,
+    /// заказчик, есть ли за кем идти.
+    fn launch_gate(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        node: Option<(i32, i32)>,
+        spot: Option<Hex>,
+        solo: bool,
+    ) -> bool {
         if !order_is_clear(
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            &rule,
+            rule,
         ) {
             return false;
         }
@@ -772,7 +775,7 @@ impl Sim {
         match self.nearby_room(def) {
             Some(0) => return false,
             Some(_) => {}
-            None if self.order_taken(def, &rule, spot, None) => return false,
+            None if self.order_taken(def, rule, spot, None) => return false,
             None => {}
         }
         // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
@@ -788,7 +791,7 @@ impl Sim {
         }
         // Однократный заказ после успеха больше не существует (§12.260), как и
         // вычищенное место (§12.546).
-        if self.raid_is_idle(def, &rule) {
+        if self.raid_is_idle(def, rule) {
             return false;
         }
         // Вторые ворота: заказчик должен с базой разговаривать (§12.43).
@@ -805,7 +808,19 @@ impl Sim {
         if rule.rescue && !self.has_captive() {
             return false;
         }
+        true
+    }
 
+    /// Кто идёт по заявке. `None` — этим составом нельзя.
+    fn launch_party(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        units: &[String],
+        node: Option<(i32, i32)>,
+        spot: Option<Hex>,
+        solo: bool,
+    ) -> Option<Party> {
         // **Идут все, кто готов; неготовые остаются дома** (§12.70). До §12.70
         // список требовалось иметь ровно по составу, и любой неготовый отменял
         // вылазку целиком — то есть один невыносливый кот держал свою бригаду на
@@ -832,9 +847,9 @@ impl Sim {
         // Группа без стола (§12.541) идёт так же целиком: отличие только в столе.
         let grouped = self.crew_key.is_some();
         let crew = if node.is_some() || solo && grouped {
-            self.node_crew(&units)
+            self.node_crew(units)
         } else {
-            self.ready_crew(&units)
+            self.ready_crew(units)
         };
         // Без группы «Пошарить» ходят только **свободные** (§12.349): кот из
         // группы ходит с ней, кот, уже взятый на вылазку, — на неё. Названный занятый
@@ -846,12 +861,12 @@ impl Sim {
                     || self.world.get::<Squad>(e).is_some()
             })
         {
-            return false;
+            return None;
         }
         // Кого трогать нельзя: спящего заявка не будит (§12.51), раненого не
         // поднимает (§12.37). Им хватает записи в отряд — маршрут проложит
         // `gather_squad` в тик, когда кот встанет сам.
-        let ready: Vec<Entity> = self.ready_crew(&units).iter().map(|&(e, _)| e).collect();
+        let ready: Vec<Entity> = self.ready_crew(units).iter().map(|&(e, _)| e).collect();
         // **Недокомплект — решение игрока, а не отказ** (§12.113). Минимум вилки
         // перестал быть допуском: цена меньшего состава уже посчитана дважды —
         // линейной силой в `outcome` и делением срока на лапы в `duration`, — а
@@ -865,13 +880,13 @@ impl Sim {
         let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
         let workers = self.workers_of(&cats, def, None);
         if workers.len() < need {
-            return false;
+            return None;
         }
         // Возможности отряда (§12.260): заказ спрашивает не кота по имени, а
         // то, что отряд несёт, — тем же `crew_traits`, каким снимок называет
         // недостающее.
         if !self.traits_of(&workers).covers(rule.abilities) {
-            return false;
+            return None;
         }
         // Бодрость (§12.514): кому не хватит на дорогу и плату заказа, сперва
         // выспится — отряд подождёт (`Mission::rest`); а кому не хватит и
@@ -882,8 +897,58 @@ impl Sim {
             .iter()
             .any(|(_, r)| matches!(r, Readiness::Never(_)))
         {
+            return None;
+        }
+        Some(Party {
+            crew,
+            ready,
+            cats,
+            workers,
+        })
+    }
+
+    pub(crate) fn launch_at(
+        &mut self,
+        def: usize,
+        units: Vec<String>,
+        node: Option<(i32, i32)>,
+        asked: Option<Hex>,
+        solo: bool,
+    ) -> bool {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return false;
+        };
+        // **Без стола — только рядом с базой** (§12.367): свободные коты идут на
+        // заказы рядом с базой, сюжетный «один» — названный кот; дальние —
+        // только отрядом из-за стола брифинга. И наоборот: на «приходи один»
+        // отряд не ведут.
+        if solo && !rule.free_may_go(&units) {
             return false;
         }
+        if !solo && rule.alone.is_some() {
+            return false;
+        }
+        let aim = self.launch_aim(def, &rule, asked);
+        // Ворота места, и их двое — по одному на каждый вид заказа (§12.198).
+        // Заказ на зачистку без цели — это заказ, которого нет: очаг зачистили,
+        // пока отряд собирался, и идти больше некуда. Обычный заказ на
+        // заражённом участке закрыт, и это вся цена бездействия: игрок теряет
+        // возможности, а не котов.
+        let Some((aim, spot)) = aim else {
+            return false;
+        };
+        if !self.launch_gate(def, &rule, node, spot, solo) {
+            return false;
+        }
+        let Some(Party {
+            crew,
+            ready,
+            cats,
+            workers,
+        }) = self.launch_party(def, &rule, &units, node, spot, solo)
+        else {
+            return false;
+        };
 
         // Место брифинга, которое держит этот слот, — дом отряда (§12.279).
         // Свободное берётся в порядке обхода карты, то есть детерминированно
