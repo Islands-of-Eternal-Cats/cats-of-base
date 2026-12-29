@@ -1048,11 +1048,6 @@ pub(crate) fn work_hauls(
                 .find(|&&(h, _)| h == e)
                 .is_some_and(|&(_, at)| rises(&map, &rules, &bins, at, item, Some(tier)))
     };
-    let note = |stock: &mut Vec<i32>, at: (i32, i32), delta: i32| {
-        if let Some(i) = map.index(at.0, at.1) {
-            stock[i] += delta;
-        }
-    };
 
     for (cat_e, pos, haul, load, path, carry, _) in &cats {
         match haul.to {
@@ -1315,7 +1310,7 @@ pub(crate) fn work_hauls(
                 );
                 match (taken, from) {
                     (Some((item, taken)), Some(from)) => {
-                        note(&mut stock, from, -taken);
+                        note_stock(&map, &mut stock, from, -taken);
                         commands.entity(cat_e).insert((
                             Carrying { item, count: taken },
                             Haul {
@@ -1342,16 +1337,17 @@ pub(crate) fn work_hauls(
                         load.count
                             .min(free_space(&map, &rules, &bins, &stock, (x, y), load.item));
                     if given > 0 {
-                        spill(&mut commands, &mut stacks, (x, y), load.item, given);
-                        shift(
+                        put_down(
+                            &mut commands,
+                            &mut stacks,
                             &mut things,
-                            Place::Paws(cat_e),
-                            Place::Floor(x, y),
+                            &map,
+                            &mut stock,
+                            cat_e,
+                            (x, y),
                             load.item,
                             given,
-                            Pick::Spent,
                         );
-                        note(&mut stock, (x, y), given);
                         keep_rest(&mut commands, cat_e, load.item, load.count - given);
                     }
                 }
@@ -1402,17 +1398,18 @@ pub(crate) fn work_hauls(
                                 want,
                             );
                             if let Some((item, taken)) = taken {
-                                note(&mut stock, from, -taken);
-                                spill(&mut commands, &mut stacks, out, item, taken);
-                                shift(
+                                note_stock(&map, &mut stock, from, -taken);
+                                put_down(
+                                    &mut commands,
+                                    &mut stacks,
                                     &mut things,
-                                    Place::Paws(cat_e),
-                                    Place::Floor(out.0, out.1),
+                                    &map,
+                                    &mut stock,
+                                    cat_e,
+                                    out,
                                     item,
                                     taken,
-                                    Pick::Spent,
                                 );
-                                note(&mut stock, out, taken);
                             }
                         }
                         commands.entity(cat_e).remove::<Haul>();
@@ -1456,7 +1453,7 @@ pub(crate) fn work_hauls(
                     // увидеть тем же тиком.
                     let mut taken = 0;
                     for (c, n) in took {
-                        note(&mut stock, c, -n);
+                        note_stock(&map, &mut stock, c, -n);
                         taken += n;
                     }
                     let (to, goal) = store_leg(
@@ -1518,7 +1515,7 @@ pub(crate) fn work_hauls(
                         free - taken,
                         |e| extra(e, load.item, tier),
                     ) {
-                        note(&mut stock, c, -n);
+                        note_stock(&map, &mut stock, c, -n);
                         taken += n;
                     }
                     let (to, goal) = store_leg(
@@ -1575,16 +1572,17 @@ pub(crate) fn work_hauls(
                         if given <= 0 {
                             continue;
                         }
-                        spill(&mut commands, &mut stacks, cell, load.item, given);
-                        shift(
+                        put_down(
+                            &mut commands,
+                            &mut stacks,
                             &mut things,
-                            Place::Paws(cat_e),
-                            Place::Floor(cell.0, cell.1),
+                            &map,
+                            &mut stock,
+                            cat_e,
+                            cell,
                             load.item,
                             given,
-                            Pick::Spent,
                         );
-                        note(&mut stock, cell, given);
                         left -= given;
                     }
                 }
@@ -1642,6 +1640,40 @@ fn carry_on(
         )),
         None => cat.remove::<Haul>(),
     };
+}
+
+/// Поправить заполненность клетки в счёте `work_hauls`: взятое — минусом.
+fn note_stock(map: &BaseMap, stock: &mut [i32], at: (i32, i32), delta: i32) {
+    if let Some(i) = map.index(at.0, at.1) {
+        stock[i] += delta;
+    }
+}
+
+/// Положить `count` штук из лап на клетку: куча, состояние вещей (§12.317) и
+/// заполненность клетки меняются вместе. Порознь их не звать: без `shift` вещь
+/// теряет прочность, без `note_stock` следующий кот сдаст в занятое место.
+/// Груз в лапах (`Carrying`) правит вызвавший.
+fn put_down(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    things: &mut ThingsMut,
+    map: &BaseMap,
+    stock: &mut [i32],
+    cat: Entity,
+    at: (i32, i32),
+    item: usize,
+    count: i32,
+) {
+    spill(commands, stacks, at, item, count);
+    shift(
+        things,
+        Place::Paws(cat),
+        Place::Floor(at.0, at.1),
+        item,
+        count,
+        Pick::Spent,
+    );
+    note_stock(map, stock, at, count);
 }
 
 /// Сдать адресату `given` штук груза: вещи уезжают со своим состоянием
