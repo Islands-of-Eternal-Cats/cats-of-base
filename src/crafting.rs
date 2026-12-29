@@ -221,6 +221,39 @@ pub(crate) fn spill_delivered(
     }
 }
 
+/// Урезать заказ правила до `keep` штук: завезённое сверх них ложится кучей на
+/// клетку станка сразу (§12.606), а не ждёт там конца заказа. Не осталось ни
+/// одной — заказ снят, мастер отпущен; тогда ответ `true`, и ячейка свободна.
+fn trim_order(
+    commands: &mut Commands,
+    stacks: &mut Query<(Entity, &Position, &mut Stack)>,
+    things: &mut ThingsMut,
+    order_e: Entity,
+    order: &mut Craft,
+    rule: &CraftRule,
+    keep: i32,
+) -> bool {
+    order.left = keep;
+    let mut extra: Vec<(usize, i32)> = Vec::new();
+    for slot in &mut order.delivered {
+        let spare = slot.1 - count_of(&rule.cost, slot.0) * keep;
+        if spare > 0 {
+            extra.push((slot.0, spare));
+            slot.1 -= spare;
+        }
+    }
+    order.delivered.retain(|&(_, n)| n > 0);
+    spill_delivered(commands, stacks, things, order_e, order.cell, &extra);
+    if keep > 0 {
+        return false;
+    }
+    if let Some(cat_e) = order.assignee.take() {
+        commands.entity(cat_e).remove::<(Crafting, Path, Stride)>();
+    }
+    commands.entity(order_e).despawn();
+    true
+}
+
 /// Сколько штук правило заказывает за раз (§12.97).
 ///
 /// Это **та же пятёрка, что у Shift-клика по кнопке рецепта** (§12.96), и
@@ -375,38 +408,20 @@ pub(crate) fn plan_craft(
             if order.left == was_left {
                 continue;
             }
-            // Завезённое сверх оставленных штук не остаётся на станке: заказ
-            // кончается на последней штуке, и лишнее пропало бы вместе с ним.
-            let mut extra: Vec<(usize, i32)> = Vec::new();
-            for &(item, per) in &rule.cost {
-                let keep = per * order.left;
-                if let Some(slot) = order.delivered.iter_mut().find(|(i, _)| *i == item)
-                    && slot.1 > keep
-                {
-                    extra.push((item, slot.1 - keep));
-                    slot.1 = keep;
-                }
-            }
-            order.delivered.retain(|&(_, n)| n > 0);
-            spill_delivered(
+            // Заказ с нулём штук ниже не считается ни в `ordered`, ни в
+            // недостаче, а раздатчик его не возьмёт (`left <= 0`).
+            let keep = order.left;
+            if trim_order(
                 &mut commands,
                 &mut stacks,
                 &mut things,
                 order_e,
-                cell,
-                &extra,
-            );
-            if order.left > 0 {
-                continue;
+                &mut order,
+                rule,
+                keep,
+            ) {
+                taken.retain(|&c| c != cell);
             }
-            // `despawn` отложен до конца тика: заказ с нулём штук ниже не
-            // считается ни в `ordered`, ни в недостаче, а раздатчик его не
-            // возьмёт (`left <= 0`).
-            if let Some(cat_e) = order.assignee.take() {
-                commands.entity(cat_e).remove::<(Crafting, Path, Stride)>();
-            }
-            commands.entity(order_e).despawn();
-            taken.retain(|&c| c != cell);
         }
     }
 
@@ -480,30 +495,19 @@ pub(crate) fn plan_craft(
                 }
                 let keep = (left - cut).max(0);
                 cut -= left - keep;
-                if keep > 0 {
-                    if let Ok((_, mut order)) = orders.get_mut(order_e) {
-                        order.left = keep;
-                    }
-                    continue;
-                }
-                if let Ok((_, order)) = orders.get(order_e) {
-                    if let Some(cat_e) = order.assignee {
-                        commands.entity(cat_e).remove::<(Crafting, Path, Stride)>();
-                    }
-                    // Привезённое не исчезает вместе с заказом (§12.31,
-                    // инвариант 8): оно ложится кучей на клетку станка, откуда
-                    // его увозит обычная уборка.
-                    spill_delivered(
+                if let Ok((_, mut order)) = orders.get_mut(order_e)
+                    && trim_order(
                         &mut commands,
                         &mut stacks,
                         &mut things,
                         order_e,
-                        cell,
-                        &order.delivered,
-                    );
+                        &mut order,
+                        rule,
+                        keep,
+                    )
+                {
+                    taken.retain(|&c| c != cell);
                 }
-                commands.entity(order_e).despawn();
-                taken.retain(|&c| c != cell);
             }
             continue;
         }

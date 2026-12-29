@@ -1728,6 +1728,26 @@ fn lowering_a_threshold_below_the_stock_trims_supplied_orders() {
     assert_eq!(sim.item_total(SCRAP), 40, "материал вернулся весь");
 }
 
+/// Порог опустили, но не до нуля: заказ урезан, а завезённое сверх оставленных
+/// штук ложится кучей у станка **сразу** (§12.606), а не ждёт там конца заказа.
+#[test]
+fn a_trimmed_order_gives_back_the_surplus_at_once() {
+    let mut sim = sim_with_shop();
+    sim.set_auto_tidy(false);
+    sim.put_item(5, 1, SCRAP, 20);
+    let recipe = sim.set_recipe(4000, &[(SCRAP, 2)], &[(PART, 1)], &[]);
+    sim.set_stock(recipe, 5);
+    sim.tick_n(20);
+    assert_eq!(sim.craft_delivered(), Some(10), "завезли на всю порцию");
+
+    sim.set_stock(recipe, 2);
+    sim.tick_n(1);
+    assert_eq!(sim.craft_left_of(recipe), Some(2), "заказ урезан");
+    assert_eq!(sim.craft_delivered(), Some(4), "на станке — только на две");
+    assert_eq!(sim.item_total(SCRAP), 16, "остальное снова в кучах");
+    assert!(sim.crafter().is_some(), "мастер работы не бросил");
+}
+
 /// **Крупный заказ растекается по свободным станкам** (§12.149): двадцать штук,
 /// заказанных разом, рождаются в одной ячейке — и там же оставались до §12.149,
 /// сколько бы мастерских база ни построила.
