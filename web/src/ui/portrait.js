@@ -33,7 +33,7 @@ export function portraitHtml(sprite, cls = "", tip = "") {
 
 // Метка «не потянет» на портрете (§12.555): красное кольцо со значком причины —
 // из-за него не уйти, серый значок без кольца — уйти не мешает, но работать его
-// не поставить. Кто это, считает ядро (`shorts` · `weaks`), здесь только вид.
+// не поставить. Кто это, считает ядро (`short` · `weak`), здесь только вид.
 export function pipLack(id, shorts, weak = [], slept = false) {
   const bad = shorts?.find((s) => s.unit === id);
   const s = bad ?? weak?.find((o) => o.unit === id);
@@ -64,7 +64,7 @@ export function facePip(id, tips, cls = "", mark = "", attrs = "") {
 }
 
 // Строка «не потянет» в карточке заказа полевого отряда (§12.498): кот и его
-// недостача из ядра (`FieldSnap::shorts`, тот же `field_gap`, что у ворот).
+// недостача из ядра (`FieldOrder::short`, тот же `field_gap`, что у ворот).
 const FIELD_SHORT = {
   tired: (p) => `не хватит бодрости на ${p} %`,
   hungry: (p) => `не хватит сытости на ${p} %`,

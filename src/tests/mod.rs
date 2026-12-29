@@ -2431,12 +2431,12 @@ impl Sim {
         self.outfit_plan().short_of(unit).to_vec()
     }
 
-    /// Прогноз узла «сейчас» и «станет» (§12.293): сила и доли по заказам —
+    /// Прогноз узла «сейчас» и «станет» (§12.293): сила отряда и сила по заказам —
     /// теми же выражениями, что снимок кладёт в `NodeSnap`.
     fn node_forecast(&mut self, x: i32, y: i32, planned: bool) -> (i32, Vec<i32>) {
         let plan = planned.then(|| self.outfit_plan());
         let force = self.node_forces_by(x, y, plan.as_ref()).iter().sum();
-        (force, self.node_outcomes_by(x, y, plan.as_ref()).0)
+        (force, self.node_powers_by(x, y, plan.as_ref()))
     }
 
     /// Слот вещи на коте (§12.293): в нём одна вещь.

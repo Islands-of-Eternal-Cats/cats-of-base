@@ -12,15 +12,6 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 impl Sim {
-    /// Клетки раций в порядке обхода карты. С §12.152 они больше не считают
-    /// слоты и не держат состав — только связь (§12.60), — но список нужен
-    /// снимку: панель говорит, сколько раций есть и сколько из них с дежурным.
-    pub(crate) fn relay_cells(&mut self) -> Vec<(i32, i32)> {
-        let map = self.world.resource::<BaseMap>();
-        let rules = self.world.resource::<TileRules>();
-        crate::relay::relay_cells(map, rules).collect()
-    }
-
     /// Во сколько процентов ускорит дорогу радист этого отряда, когда сядет
     /// (§12.278, §12.285): тот же `duty_gain` и `road_boost`, что в поле. Сидит
     /// он уже — по своей рации; ещё нет — по лучшей на базе: какую он займёт,

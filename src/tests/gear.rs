@@ -793,7 +793,7 @@ fn planned_force_counts_the_outfit_before_it_is_worn() {
 }
 
 /// Прогноз отряда «станет» (§12.293): пока кот не сходил за приписанным
-/// комбинезоном, сила и доля по надетому меньше, чем по приписанному; когда
+/// комбинезоном, сила отряда и на заказе по надетому меньше, чем по приписанному; когда
 /// оделся — сходятся. Уходит отряд в надетом, поэтому основной прогноз не
 /// подменяется будущим.
 #[test]
@@ -805,10 +805,10 @@ fn the_node_forecast_shows_what_the_outfit_will_give() {
     assert!(sim.enlist("a", 6, 1));
     sim.put_item(5, 1, SUIT, 1);
 
-    let (now, shares) = sim.node_forecast(6, 1, false);
-    let (next, shares_next) = sim.node_forecast(6, 1, true);
+    let (now, powers) = sim.node_forecast(6, 1, false);
+    let (next, powers_next) = sim.node_forecast(6, 1, true);
     assert_eq!((now, next), (1, 3), "сила по надетому и по приписанному");
-    assert!(shares_next[m] > shares[m], "доля по приписанному больше");
+    assert_eq!((powers[m], powers_next[m]), (1, 3), "и на самом заказе");
 
     sim.tick_n(15);
     assert_eq!(sim.gear_of("a"), vec![SUIT]);

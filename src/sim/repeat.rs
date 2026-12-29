@@ -286,8 +286,9 @@ impl Sim {
             let mut node = s.node_snap(lead.0, lead.1, String::new(), false, plan);
             s.crew_view = None;
             node.auto = rule.def as i32;
-            node.auto_share = node.shares.get(rule.def).copied().unwrap_or(0);
-            node.auto_fail = node.fails.get(rule.def).copied().unwrap_or(true);
+            let order = node.orders.get(rule.def);
+            node.auto_share = order.map_or(0, |o| o.cast.share);
+            node.auto_fail = order.is_none_or(|o| o.cast.failed);
             node.fit = !units.is_empty() && unfit.is_empty();
             node.unfit = unfit;
             node.busy = busy;
@@ -324,9 +325,9 @@ impl Sim {
         if rule.regrows > 0 {
             return self.raid_portion(def, rule) != rule.loot;
         }
-        node.loots
+        node.orders
             .get(def)
-            .is_none_or(|l| l.iter().all(|&(_, n)| n == 0))
+            .is_none_or(|o| o.cast.loot.iter().all(|&(_, n)| n == 0))
     }
 
     /// Есть ли отряду правила где собраться: свой стол, а рядом с базой он и
@@ -482,7 +483,7 @@ impl Sim {
 
     /// Прогноз исхода заказа для готовых лап узла: `(доля, провал)` (§12.117).
     ///
-    /// Та же пара, что уже едет в штаб (`NodeSnap::shares`/`fails`), и тот же
+    /// Та же пара, что уже едет в штаб (`Forecast::share`/`failed`), и тот же
     /// `outcome`, каким исход посчитается на возвращении (инвариант 14).
     pub(crate) fn auto_forecast(&mut self, x: i32, y: i32, def: usize) -> (i32, bool) {
         let (shares, fails) = self.node_outcomes(x, y);

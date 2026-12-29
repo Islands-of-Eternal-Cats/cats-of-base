@@ -1358,17 +1358,19 @@ fn a_loose_nearby_raid_is_promised_no_link() {
     sim.set_nearby_pick(vec!["a".to_string()]);
 
     let node = sim.outskirts_snap();
-    assert_eq!(node.linked_spans[near], node.spans[near]);
     let far = near - 1;
-    assert!(node.linked_spans[far] < node.spans[far]);
-    // Порознь — тот же срок, и короче становится только дорога (§12.610).
+    let all = |def: usize| {
+        let c = &node.orders[def].cast;
+        c.work + c.road + c.back
+    };
+    assert_eq!(all(near), node.orders[near].span);
+    assert_eq!(node.orders[near].cast.boost, 0, "без стола связи нет");
+    assert!(all(far) < node.orders[far].span);
+    assert_eq!(node.orders[far].cast.boost, node.operator_boost);
+    // Короче становится только дорога (§12.610).
     for def in [near, far] {
-        let (work, road) = (
-            node.work_spans[def],
-            node.road_spans[def] + node.back_spans[def],
-        );
-        assert_eq!(work + road, node.linked_spans[def]);
-        assert_eq!(work, node.spans[def] - node.roads[def]);
+        let o = &node.orders[def];
+        assert_eq!(o.cast.work, o.span - o.walk);
     }
 }
 
@@ -1381,9 +1383,11 @@ fn a_launched_raid_keeps_the_linked_forecast() {
     off_call(&mut sim, &["a", "c"]);
     sim.set_nearby_pick(squad(&["a"]));
     let node = sim.outskirts_snap();
-    let promised = (node.work_spans[m], node.road_spans[m], node.back_spans[m]);
+    let cast = &node.orders[m].cast;
+    let promised = (cast.work, cast.road, cast.back);
     assert!(promised.1 > 0 && promised.2 > 0);
-    assert!(node.linked_spans[m] < node.spans[m], "связь обещана");
+    assert!(cast.boost > 0, "связь обещана");
+    assert!(cast.work + cast.road + cast.back < node.orders[m].span);
 
     assert!(sim.launch(m, squad(&["a"])));
     let trip = sim.mission_snaps().remove(0);

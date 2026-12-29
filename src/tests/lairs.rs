@@ -539,7 +539,13 @@ fn a_squad_outside_forecasts_the_lair_it_is_sent_to() {
         .expect("вылазка")
         .field
         .clone();
-    let aims = sim.field_aims(mission, &field);
+    let orders = sim.field_orders(mission, &field);
+    let (whole, aims): (Vec<_>, Vec<_>) = orders.iter().partition(|o| o.spot == -1);
+    let count = sim.world.resource::<MissionRules>().0.len();
+    assert!(
+        whole.iter().map(|o| o.def).eq(0..count),
+        "каждый заказ палитры — ровно раз и без цели"
+    );
     let of = |at: Hex| {
         let a = aims.iter().find(|a| a.spot == spot_code(at)).expect("цель");
         (a.def, a.cast.danger, a.cast.share, a.cast.failed)

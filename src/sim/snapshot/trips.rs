@@ -1,7 +1,7 @@
 //! Вылазки и группы в снимке.
 
 use crate::components::*;
-use crate::hex::{Hex, spot_code};
+use crate::hex::spot_code;
 use crate::missions::{
     Crew, crew_danger, crew_force, crew_traits, duration, field_phase, field_work, guide_of,
     guide_value, hex_len, led_time, linked_span, outcome, road_left, squad_label, trail, trip_left,
@@ -13,9 +13,49 @@ use crate::skills::{SKILL_RAID, level_of};
 use crate::snapshot::{FieldSnap, MissionSnap, NodeSnap};
 use bevy_ecs::prelude::*;
 
-/// Кот отряда: чей, `id`, ушёл ли, сила, спит ли, ступень проводника, сырая
-/// реакция и приборы.
-type Member = (Entity, String, bool, i32, bool, i32, i32, Crew);
+/// Кот ушедшего или собирающегося отряда — слагаемые прогноза.
+struct Member {
+    /// Чей он: сущность вылазки.
+    raid: Entity,
+    id: String,
+    away: bool,
+    resting: bool,
+    force: i32,
+    /// Ступень проводника и сырая реакция: ею решают ничью.
+    guide: i32,
+    reflex: i32,
+    kit: Crew,
+}
+
+/// Кто идёт на одну вылазку: весь отряд и его работники (§12.522). Исход — по
+/// работникам, тропы — по всему отряду.
+struct Party<'a> {
+    all: Vec<&'a Member>,
+    hands: Vec<&'a Member>,
+    road_cut: i32,
+    /// Тропы и приборы: у ушедшего — замороженные на уходе.
+    traits: Crew,
+}
+
+/// Чем вылазка кончится (§12.23) и из чего это сложилось.
+struct Odds {
+    /// Сложность без проводника и с ним.
+    base: i32,
+    danger: i32,
+    guide: String,
+    strength: i32,
+    share: i32,
+    failed: bool,
+}
+
+/// Сроки вылазки в тиках (§12.609–§12.611); всё, кроме `left` и `total`, — со связью.
+struct Times {
+    left: i32,
+    total: i32,
+    eta: i32,
+    task: i32,
+    road: i32,
+}
 
 impl Sim {
     /// Отряды поимённо: с §12.152 у каждого гаража свой состав, и панель
@@ -37,26 +77,11 @@ impl Sim {
     pub(crate) fn mission_snaps(&mut self) -> Vec<MissionSnap> {
         // Полевой отряд (§12.498) — до основного блока: ворота считают
         // методы фасада, а там живые заёмы ресурсов.
-        let fields: Vec<(Entity, Option<FieldSnap>, String)> = {
+        let fields: Vec<(Entity, Option<FieldSnap>, i32)> = {
             let mut q = self.world.query_filtered::<Entity, With<Mission>>();
             let all: Vec<Entity> = q.iter(&self.world).collect();
-            all.into_iter().map(|e| self.field_snap(e)).collect()
-        };
-        let links: Vec<(Entity, i32)> = (fields.iter())
-            .map(|&(e, ..)| (e, self.trip_boost(e)))
-            .collect();
-        let mut missions = Vec::new();
-        // Надбавка за очаг по каждому участку — снятая **числами**, а не
-        // ссылкой: дальше идут `world.query`, а живой заём ресурса не даёт
-        // взять мир мутабельно. Тем же выражением, что и на возвращении.
-        let spot_extra: Vec<(Hex, i32)> = {
-            let brules = self.world.resource::<BlightRules>();
-            let sites = self.world.resource::<SiteRules>();
-            let blights = self.world.resource::<Blights>();
-            blights
-                .cells
-                .keys()
-                .map(|&at| (at, spot_danger(brules, sites, blights, Some(at))))
+            all.into_iter()
+                .map(|e| (e, self.field_snap(e), self.trip_boost(e)))
                 .collect()
         };
         let members = self.raid_members();
@@ -72,7 +97,11 @@ impl Sim {
         let field_rules = self.world.resource::<FieldRules>();
         let lair_rules = self.world.resource::<LairRules>();
         let lairs = self.world.resource::<Lairs>();
+        let mut missions = Vec::new();
         for (e, m) in q.iter(&self.world) {
+            let (field, link) = (fields.iter())
+                .find(|(f, ..)| *f == e)
+                .map_or((None, 0), |(_, f, link)| (f.clone(), *link));
             // Ступень логова — та же, по какой посчитает `run_missions`.
             let ranked = rules.0.get(m.def).map(|r| {
                 let rank = crate::lairs::mission_rank(m, lairs);
@@ -83,135 +112,36 @@ impl Sim {
                 .as_deref()
                 .map(|r| crate::missions::aimed(r, sites, field_rules, m.spot));
             let rule = aimed_rule.as_deref();
-            let mine = || members.iter().filter(move |&&(owner, ..)| owner == e);
-            // Опасность, какой её встретит **этот** отряд: проводник режет
-            // её тем же выражением, что и на возвращении (§12.70,
-            // инвариант 14). Наружу едет уже урезанная — игрок должен
-            // видеть то, с чем коты столкнутся, а исходную рядом показывает
-            // панель по `danger_base`.
-            // Надбавка за очаг: цель у идущей вылазки заморожена
-            // (§12.198), а ступень берётся свежая — отряд встретит то, что
-            // выросло, пока он шёл.
-            let extra = m
-                .spot
-                .and_then(|c| spot_extra.iter().find(|(at, _)| *at == c))
-                .map_or(0, |&(_, e)| e);
-            let base = rule.map_or(0, |r| r.danger + extra);
-            // Исход — по работникам (§12.522), тропы — по всему отряду.
-            let hands = || mine().filter(|(_, id, ..)| m.works(id));
-            let guide = hands().map(|&(.., g, _, _)| g).max().unwrap_or(0);
-            // Тропы и прибор отряда (§12.256). Перки не меняются, а вот
-            // прибор провал ломает на конце работы — поэтому у ушедшего
-            // признак сбора берётся замороженный, как и дорога.
-            let road_cut = mine().map(|(.., c)| c.road_cut).max().unwrap_or(0);
-            let joined = hands().fold(Crew::default(), |a, &(.., c)| Crew {
-                road_cut,
-                work_toll: a.work_toll.max(c.work_toll),
-                abilities: a.abilities | c.abilities,
-                toll_grants: a.toll_grants | c.toll_grants,
-                collectors: a.collectors + c.collectors,
-                paws: a.paws + c.paws,
-                sweep: a.sweep || c.sweep,
-            });
-            let traits = match m.gone {
-                false => joined.fielded(rule.map_or(0, |r| r.abilities), active),
-                true => Crew {
-                    road_cut,
-                    work_toll: m.toll,
-                    abilities: m.abilities,
-                    toll_grants: 0,
-                    collectors: m.gather,
-                    paws: 100,
-                    sweep: false,
-                },
-            };
-            let paws = mine().count();
-            let danger = rule.map_or(0, |r| crew_danger(r, extra, guide, paws));
-            // Связь входит в **ту же** силу, что и отряд, и считается тем же
-            // выражением, что на возвращении (§12.60, инвариант 14). Число
-            // это «что будет, если связь оборвётся прямо сейчас»: она копится
-            // за тик, поэтому прогноз честно растёт вместе с ней.
-            // Полный срок до ухода ещё не посчитан (`span` = 0): прогноз
-            // берёт его по тому составу, который сейчас в отряде, — тем же
-            // выражением, каким срок замёрзнет на уходе (§12.70).
-            let span = match m.span {
-                0 => rule.map_or(0, |r| duration(r, hands().count(), traits)),
-                frozen => frozen,
-            };
+            let party = Party::of(&members, e, m, rule, active);
+            let odds = self.trip_odds(m, rule, &party);
             // Шаг — по составу, как у самой ходьбы (`field_step`): у вышедших без
             // заказа `Mission::cut` ещё пуст.
-            let len = hex_len(field_rules.step(), road_cut);
+            let len = hex_len(field_rules.step(), party.road_cut);
+            let times = trip_times(m, rule, &party, len, link, sites);
             let road = trail(m, len, sites);
-            // С §12.277 связь в силу не входит: она режет дорогу, и
-            // в снимок едет числом уже срезанных тиков (`comms`).
-            let comms = m.saved;
-            let raw = hands().map(|&(.., force, _, _, _, _)| force);
-            let force: i32 = match rule {
-                Some(r) => crew_force(r, raw),
-                None => raw.sum(),
-            };
-            let mut out = outcome(danger, force);
-            // Отработавший отряд несёт домой уже посчитанный исход
-            // (§12.244): прогноз тут больше не прогноз, а факт, и очаг,
-            // выросший за дорогу назад, его не двигает.
-            if let Some(v) = m.verdict {
-                out.share = v.share;
-                out.failed = v.failed;
-            }
-            // Время самого заказа (§12.609, §12.610): до выхода — всё, дальше — остаток. И
-            // оно, и дорога — со связью (§12.611).
-            let link = links.iter().find(|(l, _)| *l == e).map_or(0, |&(_, b)| b);
-            let left = trip_left(m, len, sites);
-            let (task_left, eta) = match rule {
-                _ if m.gone => {
-                    let task = match m.done() {
-                        true => 0,
-                        false => crate::missions::task_left(&m.field, len, link),
-                    };
-                    (task, linked_span(road_left(m, len, sites), left, link))
-                }
-                Some(r) => {
-                    let work = field_work(r, hands().count(), traits);
-                    let led = led_time(r, sites, len);
-                    let task = work + linked_span(led, led, link);
-                    (task, linked_span(span - work, span, link))
-                }
-                None => (0, span),
-            };
-            let road_span = match rule {
-                _ if m.done() => 0,
-                _ if m.gone => crate::missions::road_there(&m.field, len, sites, link),
-                Some(r) => {
-                    let walk = crate::missions::travel_there(r, sites, len, traits);
-                    linked_span(walk, walk, link)
-                }
-                None => 0,
-            };
-            let (field, field_why) = fields
-                .iter()
-                .find(|(f, ..)| *f == e)
-                .map(|(_, f, why)| (f.clone(), why.clone()))
-                .unwrap_or_default();
+            let (fame, loot) = self.trip_take(m, rule, party.traits, odds.share);
+            let away = party.all.iter().any(|c| c.away);
+            let on_air = || manned.iter().filter(|(key, ..)| *key == m.key());
+            let ids = |cats: &[&Member]| cats.iter().map(|c| c.id.clone()).collect();
             missions.push(MissionSnap {
                 field,
-                field_why,
                 def: i32::try_from(m.def).unwrap_or(-1),
                 // Ключ вылазки (§12.469): ведущий отряд, а без отрядов — стол.
                 // По нему вид узнаёт вылазку отряда и радиста на брифинге.
                 x: m.key().0,
                 y: m.key().1,
-                left,
-                total: span,
-                eta,
+                left: times.left,
+                total: times.total,
+                eta: times.eta,
                 link,
-                task_left,
-                road_span,
-                back_span: eta - task_left - road_span,
-                squad: mine().map(|(_, id, ..)| id.clone()).collect(),
-                workers: hands().map(|(_, id, ..)| id.clone()).collect(),
+                task_left: times.task,
+                road_span: times.road,
+                back_span: times.eta - times.task - times.road,
+                squad: ids(&party.all),
+                workers: ids(&party.hands),
                 size: rule.map_or(0, |r| r.squad),
-                away: mine().any(|&(_, _, away, ..)| away),
-                march: m.exit.is_some() && !mine().any(|&(_, _, away, ..)| away),
+                away,
+                march: m.exit.is_some() && !away,
                 briefing: m.exit.is_none() && m.brief > 0,
                 // Куда ушли (§12.199): цель заморожена в заявке, и по ней
                 // карта в штабе метит участок. `-1` — заказ без места.
@@ -236,80 +166,111 @@ impl Sim {
                     false => 0,
                 },
                 // Ждать отряд может только на базе: за шлюзом не спят.
-                resting: mine().any(|&(.., resting, _, _, _)| resting),
-                strength: out.strength,
-                danger,
-                danger_base: base,
-                // Проводник — кот с лучшей ступенью; ничью решает `id`,
-                // потому что порядок обхода ECS недетерминирован (§11).
-                // Ничью решает сырая реакция, потом `id` — то же правило,
-                // что у `node_guide` (§12.70).
-                guide: hands()
-                    .filter(|&&(.., g, _, _)| g > 0 && g == guide)
-                    .map(|(_, id, .., raw, _)| (-raw, id.clone()))
-                    .min()
-                    .map(|(_, id)| id)
-                    .unwrap_or_default(),
-                share: out.share,
-                failed: out.failed,
+                resting: party.all.iter().any(|c| c.resting),
+                strength: odds.strength,
+                danger: odds.danger,
+                danger_base: odds.base,
+                guide: odds.guide,
+                share: odds.share,
+                failed: odds.failed,
                 patron: rule.and_then(|r| r.patron).map_or(-1, |f| f as i32),
                 against: rule.and_then(|r| r.against).map_or(-1, |f| f as i32),
                 // Той же долей, что и добыча: прогноз и результат — одно
                 // выражение, иначе игрок увидит одно, а получит другое.
-                standing: rule.map_or(0, |r| r.standing) * out.share / 100,
+                standing: rule.map_or(0, |r| r.standing) * odds.share / 100,
                 // Вылазка за своим возвращает не добычу, а кота, и панель
                 // обязана говорить об этом иначе: «добыча 50 %» под именем
                 // спасательной вылазки читается как «половина кота» (§12.40).
                 rescue: rule.is_some_and(|r| r.rescue),
                 solo: m.solo && m.crew.is_none(),
                 joined: m.joined.clone(),
-                comms,
-                manned: manned.iter().any(|(key, ..)| *key == m.key()),
-                operator: manned
-                    .iter()
-                    .find(|(key, ..)| *key == m.key())
+                // С §12.277 связь в силу не входит: она режет дорогу, и в
+                // снимок едет числом уже срезанных тиков.
+                comms: m.saved,
+                manned: on_air().next().is_some(),
+                operator: on_air()
+                    .next()
                     .map(|(_, id, _)| id.clone())
                     .unwrap_or_default(),
-                boost: road_boost(
-                    manned
-                        .iter()
-                        .filter(|(key, ..)| *key == m.key())
-                        .map(|(.., gain)| gain)
-                        .sum(),
-                ),
-                trails: traits.road_cut,
-                samples: traits.work_toll,
-                gather: rule.map_or(100, |r| crate::missions::gather(traits, r.squad_max)),
-                // Отработали — место уже убыло, и итог это выплаченное.
-                fame: rule.map_or(0, |r| match m.verdict {
-                    Some(_) => m.fame,
-                    None => {
-                        let items = self.world.resource::<ItemRules>();
-                        let portion = self.mission_portion(m, r);
-                        crate::missions::order_fame(items, traits, r, &portion) * out.share / 100
-                    }
-                }),
-                fame_paid: m.fame,
-                loot: rule.map_or_else(Vec::new, |r| {
-                    let items = self.world.resource::<ItemRules>();
-                    // Отработали — порция уже взята с места (§12.546), и
-                    // добыча это сама ноша: доля в ней сосчитана.
-                    if m.verdict.is_some() {
-                        return m.field.carried.clone();
-                    }
-                    self.mission_portion(m, r)
-                        .into_iter()
-                        .map(|(i, n)| {
-                            (
-                                i,
-                                crate::missions::loot_count(items, traits, i, n, r.squad_max),
-                            )
-                        })
-                        .collect()
-                }),
+                boost: road_boost(on_air().map(|(.., gain)| gain).sum()),
+                trails: party.traits.road_cut,
+                samples: party.traits.work_toll,
+                gather: rule.map_or(100, |r| crate::missions::gather(party.traits, r.squad_max)),
+                fame,
+                loot,
             });
         }
         missions
+    }
+
+    /// Прогноз исхода по нынешнему составу — тем же `outcome`, что на месте.
+    fn trip_odds(&self, m: &Mission, rule: Option<&MissionRule>, party: &Party) -> Odds {
+        // Надбавка за очаг: цель у идущей вылазки заморожена (§12.198), а
+        // ступень берётся свежая — отряд встретит то, что выросло, пока он шёл.
+        let extra = spot_danger(
+            self.world.resource::<BlightRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            m.spot,
+        );
+        // Проводник режет опасность тем же выражением, что и на возвращении
+        // (§12.70, инвариант 14): игрок должен видеть то, с чем коты столкнутся.
+        let guide = party.hands.iter().map(|c| c.guide).max().unwrap_or(0);
+        let danger = rule.map_or(0, |r| crew_danger(r, extra, guide, party.all.len()));
+        let raw = party.hands.iter().map(|c| c.force);
+        let force: i32 = match rule {
+            Some(r) => crew_force(r, raw),
+            None => raw.sum(),
+        };
+        let out = outcome(danger, force);
+        // Отработавший отряд несёт домой уже посчитанный исход (§12.244): прогноз
+        // тут больше не прогноз, а факт, и очаг, выросший за дорогу назад, его не
+        // двигает.
+        let (share, failed) = match &m.verdict {
+            Some(v) => (v.share, v.failed),
+            None => (out.share, out.failed),
+        };
+        Odds {
+            base: rule.map_or(0, |r| r.danger + extra),
+            danger,
+            // Ничью решает сырая реакция, потом `id` — то же правило, что у
+            // `guide_among` (§12.70): порядок обхода ECS недетерминирован (§11).
+            guide: (party.hands.iter())
+                .filter(|c| c.guide > 0 && c.guide == guide)
+                .min_by_key(|c| (-c.reflex, &c.id))
+                .map(|c| c.id.clone())
+                .unwrap_or_default(),
+            strength: out.strength,
+            share,
+            failed,
+        }
+    }
+
+    /// Известность и добыча вылазки. Отработали — место уже убыло, и итог это
+    /// выплаченное и сама ноша (§12.546, §12.547): доля в них сосчитана.
+    fn trip_take(
+        &self,
+        m: &Mission,
+        rule: Option<&MissionRule>,
+        traits: Crew,
+        share: i32,
+    ) -> (i32, Vec<(usize, i32)>) {
+        let Some(r) = rule else {
+            return (0, Vec::new());
+        };
+        if m.verdict.is_some() {
+            return (m.fame, m.field.carried.clone());
+        }
+        let items = self.world.resource::<ItemRules>();
+        let portion = self.mission_portion(m, r);
+        let fame = crate::missions::order_fame(items, traits, r, &portion) * share / 100;
+        let loot = (portion.into_iter())
+            .map(|(i, n)| {
+                let n = crate::missions::loot_count(items, traits, i, n, r.squad_max);
+                (i, n)
+            })
+            .collect();
+        (fame, loot)
     }
 
     /// Каков каждый ушедший или собирающийся кот в поле — слагаемые прогноза.
@@ -338,24 +299,122 @@ impl Sim {
                 let force = 1
                     + raid.map_or(0, |s| level_of(skill_rules, skills, s))
                     + items.force_of_gear(gear);
-                (
-                    squad.0,
-                    id.0.clone(),
-                    away.is_some(),
+                Member {
+                    raid: squad.0,
+                    id: id.0.clone(),
+                    away: away.is_some(),
+                    resting: rest.is_some(),
                     force,
-                    rest.is_some(),
-                    guide_of(stat_rules, stats),
-                    guide_value(stat_rules, stats),
+                    guide: guide_of(stat_rules, stats),
+                    reflex: guide_value(stat_rules, stats),
                     // Тропы и прибор — тем же `crew_traits`, что на уходе
                     // (§12.256); у отряда они складываются «или».
-                    crew_traits(items, perk_rules, [(perks, gear)]),
-                )
+                    kit: crew_traits(items, perk_rules, [(perks, gear)]),
+                }
             })
             .collect();
         // Порядок состава — по `id`: обход ECS меняется, когда кот получает
         // или теряет компонент, и имена отряда переставлялись бы в подписи.
-        members.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+        members.sort_unstable_by(|a, b| a.id.cmp(&b.id));
 
         members
+    }
+}
+
+impl<'a> Party<'a> {
+    fn of(
+        members: &'a [Member],
+        raid: Entity,
+        m: &Mission,
+        rule: Option<&MissionRule>,
+        active: u64,
+    ) -> Self {
+        let all: Vec<&Member> = members.iter().filter(|c| c.raid == raid).collect();
+        let hands: Vec<&Member> = all.iter().copied().filter(|c| m.works(&c.id)).collect();
+        let road_cut = all.iter().map(|c| c.kit.road_cut).max().unwrap_or(0);
+        // Перки не меняются, а вот прибор провал ломает на конце работы — поэтому
+        // у ушедшего признак сбора берётся замороженный, как и дорога (§12.256).
+        let traits = match m.gone {
+            true => Crew {
+                road_cut,
+                work_toll: m.toll,
+                abilities: m.abilities,
+                toll_grants: 0,
+                collectors: m.gather,
+                paws: 100,
+                sweep: false,
+            },
+            false => (hands.iter())
+                .fold(Crew::default(), |a, c| Crew {
+                    road_cut,
+                    work_toll: a.work_toll.max(c.kit.work_toll),
+                    abilities: a.abilities | c.kit.abilities,
+                    toll_grants: a.toll_grants | c.kit.toll_grants,
+                    collectors: a.collectors + c.kit.collectors,
+                    paws: a.paws + c.kit.paws,
+                    sweep: a.sweep || c.kit.sweep,
+                })
+                .fielded(rule.map_or(0, |r| r.abilities), active),
+        };
+        Party {
+            all,
+            hands,
+            road_cut,
+            traits,
+        }
+    }
+}
+
+/// Сроки вылазки: до выхода — всё, что обещал заказ, дальше — остаток. `len` — шаг
+/// отряда, `link` — его связь в процентах.
+fn trip_times(
+    m: &Mission,
+    rule: Option<&MissionRule>,
+    party: &Party,
+    len: i32,
+    link: i32,
+    sites: &SiteRules,
+) -> Times {
+    let (paws, traits) = (party.hands.len(), party.traits);
+    // До ухода срок ещё не замёрз (`span` = 0): берём его по нынешнему составу тем
+    // же выражением, каким он замёрзнет (§12.70).
+    let total = match m.span {
+        0 => rule.map_or(0, |r| duration(r, paws, traits)),
+        frozen => frozen,
+    };
+    let left = trip_left(m, len, sites);
+    let (task, road, eta) = match rule {
+        _ if m.gone => {
+            let (task, road) = match m.done() {
+                true => (0, 0),
+                false => (
+                    crate::missions::task_left(&m.field, len, link),
+                    crate::missions::road_there(&m.field, len, sites, link),
+                ),
+            };
+            (
+                task,
+                road,
+                linked_span(road_left(m, len, sites), left, link),
+            )
+        }
+        Some(r) => {
+            let work = field_work(r, paws, traits);
+            let led = led_time(r, sites, len);
+            let walk = crate::missions::travel_there(r, sites, len, traits);
+            (
+                work + linked_span(led, led, link),
+                linked_span(walk, walk, link),
+                linked_span(total - work, total, link),
+            )
+        }
+        None => (0, 0, total),
+    };
+    Times {
+        left,
+        total,
+        eta,
+        task,
+        road,
     }
 }

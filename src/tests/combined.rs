@@ -87,7 +87,7 @@ fn the_forecast_sums_the_picked_squads() {
     sim.set_squad_pick(vec![1, 2, 4, 2]);
     let combo = sim.combo_snap().expect("выбрано два отряда");
     assert_eq!(combo.crew, vec!["a", "b", "c"]);
-    assert_eq!(combo.spans[def], sim.mission_span_of(def, 3));
+    assert_eq!(combo.orders[def].span, sim.mission_span_of(def, 3));
 }
 
 /// Отряд и свободные коты — одной вылазкой (§12.365): свободный идёт с

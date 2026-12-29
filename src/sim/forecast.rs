@@ -9,12 +9,12 @@ use crate::hex::{Hex, spot_code};
 use crate::map::BaseMap;
 use crate::missions::{
     Crew, OrderTake, Readiness, Stamina, crew_danger, crew_force, crew_traits, duration,
-    field_work, guide_of, guide_value, hex_len, outcome, readiness, travel, trip_left,
+    field_work, guide_of, guide_value, hex_len, outcome, readiness, travel,
 };
 use crate::sites::{aim_of, spot_danger, targets_of};
 use crate::skills::{SKILL_RAID, level_of};
 use crate::slots::seats_at;
-use crate::snapshot::{AimSnap, FieldShort, NearbySnap, NodeSnap};
+use crate::snapshot::{AimSnap, FieldShort, Forecast, NearbySnap, NodeOrder, NodeSnap};
 use bevy_ecs::prelude::*;
 
 /// Недостача `short` в процентах шкалы `max`, вверх и не меньше процента
@@ -251,7 +251,7 @@ impl Sim {
 
     /// Слагаемые срока по каждому заказу для отряда этого узла (§12.256):
     /// `(дорога, работа)` **уже с тропами и сбором** — теми же `travel` и
-    /// `work`, из которых `duration` сложил `spans`. ⚠️ Работа здесь в очках, а
+    /// `work`, из которых `duration` сложил срок. ⚠️ Работа здесь в очках, а
     /// не в тиках: время её — `node_work_spans`.
     pub(crate) fn node_terms(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<i32>) {
         let (cats, workers) = self.order_crews(x, y);
@@ -473,12 +473,8 @@ impl Sim {
     /// (§12.71): сам кот стоит единицу, уровень «Вылазки» — сверху, надетое —
     /// ещё сверху. Ровно то же выражение, что в `run_missions` и в прогнозе
     /// идущей вылазки, — второй экземпляр в JS однажды пообещал бы игроку не ту
-    /// силу, с которой отряд уйдёт (инвариант 14).
-    fn node_forces(&mut self, x: i32, y: i32) -> Vec<i32> {
-        self.node_forces_by(x, y, None)
-    }
-
-    /// Вклады в силу по надетому или по будущему снаряжению (§12.293).
+    /// силу, с которой отряд уйдёт (инвариант 14). `plan` — по будущему
+    /// снаряжению вместо надетого (§12.293).
     pub(crate) fn node_forces_by(&mut self, x: i32, y: i32, plan: Option<&OutfitPlan>) -> Vec<i32> {
         let roster = self.roster_of(x, y);
         let crew = self.node_crew(&roster);
@@ -495,7 +491,7 @@ impl Sim {
 
     /// Сила **на каждом заказе** — по его работникам (§12.522). Свёртка вкладов
     /// своя у заказа (§12.113): на разведке сила это лучший, а не сумма.
-    fn node_powers_by(&mut self, x: i32, y: i32, plan: Option<&OutfitPlan>) -> Vec<i32> {
+    pub(crate) fn node_powers_by(&mut self, x: i32, y: i32, plan: Option<&OutfitPlan>) -> Vec<i32> {
         let (cats, workers) = self.order_crews(x, y);
         let forces = self.node_forces_by(x, y, plan);
         let rules = self.world.resource::<MissionRules>();
@@ -514,18 +510,8 @@ impl Sim {
     /// добычи и провал, теми же `outcome`/`raid_danger`, какими они посчитаются
     /// на возвращении. Связь в силу здесь не входит намеренно: она копится за
     /// время вылазки и на уходе равна нулю (§12.60).
-    pub(super) fn node_outcomes(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<bool>) {
-        self.node_outcomes_by(x, y, None)
-    }
-
-    /// Прогноз исхода по надетому или по будущему снаряжению (§12.293).
-    pub(crate) fn node_outcomes_by(
-        &mut self,
-        x: i32,
-        y: i32,
-        plan: Option<&OutfitPlan>,
-    ) -> (Vec<i32>, Vec<bool>) {
-        let powers = self.node_powers_by(x, y, plan);
+    pub(crate) fn node_outcomes(&mut self, x: i32, y: i32) -> (Vec<i32>, Vec<bool>) {
+        let powers = self.node_powers_by(x, y, None);
         let dangers = self.node_dangers(x, y);
         let out: Vec<crate::missions::Outcome> = powers
             .iter()
@@ -604,7 +590,7 @@ impl Sim {
                     span: linked(span),
                     road: there,
                     back: linked(road) - there,
-                    work_span: field_work(&aimed, workers[def].len(), crew),
+                    work: field_work(&aimed, workers[def].len(), crew),
                     work_slow: field_work(&aimed, rule.squad, Crew::default()),
                     road_toll: rate * road,
                 });
@@ -668,11 +654,10 @@ impl Sim {
             self.stay_pick = stay;
             return snap;
         }
-        let forces = self.node_forces(x, y);
+        let force = self.node_forces_by(x, y, None).iter().sum();
         let (shares, fails) = self.node_outcomes(x, y);
         // «Станет», когда отряд доберёт приписанное (§12.293).
-        let forces_next = self.node_forces_by(x, y, Some(plan));
-        let (shares_next, fails_next) = self.node_outcomes_by(x, y, Some(plan));
+        let force_next = self.node_forces_by(x, y, Some(plan)).iter().sum();
         // Почему правило стоит (§12.116). Два разных ответа, и
         // считает их ядро теми же выражениями, что и сам
         // `run_auto_raids`: «состав не в сборе» чинится временем,
@@ -700,18 +685,49 @@ impl Sim {
         let powers = self.node_powers_by(x, y, None);
         let powers_next = self.node_powers_by(x, y, Some(plan));
         let active = self.abilities_active();
-        let (sleeps, nevers, weaks) = self.node_rests(x, y);
-        let orders = self.orders_now();
-        let takes = |traits: &[Crew]| -> Vec<OrderTake> {
-            orders
-                .iter()
-                .zip(traits)
-                .enumerate()
-                .map(|(def, (r, &t))| self.take_of(def, r, t))
-                .collect()
-        };
-        let takes_next = takes(&next_traits);
-        let takes = takes(&order_traits);
+        let (mut sleeps, mut shorts, mut weaks) = self.node_rests(x, y);
+        let spans = self.node_spans(x, y);
+        let linked = self.node_linked_spans(x, y);
+        let boosts = self.node_order_boosts(x, y);
+        let work_spans = self.node_work_spans(x, y);
+        let dangers = self.node_dangers(x, y);
+        let walk_rate = self.walk_rate();
+        let orders: Vec<NodeOrder> = (self.orders_now().iter().enumerate())
+            .map(|(def, r)| {
+                let take = self.take_of(def, r, order_traits[def]);
+                NodeOrder {
+                    cast: Forecast {
+                        road: road_spans[def],
+                        back: back_spans[def],
+                        boost: match linked[def] == spans[def] {
+                            true => 0,
+                            false => boosts[def],
+                        },
+                        work: work_spans[def],
+                        workers: self.names_of(&workers[def]),
+                        danger: dangers[def],
+                        force: powers[def],
+                        share: shares[def],
+                        failed: fails[def],
+                        road_toll: walk_rate * roads[def],
+                        loot: take.loot,
+                        fame: take.fame,
+                        gather: take.gather,
+                        samples: take.samples,
+                    },
+                    span: spans[def],
+                    walk: roads[def],
+                    points: works[def],
+                    lead: self.guide_among(&workers[def]),
+                    force_next: powers_next[def],
+                    loot_next: self.take_of(def, r, next_traits[def]).loot,
+                    lacks: bits(r.abilities & !order_traits[def].abilities),
+                    sleeps: std::mem::take(&mut sleeps[def]),
+                    short: std::mem::take(&mut shorts[def]),
+                    weak: std::mem::take(&mut weaks[def]),
+                }
+            })
+            .collect();
         NodeSnap {
             x,
             y,
@@ -729,47 +745,15 @@ impl Sim {
                 )
             },
             ready: self.ready_roster_of(x, y),
-            spans: self.node_spans(x, y),
-            work_spans: self.node_work_spans(x, y),
-            road_spans,
-            back_spans,
-            road_tolls: {
-                let rate = self.walk_rate();
-                roads.iter().map(|&r| rate * r).collect()
-            },
-            roads,
-            works,
-            dangers: self.node_dangers(x, y),
+            orders,
             aims: self.node_aims(x, y),
-            workers: workers.iter().map(|w| self.names_of(w)).collect(),
-            powers,
-            powers_next,
-            leads: workers.iter().map(|w| self.guide_among(w)).collect(),
-            force: forces.iter().sum(),
-            forces,
-            shares,
-            fails,
-            force_next: forces_next.iter().sum(),
-            shares_next,
-            fails_next,
-            loots_next: takes_next.into_iter().map(|t| t.loot).collect(),
+            force,
+            force_next,
             guide: self.guide_among(&cats),
             trails: node_traits.road_cut,
             // Сбор в шапке отряда — каким он выйдет на обычный
             // заказ (§12.261): неосвоенный прибор цены не берёт.
             samples: node_traits.fielded(0, active).work_toll,
-            samples_for: takes.iter().map(|t| t.samples).collect(),
-            gathers: takes.iter().map(|t| t.gather).collect(),
-            fames: takes.iter().map(|t| t.fame).collect(),
-            loots: takes.into_iter().map(|t| t.loot).collect(),
-            lacks: self
-                .world
-                .resource::<MissionRules>()
-                .0
-                .iter()
-                .zip(&order_traits)
-                .map(|(r, t)| bits(r.abilities & !t.abilities))
-                .collect(),
             busy: !self.node_is_free(x, y),
             auto: auto.map_or(-1, |def| def as i32),
             auto_share,
@@ -780,12 +764,8 @@ impl Sim {
             operator_lent: self.operator_lent_at(x, y),
             boost: self.boost_at(x, y),
             operator_boost: self.operator_boost_at(x, y),
-            linked_spans: self.node_linked_spans(x, y),
             undressed: self.undressed_of(x, y),
             teaching: self.teaching_of(x, y),
-            sleeps,
-            nevers,
-            weaks,
         }
     }
 
@@ -819,22 +799,19 @@ impl Sim {
             }
             let tally = self.world.resource::<RaidTally>().of(def);
             // Вылазок по заказу бывает несколько (§12.363): отряды и свободные
-            // коты разом. Состав — все, срок — самой долгой.
-            let missions: Vec<(Entity, i32)> = {
-                let pace = self.world.resource::<FieldRules>().step();
+            // коты разом. Состав — все.
+            let missions: Vec<Entity> = {
                 let mut q = self.world.query::<(Entity, &Mission)>();
-                let sites = self.world.resource::<SiteRules>();
                 q.iter(&self.world)
                     .filter(|(_, m)| m.def == def)
-                    .map(|(e, m)| (e, trip_left(m, hex_len(pace, m.cut), sites)))
+                    .map(|(e, _)| e)
                     .collect()
             };
             let running = !missions.is_empty();
-            let out_left = missions.iter().map(|&(_, l)| l).max().unwrap_or(0);
             let mut crew: Vec<String> = {
                 let mut q = self.world.query::<(&UnitId, &Squad)>();
                 q.iter(&self.world)
-                    .filter(|(_, s)| missions.iter().any(|&(e, _)| e == s.0))
+                    .filter(|(_, s)| missions.contains(&s.0))
                     .map(|(u, _)| u.0.clone())
                     .collect()
             };
@@ -844,7 +821,6 @@ impl Sim {
                 free: free.clone(),
                 crew,
                 running,
-                out_left,
                 loot: self.raid_portion(def, rule),
                 spans: (1..=rule.squad_max.max(1))
                     .map(|paws| duration(rule, paws, Crew::default()))

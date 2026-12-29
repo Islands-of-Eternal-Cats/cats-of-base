@@ -122,15 +122,17 @@ export function raidGate(i, node) {
   const def = (meta.missions ?? [])[i] ?? {};
   const [need, most] = squadBounds(def);
   // Цена решения — до нажатия (§12.70): сколько лап уйдёт, столько и срок, и
-  // доля. Оба числа считает ядро (`node.spans`, `node.dangers`) теми же
+  // доля. Оба числа считает ядро (`NodeSnap::orders`) теми же
   // выражениями, какими они посчитаются на уходе, — второй экземпляр обещал бы
   // игроку не то, что он получит.
+  const o = node.orders?.[i] ?? {};
+  const cast = o.cast ?? {};
   const paws = node.ready?.length ?? 0;
   // Кто из них работает (§12.522): предел и минимум заказа меряют работников.
-  const hands = node.workers?.[i]?.length ?? paws;
-  const lead = node.leads?.[i] ?? node.guide;
-  const span = node.spans?.[i];
-  const danger = node.dangers?.[i] ?? def.danger ?? 0;
+  const hands = cast.workers?.length ?? paws;
+  const lead = o.lead ?? node.guide;
+  const span = o.span;
+  const danger = cast.danger ?? def.danger ?? 0;
   const cut =
     danger !== (def.danger ?? 0)
       ? ` (было ${def.danger}${lead ? `, ведёт ${lead}` : ""})`
@@ -290,14 +292,14 @@ export function raidGate(i, node) {
   const waiting = home.length ? ` (${home.join(", ")})` : "";
   // Чего отряду не хватает в поле (§12.260): возможности («сбор образцов»)
   // вешает снаряжение, и заказ спрашивает её, а не кота по имени. Чего нет,
-  // считает ядро (`NodeSnap::lacks`) тем же `crew_traits`, каким отклонит
+  // считает ядро (`NodeOrder::lacks`) тем же `crew_traits`, каким отклонит
   // заявку; здесь только называем словом — и кто на базе её несёт.
-  const lacks = node.lacks?.[i] ?? [];
+  const lacks = o.lacks ?? [];
   const lackWhy = lacks.length ? abilityWhy(lacks, node.crew) : null;
   // Не хватит запаса даже выспавшись (§12.514): ядро отклонит заявку тем же
   // `field_gap`, что и приказ полевому отряду, — сон тут не поможет, и
   // чинится это составом или снаряжением, поэтому названо рядом с `lackWhy`.
-  const nevers = node.nevers?.[i] ?? [];
+  const nevers = o.short ?? [];
   const neverWhy = nevers.length
     ? fieldShortText(nevers, true)
     : null;
@@ -423,29 +425,21 @@ export function raidGate(i, node) {
     base: def.danger ?? 0,
     guide: lead ?? "",
     home,
-    share: node.shares?.[i] ?? 0,
-    failed: !!node.fails?.[i],
     // Кто ляжет спать перед уходом (§12.514): заявку это не гасит, а говорит,
     // почему отряд выйдет не сразу.
-    sleeps: node.sleeps?.[i] ?? [],
+    sleeps: o.sleeps ?? [],
   };
 }
 
-// Прогноз отряда в деле по этому заказу (§12.508): у зачистки и логова — по выбранной на
-// карте цели (`FieldSnap::aims`), у прочих — по заказу. Форма одна.
+// Приказ отряду в деле по этому заказу (`FieldSnap::orders`, §12.508): у зачистки и
+// логова — по выбранной на карте цели, у прочих — по заказу целиком (`spot` −1).
 export function fieldPlan(fm, i) {
-  const f = fm.field;
+  const mine = (fm.field.orders ?? []).filter((o) => o.def === i);
   const spot = pickedTarget(i);
-  const a = (f.aims ?? []).find((o) => o.def === i && o.spot === spot);
-  return a
-    ? { cast: a.cast, why: a.why, span: a.span, short: a.short, weak: a.weak }
-    : {
-        cast: f.casts?.[i] ?? null,
-        why: f.orders?.[i] ?? "closed",
-        span: f.spans?.[i] ?? 0,
-        short: f.shorts?.[i],
-        weak: f.weaks?.[i],
-      };
+  return (
+    mine.find((o) => o.spot === spot) ??
+    mine.find((o) => o.spot === -1) ?? { cast: null, why: "closed", span: 0 }
+  );
 }
 
 // Чего нет на экране карточки, но знать полезно, — подсказкой у добычи: остаток
@@ -458,9 +452,10 @@ function lootTip(def, i, node, live) {
   const left = (r?.left ?? []).filter(
     ([k, n]) => n > 0 && (!items[k]?.collected || stock[k]?.seen),
   );
-  const now = new Map(node?.loots?.[i] ?? []);
+  const o = node?.orders?.[i];
+  const now = new Map(o?.cast.loot ?? []);
   const next = live
-    ? (node?.loots_next?.[i] ?? []).filter(([k, n]) => (now.get(k) ?? 0) !== n)
+    ? (o?.loot_next ?? []).filter(([k, n]) => (now.get(k) ?? 0) !== n)
     : [];
   return [
     left.length ? `на месте ещё ${list(left)}` : "",
@@ -989,7 +984,7 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), true);
   // Образцы — своей строкой (§12.264): ради них заказы и ходят в поле с
   // прибором, и в общей добыче фишка терялась среди лома. Недобор — долей
-  // сбора при числе (§12.267; считает ядро, `gathers`).
+  // сбора при числе (§12.267; считает ядро, `gather`).
   let gather1 = "";
   if (take?.samples) {
     const chips = gathered
@@ -1131,71 +1126,54 @@ function raidCard(i, node) {
   const aimAt = pickedTarget(i);
   const def = rankedDef(i, aimAt);
   const g = raidGate(i, node);
-  // Отряд в деле (§12.508, §12.596): прогноз — от его гекса и по тем, кто идёт.
-  const fm = fieldOfNode(node);
-  const plan = fm ? fieldPlan(fm, i) : null;
-  const cast = plan?.cast ?? null;
-  const empty = !cast && g.paws === 0;
   // Прогноз зачистки и логова — по выбранному гексу (§12.495).
   const aim = g.cleans ? aimAt : null;
   const hit =
     aim == null
       ? null
       : (node.aims ?? []).find((a) => a.def === i && a.spot === aim);
-  const from = cast ?? hit;
-  const share = from ? from.share : g.share;
-  const failed = from ? from.failed : g.failed;
-  const danger = from ? from.danger : g.danger;
+  // Прогноз один (`Forecast`): у отряда в деле — от его гекса и по тем, кто идёт
+  // (§12.508, §12.596), у группы дома — от базы и до выбранной цели.
+  const o = node.orders?.[i] ?? {};
+  const fm = fieldOfNode(node);
+  const plan = fm ? fieldPlan(fm, i) : null;
+  const live = !!plan?.cast;
+  const cast = plan?.cast ?? { ...o.cast, ...hit };
+  const share = cast.share ?? 0;
+  const failed = !!cast.failed;
+  const danger = cast.danger ?? def.danger ?? 0;
+  const force = cast.force ?? node.force ?? 0;
+  const next = o.force_next ?? force;
+  const empty = !live && g.paws === 0;
   // Отряд в деле и приказов не слушает — прогноза по нему нет (§12.182).
-  const quiet = g.busy && !cast;
+  const quiet = g.busy && !live;
   const blank = empty || quiet;
 
-  const force = cast ? cast.force : (node.powers?.[i] ?? node.force ?? 0);
-  const next = node.powers_next?.[i] ?? force;
-
-  // Время: число крупно, отчего оно такое — мелко.
-  const terms = !blank && !from && node.roads?.[i] != null;
+  // Время: число крупно, отчего оно такое — мелко. Слагаемые известны только у
+  // группы дома и без названной цели.
+  const terms = !blank && !live && !hit && o.walk != null;
   const workSpan = blank
     ? (hit?.work_slow ?? raids[i]?.work_slow)
-    : cast
-      ? cast.work
-      : (hit?.work_span ?? node.work_spans?.[i]);
-  const roadSpan = blank ? 0 : from ? from.road : node.road_spans?.[i];
-  const linked =
-    !blank &&
-    !cast &&
-    node.operator_boost > 0 &&
-    node.linked_spans?.[i] != null &&
-    node.linked_spans[i] !== node.spans[i];
-  const link = cast || blank || def.nearby || linked ? "" : linkSourceOf(node);
+    : cast.work;
+  const roadSpan = blank ? 0 : cast.road;
+  const linked = !blank && cast.boost > 0;
+  const link = live || blank || def.nearby || linked ? "" : linkSourceOf(node);
   // Надбавку приборов меряют в очках, а не в тиках.
-  const extra = terms ? node.works[i] - (def.work ?? 0) : 0;
+  const extra = terms ? o.points - (def.work ?? 0) : 0;
   const workNotes = [
     extra > 0
       ? `работа +${Math.round((100 * extra) / Math.max(1, def.work))} %: приборы`
       : "",
   ];
   const roadNotes = [
-    terms && node.roads[i] > 0 ? trailsNote(node.trails) : "",
-    cast?.boost > 0
-      ? linkNote(cast.boost, tripRadio(fm))
-      : linked
-        ? linkNote(node.operator_boost, node.operator)
-        : esc(link),
+    terms && o.walk > 0 ? trailsNote(node.trails) : "",
+    linked
+      ? linkNote(cast.boost, live ? tripRadio(fm) : node.operator)
+      : esc(link),
   ];
-  const roadToll = blank
-    ? 0
-    : ((from ? from.road_toll : node.road_tolls?.[i]) ?? 0);
-  // Что принесут: снаружи — по тем, кто снаружи, дома — по группе. Набор один
-  // (`missions::order_take`).
-  const take = blank
-    ? null
-    : (cast ?? {
-        loot: node.loots?.[i],
-        fame: node.fames?.[i],
-        gather: node.gathers?.[i],
-        samples: node.samples_for?.[i] ?? node.samples,
-      });
+  const roadToll = blank ? 0 : (cast.road_toll ?? 0);
+  // Что принесут (`missions::order_take`).
+  const take = blank ? null : cast;
   // Репутацию и известность режет та же доля, что добычу (§12.43, §12.547).
   const part = (n) => (blank ? n : Math.trunc((n * share) / 100));
   const lost = (raids[i]?.drops ?? [])
@@ -1247,26 +1225,26 @@ function raidCard(i, node) {
       force,
       danger,
       base: def.hunts || !hit ? (def.danger ?? 0) : danger,
-      guide: cast ? fm.guide : g.guide,
+      guide: live ? fm.guide : g.guide,
       forceTip:
-        !blank && !from && next !== force
+        !blank && !live && !hit && next !== force
           ? `Наденут приписанное — станет ${next}`
           : "",
       work: workSpan,
       workNotes,
       road: roadSpan,
       roadNotes,
-      roadTip: homeTip(from ? from.back : node.back_spans?.[i]),
+      roadTip: homeTip(cast.back),
       roadToll,
       take,
-      lootTip: lootTip(def, i, node, !blank && !from),
+      lootTip: lootTip(def, i, node, !blank && !live && !hit),
       standing: part(def.standing ?? 0),
       // У названной с базы цели известность — её ступени, а не слабейшей.
-      fame: part((hit && !cast ? null : take?.fame) ?? def.fame ?? 0),
+      fame: part((hit && !live ? null : take?.fame) ?? def.fame ?? 0),
     },
     {
       ...(empty && !quiet ? NOBODY : {}),
-      crew: crewHtml(def, i, node, g, !!cast && fm.away),
+      crew: crewHtml(def, i, node, g, live && fm.away),
       warns:
         (blank || fm?.away
           ? ""

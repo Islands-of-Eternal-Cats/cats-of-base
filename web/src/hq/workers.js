@@ -22,7 +22,7 @@ import { DRAG_START } from "./drag.js";
 // Состав заказа двумя рядами портретов (§12.464, §12.522): «работают» и «ждут
 // рядом». Отряд идёт на заказ любого размера, а предел меряет работников;
 // прочие стоят рядом и платят простоем. Кто работает, говорит ядро
-// (`NodeSnap::workers`, у отряда снаружи — `FieldCast::workers`): без выбора
+// (`Forecast::workers`, у группы дома и у отряда снаружи): без выбора
 // игрока оно ставит тех, с кем прогноз лучше.
 //
 // Клик по портрету переводит кота в другой ряд, перетаскивание делает то же
@@ -41,7 +41,7 @@ function workCrew(i, node, g) {
   const live = !!cast && fm.def === i && fm.field.goal === "work";
   const works = live
     ? (fm.workers ?? [])
-    : ((cast ? cast.workers : node.workers?.[i]) ?? []);
+    : ((cast ?? node.orders?.[i]?.cast)?.workers ?? []);
   const def = (meta.missions ?? [])[i] ?? {};
   const room = def.nearby ? (raids[i]?.room ?? 0) : g.most;
   return {
@@ -81,12 +81,11 @@ export function crewHtml(def, i, node, g, out) {
   const fm = fieldOfNode(node);
   const plan = fm ? fieldPlan(fm, i) : null;
   // Кто не потянет: снаружи — отряд, дома — свежий срез прогноза узла.
-  const shorts = plan ? plan.short : node.nevers?.[i];
-  const weak = plan ? plan.weak : node.weaks?.[i];
+  const { short, weak } = plan ?? node.orders?.[i] ?? {};
   const pip = (id) => {
     const on = c.works.includes(id);
     const move = workMove(c, id);
-    const lack = pipLack(id, shorts, weak, !plan);
+    const lack = pipLack(id, short, weak, !plan);
     const tip = [
       lack.tip,
       late.has(id) ? "сбор его ждёт" : "",

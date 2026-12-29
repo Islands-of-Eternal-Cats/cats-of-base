@@ -13,7 +13,7 @@ use crate::missions::{
 use crate::save::note;
 use crate::sites::{aim_of, spot_danger};
 use crate::skills::{SKILL_RAID, level_of};
-use crate::snapshot::{FieldAim, FieldCast, FieldShort, FieldSnap, GoSnap};
+use crate::snapshot::{FieldOrder, FieldShort, FieldSnap, Forecast, GoSnap};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
@@ -1009,7 +1009,7 @@ impl Sim {
         field: &Field,
         def: usize,
         asked: Option<Hex>,
-    ) -> Option<FieldCast> {
+    ) -> Option<Forecast> {
         let (site, spot) = aim_of(
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
@@ -1039,7 +1039,7 @@ impl Sim {
         // Со связью — как у заказа дома (§12.611); плата и ворота — без неё, с запасом.
         let boost = self.order_boost(mission_e, &rule);
         let linked = |walk| crate::missions::linked_span(walk, walk, boost);
-        Some(FieldCast {
+        Some(Forecast {
             road: linked(road - led),
             back: linked(back),
             boost,
@@ -1070,11 +1070,13 @@ impl Sim {
         self.trip_boost(mission_e)
     }
 
-    /// Приказ на каждую цель зачистки и каждое логово (§12.552, §12.596): ворота
-    /// и прогноз — теми же выражениями, что у приказа.
-    pub(crate) fn field_aims(&mut self, mission_e: Entity, field: &Field) -> Vec<FieldAim> {
+    /// Приказы отряду (`FieldSnap::orders`): каждый заказ палитры без названной
+    /// цели, за ними — каждая цель зачистки и каждое логово (§12.552, §12.596).
+    /// Ворота и прогноз — теми же выражениями, что у приказа.
+    pub(crate) fn field_orders(&mut self, mission_e: Entity, field: &Field) -> Vec<FieldOrder> {
         let rules = self.world.resource::<MissionRules>();
-        let aims: Vec<(usize, Hex)> = (0..rules.0.len())
+        let count = rules.0.len();
+        let aims: Vec<(usize, Hex)> = (0..count)
             .flat_map(|def| {
                 crate::sites::targets_of(
                     rules,
@@ -1087,13 +1089,19 @@ impl Sim {
                 .map(move |at| (def, at))
             })
             .collect();
-        aims.into_iter()
+        (0..count)
+            .map(|def| (def, None))
+            .chain(aims.into_iter().map(|(def, at)| (def, Some(at))))
             .filter_map(|(def, at)| {
-                let cast = self.field_forecast(mission_e, field, def, Some(at))?;
-                let (why, span, short, weak) = self.field_gate_full(mission_e, def, Some(at));
-                Some(FieldAim {
+                let cast = match self.field_forecast(mission_e, field, def, at) {
+                    // Прогноза нет, а причина отказа у заказа есть: карточке нужна она.
+                    None if at.is_none() => Forecast::default(),
+                    cast => cast?,
+                };
+                let (why, span, short, weak) = self.field_gate_full(mission_e, def, at);
+                Some(FieldOrder {
                     def,
-                    spot: spot_code(at),
+                    spot: at.map_or(-1, spot_code),
                     why: why.to_string(),
                     span,
                     short,
@@ -1200,13 +1208,10 @@ impl Sim {
 
     /// Полевой отряд в снимке (§12.498): состояние, запас хода и ворота по
     /// каждому заказу — тем же `field_gate`, что примет приказ (инвариант 14).
-    pub(super) fn field_snap(&mut self, mission_e: Entity) -> (Entity, Option<FieldSnap>, String) {
-        let field = match self.field_of(mission_e) {
-            Ok(f) => f,
-            Err(why) => return (mission_e, None, why.to_string()),
-        };
+    pub(super) fn field_snap(&mut self, mission_e: Entity) -> Option<FieldSnap> {
+        let field = self.field_of(mission_e).ok()?;
         if self.field_ruled(mission_e) {
-            return (mission_e, None, "auto".to_string());
+            return None;
         }
         // Отряд с приказом «выполни и вернись» штаб показывает вылазкой.
         // Ещё не вышедший — тоже.
@@ -1226,24 +1231,7 @@ impl Sim {
                 .min()
                 .unwrap_or(0)
         };
-        let count = self.world.resource::<MissionRules>().0.len();
-        let mut orders = Vec::with_capacity(count);
-        let mut spans = Vec::with_capacity(count);
-        let mut shorts = Vec::with_capacity(count);
-        let mut weaks = Vec::with_capacity(count);
-        let mut casts = Vec::with_capacity(count);
-        for def in 0..count {
-            let (why, span, short, weak) = self.field_gate_full(mission_e, def, None);
-            orders.push(why.to_string());
-            spans.push(span);
-            shorts.push(short);
-            weaks.push(weak);
-            casts.push(
-                self.field_forecast(mission_e, &field, def, None)
-                    .unwrap_or_default(),
-            );
-        }
-        let aims = self.field_aims(mission_e, &field);
+        let orders = self.field_orders(mission_e, &field);
         let quit = self.field_quit(mission_e).unwrap_or_default();
         let kept = self
             .world
@@ -1251,25 +1239,18 @@ impl Sim {
             .map_or_else(Vec::new, |m| m.got.clone());
         let way = field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1;
         let boost = self.trip_boost(mission_e);
-        let snap = FieldSnap {
+        Some(FieldSnap {
             live,
             goal: field.goal.tag().to_string(),
             work,
             carried: field.carried.clone(),
             kept,
             quit_patron: quit.patron,
-            quit_against: quit.against,
             turned: field.turned,
             camp: field.camp,
             reserve,
             home: crate::missions::linked_span(way, way, boost),
             orders,
-            spans,
-            shorts,
-            weaks,
-            casts,
-            aims,
-        };
-        (mission_e, Some(snap), String::new())
+        })
     }
 }

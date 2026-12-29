@@ -173,7 +173,7 @@ fn the_forecast_counts_the_workers() {
         assert!(sim.enlist(cat, GATE.0, GATE.1));
     }
     sim.set_skill_level("c", "raid", 1);
-    let (_, shares) = sim.node_forecast(GATE.0, GATE.1, false);
+    let (shares, _) = sim.node_outcomes(GATE.0, GATE.1);
     assert_eq!(shares[m], 50, "сила двух, а не четырёх");
     assert!(sim.launch_node(m, GATE.0, GATE.1, -1));
     assert_eq!(sim.workers_now(), ["c"]);
