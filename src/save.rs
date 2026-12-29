@@ -50,12 +50,12 @@ use crate::map::BaseMap;
 ///
 /// Держит это `the_save_shape_matches_its_format` (§12.604): отпечаток формы
 /// записан в `SHAPE`, и правка DTO без правки `SHAPE` роняет тест.
-pub(crate) const FORMAT: u32 = 72;
+pub(crate) const FORMAT: u32 = 73;
 
 /// Форма снимка, снятая с исходников: `FORMAT` и отпечаток всех типов, которые
 /// он тянет за собой. Новое число называет сам упавший сторож.
 #[cfg(test)]
-pub(crate) const SHAPE: (u32, u64) = (72, 0x93dd_243a_9ed4_c037);
+pub(crate) const SHAPE: (u32, u64) = (73, 0xc551_31e0_06f7_2da6);
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -169,6 +169,10 @@ pub(crate) const SAVED: &[&str] = &[
     "Blights",
     // Логова рейдеров (§12.552) — той же природы: рулсет знает только первое.
     "Lairs",
+    // Сид партии (§12.619): без него загруженная партия увидела бы другое будущее.
+    "Seed",
+    // Жилы на карте (§12.620): что лежит и какой по счёту будет следующая.
+    "Veins",
     // Закладки игрока в окне «Склад» (§12.100). Не правила — сами по себе они
     // ничего не делают, — но состояние партии: игрок решил, что держать на
     // виду, и после загрузки это решение обязано быть на месте. Держать их в JS
@@ -279,6 +283,7 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
         "правила: пересобирает `Sim::new` из рулсета — как растёт очаг, знает          контент, а где он сидит сейчас, помнит `Blights` (§12.198)",
     ),
     ("LairRules", "правила: пересобирает `Sim::new` из рулсета"),
+    ("VeinRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("GoalRules", "правила: пересобирает `Sim::new` из рулсета"),
     (
         "PrologueRules",
@@ -384,6 +389,11 @@ pub(crate) struct StateDto {
     /// кто раскрыл — `Lair::by` (§12.554, `FORMAT` 71).
     #[serde(default)]
     pub(crate) lairs: Lairs,
+    /// Сид партии (§12.619) и жилы (§12.620). `FORMAT` 73.
+    #[serde(default)]
+    pub(crate) seed: u64,
+    #[serde(default)]
+    pub(crate) veins: Veins,
     /// Правило излишка: предмет, **куда** его девать и сколько штук база
     /// придерживает (§12.87, §12.88, §12.115).
     ///
@@ -1192,6 +1202,8 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
                 .map(|(&at, &w)| (at, w))
                 .collect(),
             lairs: world.resource::<Lairs>().clone(),
+            seed: world.resource::<Seed>().0,
+            veins: world.resource::<Veins>().clone(),
             selling: world
                 .resource::<Selling>()
                 .0
@@ -1406,6 +1418,8 @@ pub(crate) fn restore(world: &mut World, file: &SaveFile) {
         blights.wards = s.wards.iter().copied().collect();
     }
     *world.resource_mut::<Lairs>() = s.lairs.clone();
+    *world.resource_mut::<Seed>() = Seed(s.seed);
+    *world.resource_mut::<Veins>() = s.veins.clone();
     world.resource_mut::<Selling>().0 = s
         .selling
         .iter()

@@ -63,6 +63,9 @@ pub(crate) struct Ruleset {
     /// Логова рейдеров (§12.552): ступени, стоянки и сроки. Пусто = логов нет.
     #[serde(default)]
     pub(crate) lairs: LairsDef,
+    /// Жилы металла (§12.620): породы, предел и паузы. Пусто = жил нет.
+    #[serde(default)]
+    pub(crate) veins: VeinsDef,
     #[serde(default)]
     pub(crate) recruits: Vec<RecruitDef>,
     #[serde(default)]
@@ -858,6 +861,10 @@ pub(crate) struct MissionDef {
     /// заказа — для справочника, и они те же, что у первого логова.
     #[serde(default)]
     pub(crate) hunts: bool,
+    /// Разработка жил (§12.620): идут на жилу из `veins:`, а опасность и добыча — по
+    /// её породе. Свои числа у заказа — для справочника, те же, что у первой.
+    #[serde(default)]
+    pub(crate) digs: bool,
     /// Технология, без которой заказа нет (§12.260): `id` темы. Пусто — ворот
     /// нет. Игроку показывается `label` темы, а не этот ключ.
     #[serde(default)]
@@ -1145,6 +1152,33 @@ pub(crate) struct LairRankDef {
 pub(crate) struct LairSeedDef {
     pub(crate) at: Hex,
     pub(crate) rank: i32,
+}
+
+/// Жилы на карте штаба (§12.620).
+#[derive(Debug, Deserialize, Clone, Serialize, Default)]
+pub(crate) struct VeinsDef {
+    /// Породы от безопасной к опасной; первая ложится первой.
+    #[serde(default)]
+    pub(crate) kinds: Vec<VeinKindDef>,
+    /// Сколько жил лежит на карте разом.
+    #[serde(default)]
+    pub(crate) max: usize,
+    /// Тиков от находки или выработки до следующей жилы.
+    #[serde(default)]
+    pub(crate) lull: u64,
+}
+
+/// Порода жилы (§12.620).
+#[derive(Debug, Deserialize, Clone, Serialize)]
+pub(crate) struct VeinKindDef {
+    pub(crate) label: String,
+    pub(crate) danger: i32,
+    #[serde(default)]
+    pub(crate) loot: BTreeMap<String, i32>,
+    /// Кольцо вокруг базы, `[ближний, дальний]` край в гексах.
+    pub(crate) ring: [i32; 2],
+    /// Доля в жребии: чем меньше, тем реже.
+    pub(crate) weight: u64,
 }
 
 /// Кандидат на найм. Коты уникальны (§4.2), поэтому это не «юнит такого-то

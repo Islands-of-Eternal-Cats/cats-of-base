@@ -276,8 +276,13 @@ function wikiFacts(key) {
     add("Что выходит", costChips(entry.gives));
   }
   if (kind === "raid" && entry) {
-    // У логова (§12.552) сложность и добыча свои у каждой ступени.
-    const ranks = entry.hunts ? (meta?.lairs?.ranks ?? []) : [];
+    // У логова (§12.552) сложность и добыча свои у каждой ступени, у жилы
+    // (§12.620) — у каждой породы.
+    const ranks = entry.hunts
+      ? (meta?.lairs?.ranks ?? [])
+      : entry.digs
+        ? (meta?.veins?.kinds ?? [])
+        : [];
     add(
       "Сложность",
       !ranks.length && entry.danger > 0 ? String(entry.danger) : "",
@@ -289,9 +294,9 @@ function wikiFacts(key) {
     for (const r of ranks)
       add(
         r.label,
-        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, true)}</span>`,
+        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, !entry.digs)}</span>`,
       );
-    if (ranks.length) {
+    if (entry.hunts && ranks.length) {
       const { grows, tips } = meta.lairs;
       add("Растёт", grows > 0 ? `ступень за ${spanText(grows)}` : "");
       add(

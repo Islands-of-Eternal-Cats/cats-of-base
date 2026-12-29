@@ -61,6 +61,7 @@ mod tidying;
 mod timeline;
 mod trade;
 mod tutoring;
+mod veins;
 mod voids;
 mod watch;
 mod wiki;
@@ -215,6 +216,10 @@ fn sim_from(rows: &[&str]) -> Sim {
     // Логов тоже нет (§12.552) — их заводит `set_lairs`.
     world.insert_resource(LairRules::default());
     world.insert_resource(Lairs::default());
+    // И жил (§12.620); сид у схемы нулевой.
+    world.insert_resource(VeinRules::default());
+    world.insert_resource(Veins::default());
+    world.insert_resource(Seed::default());
     world.insert_resource(Fame::default());
     // Фракций в схеме нет, как нет вылазок, навыков и голода: репутация — это
     // контент рулсета, и тесты чужих механик о ней не знают (§12.43). Заводит
@@ -320,6 +325,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         outskirts: Default::default(),
         blights: Vec::new(),
         lairs: Default::default(),
+        veins: Default::default(),
         recruits: Vec::new(),
         research: Vec::new(),
         recipes: Vec::new(),
@@ -2886,6 +2892,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             None,
         )
@@ -2899,6 +2906,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             None,
         )

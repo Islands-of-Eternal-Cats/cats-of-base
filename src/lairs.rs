@@ -23,15 +23,18 @@ use crate::map::BaseMap;
 
 /// Заказ глазами ступени логова: опасность, добыча, известность и доверие у
 /// него — ступени, остальное — своё. Одно выражение на исход, прогноз и снимок
-/// (инвариант 14). Не логово или ступень неизвестна — заказ как есть.
+/// (инвариант 14). У жилы (§12.620) вместо ступени — порода. Цели нет или ступень
+/// неизвестна — заказ как есть.
 pub(crate) fn ranked<'a>(
     rule: &'a MissionRule,
     rules: &LairRules,
     rank: Option<i32>,
 ) -> Cow<'a, MissionRule> {
-    let found = rank
-        .filter(|_| rule.hunts)
-        .and_then(|r| rules.ranks.get(usize::try_from(r - 1).ok()?));
+    let ranks = match rule.hunts {
+        true => &rules.ranks,
+        false => &rule.veins,
+    };
+    let found = rank.and_then(|r| ranks.get(usize::try_from(r - 1).ok()?));
     match found {
         Some(rank) => {
             let mut out = rule.clone();
@@ -45,13 +48,35 @@ pub(crate) fn ranked<'a>(
     }
 }
 
-/// Ступень логова, к которому идёт вылазка: до конца работы — нынешняя, дальше
-/// та, с которой его взяли (`Mission::rank`). Одно выражение на `run_missions`
+/// Ступень того, что стоит на гексе-цели этого заказа: у логова — его ступень,
+/// у жилы — порода (§12.620), от единицы.
+pub(crate) fn rank_of(
+    rule: &MissionRule,
+    lairs: &Lairs,
+    veins: &Veins,
+    spot: Option<Hex>,
+) -> Option<i32> {
+    match rule.hunts {
+        true => lairs.rank_at(spot),
+        false if rule.digs() => veins.rank_at(spot),
+        false => None,
+    }
+}
+
+/// Ступень цели, к которой идёт вылазка: до конца работы — нынешняя, дальше
+/// та, с которой её взяли (`Mission::rank`). Одно выражение на `run_missions`
 /// и снимок.
-pub(crate) fn mission_rank(m: &Mission, lairs: &Lairs) -> i32 {
+pub(crate) fn mission_rank(
+    m: &Mission,
+    rule: Option<&MissionRule>,
+    lairs: &Lairs,
+    veins: &Veins,
+) -> i32 {
     match m.verdict {
         Some(_) => m.rank,
-        None => lairs.rank_at(m.spot).unwrap_or(m.rank),
+        None => rule
+            .and_then(|r| rank_of(r, lairs, veins, m.spot))
+            .unwrap_or(m.rank),
     }
 }
 

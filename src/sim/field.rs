@@ -365,6 +365,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             asked,
         ) else {
@@ -541,6 +542,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             asked,
         ) else {
@@ -1022,6 +1024,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             asked,
         )?;
@@ -1090,6 +1093,7 @@ impl Sim {
                     self.world.resource::<SiteRules>(),
                     self.world.resource::<Blights>(),
                     self.world.resource::<Lairs>(),
+                    self.world.resource::<Veins>(),
                     def,
                 )
                 .into_iter()

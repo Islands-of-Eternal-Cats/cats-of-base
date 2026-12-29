@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::ruleset::{
     AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, LairsDef, MissionDef, OutskirtsDef,
-    PerkDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    PerkDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef, VeinsDef,
 };
 
 #[derive(Serialize)]
@@ -39,6 +39,8 @@ pub(crate) struct MapMeta {
     pub(crate) blights: Vec<BlightDef>,
     /// Логова (§12.552): имена ступеней и сроки — подача для карты.
     pub(crate) lairs: LairsDef,
+    /// Породы жил (§12.620): имена и добыча для карты и справочника.
+    pub(crate) veins: VeinsDef,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
     /// (`lacks` у узла, `abilities` у кота), слово — отсюда.
     pub(crate) abilities: Vec<AbilityDef>,
@@ -244,6 +246,8 @@ pub(crate) struct Snapshot {
     pub(crate) lairs: Vec<LairSnap>,
     /// Сколько тиков затишья осталось: рейдеры никого не высылают.
     pub(crate) lair_lull: u64,
+    /// Жилы на карте (§12.620).
+    pub(crate) veins: Vec<VeinSnap>,
     /// Известность базы: копится от вылазок, открывает вылазки и кандидатов.
     pub(crate) fame: i32,
     /// Репутация по фракциям, в порядке палитры из `map_meta` (§12.43). В
@@ -958,6 +962,18 @@ pub(crate) struct LairSnap {
     pub(crate) step_in: u64,
     /// Путь от базы по гексам — тот же, каким пойдёт отряд (`Ground::route`).
     pub(crate) route: Vec<[i32; 2]>,
+}
+
+/// Жила на карте (§12.620).
+#[derive(Serialize)]
+pub(crate) struct VeinSnap {
+    pub(crate) at: [i32; 2],
+    /// Ключ гекса-цели (`hex::spot_code`).
+    pub(crate) code: i32,
+    /// Порода — индекс `veins.kinds` палитры.
+    pub(crate) kind: usize,
+    /// Жилу накрыл очаг: взять её нельзя.
+    pub(crate) held: bool,
 }
 
 /// Заражённый гекс карты штаба (§12.495): всё красное на карте — цель

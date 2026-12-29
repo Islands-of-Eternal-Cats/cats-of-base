@@ -98,14 +98,15 @@ impl Sim {
         let field_rules = self.world.resource::<FieldRules>();
         let lair_rules = self.world.resource::<LairRules>();
         let lairs = self.world.resource::<Lairs>();
+        let veins = self.world.resource::<Veins>();
         let mut missions = Vec::new();
         for (e, m) in q.iter(&self.world) {
             let (field, link) = (fields.iter())
                 .find(|(f, ..)| *f == e)
                 .map_or((None, 0), |(_, f, link)| (f.clone(), *link));
-            // Ступень логова — та же, по какой посчитает `run_missions`.
+            // Ступень цели — та же, по какой посчитает `run_missions`.
             let ranked = rules.0.get(m.def).map(|r| {
-                let rank = crate::lairs::mission_rank(m, lairs);
+                let rank = crate::lairs::mission_rank(m, Some(r), lairs, veins);
                 crate::lairs::ranked(r, lair_rules, Some(rank))
             });
             // Дорога зачистки — до её гекса (§12.508), как на уходе.

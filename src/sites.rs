@@ -38,6 +38,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 use crate::hex::{HEX_DIRS, Hex, hex_distance};
 use crate::lairs::open_lairs;
+use crate::veins::open_veins;
 
 /// Что случится с очагом на следующем шаге счётчика (§12.198, §12.495).
 ///
@@ -374,7 +375,8 @@ pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &Missio
 /// (§12.198). Считается **одним выражением** на правило и снимок, иначе правило
 /// ушло бы не туда, куда показала карта (инвариант 14).
 ///
-/// У охоты на логова (§12.552) цели свои и порядок обратный — `open_lairs`.
+/// У охоты на логова (§12.552) и у жил (§12.620) цели свои и порядок обратный —
+/// `open_lairs`, `open_veins`.
 ///
 /// Гекс базы (§12.497) — цель только заказа с `home` («Расчистить вход»), и
 /// только он: вход разгребает один кот, а не выжигает отряд.
@@ -383,6 +385,7 @@ pub(crate) fn targets_of(
     sites: &SiteRules,
     blights: &Blights,
     lairs: &Lairs,
+    veins: &Veins,
     def: usize,
 ) -> Vec<Hex> {
     let Some(rule) = rules.0.get(def) else {
@@ -390,6 +393,9 @@ pub(crate) fn targets_of(
     };
     if rule.hunts {
         return open_lairs(lairs, blights);
+    }
+    if rule.digs() {
+        return open_veins(veins, blights);
     }
     let Some(cleanses) = rule.cleanses else {
         return Vec::new();
@@ -418,6 +424,7 @@ pub(crate) fn aim_of(
     sites: &SiteRules,
     blights: &Blights,
     lairs: &Lairs,
+    veins: &Veins,
     def: usize,
     asked: Option<Hex>,
 ) -> Option<(Option<usize>, Option<Hex>)> {
@@ -425,7 +432,7 @@ pub(crate) fn aim_of(
     if !rule.targeted() {
         return Some((rule.site, None));
     }
-    let targets = targets_of(rules, sites, blights, lairs, def);
+    let targets = targets_of(rules, sites, blights, lairs, veins, def);
     let spot = match asked {
         Some(cell) if targets.contains(&cell) => cell,
         Some(_) => return None,

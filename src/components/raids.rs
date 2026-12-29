@@ -1,6 +1,6 @@
 //! Вылазки: заказы, отряды, группы, связь и журналы.
 
-use super::{ItemRules, Techs};
+use super::{ItemRules, LairRank, Techs};
 use crate::hex::Hex;
 use bevy_ecs::prelude::{Component, Entity, Resource};
 use serde::{Deserialize, Serialize};
@@ -631,6 +631,9 @@ pub(crate) struct MissionRule {
     /// Охота на логова (§12.552): цель — раскрытое логово (`Lairs`), а сложность,
     /// добыча и доверие у заказа — по его ступени (`lairs::ranked`).
     pub(crate) hunts: bool,
+    /// Породы жил, если заказ их разрабатывает (§12.620): цель — жила (`Veins`), а
+    /// опасность и добыча — по её породе. Пусто — заказ не про жилы.
+    pub(crate) veins: Vec<LairRank>,
     /// Технология, без которой заказа нет (§12.260); `None` — ворот нет.
     /// Входит в `unlocked` вместе с известностью: «дорос ли ты» у заказа один
     /// вопрос, и отвечают на него обе шкалы.
@@ -668,9 +671,14 @@ pub(crate) struct MissionRule {
 
 impl MissionRule {
     /// Идёт ли заказ на **выбранный гекс**, а не к своему участку: зачистка
-    /// (§12.495) или охота на логова (§12.552).
+    /// (§12.495), охота на логова (§12.552) или жила (§12.620).
     pub(crate) fn targeted(&self) -> bool {
-        self.cleanses.is_some() || self.hunts
+        self.cleanses.is_some() || self.hunts || self.digs()
+    }
+
+    /// Разрабатывает ли заказ жилы (§12.620).
+    pub(crate) fn digs(&self) -> bool {
+        !self.veins.is_empty()
     }
 
     /// Добыча выполнения под номером `n` (с нуля) при полной доле (§12.349).

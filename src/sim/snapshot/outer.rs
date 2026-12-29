@@ -6,7 +6,7 @@ use crate::lairs::lair_step_in;
 use crate::missions::faction_is_met;
 use crate::sim::Sim;
 use crate::sites::{Step, site_step};
-use crate::snapshot::{CellSnap, LairSnap, SiteSnap};
+use crate::snapshot::{CellSnap, LairSnap, SiteSnap, VeinSnap};
 
 impl Sim {
     /// Карта внешнего мира (§12.198). Прогноз считает ядро — тем же
@@ -117,6 +117,20 @@ impl Sim {
             })
             .collect();
         (snaps, lairs.lull)
+    }
+
+    /// Жилы (§12.620).
+    pub(super) fn vein_snaps(&self) -> Vec<VeinSnap> {
+        let blights = self.world.resource::<Blights>();
+        let veins = self.world.resource::<Veins>();
+        (veins.cells.iter())
+            .map(|v| VeinSnap {
+                at: v.at,
+                code: spot_code(v.at),
+                kind: v.kind,
+                held: blights.at(v.at).is_some(),
+            })
+            .collect()
     }
 
     /// Знакомство с фракцией (§12.214) — **из журнала вылазок**, а не из

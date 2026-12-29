@@ -33,6 +33,7 @@ pub(crate) struct FieldCtx<'a> {
     pub(crate) perks: &'a PerkRules,
     pub(crate) blights: &'a Blights,
     pub(crate) lairs: &'a Lairs,
+    pub(crate) veins: &'a Veins,
     /// Порция, которую отдаёт место этому выполнению (`Reserves::portion`).
     pub(crate) portion: &'a [(usize, i32)],
     pub(crate) sites: &'a SiteRules,
@@ -315,6 +316,9 @@ pub(crate) fn field_step(
             let live = rule.is_some_and(|r| match (r.cleanses, mission.spot) {
                 (_, Some(spot)) if r.hunts => {
                     crate::lairs::lair_is_open(ctx.lairs, ctx.blights, spot)
+                }
+                (_, Some(spot)) if r.digs() => {
+                    crate::veins::vein_is_open(ctx.veins, ctx.blights, spot)
                 }
                 (Some(kind), Some(spot)) => ctx.blights.at(spot).is_some_and(|b| b.def == kind),
                 _ => true,

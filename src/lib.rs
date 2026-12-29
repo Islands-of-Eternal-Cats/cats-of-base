@@ -52,6 +52,7 @@
 // пять задач, которые кот может держать).
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
+mod chance;
 mod components;
 mod crafting;
 mod demolition;
@@ -85,6 +86,7 @@ mod snapshot;
 mod things;
 mod timeline;
 mod trade;
+mod veins;
 mod watch;
 
 #[cfg(test)]

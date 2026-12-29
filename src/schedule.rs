@@ -25,6 +25,7 @@ use crate::skills::{assign_self_study, assign_study, assign_tutor, study, train_
 use crate::things::reconcile_things;
 use crate::timeline::run_timeline;
 use crate::trade::run_trade;
+use crate::veins::grow_veins;
 
 fn advance_time(mut time: ResMut<SimTime>) {
     time.tick += 1;
@@ -220,8 +221,9 @@ pub(crate) fn build_schedule() -> Schedule {
         study,
         run_missions,
         run_timeline,
-        // Обе угрозы карты — парой: кортеж упёрся в предел арности.
-        (grow_blights, grow_lairs).chain(),
+        // Карта штаба — одним кортежем: внешний упёрся в предел арности. Жилы
+        // последними: на севший в этот тик очаг они не лягут.
+        (grow_blights, grow_lairs, grow_veins).chain(),
         regrow_reserves,
         run_trade,
     )

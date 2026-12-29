@@ -9,6 +9,7 @@ import {
   meta,
   posts,
   setExitSeen,
+  veins,
 } from "../state.js";
 import { autoKind, doorTileClosed, structOfTile } from "../labels.js";
 import {
@@ -89,6 +90,9 @@ export function openNewsTarget(kind, def) {
   } else if (kind === "lair" || kind === "lair_found") {
     const l = shownLairs().find((o) => lairCamp(o) === def);
     openRaidWindow(null, null, null, () => l && setPickedHex(l.at));
+  } else if (kind === "vein") {
+    const v = veins.find((o) => o.kind === def);
+    openRaidWindow(null, null, null, () => v && setPickedHex(v.at));
   }
   else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его
@@ -442,6 +446,7 @@ export function syncNewsMarks() {
     newsPending("raid").filter((n) => n.opened).length +
       newsPending("lair").length +
       newsPending("lair_found").length +
+      newsPending("vein").length +
       newsPending("rule", ruleDefsAt("raid")).length >
       0,
   );

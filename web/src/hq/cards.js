@@ -62,8 +62,6 @@ import {
   entranceLabel,
   entranceOvergrown,
   goAim,
-  lairAt,
-  lairLabel,
   openOrders,
   pickedPlace,
   pickedTarget,
@@ -72,6 +70,7 @@ import {
   rankedDef,
   sameHex,
   siteWhy,
+  targetLabel,
 } from "./places.js";
 import {
   NOBODY,
@@ -164,6 +163,8 @@ export function raidGate(i, node) {
     ? "нигде не горит — тушить нечего"
     : def.hunts
       ? "логов на карте не видно"
+      : def.digs
+        ? "жил на карте нет"
       : "все дома — спасать некого";
   // Заказчик с базой не разговаривает (§12.43). Отдельно от известности: «не
   // дорос» и «эти вас не жалуют» — разные новости, и вторая обратима.
@@ -964,7 +965,7 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   const named = reserve && !sent ? reserve.portion : counts;
   // Логово идущей вылазки (§12.552) — по его ступени, её знает ядро.
   const all =
-    depleting || reserve || (def.hunts && sent)
+    depleting || reserve || ((def.hunts || def.digs) && sent)
       ? (named ?? [])
           .filter(([, n]) => !reserve || n > 0)
           .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
@@ -991,7 +992,8 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   };
   const plain = all.filter(([id]) => !collected(id));
   const gathered = all.filter(([id]) => collected(id));
-  const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), true);
+  // Металл жилы назван её именем (§12.620): прятать его за «??» нечего.
+  const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), !def.digs);
   // Образцы — своей строкой (§12.264): ради них заказы и ходят в поле с
   // прибором, и в общей добыче фишка терялась среди лома. Недобор — долей
   // сбора при числе (§12.267; считает ядро, `gather`).
@@ -1100,10 +1102,11 @@ function taskCard(t, rest) {
 
 // Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).
 function orderTitle({ def, spot }) {
-  const lair = def.hunts ? lairAt(spot) : null;
+  // Имя жилы (§12.620) уже стоит над названием, и оно длиннее самого слова «жила».
+  const target = def.hunts ? targetLabel(spot) : "";
   const name =
     esc(def.label || def.id || "Вылазка") +
-    (lair ? `: ${esc(lairLabel(lair).toLowerCase())}` : "");
+    (target ? `: ${esc(target.toLowerCase())}` : "");
   return wikiMark(`raid:${def.id ?? ""}`, "", name) || name;
 }
 
@@ -1123,7 +1126,7 @@ function strengthFact({ def, spot, blank, force, danger, base, guide, forceTip }
     ? [`${statGlyph("force")}Сила`, `нужно ${danger}`]
     : forceFact(force, danger, base, guide);
   // У очага сложность — от ступени гекса (§12.495).
-  const cell = def.hunts ? null : cellOf(spot);
+  const cell = def.hunts || def.digs ? null : cellOf(spot);
   if (cell) row[2] = `${cell.root ? "корень" : "край"} очага, ступень ${cell.stage}`;
   if (forceTip) row[3] = forceTip;
   return row;
@@ -1235,7 +1238,7 @@ function raidCard(i, node) {
       failed,
       force,
       danger,
-      base: def.hunts || !hit ? (def.danger ?? 0) : danger,
+      base: def.hunts || def.digs || !hit ? (def.danger ?? 0) : danger,
       guide: live ? fm.guide : g.guide,
       forceTip:
         !blank && !live && !hit && next !== force

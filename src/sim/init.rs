@@ -80,6 +80,7 @@ impl Sim {
             outskirts: rs.outskirts,
             blights: rs.blights,
             lairs: rs.lairs,
+            veins: rs.veins,
             recruits: rs.recruits,
             research: rs.research,
             recipes: rs.recipes,
@@ -108,8 +109,12 @@ impl Sim {
     /// Новая партия в выбранном режиме (§12.465): `challenge` — испытание
     /// «месяц изобилия», иначе свободная игра. Режим ставится до первого тика
     /// и дальше не меняется — команды для этого нет намеренно.
-    pub fn new_game(ruleset_yaml: &str, challenge: bool) -> Result<Sim, JsValue> {
+    ///
+    /// `seed` — сид партии (§12.619): его бросает вид, ядро к системной
+    /// случайности не обращается.
+    pub fn new_game(ruleset_yaml: &str, challenge: bool, seed: u32) -> Result<Sim, JsValue> {
         let mut sim = Sim::new(ruleset_yaml)?;
+        sim.world.insert_resource(Seed(u64::from(seed)));
         sim.set_mode(if challenge {
             GameMode::Challenge
         } else {
@@ -148,6 +153,7 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     world.insert_resource(rules::faction_rules(ids));
     world.insert_resource(rules::blight_rules(ids));
     world.insert_resource(rules::lair_rules(ids));
+    world.insert_resource(rules::vein_rules(ids));
     world.insert_resource(rules::mission_rules(ids));
     world.insert_resource(rules::recruit_rules(ids));
     world.insert_resource(rules::item_rules(ids));
@@ -314,6 +320,9 @@ fn seed_outer(world: &mut World, ids: &Ids) {
         lairs.settle(first.at, first.rank, 0, true);
     }
     world.insert_resource(lairs);
+    // Жилы лягут по ходу партии, от её сида (§12.619).
+    world.insert_resource(Seed::default());
+    world.insert_resource(Veins::default());
 }
 
 /// Стартовый запас. Стартовая застройка (`build`) при этом бесплатна —

@@ -172,6 +172,7 @@ export function closeRaidWindow() {
   readNews("rule", ruleDefsAt("raid"));
   readNews("lair");
   readNews("lair_found");
+  readNews("vein");
   setRaidWinOpen(false);
   syncGoAim(null);
   setLead(null);

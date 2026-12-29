@@ -58,6 +58,7 @@ impl Sim {
                     NewsKind::Rule => "rule",
                     NewsKind::Lair => "lair",
                     NewsKind::LairFound => "lair_found",
+                    NewsKind::Vein => "vein",
                 },
                 def: n.def,
                 opened: n.opened,

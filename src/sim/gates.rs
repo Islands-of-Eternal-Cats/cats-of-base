@@ -32,6 +32,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
         );
         RaidGates {

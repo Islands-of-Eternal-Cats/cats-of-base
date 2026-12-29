@@ -8,6 +8,7 @@ import {
   missionsOut,
   sites,
   speed,
+  veins,
 } from "../state.js";
 import {
   homeReport,
@@ -23,6 +24,7 @@ import {
   setSiteTrails,
   siteApproaches,
   siteHexPx,
+  siteView,
   siteSpots,
 } from "./state.js";
 import { setSpeed } from "../toolbar/speed.js";
@@ -41,6 +43,7 @@ import {
   raidHere,
   sameHex,
   shownLairs,
+  veinLabel,
   siteIndexOf,
   siteLine,
 } from "./places.js";
@@ -96,6 +99,7 @@ function syncArea() {
   if (!layer || !siteHexPx) return;
   syncCells();
   syncLairs();
+  syncVeins();
   const key = blightArea.map((c) => c.join(",")).join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -168,6 +172,7 @@ function syncLairs() {
     .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
+  siteView?.mini();
   layer.innerHTML = list
     .map((l) => {
       const [x, y] = siteHexPx(l.at);
@@ -186,6 +191,48 @@ function syncLairs() {
             siteGlyph("lair", SITE_R * 0.7) +
             siteName(lairLabel(l), SITE_R + 18, `ступень ${l.rank}`)
           : `<text class="map-lair-mark" y="7">?</text>`) +
+        CLAIM +
+        "</g>"
+      );
+    })
+    .join("");
+}
+
+// Цвет жилы — цвет её металла в палитре предметов.
+export function veinTint(v) {
+  const [id] = lootIds(meta?.veins?.kinds?.[v.kind]?.loot);
+  return (meta?.items ?? []).find((i) => i.id === id)?.color ?? LAIR_TINT;
+}
+
+const lootIds = (loot) => (loot instanceof Map ? [...loot.keys()] : Object.keys(loot ?? {}));
+
+// Жилы (§12.620): шестигранник с самородком в цвет металла и именем. Как и логова,
+// пересобираются по ключу.
+function syncVeins() {
+  const layer = raidUi?.mapCol?.querySelector(".map-veins");
+  if (!layer || !siteHexPx) return;
+  const fresh = newlyOpen("vein");
+  const key = veins
+    .map((v) => [v.code, v.kind, v.held, fresh.has(v.kind)].join(":"))
+    .join(";");
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  siteView?.mini();
+  layer.innerHTML = veins
+    .map((v) => {
+      const [x, y] = siteHexPx(v.at);
+      const cls = [
+        "map-lair",
+        v.held ? "held" : "",
+        fresh.has(v.kind) ? "fresh" : "",
+      ].join(" ");
+      return (
+        `<g class="${cls}" data-hex="${v.at}" style="--tint:${veinTint(v)}"` +
+        ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})">` +
+        `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
+        `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
+        siteGlyph("vein", SITE_R * 0.7) +
+        siteName(veinLabel(v), SITE_R + 18) +
         CLAIM +
         "</g>"
       );
@@ -677,6 +724,7 @@ export function buildSiteGraph(holder) {
     roads +
     // Логова рейдеров (§12.552): над дорогами, под Базой и участками.
     `<g class="map-lairs"></g>` +
+    `<g class="map-veins"></g>` +
     `<g class="map-home" data-hex="${homeHex()}" transform="translate(${hx},${hy})">` +
     `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
     siteGlyph("home", SITE_R * 0.7) +

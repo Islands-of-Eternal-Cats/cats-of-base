@@ -33,6 +33,7 @@ impl Sim {
             board: crate::hex::board(self.outskirts.home),
             blights: self.blights.clone(),
             lairs: self.lairs.clone(),
+            veins: self.veins.clone(),
             abilities: self.abilities.clone(),
             items: self.items.clone(),
             skills: self.skills.clone(),
@@ -142,6 +143,7 @@ impl Sim {
         let blight_cells = self.blight_cell_snaps();
 
         let (lairs, lair_lull) = self.lair_snaps(tick);
+        let veins = self.vein_snaps();
 
         let fame = self.world.resource::<Fame>().0;
         // Репутация уходит наружу целиком, в порядке палитры: чего не видно,
@@ -297,6 +299,7 @@ impl Sim {
             blight_cells,
             lairs,
             lair_lull,
+            veins,
             fame,
             standing,
             factions_met,

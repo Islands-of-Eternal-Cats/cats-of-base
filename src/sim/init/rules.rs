@@ -505,6 +505,33 @@ pub(super) fn lair_rules(ids: &Ids) -> LairRules {
     }
 }
 
+/// Жилы (§12.620): где и как часто; чем порода отличает заказ — `vein_ranks`.
+pub(super) fn vein_rules(ids: &Ids) -> VeinRules {
+    let rs = ids.rs;
+    VeinRules {
+        order: rs.missions.iter().position(|m| m.digs).unwrap_or(0),
+        kinds: (rs.veins.kinds.iter())
+            .map(|k| VeinKind {
+                ring: k.ring,
+                weight: k.weight,
+            })
+            .collect(),
+        max: rs.veins.max,
+        lull: rs.veins.lull,
+    }
+}
+
+/// Породы жил глазами заказа. Известности и доверия за жилу не дают.
+fn vein_ranks(ids: &Ids) -> Vec<LairRank> {
+    (ids.rs.veins.kinds.iter())
+        .map(|k| LairRank {
+            danger: k.danger,
+            loot: ids.counts(&k.loot),
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// Заказы вылазок.
 pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
     let rs = ids.rs;
@@ -537,6 +564,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 cleanses: ids.blight(&m.cleanses),
                 home: m.home,
                 hunts: m.hunts,
+                veins: if m.digs { vein_ranks(ids) } else { Vec::new() },
                 tech: (!m.tech.is_empty()).then(|| m.tech.clone()),
                 once: m.once,
                 auto: m.auto,

@@ -27,7 +27,7 @@ import {
   pickedHex,
   raidShared,
 } from "./state.js";
-import { homeHex, lairAt, lairLabel, sameHex, siteLabel } from "./places.js";
+import { homeHex, sameHex, siteLabel, targetLabel } from "./places.js";
 import { tripFold } from "./roster.js";
 
 // Вылазка, которую кот сейчас собирает: боец — по составу, радист — по столу
@@ -172,10 +172,10 @@ export function raidKey(def, site) {
 }
 
 // Заказ, чью цель — гекс — выбирают на карте: зачистка очага (§12.495) или
-// логово рейдеров (§12.552). Зеркало `MissionRule::targeted`.
+// логово рейдеров (§12.552), жила (§12.620). Зеркало `MissionRule::targeted`.
 export function aimedRaid(def) {
   const m = meta?.missions?.[def];
-  return !!(m?.cleanses || m?.hunts);
+  return !!(m?.cleanses || m?.hunts || m?.digs);
 }
 
 /// Сюжетный выход (`auto` у заказа, §12.435) — **сцена, а не вылазка**
@@ -572,8 +572,9 @@ function tripPlace(m) {
   if (m.phase === "back" || !onTask(m)) return "";
   if (m.site >= 0) return siteLabel(m.site);
   if (m.spot >= 0) {
-    const l = lairAt(m.spot);
-    return l ? lairLabel(l) : "Гекс очага";
+    const def = meta?.missions?.[m.def];
+    // Жилу выработали — с карты её нет (§12.620), а отряд ещё там.
+    return targetLabel(m.spot) || (def?.digs ? "Жила" : "Гекс очага");
   }
   const def = meta?.missions?.[m.def];
   if (!def) return "";

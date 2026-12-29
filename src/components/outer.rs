@@ -169,6 +169,63 @@ impl Lairs {
     }
 }
 
+/// Сид партии (§12.619): число, от которого считается вся её случайность
+/// (`chance::roll`). Даёт его вид, один раз; дальше оно не меняется.
+#[derive(Resource, Default, Clone, Copy)]
+pub(crate) struct Seed(pub(crate) u64);
+
+/// Жилы: правила из `veins:` рулсета (§12.620). Пустой ресурс = жил в мире нет.
+/// Опасность и добыча породы — у заказа (`MissionRule::veins`).
+#[derive(Resource, Default, Clone)]
+pub(crate) struct VeinRules {
+    /// Индекс заказа (`digs`), которым жилу берут.
+    pub(crate) order: usize,
+    /// Породы по порядку рулсета: где ложится и насколько часто.
+    pub(crate) kinds: Vec<VeinKind>,
+    /// Сколько жил лежит на карте разом.
+    pub(crate) max: usize,
+    /// Тиков от одной находки или выработки до следующей.
+    pub(crate) lull: u64,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct VeinKind {
+    /// Ближний и дальний край кольца вокруг базы, в гексах.
+    pub(crate) ring: [i32; 2],
+    /// Доля породы в жребии.
+    pub(crate) weight: u64,
+}
+
+/// Жила на гексе карты штаба (§12.620).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Vein {
+    pub(crate) at: Hex,
+    /// Порода — индекс `veins.kinds`.
+    pub(crate) kind: usize,
+}
+
+/// Жилы на карте — состояние партии (§12.620).
+#[derive(Resource, Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Veins {
+    /// По порядку гексов (§11). Двух жил одной породы разом не бывает.
+    pub(crate) cells: Vec<Vein>,
+    /// Сколько жил легло за партию: номер следующего броска.
+    pub(crate) born: u64,
+    /// Через сколько тиков ляжет следующая, если место есть.
+    pub(crate) lull: u64,
+}
+
+impl Veins {
+    pub(crate) fn at(&self, at: Hex) -> Option<&Vein> {
+        self.cells.iter().find(|v| v.at == at)
+    }
+
+    /// Порода жилы на гексе-цели, от единицы — тем же счётом, что ступени логова.
+    pub(crate) fn rank_at(&self, spot: Option<Hex>) -> Option<i32> {
+        Some(self.at(spot?)?.kind as i32 + 1)
+    }
+}
+
 /// Породы очагов по индексу записи `blights:` (§12.198).
 #[derive(Resource, Default)]
 pub(crate) struct BlightRules(pub(crate) Vec<BlightRule>);

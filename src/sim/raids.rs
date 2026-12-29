@@ -96,7 +96,12 @@ impl Sim {
     /// и числа — по его ступени (§12.552).
     pub(crate) fn rule_at(&self, def: usize, spot: Option<Hex>) -> Option<MissionRule> {
         let rule = self.world.resource::<MissionRules>().0.get(def)?;
-        let rank = self.world.resource::<Lairs>().rank_at(spot);
+        let rank = crate::lairs::rank_of(
+            rule,
+            self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
+            spot,
+        );
         let ranked = crate::lairs::ranked(rule, self.world.resource::<LairRules>(), rank);
         let (sites, field) = (
             self.world.resource::<SiteRules>(),
@@ -112,6 +117,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             None,
         );
@@ -721,6 +727,7 @@ impl Sim {
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<Lairs>(),
+            self.world.resource::<Veins>(),
             def,
             asked,
         );
@@ -735,6 +742,7 @@ impl Sim {
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
                 self.world.resource::<Lairs>(),
+                self.world.resource::<Veins>(),
                 def,
             )
             .into_iter()

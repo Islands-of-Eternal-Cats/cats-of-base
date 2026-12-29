@@ -136,6 +136,8 @@ function newsText(n) {
   // у стоянки нет, а ступень игроку ещё не известна.
   if (n.kind === "lair") return ["на карте штаба", "видели рейдеров"];
   if (n.kind === "lair_found") return lairFoundText(n.def);
+  // Жила (§12.620): место и порода уже на карте.
+  if (n.kind === "vein") return ["на карте штаба", name(meta?.veins?.kinds, n.def)];
   const label = name(meta?.research, n.def);
   return n.opened
     ? ["лаборатория готова к теме", label]

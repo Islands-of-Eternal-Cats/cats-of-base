@@ -42,6 +42,7 @@ impl Sim {
             AutoRules::COUNT,
             self.world.resource::<LairRules>().camps.len(),
             self.world.resource::<LairRules>().camps.len(),
+            self.world.resource::<VeinRules>().kinds.len(),
         ];
         // Базовая линия снимается молча: партия начинается с открытой первой
         // ступени, и объявлять её новостью не о чем. У загруженной партии линия
@@ -107,6 +108,10 @@ impl Sim {
                         self.world.resource::<Lairs>().at(camp).is_some()
                     }
                     NewsKind::LairFound => self.lair_is_found(def),
+                    // Двух жил одной породы разом не бывает (§12.620).
+                    NewsKind::Vein => {
+                        (self.world.resource::<Veins>().cells.iter()).any(|v| v.kind == def)
+                    }
                 };
                 let was = self.world.resource::<News>().was_open(kind, def);
                 // **Открывшийся рецепт объявляет себя сам** (§12.145): он
@@ -129,6 +134,8 @@ impl Sim {
                 let mut quiet = match kind {
                     NewsKind::Lair => !open || self.lair_is_found(def),
                     NewsKind::LairFound => !open,
+                    // Выработали её сами — объявлять нечего.
+                    NewsKind::Vein => !open,
                     _ => false,
                 };
                 if kind == NewsKind::Recruit {

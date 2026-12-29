@@ -75,6 +75,8 @@ pub(crate) struct RaidRules<'w> {
     pub(crate) blights: Res<'w, BlightRules>,
     /// Ступени логов (§12.552): по ним заказ берёт сложность и добычу.
     pub(crate) lairs: Res<'w, LairRules>,
+    /// Когда ждать следующую жилу (§12.620).
+    pub(crate) veins: Res<'w, VeinRules>,
     /// Какой вылазкой база осваивает возможность отряда (§12.261).
     pub(crate) abilities: Res<'w, AbilityRules>,
     /// Карта штаба: гекс базы, на котором заросший вход надбавки не даёт
@@ -135,9 +137,11 @@ pub(crate) struct RaidBooks<'w> {
     pub(super) tally: ResMut<'w, RaidTally>,
     /// Запасы мест (§12.546).
     pub(super) reserves: ResMut<'w, Reserves>,
-    /// Обе угрозы карты.
+    /// Обе угрозы карты и то, что на ней растёт.
     pub(super) blights: ResMut<'w, Blights>,
     pub(super) lairs: ResMut<'w, Lairs>,
+    /// Жилы (§12.620).
+    pub(super) veins: ResMut<'w, Veins>,
 }
 
 /// Отправляет собравшийся отряд, крутит таймер и возвращает котов с добычей.
@@ -260,7 +264,12 @@ pub(crate) fn run_missions(
     };
     for (mission_e, mut mission) in &mut missions {
         // Логово растёт, пока отряд идёт (§12.552): заказ берём по ступени.
-        mission.rank = crate::lairs::mission_rank(&mission, &books.lairs);
+        mission.rank = crate::lairs::mission_rank(
+            &mission,
+            rules.0.get(mission.def),
+            &books.lairs,
+            &books.veins,
+        );
         // У полевого отряда заказа может не быть вовсе (§12.498): он стоит,
         // идёт к гексу или домой. Обычной вылазке без заказа делать нечего.
         let ranked = rules
@@ -387,6 +396,7 @@ pub(crate) fn run_missions(
                     perks: perk_rules,
                     blights: &books.blights,
                     lairs: &books.lairs,
+                    veins: &books.veins,
                     portion: &portion,
                     sites: site_rules,
                     boost,
@@ -510,6 +520,7 @@ fn settle_work(
         health: hurts,
         blights: blight_rules,
         lairs: lair_rules,
+        veins: vein_rules,
         sites: site_rules,
         field: field_rules,
         ..
@@ -522,6 +533,7 @@ fn settle_work(
         reserves,
         blights,
         lairs,
+        veins,
     } = books;
     // Конец работы (§12.244): исход считается **здесь**, а не на
     // возвращении. Очаг гаснет, известность и репутация двигаются, раны
@@ -702,6 +714,13 @@ fn settle_work(
         && !out.failed
     {
         crate::lairs::strike(lair_rules, lairs, spot, out.share);
+    }
+    // Жила (§12.620) вырабатывается за один раз: чего отряд не вынес, осыпалось.
+    if let Some(spot) = mission.spot
+        && rule.digs()
+        && !out.failed
+    {
+        crate::veins::dig_out(vein_rules, veins, spot);
     }
     // Репутация расходится **по сделанному** — тем же выражением, что и
     // добыча с известностью (§12.43). Отсюда её главное свойство: у

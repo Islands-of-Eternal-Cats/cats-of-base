@@ -31,6 +31,7 @@ use crate::hex::Hex;
 use crate::ruleset::{
     AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, LairsDef, MissionDef,
     OutskirtsDef, PerkDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    VeinsDef,
 };
 use crate::snapshot::StructureSnap;
 use bevy_ecs::prelude::*;
@@ -95,6 +96,7 @@ pub struct Sim {
     pub(crate) abilities: Vec<AbilityDef>,
     pub(crate) blights: Vec<BlightDef>,
     pub(crate) lairs: LairsDef,
+    pub(crate) veins: VeinsDef,
     pub(crate) recruits: Vec<RecruitDef>,
     pub(crate) research: Vec<ResearchDef>,
     pub(crate) recipes: Vec<RecipeDef>,

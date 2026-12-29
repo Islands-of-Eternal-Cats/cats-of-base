@@ -39,7 +39,8 @@ export function pickPlace(hex) {
   // Отряд, которому не приказать, место отпускает: идти туда не ему.
   if (lead?.trip != null) setLead(null);
   setPickedHex(hex);
-  const { lair } = placeAt(hex);
+  const { lair, vein } = placeAt(hex);
+  if (vein) readNews("vein", [vein.kind]);
   if (lair)
     for (const kind of ["lair", "lair_found"]) readNews(kind, [lairCamp(lair)]);
   readNews(

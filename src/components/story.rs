@@ -354,10 +354,12 @@ pub(crate) enum NewsKind {
     Lair,
     /// Логово раскрыто (§12.554): палитра та же — стоянки.
     LairFound,
+    /// Легла жила (§12.620): палитра — породы `veins.kinds`.
+    Vein,
 }
 
 impl NewsKind {
-    pub(crate) const ALL: [NewsKind; 9] = [
+    pub(crate) const ALL: [NewsKind; 10] = [
         NewsKind::Raid,
         NewsKind::Recruit,
         NewsKind::Topic,
@@ -367,6 +369,7 @@ impl NewsKind {
         NewsKind::Rule,
         NewsKind::Lair,
         NewsKind::LairFound,
+        NewsKind::Vein,
     ];
 
     /// Индекс вида в `News::open` и число, которым он едет в снимок.
@@ -381,6 +384,7 @@ impl NewsKind {
             NewsKind::Rule => 6,
             NewsKind::Lair => 7,
             NewsKind::LairFound => 8,
+            NewsKind::Vein => 9,
         }
     }
 

@@ -10,6 +10,7 @@ import {
   missionsOut,
   raids,
   sites,
+  veins,
 } from "../state.js";
 import { cardNode, pickedHex, raidDone, raidShared } from "./state.js";
 import {
@@ -102,9 +103,13 @@ export function placeAt(hex) {
   const site = home ? -1 : (meta?.sites ?? []).findIndex(at);
   const cell = home ? null : (blightCells.find(at) ?? null);
   const lair = home ? null : (shownLairs().find(at) ?? null);
+  const vein = home ? null : (veins.find(at) ?? null);
   const code =
-    sites[site]?.code ?? cell?.code ?? (lair?.known ? lair.code : -1);
-  return { hex, home, site, cell, lair, code };
+    sites[site]?.code ??
+    cell?.code ??
+    vein?.code ??
+    (lair?.known ? lair.code : -1);
+  return { hex, home, site, cell, lair, vein, code };
 }
 
 // Гекс по ключу цели; `null` — цели на карте уже нет.
@@ -112,7 +117,7 @@ export function hexOfCode(code) {
   if (!(code >= 0)) return null;
   const site = sites.findIndex((st) => st.code === code);
   return (
-    (lairAt(code) ?? cellOf(code))?.at ?? meta?.sites?.[site]?.at ?? null
+    (lairAt(code) ?? veinAt(code) ?? cellOf(code))?.at ?? meta?.sites?.[site]?.at ?? null
   );
 }
 
@@ -199,7 +204,7 @@ export function openOrders(hex, node, trip) {
 // сделает Shift, пока есть кому идти (§12.560).
 export function placeTip(hex) {
   const p = placeAt(hex);
-  const words = p.site < 0 && !p.lair ? cellWords(p.cell) : "";
+  const words = p.site < 0 && !p.lair && !p.vein ? cellWords(p.cell) : "";
   return [words, rushTip(p)].filter(Boolean).join(" · ");
 }
 
@@ -281,6 +286,23 @@ export function lairLabel(l) {
   return l.known ? (lairRank(l.rank)?.label ?? "Логово") : "Видели рейдеров";
 }
 
+// Жила по ключу цели (§12.620); `null` — её здесь нет.
+export function veinAt(code) {
+  return veins.find((v) => v.code === code) ?? null;
+}
+
+export function veinLabel(v) {
+  return meta?.veins?.kinds?.[v.kind]?.label ?? "Жила";
+}
+
+// Имя того, на что идёт заказ с целью на гексе: логово или жила; пусто — ни то,
+// ни другое.
+export function targetLabel(code) {
+  const l = lairAt(code);
+  const v = veinAt(code);
+  return l ? lairLabel(l) : v ? veinLabel(v) : "";
+}
+
 // Стоянка логова в палитре: по ней помечена новость «видели рейдеров».
 export function lairCamp(l) {
   return (meta?.lairs?.camps ?? []).findIndex((c) => sameHex(c, l.at));
@@ -315,10 +337,13 @@ function lullLine() {
     : "";
 }
 
-// Заказ глазами цели: у логова сложность, добыча и награда — по ступени, как в
-// `lairs::ranked`; исход и сроки по-прежнему считает ядро.
+// Заказ глазами цели: у логова сложность, добыча и награда — по ступени, у жилы
+// сложность и добыча — по породе, как в `lairs::ranked`; исход и сроки по-прежнему считает ядро.
 export function rankedDef(i, spot) {
   const def = (meta.missions ?? [])[i] ?? {};
+  const v = def.digs && spot != null ? veinAt(spot) : null;
+  const kind = v && meta?.veins?.kinds?.[v.kind];
+  if (kind) return { ...def, danger: kind.danger, loot: kind.loot };
   const l = def.hunts && spot != null ? lairAt(spot) : null;
   const rank = l?.known ? lairRank(l.rank) : null;
   if (!rank) return def;
@@ -381,7 +406,7 @@ export function siteLine(i) {
 export function pickedPlace() {
   const p = placeAt(pickedHex);
   if (!p) return null;
-  const { site, lair, cell } = p;
+  const { site, lair, vein, cell } = p;
   if (p.home)
     return {
       name: "База",
@@ -396,6 +421,11 @@ export function pickedPlace() {
     return {
       name: lairLabel(lair),
       about: lair.known ? lairStepWords(lair) : `${hoursText(lair.seen)} назад`,
+    };
+  if (vein)
+    return {
+      name: veinLabel(vein),
+      about: vein.held ? "гекс зарос: жилу не взять, пока его не выжгут" : "",
     };
   if (cell)
     return { name: cell.root ? "Корень очага" : "Гекс очага", about: cellWords(cell) };

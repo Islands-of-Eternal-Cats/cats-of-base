@@ -459,7 +459,9 @@ onmessage = (e) => {
   } else if (m.type === "newGame" && yamlText) {
     // Режим партии (§12.465): `challenge` — испытание со сроком, иначе
     // свободная игра. Ставится до первого тика и дальше не меняется.
-    sim = Sim.new_game(yamlText, m.mode === "challenge");
+    // Сид партии (§12.619) бросает вид, один раз: ядро случайности не знает.
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    sim = Sim.new_game(yamlText, m.mode === "challenge", seed);
     live = true;
     // Обжитая база (§12.501): пролог проходит автопилот ядра, порциями — между
     // ними главный поток рисует полоску. Тиков воркера в это время нет: цикл

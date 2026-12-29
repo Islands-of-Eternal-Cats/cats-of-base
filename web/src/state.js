@@ -108,6 +108,8 @@ export let blightCells = [];
 // тиков затишья осталось. Всё из ядра.
 export let lairs = [];
 export let lairLull = 0;
+// Жилы на карте штаба (§12.620).
+export let veins = [];
 // Идущие вылазки целиком: строке отряда надо сказать, чем занят **его** узел, а
 // не только «занят». Тот же список читает и панель миссий.
 export let missionsOut = [];
@@ -260,5 +262,6 @@ export function takeRaids(snap) {
   blightCells = snap.blight_cells ?? [];
   lairs = snap.lairs ?? [];
   lairLull = snap.lair_lull ?? 0;
+  veins = snap.veins ?? [];
   missionsOut = snap.missions ?? [];
 }

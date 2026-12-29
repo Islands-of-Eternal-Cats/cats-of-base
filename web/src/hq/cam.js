@@ -3,6 +3,7 @@
 import { siteCam } from "../sitecam.js";
 import { terrainTexture } from "../terrain.js";
 import { topWindow } from "../windows/manager.js";
+import { veins } from "../state.js";
 import {
   camEdges,
   camLeads,
@@ -22,7 +23,7 @@ import {
   workDrag,
 } from "./state.js";
 import { wheelKind } from "../wheel.js";
-import { LAIR_TINT, SITE_LAND } from "./map.js";
+import { LAIR_TINT, SITE_LAND, veinTint } from "./map.js";
 import { placeAt, shownLairs } from "./places.js";
 import { atHome } from "./raids.js";
 import { onPanelClick } from "../ui/dom.js";
@@ -149,6 +150,7 @@ function drawSiteMini(ctx, world) {
     );
   });
   for (const l of shownLairs()) dot(siteHexPx(l.at), LAIR_TINT);
+  for (const v of veins) dot(siteHexPx(v.at), veinTint(v));
   if (siteHome) dot(siteHome, atHome() ? "#e2c46a" : "#8fd6de");
 }
 
