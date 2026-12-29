@@ -346,7 +346,6 @@ pub(crate) fn in_lesson(
 /// Кандидаты в учителя из запроса системы (§12.344) — в той форме, какую ждёт
 /// `tutor_for`. `lectern` — кафедра, к которой зовут: учитель за ней же не
 /// считается занятым чужим уроком.
-#[allow(clippy::type_complexity)]
 pub(crate) fn tutor_cands<'a>(
     q: &'a Query<(Entity, &UnitId, Option<&Skills>, TutorFlags, Option<&Study>)>,
     learning: &'a [Entity],
@@ -703,7 +702,6 @@ pub(crate) fn assign_study(
 ///
 /// Учителя нет — ученик ждёт за партой (§12.258): игрок приписал его сам и
 /// видит, почему он сидит без дела.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn assign_tutor(
     map: Res<BaseMap>,
     tiles: Res<TileRules>,
@@ -841,7 +839,6 @@ pub(crate) fn assign_tutor(
 /// Сеанс — один уровень, как у «Учить»: встаёт ученик в `train_skills`.
 /// Приписки (`Enrolled`) у него нет — прерванный, он не вернётся за парту вперёд
 /// работы, а дождётся следующего простоя.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn assign_self_study(
     map: Res<BaseMap>,
     tiles: Res<TileRules>,
@@ -1008,7 +1005,6 @@ pub(crate) fn assign_self_study(
 /// Дойдя до `taught`, кот встаёт сам: парта — вход в домен, дальше только
 /// практика, иначе она заменяет работу и «чем больше делает, тем лучше»
 /// перестаёт что-либо значить.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn study(
     map: Res<BaseMap>,
     tiles: Res<TileRules>,

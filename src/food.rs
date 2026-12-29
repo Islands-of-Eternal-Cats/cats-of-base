@@ -52,7 +52,6 @@ const HUNGER_PER_TICK: i32 = 1;
 /// Порядок обхода задан явно, котов по `id`: когда пайков меньше, чем голодных,
 /// «кому достанется» видно игроку, а обход сущностей ECS зависит от истории
 /// вставок и недетерминирован (§11, §12.24).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assign_eat(
     map: Res<BaseMap>,
     tiles: Res<TileRules>,

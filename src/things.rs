@@ -204,7 +204,6 @@ pub(crate) fn held_of(
 /// Недостача — вещь родилась: свежая. Излишек — вещь потрачена: уходит самая
 /// потраченная. Место, которого больше нет (кот ушёл из мира, контейнер закрыт),
 /// — излишек целиком.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn reconcile_things(
     items: Res<ItemRules>,
     mut commands: Commands,

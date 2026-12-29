@@ -22,7 +22,6 @@ import {
   takeWorld,
 } from "./state.js";
 import { startWorker, worker } from "./command.js";
-import { bindLate } from "./late.js";
 import {
   initChallenge,
   noteChallenge,
@@ -212,7 +211,6 @@ import {
 import { initHqCam } from "./hq/cam.js";
 import { initHqClicks } from "./hq/clicks.js";
 import { initHqMap } from "./hq/map.js";
-import { syncRadioPop } from "./hq/radio.js";
 import { onSquadRenamed } from "./hq/rename.js";
 import {
   lead,
@@ -227,15 +225,8 @@ import {
   closeRaidWindow,
   openRaidWindow,
   renderRaidWindow,
-  slotHost,
 } from "./hq/window.js";
 import { initWorkers } from "./hq/workers.js";
-
-bindLate({
-  syncRadioPop,
-  slotHost,
-  syncDossier,
-});
 
 // --- глифы (§12.109) -------------------------------------------------------
 //

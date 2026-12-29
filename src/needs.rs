@@ -220,7 +220,6 @@ pub(crate) fn release_work(world: &mut World, cat: Entity) {
 /// с недостроенной зоной отдыха: не запрет работать, а медленный сон на полу.
 /// По той же причине критический порог **срывает с работы только под лежанку**:
 /// бросить дело и остаться стоять — это ни сна, ни работы.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assign_rest(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
@@ -583,7 +582,6 @@ pub(crate) fn doze(
 /// **Учитель класса тратит дороже работы** (§12.287): итоговая ставка того,
 /// кто сидит на месте учителя, умножается на `class_load` по числу учеников,
 /// дошедших до своих парт. Сутки от этого не меняются — их считает `drain`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn tire(
     map: Res<BaseMap>,
     rules: Res<TileRules>,

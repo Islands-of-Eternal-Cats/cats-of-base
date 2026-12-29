@@ -191,7 +191,6 @@ pub(crate) fn expired(rule: &GoalRule, clock: Option<u64>, tick: u64) -> bool {
 /// Порядок обхода — **порядок правил в рулсете**, а не сущностей ECS: суммы по
 /// `Query` от порядка не зависят, но `Goals` обязан быть детерминирован, а обход
 /// мира, поднятого из снимка, свой (§11, §12.45).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_goals(
     rules: Res<GoalRules>,
     time: Res<SimTime>,

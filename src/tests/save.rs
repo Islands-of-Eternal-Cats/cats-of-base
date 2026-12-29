@@ -2,14 +2,14 @@
 //! ремап ссылок на сущности.
 
 use super::opened;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::{Entity, EntityRef, Without};
 use bevy_ecs::resource::IsResource;
 
 use crate::components::*;
 use crate::map::BaseMap;
-use crate::save::{FORMAT, SAVED, SKIPPED, short_name};
+use crate::save::{FORMAT, SAVED, SHAPE, SKIPPED, fingerprint, short_name};
 use crate::sim::Sim;
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
@@ -210,6 +210,111 @@ fn every_component_is_either_saved_or_skipped() {
         dead.is_empty(),
         "в списках `src/save.rs` перечислены типы, которых в мире нет: {dead:?}.\n\
          Похоже, их переименовали или удалили — убери и из списка."
+    );
+}
+
+/// Определения типов из исходника: имя → (строки без комментариев, перечисление ли).
+///
+/// Разбор построчный и держится на `rustfmt`: тип начинается в нулевой колонке и
+/// кончается строкой `}` либо `;`.
+fn type_defs(src: &str) -> BTreeMap<String, (Vec<String>, bool)> {
+    let mut out = BTreeMap::new();
+    let mut attrs: Vec<String> = Vec::new();
+    let mut lines = src
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or("").trim_end())
+        .filter(|l| !l.is_empty());
+    while let Some(line) = lines.next() {
+        // `#[serde(…)]` над типом — тоже форма: `tag`, `rename_all`.
+        if line.starts_with("#[") {
+            if line.starts_with("#[serde") {
+                attrs.push(line.to_string());
+            }
+            continue;
+        }
+        let mut body = std::mem::take(&mut attrs);
+        let bare = line.strip_prefix("pub(crate) ").unwrap_or(line);
+        let Some((kind @ ("struct" | "enum" | "type"), rest)) = bare.split_once(' ') else {
+            continue;
+        };
+        let end = rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let (name, tail) = rest.split_at(end);
+        body.push(tail.trim().to_string());
+        if !line.ends_with(';') && !line.ends_with('}') {
+            for l in lines.by_ref() {
+                body.push(l.trim().to_string());
+                if l == "}" || l == ");" {
+                    break;
+                }
+            }
+        }
+        out.insert(name.to_string(), (body, kind == "enum"));
+    }
+    out
+}
+
+/// Какие типы названы в определении. Вариант перечисления — не тип: первое
+/// слово строки у него пропускается.
+fn named_types(body: &[String], is_enum: bool) -> BTreeSet<String> {
+    body.iter()
+        .filter(|l| !l.starts_with("#["))
+        .flat_map(|l| {
+            l.split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|w| !w.is_empty())
+                .skip(usize::from(is_enum))
+        })
+        .filter(|w| w.starts_with(char::is_uppercase))
+        .map(String::from)
+        .collect()
+}
+
+/// Форма снимка не меняется молча (§12.604).
+///
+/// Сторож состава (`every_component_is_either_saved_or_skipped`) не видит
+/// переименованного поля, а разбор снимка такое поле прощает. Здесь от
+/// `SaveFile` обходятся **все типы, до которых он дотягивается**, вместе с
+/// `Lairs` и `AutoSquad` из компонентов: они едут в файл как есть. Отпечаток
+/// берётся с имён и типов полей и с атрибутов serde; комментарии его не двигают.
+///
+/// Незнакомый тип роняет тест, а не пропускается: иначе новый DTO в другом
+/// модуле остался бы без присмотра.
+#[test]
+fn the_save_shape_matches_its_format() {
+    const STD: &[&str] = &["Option", "Vec", "String", "BTreeMap"];
+    let mut defs = type_defs(include_str!("../save.rs"));
+    defs.extend(type_defs(include_str!("../hex.rs")));
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/components");
+    for file in std::fs::read_dir(dir).expect("папка компонентов") {
+        let src = std::fs::read_to_string(file.expect("файл").path()).expect("исходник");
+        defs.extend(type_defs(&src));
+    }
+
+    let mut shape: BTreeMap<String, String> = BTreeMap::new();
+    let mut queue = vec!["SaveFile".to_string()];
+    while let Some(name) = queue.pop() {
+        if STD.contains(&name.as_str()) || shape.contains_key(&name) {
+            continue;
+        }
+        let (body, is_enum) = defs.get(&name).unwrap_or_else(|| {
+            panic!("снимок везёт `{name}`, а где он описан, сторож не знает: допиши файл выше")
+        });
+        queue.extend(named_types(body, *is_enum));
+        shape.insert(name, body.concat());
+    }
+    // Обход дошёл и до вложенных записей, и до типов из чужих модулей.
+    for name in ["EntityDto", "FieldDto", "Lair", "AutoSquad", "Hex"] {
+        assert!(shape.contains_key(name), "сторож не дошёл до `{name}`");
+    }
+
+    let print = fingerprint(&format!("{shape:?}"));
+    assert!(
+        SHAPE == (FORMAT, print),
+        "форма снимка изменилась, а `SHAPE` в `src/save.rs` прежний.\n\
+         Старый файл читается иначе — подними `FORMAT`. Добавлено необязательное поле, без \
+         которого старый файл верен, — `FORMAT` можно оставить.\n\
+         Затем впиши: SHAPE = ({FORMAT}, {print:#018x})"
     );
 }
 

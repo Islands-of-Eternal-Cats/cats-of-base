@@ -7,7 +7,9 @@ import { esc, plural } from "../ui/text.js";
 import { atStudy, noRadioWhy, nodeAt, tutorWaitWord } from "../labels.js";
 import { itemGlyph, statGlyph } from "../ui/glyph.js";
 import { setHtml } from "../ui/dom.js";
-import { slotHost, syncDossier, syncRadioPop } from "../late.js";
+import { syncRadioPop } from "../hq/radio.js";
+import { slotHost } from "../hq/window.js";
+import { syncDossier } from "./dossier.js";
 
 // Строка списка специализации (§12.475): «без специализации», радист, учёный.
 // В штабе и в «Личном деле» — одна команда.

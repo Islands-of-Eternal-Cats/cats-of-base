@@ -375,7 +375,6 @@ fn leg_units(rule: &MissionRule, cut: i32) -> (i32, i32) {
 /// дорогой — дальше вдоль неё до конца. Возвращает отряд с путём, тики туда и
 /// тики домой **от конца заказа**. Одно выражение на приказ, ворота и прогноз
 /// (инвариант 14).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn order_way(
     rule: &MissionRule,
     sites: &SiteRules,
@@ -1670,7 +1669,6 @@ pub(crate) fn outcome(danger: i32, strength: i32) -> Outcome {
 /// Коты собирающегося отряда, которым сперва выспаться (§12.514):
 /// `Readiness::Sleep`. Кому не хватит и полной бодрости, ждать незачем — его
 /// не пустила заявка, а если он всё же здесь, сон его не починит.
-#[allow(clippy::too_many_arguments)]
 fn rest_due(
     needs: &NeedRules,
     food: &FoodRules,
@@ -1712,7 +1710,6 @@ fn rest_due(
 /// за столом (`seat_of`); когда сели **все** — спящий и раненый держат сбор,
 /// как держали его у гаража (§12.191), — выбирается ближайший к столу шлюз, и
 /// отряд идёт к нему. Уходит он, когда все стоят на шлюзе (`run_missions`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn gather_squad(
     map: Res<BaseMap>,
     tiles: Res<TileRules>,
@@ -2872,7 +2869,6 @@ fn pay_work(
 /// спрашивает `field_lack` у каждого кота, хватит ли ему дойти до базы от
 /// точки, где отряд стоит (`field_way`, §12.514), а у работающего — ещё и
 /// доработать. Не хватает одному — домой идут все: отряд не делится.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn field_step(
     ctx: FieldCtx,
     mut field: Field,
@@ -3094,7 +3090,6 @@ pub(crate) fn field_step(
 }
 
 /// Шкалы кота для запаса хода (§12.498): одно место на полевой шаг и снимок.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn stamina_of(
     needs: &NeedRules,
     food: &FoodRules,
@@ -3166,7 +3161,6 @@ pub(crate) fn use_pack(
 
 /// Отряд вошёл в шлюз (§12.244, §12.498): пленные, которых вели, — домой,
 /// отряд распущен, заросший вход прорублен (§12.497), добыча — кучей на шлюз.
-#[allow(clippy::too_many_arguments)]
 fn homecoming(
     commands: &mut Commands,
     stacks: &mut Query<(Entity, &Position, &mut Stack)>,

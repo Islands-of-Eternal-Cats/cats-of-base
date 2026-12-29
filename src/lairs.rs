@@ -112,7 +112,6 @@ pub(crate) fn lair_step_in(
 /// Стоит сразу за `grow_blights`: севший в этот тик очаг уже держит логово под
 /// собой. Обход — по порядку гексов, и двое созревших разом делят стоянки и
 /// предел по нему (§11).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn grow_lairs(
     rules: Res<LairRules>,
     orders: Res<MissionRules>,

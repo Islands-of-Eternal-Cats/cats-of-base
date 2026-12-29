@@ -156,7 +156,6 @@ fn less_incoming(miss: &mut Vec<(usize, i32)>, incoming: &[(usize, i32)]) {
 /// кучей и за каким типом пошёл кот, записано наводкой в самой задаче (§12.49).
 ///
 /// Чертежи сноса сюда не попадают: снос ничего не стоит, он материал возвращает.
-#[allow(clippy::too_many_arguments)]
 /// Хватает ли запаса закрыть недостачу целиком (§12.262).
 fn covers(pool: &[(usize, i32)], miss: &[(usize, i32)]) -> bool {
     miss.iter()
@@ -582,7 +581,6 @@ pub(crate) fn assign_hauls(
 /// ⚠️ Здесь же **уборка за снесённым ящиком**: запись набора на клетке, которая
 /// перестала быть ящиком, выбрасывается. Прецедент дословный — `run_auto_raids`
 /// (§12.67): «у быстрого выхода обязана быть уборка».
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn mark_loose_scrap(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
@@ -930,7 +928,6 @@ fn claimed(promised: &[(Entity, i32)], pile: Entity) -> i32 {
 /// ошибка: кучу могли разобрать раньше, склад — заполниться, маршрут —
 /// оборваться. Раздатчик на следующем тике попробует снова, груз при этом
 /// остаётся на коте.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn work_hauls(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
@@ -1787,7 +1784,6 @@ fn take_needed(
 /// Клетки — в порядке `worked_cells`, как у `take_needed` (§11); `may` отсекает
 /// кучи, которые этой ходке брать нельзя. Возвращает, сколько снято и откуда:
 /// сдающий на склад правит по ним заполненность клеток (инвариант 11).
-#[allow(clippy::too_many_arguments)]
 fn top_up(
     commands: &mut Commands,
     stacks: &mut Query<(Entity, &Position, &mut Stack)>,
@@ -1834,7 +1830,6 @@ const GATHER_DETOUR: i32 = 4 * STEP_TICKS as i32;
 
 /// Взять с кучи `pile` (если она того же типа) и добрать с соседних до `want`
 /// (§12.466). Возвращает, откуда и сколько снято.
-#[allow(clippy::too_many_arguments)]
 fn gather_at(
     commands: &mut Commands,
     stacks: &mut Query<(Entity, &Position, &mut Stack)>,
@@ -1897,7 +1892,6 @@ fn next_pile(
 
 /// Куда идти уборщику с грузом (§12.466): лапы не полны и рядом есть ещё
 /// помеченное того же типа — к той куче, иначе на склад (`store`).
-#[allow(clippy::too_many_arguments)]
 fn store_leg(
     map: &BaseMap,
     rules: &TileRules,

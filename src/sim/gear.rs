@@ -104,7 +104,6 @@ impl Sim {
     /// Рюкзаки котов для снимка (§12.499): `(id, приписка по ячейкам,
     /// содержимое, чего не добрать)`. Свободный запас раздаётся по `id` — тем
     /// же порядком, каким `assign_equip` шлёт котов, — по `gear::kit_missing`.
-    #[allow(clippy::type_complexity)]
     pub(super) fn kit_plan(
         &mut self,
     ) -> Vec<(

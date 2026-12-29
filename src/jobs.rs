@@ -547,7 +547,6 @@ pub(crate) fn held_cells<'a>(
 /// берётся за то, что уже обеспечено, — пока носильщик везёт лом (§12.15).
 /// Так же не раздаётся постройка на заваленном полу (§12.237, `site_clutter`):
 /// сперва уборка, потом стройка.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assign_jobs(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
