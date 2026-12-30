@@ -43,77 +43,19 @@ pub(crate) fn assign_hauls(
     // `build_spot`, что и строитель, — значит и обходить занятых обязан так же.
     standing: Query<(&Position, Option<&Path>), With<UnitId>>,
     stacks: Query<(Entity, &Position, &Stack)>,
-    going: Query<(&UnitId, &Haul, Option<&Carrying>, Option<&Carry>)>,
-    free_cats: Query<
-        (
-            Entity,
-            &UnitId,
-            &Position,
-            Option<&Carrying>,
-            Option<&Carry>,
-        ),
-        Free,
-    >,
+    going: Porters,
+    free_cats: FreeCats,
 ) {
     let (incoming, aiming) = in_transit(&going);
-    let brought = |target: Entity| -> Vec<(usize, i32)> {
-        incoming
-            .iter()
-            .filter(|&&(e, ..)| e == target)
-            .map(|&(_, item, count)| (item, count))
-            .collect()
-    };
-
     // Адресаты, которым чего-то не хватает сверх уже обещанного.
-    let mut needy: Vec<Needy> = blueprints
-        .iter()
-        .filter_map(|(e, bp)| {
-            let mut miss = missing(&rules, &map, bp);
-            less_incoming(&mut miss, &brought(e));
-            let committed = bp.delivered.iter().any(|&(_, n)| n > 0) || !brought(e).is_empty();
-            (!miss.is_empty()).then_some(Needy {
-                target: e,
-                at: (bp.x, bp.y),
-                tile: bp.tile,
-                miss,
-                dest: Dest::Site,
-                committed,
-                budget: 0,
-            })
-        })
-        .collect();
-    // **Продажа, заказ мастерской и тема-вскрытие** (§12.44, §12.102, §12.133)
-    // снабжаются ровно как площадка: игрок разметил, куда деть добро, а несёт
-    // его любой свободный кот (§12.16). Отдельной раздачи у них нет, и друг от
-    // друга они отличаются только тем, чего не хватает (§12.592). Возят к ним
-    // **только со складских куч** (§12.69, §12.130).
-    let sales = deals.iter().filter(|(_, d)| !d.buying).map(|(e, d)| {
-        let miss = vec![(d.item, d.count - d.delivered)];
-        (e, d.cell, miss, Dest::Sale)
-    });
-    let shops = crafts
-        .iter()
-        .map(|(e, o)| (e, o.cell, craft_missing(&recipes, o), Dest::Shop));
-    let labs = topics
-        .iter()
-        .map(|(e, t)| (e, t.cell, topic_missing(&topics_rules, t), Dest::Lab));
-    needy.extend(
-        sales
-            .chain(shops)
-            .chain(labs)
-            .filter_map(|(target, at, mut miss, dest)| {
-                less_incoming(&mut miss, &brought(target));
-                (!miss.is_empty()).then(|| Needy {
-                    target,
-                    at,
-                    tile: map.tile_at(at.0, at.1),
-                    miss,
-                    dest,
-                    committed: true,
-                    budget: 0,
-                })
-            }),
-    );
+    let mut needy = site_needs(&map, &rules, &blueprints, &incoming);
+    needy.extend(post_needs(
+        &map,
+        &deals,
+        (&crafts, &recipes),
+        (&topics, &topics_rules),
+        &incoming,
+    ));
     // Считаются **обе** раздачи разом: уборка ходит к тем же кучам, и её
     // носильщик, не попавший в счёт, уносит лом из-под приехавшего за ним
     // подвоза.
@@ -121,41 +63,8 @@ pub(crate) fn assign_hauls(
         tidy_promises(going.iter().map(|(_, h, l, c)| (h, l, c)), &stacks);
     let promised = promise_trips(aiming, &mut needy, &mut spoken_for, &stacks);
 
-    // Забронированное под продажу базе уже не принадлежит (§12.50), и знает
-    // это `work_hauls`: подняв груз, он режет недостачу тем же `free_to_spend`.
-    // Не срезать её здесь — значит раздать ходку, которую подъём тут же
-    // отклонит: кот получает `Haul`, `work_hauls` снимает его тем же тиком, а
-    // следующим раздача повторяет всё заново. Это не лишняя ходка (§12.15), а
-    // вечный цикл: кот не двигается, но и свободным его не видит никто, —
-    // в том числе `assign_nap`, и дремать он не уходит **никогда** (§12.52).
-    // Продажи это не касается: она и есть тот, кому бронь принадлежит.
-    let free_of = |item: usize| -> i32 {
-        let free = crate::trade::free_to_spend(
-            stacks.iter().map(|(_, _, s)| s),
-            deals.iter().map(|(_, d)| d),
-            going.iter().filter_map(|(_, h, l, _)| l.map(|l| (h, l))),
-            item,
-        );
-        // Плюс то, что уже в лапах у свободных котов: их ходка не поднимает
-        // ничего со склада, а донести ношу они обязаны (§12.15) — ровно
-        // поэтому `work_hauls` режет недостачу только на подъёме.
-        let in_paws: i32 = free_cats
-            .iter()
-            .filter_map(|(_, _, _, load, _)| load)
-            .filter(|load| load.item == item)
-            .map(|load| load.count)
-            .sum();
-        free.max(0) + in_paws
-    };
-    for n in needy
-        .iter_mut()
-        .filter(|n| n.dest != Dest::Sale && n.dest != Dest::Site)
-    {
-        for slot in n.miss.iter_mut() {
-            slot.1 = slot.1.min(free_of(slot.0));
-        }
-        n.miss.retain(|&(_, count)| count > 0);
-    }
+    let free_of = |item: usize| free_stock(item, &stacks, &deals, &going, &free_cats);
+    cut_to_free(&mut needy, free_of);
     let mut pool = stock_sites(&mut needy, &promised, free_of);
 
     // Бюджет: остаток после всех обещаний. Ушёл в ноль — адресат снабжён, и
@@ -185,35 +94,15 @@ pub(crate) fn assign_hauls(
     let map = &*map;
     let tiles = &*rules;
     let held = &held_cells(standing.iter())[..];
-    let mut idle: Vec<Idle> = free_cats
-        .iter()
-        .map(|(e, id, p, load, carry)| {
-            (
-                id.0.as_str(),
-                e,
-                load.map(|l| (l.item, l.count)),
-                carry,
-                Reach::all(map, tiles, (p.x, p.y)),
-            )
-        })
-        .collect();
-    idle.sort_unstable_by_key(|&(id, ..)| id);
-
+    let mut idle = idle_cats(map, tiles, &free_cats);
     // Обходы от куч нужны только пустым котам — гружёный идёт сразу на площадку.
     // Остаток кучи считается за вычетом обещанного идущим (§12.49): расписанная
     // куча из списка уходит, и второго кота к пустому месту не зовут.
-    let mut piles: Vec<Pile> = if idle.iter().any(|(_, _, load, ..)| load.is_none()) {
-        stacks
-            .iter()
-            .filter_map(|(e, p, s)| {
-                let left = s.count - claimed(&spoken_for, e);
-                (left > 0).then(|| (e, (p.x, p.y), s.item, left, OnceCell::new()))
-            })
-            .collect()
+    let mut piles = if idle.iter().any(|(_, _, load, ..)| load.is_none()) {
+        open_piles(&stacks, &spoken_for)
     } else {
         Vec::new()
     };
-    piles.sort_unstable_by_key(|&(_, (x, y), item, ..)| (y, x, item));
 
     while !idle.is_empty() && !needy.is_empty() {
         // Ни одна пара не сошлась: нужного нет вовсе или до него не дойти. Коты
@@ -236,33 +125,233 @@ pub(crate) fn assign_hauls(
             reserve(&mut pool, &n.miss);
             n.committed = true;
         }
-        let (target_e, dest) = (n.target, n.dest);
-        let (promise, aim) = match (loaded, pi) {
-            (Some((item, count)), _) => {
-                less_incoming(&mut n.miss, &[(item, count)]);
-                (count, None)
-            }
-            (None, Some(pi)) => {
-                let (pile_e, _, item, left, _) = piles[pi];
-                let take = portion(carry, left).min(need_of(&n.miss, item));
-                less_incoming(&mut n.miss, &[(item, take)]);
-                piles[pi].3 -= take;
-                (take, Some(Aim { pile: pile_e, item }))
-            }
-            // Пустой кот без кучи в паре недостижим: у пустого пара строится
-            // только через кучу.
-            (None, None) => (0, None),
-        };
-        n.budget -= promise;
+        let to = n.dest.haul(n.target);
+        let aim = book_trip(n, loaded, carry, pi.map(|pi| &mut piles[pi]));
         if n.budget <= 0 || n.miss.is_empty() {
             needy.remove(ni);
         }
         piles.retain(|&(_, _, _, left, _)| left > 0);
-        let to = dest.haul(target_e);
         commands
             .entity(cat_e)
             .insert((Haul { to, aim }, Path { steps: path }));
     }
+}
+
+/// Коты с задачей переноса — и гружёные, и идущие налегке.
+type Porters<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static UnitId,
+        &'static Haul,
+        Option<&'static Carrying>,
+        Option<&'static Carry>,
+    ),
+>;
+
+/// Свободные коты, которых можно послать за грузом; ноша в лапах — от
+/// прерванной ходки.
+type FreeCats<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static UnitId,
+        &'static Position,
+        Option<&'static Carrying>,
+        Option<&'static Carry>,
+    ),
+    Free,
+>;
+
+/// Что уже везут этому адресату гружёные коты.
+fn brought(incoming: &[(Entity, usize, i32)], target: Entity) -> Vec<(usize, i32)> {
+    incoming
+        .iter()
+        .filter(|&&(e, ..)| e == target)
+        .map(|&(_, item, count)| (item, count))
+        .collect()
+}
+
+/// Чего не хватает площадкам — за вычетом груза в пути.
+fn site_needs(
+    map: &BaseMap,
+    rules: &TileRules,
+    blueprints: &Query<(Entity, &Blueprint)>,
+    incoming: &[(Entity, usize, i32)],
+) -> Vec<Needy> {
+    blueprints
+        .iter()
+        .filter_map(|(e, bp)| {
+            let brought = brought(incoming, e);
+            let mut miss = missing(rules, map, bp);
+            less_incoming(&mut miss, &brought);
+            let committed = bp.delivered.iter().any(|&(_, n)| n > 0) || !brought.is_empty();
+            (!miss.is_empty()).then_some(Needy {
+                target: e,
+                at: (bp.x, bp.y),
+                tile: bp.tile,
+                miss,
+                dest: Dest::Site,
+                committed,
+                budget: 0,
+            })
+        })
+        .collect()
+}
+
+/// Чего не хватает постам, станкам и лабораториям — за вычетом груза в пути.
+///
+/// **Продажа, заказ мастерской и тема-вскрытие** (§12.44, §12.102, §12.133)
+/// снабжаются ровно как площадка: игрок разметил, куда деть добро, а несёт
+/// его любой свободный кот (§12.16). Отдельной раздачи у них нет, и друг от
+/// друга они отличаются только тем, чего не хватает (§12.592). Возят к ним
+/// **только со складских куч** (§12.69, §12.130).
+fn post_needs(
+    map: &BaseMap,
+    deals: &Query<(Entity, &Deal)>,
+    (crafts, recipes): (&Query<(Entity, &Craft)>, &CraftRules),
+    (topics, topic_rules): (&Query<(Entity, &Research)>, &ResearchRules),
+    incoming: &[(Entity, usize, i32)],
+) -> Vec<Needy> {
+    let sales = deals.iter().filter(|(_, d)| !d.buying).map(|(e, d)| {
+        let miss = vec![(d.item, d.count - d.delivered)];
+        (e, d.cell, miss, Dest::Sale)
+    });
+    let shops = crafts
+        .iter()
+        .map(|(e, o)| (e, o.cell, craft_missing(recipes, o), Dest::Shop));
+    let labs = topics
+        .iter()
+        .map(|(e, t)| (e, t.cell, topic_missing(topic_rules, t), Dest::Lab));
+    sales
+        .chain(shops)
+        .chain(labs)
+        .filter_map(|(target, at, mut miss, dest)| {
+            less_incoming(&mut miss, &brought(incoming, target));
+            (!miss.is_empty()).then(|| Needy {
+                target,
+                at,
+                tile: map.tile_at(at.0, at.1),
+                miss,
+                dest,
+                committed: true,
+                budget: 0,
+            })
+        })
+        .collect()
+}
+
+/// Сколько предмета можно везти станкам, лабораториям и площадкам.
+///
+/// Забронированное под продажу базе уже не принадлежит (§12.50), и знает
+/// это `work_hauls`: подняв груз, он режет недостачу тем же `free_to_spend`.
+/// Не срезать её здесь — значит раздать ходку, которую подъём тут же
+/// отклонит: кот получает `Haul`, `work_hauls` снимает его тем же тиком, а
+/// следующим раздача повторяет всё заново. Это не лишняя ходка (§12.15), а
+/// вечный цикл: кот не двигается, но и свободным его не видит никто, —
+/// в том числе `assign_nap`, и дремать он не уходит **никогда** (§12.52).
+/// Продажи это не касается: она и есть тот, кому бронь принадлежит.
+fn free_stock(
+    item: usize,
+    stacks: &Query<(Entity, &Position, &Stack)>,
+    deals: &Query<(Entity, &Deal)>,
+    going: &Porters,
+    free_cats: &FreeCats,
+) -> i32 {
+    let free = crate::trade::free_to_spend(
+        stacks.iter().map(|(_, _, s)| s),
+        deals.iter().map(|(_, d)| d),
+        going.iter().filter_map(|(_, h, l, _)| l.map(|l| (h, l))),
+        item,
+    );
+    // Плюс то, что уже в лапах у свободных котов: их ходка не поднимает
+    // ничего со склада, а донести ношу они обязаны (§12.15) — ровно
+    // поэтому `work_hauls` режет недостачу только на подъёме.
+    let in_paws: i32 = free_cats
+        .iter()
+        .filter_map(|(_, _, _, load, _)| load)
+        .filter(|load| load.item == item)
+        .map(|load| load.count)
+        .sum();
+    free.max(0) + in_paws
+}
+
+/// Режет недостачу станков и лабораторий свободным остатком. Продажи это не
+/// касается, а площадкам запас раздаёт `stock_sites`.
+fn cut_to_free(needy: &mut [Needy], free_of: impl Fn(usize) -> i32) {
+    for n in needy
+        .iter_mut()
+        .filter(|n| n.dest != Dest::Sale && n.dest != Dest::Site)
+    {
+        for slot in n.miss.iter_mut() {
+            slot.1 = slot.1.min(free_of(slot.0));
+        }
+        n.miss.retain(|&(_, count)| count > 0);
+    }
+}
+
+/// Свободные коты по `id`, каждый — со своим обходом.
+fn idle_cats<'a>(map: &BaseMap, tiles: &TileRules, free_cats: &'a FreeCats) -> Vec<Idle<'a>> {
+    let mut idle: Vec<Idle> = free_cats
+        .iter()
+        .map(|(e, id, p, load, carry)| {
+            (
+                id.0.as_str(),
+                e,
+                load.map(|l| (l.item, l.count)),
+                carry,
+                Reach::all(map, tiles, (p.x, p.y)),
+            )
+        })
+        .collect();
+    idle.sort_unstable_by_key(|&(id, ..)| id);
+    idle
+}
+
+/// Кучи, в которых осталось необещанное, — по клетке и типу.
+fn open_piles(
+    stacks: &Query<(Entity, &Position, &Stack)>,
+    spoken_for: &[(Entity, i32)],
+) -> Vec<Pile> {
+    let mut piles: Vec<Pile> = stacks
+        .iter()
+        .filter_map(|(e, p, s)| {
+            let left = s.count - claimed(spoken_for, e);
+            (left > 0).then(|| (e, (p.x, p.y), s.item, left, OnceCell::new()))
+        })
+        .collect();
+    piles.sort_unstable_by_key(|&(_, (x, y), item, ..)| (y, x, item));
+    piles
+}
+
+/// Записывает ходку на адресата и на кучу: гружёный забирает из недостачи
+/// ровно свой груз, идущий налегке — обещанное из кучи. Отдаёт наводку — она
+/// есть только у идущего налегке (§12.49).
+fn book_trip(
+    n: &mut Needy,
+    loaded: Option<(usize, i32)>,
+    carry: Option<&Carry>,
+    pile: Option<&mut Pile>,
+) -> Option<Aim> {
+    let (item, promise, aim) = match (loaded, pile) {
+        (Some((item, count)), _) => (item, count, None),
+        (None, Some((pile, _, item, left, _))) => {
+            let take = portion(carry, *left).min(need_of(&n.miss, *item));
+            *left -= take;
+            let aim = Aim {
+                pile: *pile,
+                item: *item,
+            };
+            (*item, take, Some(aim))
+        }
+        // Пустой кот без кучи в паре недостижим: у пустого пара строится
+        // только через кучу.
+        (None, None) => return None,
+    };
+    less_incoming(&mut n.miss, &[(item, promise)]);
+    n.budget -= promise;
+    aim
 }
 
 /// Кот, идущий налегке: `id`, адресат, наводка и лапы.
@@ -273,9 +362,7 @@ type Going<'a> = (&'a str, Entity, Aim, Option<&'a Carry>);
 /// налегке. Гружёный вычитается из недостачи своим грузом, идущий — обещанной
 /// ходкой; тип у обоих известен, потому что у второго он записан наводкой
 /// (§12.49).
-fn in_transit<'a>(
-    going: &'a Query<(&UnitId, &Haul, Option<&Carrying>, Option<&Carry>)>,
-) -> (Vec<(Entity, usize, i32)>, Vec<Going<'a>>) {
+fn in_transit<'a>(going: &'a Porters) -> (Vec<(Entity, usize, i32)>, Vec<Going<'a>>) {
     let mut incoming: Vec<(Entity, usize, i32)> = Vec::new();
     // Идущие налегке — отдельным списком: их обещание меряется не только лапами
     // и кучей, но и нуждой адресата, а она известна только после того, как из

@@ -379,39 +379,9 @@ pub(crate) fn assign_equip(
     techs: Res<Techs>,
     skill_rules: Res<SkillRules>,
     mut commands: Commands,
-    cats: Query<
-        (
-            Entity,
-            &UnitId,
-            &Position,
-            Option<&Gear>,
-            Option<&Outfit>,
-            Option<&Path>,
-            Option<&Squad>,
-            Option<&Skills>,
-            Option<&Carrying>,
-            // Рюкзак (§12.499): приписка и что в нём уже лежит.
-            (Option<&Kit>, Option<&Pack>),
-        ),
-        (NoWork, Without<Away>),
-    >,
+    cats: Undressed,
     going: Query<&Equipping>,
-    // Носильщики с приписанной вещью в лапах (§12.293): кот её не уступает и
-    // надевает сразу. Склад — чтобы не сдавать и тут же возвращаться; площадка
-    // и станок (разбор включительно) — потому что им всё равно, какую штуку
-    // привезут, они дождутся другой, а разобранную вещь не вернуть.
-    porters: Query<
-        (
-            Entity,
-            &UnitId,
-            &Outfit,
-            Option<&Gear>,
-            &Carrying,
-            &Haul,
-            Option<&Skills>,
-        ),
-        Without<Away>,
-    >,
+    porters: OutfitPorters,
     stacks: Query<(Entity, &Position, &Stack)>,
     deals: Query<&Deal>,
     in_paws: Query<(&Haul, &Carrying)>,
@@ -420,62 +390,11 @@ pub(crate) fn assign_equip(
     // Вещи (§12.317): надетая из лап уносит с собой свою прочность.
     mut things: ThingsMut,
 ) {
-    // Кто чего недосчитался, в порядке `id`. Пара — предмет и сколько: ноль
-    // у вещи снаряжения (надевается одна), больше нуля — добор рюкзака
-    // (§12.499), за которым кот берёт с кучи сколько нужно разом.
-    let mut naked: Vec<(
-        &str,
-        Entity,
-        (i32, i32),
-        Vec<(usize, i32)>,
-        Option<&Carrying>,
-    )> = cats
-        .iter()
-        .filter(|(_, _, _, _, _, path, squad, ..)| path.is_none() || squad.is_some())
-        .filter_map(
-            |(cat_e, id, pos, gear, outfit, _, _, skills, load, (kit, pack))| {
-                // Ворота на надевание (§12.114) проверяет команда; здесь они
-                // остаются подстраховкой — технологии не забываются (§12.18).
-                let outfit = outfit.map_or(&[][..], |o| &o.0[..]);
-                let mut missing: Vec<(usize, i32)> =
-                    missing_of(&items, &techs, &skill_rules, gear, outfit, skills)
-                        .into_iter()
-                        .map(|i| (i, 0))
-                        .collect();
-                missing.extend(kit_missing(&items, &techs, kit, pack));
-                (!missing.is_empty()).then_some((
-                    id.0.as_str(),
-                    cat_e,
-                    (pos.x, pos.y),
-                    missing,
-                    load,
-                ))
-            },
-        )
-        .collect();
-    // Носильщики на склад с приписанной вещью в лапах (§12.293) — свои ворота
-    // те же: надеваемо, слот не занят надетым, умеет.
-    let mut porting: Vec<(&str, Entity, usize, &Carrying, Option<&Gear>)> = porters
-        .iter()
-        // Покупателю и лаборатории — уступает: сделку не отменить, и бронь
-        // держит пост (§12.44, §12.50); тема-вскрытие оплачена и важнее
-        // снаряжения (§12.133).
-        .filter(|(.., haul, _)| own_load(Some(haul)))
-        .filter(|&(_, _, outfit, gear, load, _, skills)| {
-            let item = load.item;
-            load.count > 0
-                && outfit.0.contains(&item)
-                && !gear.is_some_and(|g| g.items().any(|i| i == item || items.same_slot(i, item)))
-                && items.wearable(item, &techs)
-                && items.skilled(item, &skill_rules, skills)
-        })
-        .map(|(e, id, _, gear, load, _, _)| (id.0.as_str(), e, load.item, load, gear))
-        .collect();
+    let naked = lacking_cats(&items, &techs, &skill_rules, &cats);
+    let porting = porting_cats(&items, &techs, &skill_rules, &porters);
     if naked.is_empty() && porting.is_empty() {
         return;
     }
-    naked.sort_unstable_by_key(|&(id, ..)| id);
-    porting.sort_unstable_by_key(|&(id, ..)| id);
 
     // Проданный комбинезон коту уже не принадлежит (§12.50): с заявки товаром
     // распоряжается сделка. Проверяем в раздатчике, а не только при надевании,
@@ -490,114 +409,251 @@ pub(crate) fn assign_equip(
     // придержать «последний экземпляр» значило бы скрытый штраф вместо слова
     // (§12.53); тот же спор §12.115 решил в эту сторону — разбор уступает.
     let spare = equip_spare(&items, &stacks, &deals, &in_paws, &topics, &topic_rules);
-    let free = |item: usize| spare.count(item) > 0;
-
-    // Сколько в каждой куче уже обещано тем, кто к ней идёт.
-    let mut taken: Vec<(Entity, i32)> = Vec::new();
-    for job in &going {
-        let n = job.pack.max(1);
-        match taken.iter_mut().find(|(pile, _)| *pile == job.pile) {
-            Some((_, k)) => *k += n,
-            None => taken.push((job.pile, n)),
-        }
-    }
+    let mut taken = pile_claims(&going);
 
     // **Из лап — сразу** (§12.293): приписанная вещь, которую кот уже несёт,
     // надевается на месте, без похода к куче, — свою вещь кот не уступает ни
     // складу, ни площадке, ни станку. Уступает только покупателю и
-    // лаборатории (см. `porters`). Те же ворота, что у кучи: проданное не
+    // лаборатории (см. `porting_cats`). Те же ворота, что у кучи: проданное не
     // надевают (§12.50), обещанное теме-вскрытию — тоже, пока кучи его не
     // покрывают (§12.133).
-    let paws_ok = |item: usize| spare.paws_ok(item);
     let mut dressed: Vec<Entity> = Vec::new();
-    for &(_, cat_e, item, load, gear) in &porting {
-        if !paws_ok(item) {
-            continue;
-        }
-        dress_from_paws(&mut commands, &mut things, cat_e, item, load, gear);
-        if load.count <= 1 {
+    for p in porting.iter().filter(|p| spare.paws_ok(p.load.item)) {
+        dress_from_paws(
+            &mut commands,
+            &mut things,
+            p.cat,
+            p.load.item,
+            p.load,
+            p.gear,
+        );
+        if p.load.count <= 1 {
             // Нести больше нечего — ходка снимается вместе с шагом. Площадка
             // и заказ при этом целы: им не довезли эту штуку, и подвоз поищет
             // другую.
-            commands.entity(cat_e).remove::<(Haul, Path, Stride)>();
+            commands.entity(p.cat).remove::<(Haul, Path, Stride)>();
         }
-        dressed.push(cat_e);
+        dressed.push(p.cat);
     }
-    for (_, cat_e, _, missing, load) in &naked {
-        let Some(load) = load else { continue };
+    for n in &naked {
+        let Some(load) = n.load else { continue };
         // Из лап — только снаряжение: рюкзак кот добирает с кучи.
-        if load.count > 0 && missing.contains(&(load.item, 0)) && paws_ok(load.item) {
-            let gear = cats.get(*cat_e).ok().and_then(|c| c.3);
-            dress_from_paws(&mut commands, &mut things, *cat_e, load.item, load, gear);
-            dressed.push(*cat_e);
+        if load.count > 0 && n.missing.contains(&(load.item, 0)) && spare.paws_ok(load.item) {
+            dress_from_paws(&mut commands, &mut things, n.cat, load.item, load, n.gear);
+            dressed.push(n.cat);
         }
     }
 
-    for (_, cat_e, from, missing, _) in naked {
-        if dressed.contains(&cat_e) {
+    for n in &naked {
+        if dressed.contains(&n.cat) {
             continue; // за остальным — следующим тиком
         }
-        // Обход строим только когда есть за чем идти: голая база с непустым
-        // шаблоном иначе гоняла бы BFS на каждого кота каждый тик.
-        let anything = missing.iter().any(|&(item, _)| {
-            free(item)
-                && stacks.iter().any(|(pile_e, _, stack)| {
-                    stack.item == item && stack.count > claimed(&taken, pile_e)
-                })
-        });
-        if !anything {
-            continue;
-        }
-
-        let reach = Reach::all(&map, &tiles, from);
-        // Кучи по шаблону: первая вещь, за которой вообще есть куда идти.
-        let found = missing
-            .iter()
-            .filter(|&&(item, _)| free(item))
-            .find_map(|&(item, want)| {
-                stacks
-                    .iter()
-                    .filter(|(pile_e, _, stack)| {
-                        stack.item == item && stack.count > claimed(&taken, *pile_e)
-                    })
-                    .filter_map(|(pile_e, pos, stack)| {
-                        // Идут не на кучу, а к **подходу** к ней: комбинезон
-                        // лежит на стеллаже, а на стеллаж не встать (§12.142).
-                        let (spot, d) = work_spot(&map, &tiles, &reach, (pos.x, pos.y), &[])?;
-                        // В рюкзак — сколько велено, но не больше свободного
-                        // в куче и в запасе.
-                        let pack = match want {
-                            0 => 0,
-                            w => w
-                                .min(stack.count - claimed(&taken, pile_e))
-                                .min(spare.count(item)),
-                        };
-                        Some((d, (pos.x, pos.y), spot, pile_e, item, pack))
-                    })
-                    // При равном расстоянии — по карте, а не по порядку сущностей:
-                    // обход ECS зависит от истории вставок (§11). Ключ — клетка
-                    // **кучи**: подход у двух куч бывает общий.
-                    .min_by_key(|&(d, at, ..)| (d, at.1, at.0))
-            });
-        let Some((_, _, at, pile_e, item, pack)) = found else {
+        let Some((job, path)) = nearest_gear(&map, &tiles, &spare, &stacks, &taken, n) else {
             continue; // до вещи не дойти — кот идёт как есть, это не ошибка
         };
-
-        let n = pack.max(1);
-        match taken.iter_mut().find(|(pile, _)| *pile == pile_e) {
-            Some((_, k)) => *k += n,
-            None => taken.push((pile_e, n)),
-        }
-        let path = reach.path_to(at.0, at.1).unwrap_or_default();
-        commands.entity(cat_e).insert((
-            Equipping {
-                item,
-                pile: pile_e,
-                pack,
-            },
-            Path { steps: path },
-        ));
+        claim(&mut taken, job.pile, job.pack);
+        commands.entity(n.cat).insert((job, Path { steps: path }));
     }
+}
+
+/// Коты, которые вправе одеться: без дела, в том числе бойцы на сборе.
+type Undressed<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static UnitId,
+        &'static Position,
+        Option<&'static Gear>,
+        Option<&'static Outfit>,
+        Option<&'static Path>,
+        Option<&'static Squad>,
+        Option<&'static Skills>,
+        Option<&'static Carrying>,
+        // Рюкзак (§12.499): приписка и что в нём уже лежит.
+        (Option<&'static Kit>, Option<&'static Pack>),
+    ),
+    (NoWork, Without<Away>),
+>;
+
+/// Носильщики с припиской (§12.293): вещь из неё кот не уступает и надевает
+/// сразу. Склад — чтобы не сдавать и тут же возвращаться; площадка и станок
+/// (разбор включительно) — потому что им всё равно, какую штуку привезут, они
+/// дождутся другой, а разобранную вещь не вернуть.
+type OutfitPorters<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static UnitId,
+        &'static Outfit,
+        Option<&'static Gear>,
+        &'static Carrying,
+        &'static Haul,
+        Option<&'static Skills>,
+    ),
+    Without<Away>,
+>;
+
+/// Кот, которому чего-то не хватает.
+struct Naked<'a> {
+    id: &'a str,
+    cat: Entity,
+    at: (i32, i32),
+    /// Предмет и сколько: ноль у вещи снаряжения (надевается одна), больше
+    /// нуля — добор рюкзака (§12.499), за которым кот берёт с кучи сколько
+    /// нужно разом.
+    missing: Vec<(usize, i32)>,
+    load: Option<&'a Carrying>,
+    gear: Option<&'a Gear>,
+}
+
+/// Кто чего недосчитался, в порядке `id`.
+fn lacking_cats<'a>(
+    items: &ItemRules,
+    techs: &Techs,
+    skill_rules: &SkillRules,
+    cats: &'a Undressed,
+) -> Vec<Naked<'a>> {
+    let mut naked: Vec<Naked> = cats
+        .iter()
+        .filter(|(_, _, _, _, _, path, squad, ..)| path.is_none() || squad.is_some())
+        .filter_map(
+            |(cat, id, pos, gear, outfit, _, _, skills, load, (kit, pack))| {
+                // Ворота на надевание (§12.114) проверяет команда; здесь они
+                // остаются подстраховкой — технологии не забываются (§12.18).
+                let outfit = outfit.map_or(&[][..], |o| &o.0[..]);
+                let mut missing: Vec<(usize, i32)> =
+                    missing_of(items, techs, skill_rules, gear, outfit, skills)
+                        .into_iter()
+                        .map(|i| (i, 0))
+                        .collect();
+                missing.extend(kit_missing(items, techs, kit, pack));
+                (!missing.is_empty()).then_some(Naked {
+                    id: id.0.as_str(),
+                    cat,
+                    at: (pos.x, pos.y),
+                    missing,
+                    load,
+                    gear,
+                })
+            },
+        )
+        .collect();
+    naked.sort_unstable_by_key(|n| n.id);
+    naked
+}
+
+/// Носильщик, у которого в лапах вещь из его же приписки.
+struct Porting<'a> {
+    id: &'a str,
+    cat: Entity,
+    load: &'a Carrying,
+    gear: Option<&'a Gear>,
+}
+
+/// Носильщики с приписанной вещью в лапах (§12.293), в порядке `id`. Ворота
+/// те же: надеваемо, слот не занят надетым, умеет.
+fn porting_cats<'a>(
+    items: &ItemRules,
+    techs: &Techs,
+    skill_rules: &SkillRules,
+    porters: &'a OutfitPorters,
+) -> Vec<Porting<'a>> {
+    let mut porting: Vec<Porting> = porters
+        .iter()
+        // Покупателю и лаборатории — уступает: сделку не отменить, и бронь
+        // держит пост (§12.44, §12.50); тема-вскрытие оплачена и важнее
+        // снаряжения (§12.133).
+        .filter(|(.., haul, _)| own_load(Some(haul)))
+        .filter(|&(_, _, outfit, gear, load, _, skills)| {
+            let item = load.item;
+            load.count > 0
+                && outfit.0.contains(&item)
+                && !gear.is_some_and(|g| g.items().any(|i| i == item || items.same_slot(i, item)))
+                && items.wearable(item, techs)
+                && items.skilled(item, skill_rules, skills)
+        })
+        .map(|(cat, id, _, gear, load, _, _)| Porting {
+            id: id.0.as_str(),
+            cat,
+            load,
+            gear,
+        })
+        .collect();
+    porting.sort_unstable_by_key(|p| p.id);
+    porting
+}
+
+/// Сколько в каждой куче уже обещано тем, кто к ней идёт.
+fn pile_claims(going: &Query<&Equipping>) -> Vec<(Entity, i32)> {
+    let mut taken: Vec<(Entity, i32)> = Vec::new();
+    for job in going {
+        claim(&mut taken, job.pile, job.pack);
+    }
+    taken
+}
+
+/// Записывает на кучу ещё одного идущего: `pack` штук в рюкзак или, при нуле,
+/// одну вещь на себя.
+fn claim(taken: &mut Vec<(Entity, i32)>, pile: Entity, pack: i32) {
+    let n = pack.max(1);
+    match taken.iter_mut().find(|(p, _)| *p == pile) {
+        Some((_, k)) => *k += n,
+        None => taken.push((pile, n)),
+    }
+}
+
+/// Ближайшая куча с первой вещью, за которой коту вообще есть куда идти:
+/// задача и маршрут к ней.
+fn nearest_gear(
+    map: &BaseMap,
+    tiles: &TileRules,
+    spare: &Spare,
+    stacks: &Query<(Entity, &Position, &Stack)>,
+    taken: &[(Entity, i32)],
+    cat: &Naked,
+) -> Option<(Equipping, Vec<(i32, i32)>)> {
+    // Кучи с этой вещью, где осталось необещанное; проданного не касаемся.
+    let piles_of = |item: usize| {
+        stacks.iter().filter(move |(pile, _, stack)| {
+            spare.count(item) > 0 && stack.item == item && stack.count > claimed(taken, *pile)
+        })
+    };
+    // Обход строим только когда есть за чем идти: голая база с непустым
+    // шаблоном иначе гоняла бы BFS на каждого кота каждый тик.
+    if !cat
+        .missing
+        .iter()
+        .any(|&(item, _)| piles_of(item).next().is_some())
+    {
+        return None;
+    }
+
+    let reach = Reach::all(map, tiles, cat.at);
+    let (_, _, spot, job) = cat.missing.iter().find_map(|&(item, want)| {
+        piles_of(item)
+            .filter_map(|(pile, pos, stack)| {
+                // Идут не на кучу, а к **подходу** к ней: комбинезон
+                // лежит на стеллаже, а на стеллаж не встать (§12.142).
+                let (spot, d) = work_spot(map, tiles, &reach, (pos.x, pos.y), &[])?;
+                // В рюкзак — сколько велено, но не больше свободного
+                // в куче и в запасе.
+                let pack = match want {
+                    0 => 0,
+                    w => w
+                        .min(stack.count - claimed(taken, pile))
+                        .min(spare.count(item)),
+                };
+                Some((d, (pos.x, pos.y), spot, Equipping { item, pile, pack }))
+            })
+            // При равном расстоянии — по карте, а не по порядку сущностей:
+            // обход ECS зависит от истории вставок (§11). Ключ — клетка
+            // **кучи**: подход у двух куч бывает общий.
+            .min_by_key(|&(d, at, ..)| (d, at.1, at.0))
+    })?;
+    let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
+    Some((job, path))
 }
 
 /// Почему предмет нельзя положить в ячейку рюкзака — тегом (§12.499), идиома
