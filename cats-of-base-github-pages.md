@@ -120,6 +120,8 @@ jobs:
           folder: web/dist
 ```
 
+В репозитории перед публикацией стоит ещё задание `check` (`make lint` и `cargo test`), а право записи есть только у `build-and-deploy`: актуальный текст — сам `deploy.yml`.
+
 Это почти тот же workflow, что используется в `chains-of-purr-future`, но с дополнительными шагами сборки Rust/WASM и путями внутри каталога `web`.
 
 ## 4. Включить GitHub Pages

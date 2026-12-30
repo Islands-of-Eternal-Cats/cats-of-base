@@ -27,7 +27,8 @@ cargo fmt
   отдаёт (§12.566). Перенёс код между модулями — прогони оба.
 - После `make wasm` под запущенным Vite фронт может отдавать старую обёртку: перезапусти `make dev` или почисти
   `web/node_modules/.vite`.
-- Push в `main` публикует игру (`.github/workflows/deploy.yml`).
+- Push в `main` публикует игру (`.github/workflows/deploy.yml`), но только после `make lint` и `cargo test`: упали — на сайте
+  остаётся прежняя версия (§12.625).
 
 ## Архитектура
 
