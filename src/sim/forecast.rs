@@ -640,6 +640,14 @@ impl Sim {
             .unwrap_or_default()
     }
 
+    /// Кто повёл бы группу стола `(x, y)`, пойди она вся (§12.524): по всем её
+    /// котам на базе, с оставленными дома вместе. Ничья — та же `guide_among`.
+    pub(crate) fn chief_of(&mut self, x: i32, y: i32) -> String {
+        let ids = self.members_of(x, y);
+        let home: Vec<Entity> = ids.iter().filter_map(|id| self.unit_on_base(id)).collect();
+        self.guide_among(&home)
+    }
+
     /// Прогноз и состояние отряда стола `(x, y)` для снимка (§12.71, §12.184).
     pub(super) fn node_snap(
         &mut self,
@@ -762,6 +770,7 @@ impl Sim {
             force,
             force_next,
             guide: self.guide_among(&cats),
+            chief: self.chief_of(x, y),
             trails: node_traits.road_cut,
             // Сбор в шапке отряда — каким он выйдет на обычный
             // заказ (§12.261): неосвоенный прибор цены не берёт.

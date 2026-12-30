@@ -412,3 +412,26 @@ fn a_rule_waits_for_the_second_squad() {
     assert!(sim.is_away("b"));
     assert!(sim.mission_of(first).is_none(), "ждёт b");
 }
+
+/// Первым в списке группы стоит тот, кто её и поведёт (§12.630): при равной
+/// ступени решает сама «Реакция», а не имя. От выбора «кто идёт» он не зависит:
+/// снятый с вылазки проводник не уезжает из-под курсора (§12.524).
+#[test]
+fn the_chief_of_a_team_is_the_quickest_even_when_left_at_home() {
+    let mut sim = base(1);
+    let (x, y) = key(sim.new_squad());
+    sim.set_stat_steps("reflex", &[5]);
+    for (cat, reflex) in [("a", 5), ("b", 7), ("c", 4)] {
+        sim.set_stat(cat, 0, reflex);
+        assert!(sim.enlist(cat, x, y));
+    }
+    assert_eq!(sim.chief_of(x, y), "b", "ступень одна, реакция выше у b");
+    sim.set_stay_pick(squad(&["b"]));
+    assert_eq!(sim.roster_of(x, y), squad(&["a", "c"]), "b остаётся дома");
+    assert_eq!(sim.chief_of(x, y), "b", "и всё равно стоит первым");
+    // Ниже первой ступени не ведёт никто.
+    for cat in ["a", "b", "c"] {
+        sim.set_stat(cat, 0, 4);
+    }
+    assert_eq!(sim.chief_of(x, y), "");
+}
