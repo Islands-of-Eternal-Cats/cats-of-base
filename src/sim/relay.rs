@@ -6,6 +6,7 @@ use crate::map::BaseMap;
 use crate::path::Reach;
 use crate::relay::road_boost;
 use crate::save::note;
+use crate::skills::{SKILL_RELAY, level_of};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
@@ -113,9 +114,9 @@ impl Sim {
     /// Дежурный связист, которого отряд позвал бы **сейчас** (§12.468):
     /// дежурный (`on_call`), на базе, без приписки и не в заявке, готовый идти
     /// тем же правилом, что боец (`ready_crew`: не ранен, не спит при «Беречь
-    /// себя»); при равенстве — первый по `id` (инвариант 9). Подхвативший
-    /// отряд в поле (§12.515) не годится: он ведёт его до возвращения
-    /// (§12.518). И нет свободной рации — звать некого: сесть ему негде.
+    /// себя»); из них — лучший по «Связи» (`best_link_first`, §12.637).
+    /// Подхвативший отряд в поле (§12.515) не годится: он ведёт его до
+    /// возвращения (§12.518). И нет свободной рации — звать некого: сесть ему негде.
     ///
     /// **Одно выражение на зов и на прогноз** (инвариант 14): штаб обещает
     /// связь ровно того кота, которого позовёт заявка.
@@ -139,14 +140,31 @@ impl Sim {
             .as_ref()
             .map(|(_, units)| units.clone())
             .unwrap_or_default();
-        let mut ids: Vec<String> = cats
+        let cats = cats
             .into_iter()
-            .filter(|&(e, _)| self.on_call(e))
-            .map(|(_, id)| id)
-            .filter(|id| !going.contains(id))
+            .filter(|(e, id)| self.on_call(*e) && !going.contains(id))
             .collect();
-        ids.sort_unstable();
+        let ids = self.best_link_first(cats);
         self.ready_crew(&ids).first().map(|&(e, _)| e)
+    }
+
+    /// Очередь дежурных к рации (§12.637): сперва выше уровень «Связи», ничью
+    /// решает `id` (§11). Уровень, а не опыт: дорогу режет он (`duty_gain`).
+    ///
+    /// Одно выражение на зов к сбору и на подхват в поле (инвариант 14).
+    fn best_link_first(&self, cats: Vec<(Entity, String)>) -> Vec<String> {
+        let rules = self.world.resource::<SkillRules>();
+        let relay = rules.index_of(SKILL_RELAY);
+        let mut queue: Vec<(i32, String)> = cats
+            .into_iter()
+            .map(|(e, id)| {
+                let skills = self.world.get::<Skills>(e);
+                let level = relay.map_or(0, |s| level_of(rules, skills, s));
+                (-level, id)
+            })
+            .collect();
+        queue.sort_unstable();
+        queue.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Есть ли у стола **свой** радист на базе (§12.468): привязанный или уже
@@ -347,12 +365,13 @@ impl Sim {
         }
     }
 
-    /// Дежурные, которым сейчас нечем заняться, по `id` (§12.515): подхват
+    /// Дежурные, которым сейчас нечем заняться, лучший по «Связи» первым
+    /// (§12.515, §12.637): подхват
     /// никого не будит, не отрывает от дела, еды и учёбы и не перебивает приказ
     /// игрока. Голодного не берёт: из-за рации он за пайком не встанет.
     fn idle_on_call(&mut self) -> Vec<(Entity, (i32, i32))> {
         let hungry = self.world.resource::<FoodRules>().hungry;
-        let cats: Vec<(String, Entity)> = {
+        let cats: Vec<(Entity, String)> = {
             let mut q = self.world.query_filtered::<(
                 Entity,
                 &UnitId,
@@ -374,15 +393,11 @@ impl Sim {
                         && fed.is_none_or(|f| f.0 > hungry)
                         && !(*order && *walks)
                 })
-                .map(|(e, id, ..)| (id.0.clone(), e))
+                .map(|(e, id, ..)| (e, id.0.clone()))
                 .collect()
         };
-        let mut ids: Vec<String> = cats
-            .into_iter()
-            .filter(|&(_, e)| self.on_call(e))
-            .map(|(id, _)| id)
-            .collect();
-        ids.sort_unstable();
+        let cats = cats.into_iter().filter(|&(e, _)| self.on_call(e)).collect();
+        let ids = self.best_link_first(cats);
         self.ready_crew(&ids)
     }
 

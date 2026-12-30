@@ -1010,6 +1010,26 @@ fn every_free_operator_is_on_call_by_default() {
     assert_eq!(sim.post_of("c"), None, "второй остался при деле");
 }
 
+/// Из дежурных зовут лучшего по «Связи», а не первого по `id` (§12.637), и
+/// прогноз называет того же кота. При равном уровне решает `id`, сколько бы
+/// опыта ни было сверх него.
+#[test]
+fn the_best_operator_on_call_is_called_first() {
+    for (c_xp, best) in [(100, "c"), (90, "b")] {
+        let (mut sim, m) = sim_with_comms(2, 60);
+        let relay = sim.set_skill("relay", &[20, 100]);
+        sim.set_xp("b", relay, 20);
+        sim.set_xp("c", relay, c_xp);
+        assert_eq!(sim.operator_of(2, 1), best, "прогноз при опыте {c_xp}");
+        sim.launch(m, squad(&["a"]));
+        sim.tick_n(20);
+
+        assert_eq!(sim.duty_of(best), Some((1, 2)), "за рацией — он же");
+        let other = if best == "b" { "c" } else { "b" };
+        assert_eq!(sim.post_of(other), None, "второй остался при деле");
+    }
+}
+
 /// Без рации, за которой дежурство что-то даёт, дежурного не зовут: срывать
 /// кота с дела ради стула за столом незачем.
 #[test]
@@ -1094,6 +1114,24 @@ fn a_freed_operator_picks_up_a_bare_squad() {
     assert_eq!(sim.post_of("d"), Some((2, 2)), "дежурный подхватил второй");
     assert!(sim.is_picked("d"));
     assert!(sim.covered_of(second).unwrap_or(0) > 0, "дорога режется");
+}
+
+/// Отряд в поле подхватывает лучший по «Связи» из свободных (§12.637), а не
+/// первый по `id`.
+#[test]
+fn the_best_idle_operator_picks_up_a_bare_squad() {
+    let (mut sim, _, second) = sim_with_two_radios(2, 2, 600);
+    let relay = sim.set_skill("relay", &[20, 100]);
+    sim.enlist("b", 2, 2);
+    assert!(sim.launch_node(second, 2, 2, -1));
+    sim.tick_n(12);
+    assert!(sim.is_away("b"), "ушёл без связи: её никто не умеет");
+
+    sim.set_xp("c", relay, 20);
+    sim.set_xp("d", relay, 100);
+    sim.tick_n(2);
+    assert!(sim.is_picked("d"), "подхватил лучший");
+    assert_eq!(sim.post_of("c"), None);
 }
 
 /// Отряд, которому связь обещана с самого начала, радиста не теряет: новая
