@@ -32,7 +32,7 @@ use crate::components::*;
 use crate::map::BaseMap;
 use crate::movement::{Busy, JOB_NAP, JOB_REST};
 use crate::path::{Claim, claim_nearest};
-use crate::slots::owners_of;
+use crate::slots::Rooms;
 use crate::study::class_sizes;
 
 /// Бодрости тратится за тик бодрствования, если рулсет не сказал иного.
@@ -549,10 +549,7 @@ pub(crate) fn doze(
 /// кто сидит на месте учителя, умножается на `class_load` по числу учеников,
 /// дошедших до своих парт. Сутки от этого не меняются — их считает `drain`.
 pub(crate) fn tire(
-    map: Res<BaseMap>,
-    rules: Res<TileRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
+    rooms: Rooms,
     food: Res<FoodRules>,
     meter_rules: Res<MeterRules>,
     actions: Res<ActionRules>,
@@ -570,6 +567,7 @@ pub(crate) fn tire(
         (With<UnitId>, Without<Away>),
     >,
 ) {
+    let (map, rules) = (&*rooms.map, &*rooms.tiles);
     // Кто из учеников дошёл до своей парты (§12.287): по ним считается класс
     // у каждого места учителя.
     let seated: Vec<(i32, i32)> = cats
@@ -582,12 +580,7 @@ pub(crate) fn tire(
     let classes = if seated.is_empty() {
         Vec::new()
     } else {
-        class_sizes(
-            &map,
-            &rules,
-            &owners_of(&map, &structures, &placed),
-            &seated,
-        )
+        class_sizes(map, rules, &rooms.owners(), &seated)
     };
     for (pos, mut energy, fed, meters, cat, doing) in &mut cats {
         if crate::meters::held_by_action(&actions, &doing, Scale::Energy) {

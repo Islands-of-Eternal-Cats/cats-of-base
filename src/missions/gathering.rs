@@ -6,7 +6,7 @@ use crate::components::*;
 use crate::hex::Hex;
 use crate::map::BaseMap;
 use crate::path::find_path;
-use crate::slots::{owners_of, seats_at};
+use crate::slots::{Rooms, seats_at};
 
 use super::crew::{Crew, crew_traits, order_crew};
 use super::field::take_order;
@@ -15,6 +15,16 @@ use super::run::{Air, CrewQuery, DutyQuery, Member, RaidBooks, RaidRules};
 use super::seats::{nearest_exit, seat_of, seat_order};
 use super::stamina::rest_due;
 use super::time::{duration, field_work, travel};
+
+/// Ключи вылазок, которые ещё собираются (`Mission::key`): их дежурного парта не
+/// берёт (§12.286). Одно выражение на обе рассадки — по приписке и в простое.
+pub(crate) fn gathering_keys(missions: &Query<&Mission>) -> Vec<(i32, i32)> {
+    missions
+        .iter()
+        .filter(|m| !m.gone)
+        .map(|m| m.key())
+        .collect()
+}
 
 /// Держит выбранный игроком отряд идущим к месту брифинга, а собравшийся — к шлюзу.
 ///
@@ -29,10 +39,7 @@ use super::time::{duration, field_work, travel};
 /// как держали его у гаража (§12.191), — выбирается ближайший к столу шлюз, и
 /// отряд идёт к нему. Уходит он, когда все стоят на шлюзе (`run_missions`).
 pub(crate) fn gather_squad(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
+    rooms: Rooms,
     mut commands: Commands,
     mut missions: Query<(Entity, &mut Mission)>,
     // Весь состав, спящие и раненые включительно: по нему считается место за
@@ -57,11 +64,11 @@ pub(crate) fn gather_squad(
         (Upright, NoErrand),
     >,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     if missions.is_empty() {
         return;
     }
-    let map = &*map;
-    let owners = owners_of(map, &structures, &placed);
+    let owners = rooms.owners();
 
     for (mission_e, mut mission) in &mut missions {
         // Номера за столом — по `id` всего состава, а не тех, кто сейчас на
@@ -97,7 +104,7 @@ pub(crate) fn gather_squad(
         if mission.solo {
             let at = mission.exit.unwrap_or(mission.node);
             if !tiles.is_gate(map.tile_at(at.0, at.1)) {
-                mission.exit = nearest_exit(map, &tiles, at);
+                mission.exit = nearest_exit(map, tiles, at);
             }
             let Some(exit) = mission.exit else {
                 for &(cat_e, ..) in &squad {
@@ -110,7 +117,7 @@ pub(crate) fn gather_squad(
                 if walking || at == exit {
                     continue;
                 }
-                if let Some(steps) = find_path(map, &tiles, at, exit) {
+                if let Some(steps) = find_path(map, tiles, at, exit) {
                     commands.entity(cat_e).insert(Path { steps });
                 }
             }
@@ -121,7 +128,7 @@ pub(crate) fn gather_squad(
         // §12.279). Правило то же, по которому снесённый станок уносит свой
         // заказ (§12.96): вылазка живёт в объекте, а объекта больше нет.
         let node = mission.node;
-        let seats = seat_order(seats_at(map, &tiles, &owners, node, TileRules::is_muster));
+        let seats = seat_order(seats_at(map, tiles, &owners, node, TileRules::is_muster));
         if !tiles.is_muster(map.tile_at(node.0, node.1)) || seats.is_empty() {
             for &(cat_e, ..) in &squad {
                 commands.entity(cat_e).remove::<(Squad, Path, Stride)>();
@@ -135,7 +142,7 @@ pub(crate) fn gather_squad(
         if let Some(exit) = mission.exit
             && !tiles.is_gate(map.tile_at(exit.0, exit.1))
         {
-            mission.exit = nearest_exit(map, &tiles, node);
+            mission.exit = nearest_exit(map, tiles, node);
         }
 
         // Все сели — брифинг, а за ним дверь (§12.280). «Все» — это весь
@@ -149,7 +156,7 @@ pub(crate) fn gather_squad(
                 .count();
             if seated == ids.len() && seated > 0 {
                 if mission.brief >= tiles.brief_of(map.tile_at(node.0, node.1)) {
-                    mission.exit = nearest_exit(map, &tiles, node);
+                    mission.exit = nearest_exit(map, tiles, node);
                 } else {
                     mission.brief += 1;
                 }
@@ -165,7 +172,7 @@ pub(crate) fn gather_squad(
             if walking || at == goal {
                 continue;
             }
-            if let Some(steps) = find_path(map, &tiles, at, goal) {
+            if let Some(steps) = find_path(map, tiles, at, goal) {
                 commands.entity(cat_e).insert(Path { steps });
             }
         }

@@ -23,7 +23,7 @@ use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
 use crate::path::Reach;
 use crate::skills::{SKILL_SCIENCE, level_of};
-use crate::slots::{Owners, owners_of, seats_at, slot_cells};
+use crate::slots::{Owners, Rooms, seats_at, slot_cells};
 
 /// Первая свободная **ячейка** лаборатории по обходу карты; `None` — нет.
 ///
@@ -60,21 +60,19 @@ pub(crate) fn free_lab(
 /// подождёт (и почти всегда есть). Это же и есть специализация из §12.17:
 /// котовремя конечно, и учёный не строит.
 pub(crate) fn assign_research(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<ResearchRules>,
     skill_rules: Res<SkillRules>,
     mut commands: Commands,
     mut topics: Query<(Entity, &mut Research)>,
     mut stacks: Query<(Entity, &Position, &mut Stack)>,
-    structs: Res<StructureRules>,
-    placed: Query<&Structure>,
     free_cats: Query<(Entity, &UnitId, &Position, Option<&Skills>), Free>,
     // Вещи (§12.317): снесённая лаборатория роняет образец своим состоянием.
     mut things: crate::things::ThingsMut,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     let science = skill_rules.index_of(SKILL_SCIENCE);
-    let owners = owners_of(&map, &structs, &placed);
+    let owners = rooms.owners();
 
     // Первый проход — только про сами темы: снесённая лаборатория уносит свою,
     // остальные встают в список открытых. Раздача идёт **списками**, дословно
@@ -121,7 +119,7 @@ pub(crate) fn assign_research(
         // вовсе. Мест столько, сколько у лаборатории проходимых клеток роли, и
         // тема встаёт по разу на каждое свободное — так один и тот же раздатчик,
         // ничего о местах не зная, набирает сколько нужно.
-        let seats = seats_at(&map, &tiles, &owners, topic.cell, TileRules::is_lab);
+        let seats = seats_at(map, tiles, &owners, topic.cell, TileRules::is_lab);
         for &seat in seats.iter().skip(topic.assignees.len()) {
             open.push((topic_e, seat, rule.level));
         }
@@ -137,12 +135,7 @@ pub(crate) fn assign_research(
         .iter()
         .map(|(e, id, p, skills)| {
             let level = science.map_or(0, |s| level_of(&skill_rules, skills, s));
-            (
-                id.0.as_str(),
-                e,
-                level,
-                Reach::all(&map, &tiles, (p.x, p.y)),
-            )
+            (id.0.as_str(), e, level, Reach::all(map, tiles, (p.x, p.y)))
         })
         .collect();
     idle.sort_unstable_by_key(|&(id, ..)| id);
@@ -205,13 +198,11 @@ pub(crate) fn work_research(
     )>,
     mut topics: Query<&mut Research>,
     mut stacks: Query<(Entity, &Position, &mut Stack)>,
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
-    structs: Res<StructureRules>,
-    placed: Query<&Structure>,
+    rooms: Rooms,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     let science = skill_rules.index_of(SKILL_SCIENCE);
-    let owners = owners_of(&map, &structs, &placed);
+    let owners = rooms.owners();
     for (cat_e, pos, task, path, skills) in &cats {
         let Ok(mut topic) = topics.get_mut(task.0) else {
             commands.entity(cat_e).remove::<Researching>();
@@ -220,7 +211,7 @@ pub(crate) fn work_research(
         let Some(rule) = rules.0.get(topic.def).cloned() else {
             continue;
         };
-        let seats = seats_at(&map, &tiles, &owners, topic.cell, TileRules::is_lab);
+        let seats = seats_at(map, tiles, &owners, topic.cell, TileRules::is_lab);
 
         // Тема уже доработана другим учёным в этом же тике: очки его засчитаны,
         // а вещи и технология выданы — второй раз ни того, ни другого (§12.163).

@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 use crate::map::BaseMap;
 use crate::path::find_path;
-use crate::slots::{Owners, owners_of};
+use crate::slots::{Owners, Rooms};
 
 use super::desks::{desk_cap, lectern_of, lesson_bars, lessons_of, nearest_desk};
 use super::tutor::{Gone, Teacher, Tutor, TutorFlags, in_lesson, tutor_for};
@@ -69,11 +69,8 @@ enum Turn {
 /// практика, иначе она заменяет работу и «чем больше делает, тем лучше»
 /// перестаёт что-либо значить.
 pub(crate) fn study(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<SkillRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
     mut commands: Commands,
     mut students: Query<(
         Entity,
@@ -88,6 +85,7 @@ pub(crate) fn study(
     // выше на запись, а кафедры учителей берём из него же.
     cats: Query<(Entity, &UnitId, Option<&Skills>, TutorFlags)>,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     let teaching: Vec<(Entity, (i32, i32))> = students
         .iter()
         .filter(|(_, _, s, ..)| s.teacher)
@@ -100,7 +98,7 @@ pub(crate) fn study(
         .filter(|(_, _, s, ..)| !s.teacher)
         .map(|(_, _, s, ..)| s.spot)
         .collect();
-    let owners = owners_of(&map, &structures, &placed);
+    let owners = rooms.owners();
     let mut teachers: Vec<(Teacher, bool)> = Vec::new();
     let mut pupils: Vec<((i32, i32), usize, i32)> = Vec::new();
     for (_, p, s, path, skills, ..) in students.iter() {
@@ -112,7 +110,7 @@ pub(crate) fn study(
                 xp,
             };
             teachers.push((teacher, path.is_none() && (p.x, p.y) == s.spot));
-        } else if let Some(lectern) = lectern_of(&map, &tiles, &owners, s.spot) {
+        } else if let Some(lectern) = lectern_of(map, tiles, &owners, s.spot) {
             pupils.push((lectern, s.skill, xp));
         }
     }
@@ -120,10 +118,10 @@ pub(crate) fn study(
         .iter()
         .map(|(e, _, s, ..)| (e, s.spot, s.teacher))
         .collect();
-    let learning = in_lesson(&map, &tiles, &owners, &studies);
+    let learning = in_lesson(map, tiles, &owners, &studies);
     let class = Class {
-        map: &map,
-        tiles: &tiles,
+        map,
+        tiles,
         rules: &rules,
         owners: &owners,
         lessons: lessons_of(students.iter().map(|(_, _, s, ..)| s)),
@@ -189,7 +187,7 @@ pub(crate) fn study(
                 task.spot = spot;
                 // Старый маршрут вёл к снесённой парте: оставить его — значит
                 // сперва сходить туда, где учиться уже нечему.
-                match find_path(&map, &tiles, at, spot) {
+                match find_path(map, tiles, at, spot) {
                     Some(steps) if !steps.is_empty() => {
                         cat.insert(Path { steps });
                     }

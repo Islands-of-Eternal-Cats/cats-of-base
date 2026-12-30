@@ -3,10 +3,10 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
-use crate::map::BaseMap;
+use crate::missions::gathering_keys;
 use crate::needs::release_work;
 use crate::path::{Reach, find_path};
-use crate::slots::owners_of;
+use crate::slots::Rooms;
 
 use super::desks::{desk_cap, desk_cells, lectern_of, lessons_of, nearest_desk};
 use super::tutor::{Teacher, Tutor, TutorFlags, in_lesson, may_tutor, tutor_cands, tutor_for};
@@ -36,11 +36,8 @@ use super::tutor::{Teacher, Tutor, TutorFlags, in_lesson, may_tutor, tutor_cands
 /// Ничью решает `id` кота, как во всех раздатчиках (инвариант 9): порядок
 /// обхода сущностей ECS зависит от истории вставок и недетерминирован.
 pub(crate) fn assign_study(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<SkillRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
     mut commands: Commands,
     students: Query<&Study>,
     mut records: Query<&mut Record>,
@@ -60,18 +57,15 @@ pub(crate) fn assign_study(
         Free,
     >,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     let mut taken: Vec<(i32, i32)> = students.iter().map(|s| s.spot).collect();
     let lessons = lessons_of(students.iter());
-    let owners = owners_of(&map, &structures, &placed);
+    let owners = rooms.owners();
 
     // Дежурного собирающегося отряда парта не берёт (§12.286): его снимает с дела
     // фасад перед цепочкой, чтобы посадить к рации, — а этот раздатчик
     // возвращал бы его за парту тем же тиком, и кот дрожал бы на месте.
-    let gathering: Vec<(i32, i32)> = missions
-        .iter()
-        .filter(|m| !m.gone)
-        .map(|m| m.key())
-        .collect();
+    let gathering = gathering_keys(&missions);
     let mut idle: Vec<(&str, Entity, (i32, i32), usize, i32, i32)> = free_cats
         .iter()
         .filter(|(.., posted)| posted.is_none_or(|p| !gathering.contains(&p.spot)))
@@ -93,7 +87,7 @@ pub(crate) fn assign_study(
         .iter()
         .filter_map(|(e, .., st)| st.map(|s| (e, s.spot, s.teacher)))
         .collect();
-    let learning = in_lesson(&map, &tiles, &owners, &studies);
+    let learning = in_lesson(map, tiles, &owners, &studies);
 
     for (_, cat_e, at, skill, xp, cap) in idle {
         if xp >= cap {
@@ -107,13 +101,13 @@ pub(crate) fn assign_study(
             commands.entity(cat_e).remove::<Enrolled>();
             continue;
         }
-        let Some(spot) = nearest_desk(&map, &tiles, &owners, skill, at, &taken, &lessons) else {
+        let Some(spot) = nearest_desk(map, tiles, &owners, skill, at, &taken, &lessons) else {
             continue; // парт нет, все заняты или не дойти — попробуем следующим тиком
         };
         // Учителю не прийти (§12.344) — за парту не садимся: ученик остаётся в
         // очереди и работает, а сядет, когда учитель освободится. Парта без
         // кафедры учит сама и учителя не ждёт.
-        if let Some(lectern) = lectern_of(&map, &tiles, &owners, spot)
+        if let Some(lectern) = lectern_of(map, tiles, &owners, spot)
             && tutor_for(
                 &rules,
                 skill,
@@ -125,7 +119,7 @@ pub(crate) fn assign_study(
             continue;
         }
         taken.push(spot);
-        let path = find_path(&map, &tiles, at, spot).unwrap_or_default();
+        let path = find_path(map, tiles, at, spot).unwrap_or_default();
         commands.entity(cat_e).insert((
             Study {
                 skill,
@@ -154,11 +148,8 @@ pub(crate) fn assign_study(
 /// Учителя нет — ученик ждёт за партой (§12.258): игрок приписал его сам и
 /// видит, почему он сидит без дела.
 pub(crate) fn assign_tutor(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<SkillRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
     mut commands: Commands,
     desks: Query<(&Study, Option<&Skills>)>,
     // Ученики, ждущие учителя, — запасные учителя (§12.258): два класса, где
@@ -177,7 +168,8 @@ pub(crate) fn assign_tutor(
         ),
     >,
 ) {
-    let owners = owners_of(&map, &structures, &placed);
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
+    let owners = rooms.owners();
     let seated: Vec<(i32, i32)> = desks
         .iter()
         .filter(|(s, _)| s.teacher)
@@ -196,7 +188,7 @@ pub(crate) fn assign_tutor(
     // берёт только свободное время. Его учителя сажает `assign_self_study`.
     let mut waiting: Vec<((i32, i32), usize, i32)> = Vec::new();
     for (s, skills) in desks.iter().filter(|(s, _)| !s.teacher && !s.auto) {
-        let Some(lectern) = lectern_of(&map, &tiles, &owners, s.spot) else {
+        let Some(lectern) = lectern_of(map, tiles, &owners, s.spot) else {
             continue;
         };
         if seated.contains(&lectern) {
@@ -233,7 +225,7 @@ pub(crate) fn assign_tutor(
             .filter(|(e, _, _, s, _)| {
                 !s.teacher
                     && !taken.contains(e)
-                    && lectern_of(&map, &tiles, &owners, s.spot)
+                    && lectern_of(map, tiles, &owners, s.spot)
                         .is_some_and(|at| !seated.contains(&at))
             })
             .map(|(e, id, p, _, skills)| (true, e, id, p, skills));
@@ -251,7 +243,7 @@ pub(crate) fn assign_tutor(
         taken.push(cat_e);
         manned.push(lectern);
         commands.queue(move |w: &mut World| release_work(w, cat_e));
-        let path = find_path(&map, &tiles, at, lectern).unwrap_or_default();
+        let path = find_path(map, tiles, at, lectern).unwrap_or_default();
         commands.entity(cat_e).insert((
             Study {
                 skill,
@@ -286,11 +278,8 @@ pub(crate) fn assign_tutor(
 /// Приписки (`Enrolled`) у него нет — прерванный, он не вернётся за парту вперёд
 /// работы, а дождётся следующего простоя.
 pub(crate) fn assign_self_study(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<SkillRules>,
-    structures: Res<StructureRules>,
-    placed: Query<&Structure>,
     mut commands: Commands,
     desks: Query<(&Study, Option<&Skills>)>,
     missions: Query<&Mission>,
@@ -308,6 +297,7 @@ pub(crate) fn assign_self_study(
         (Free, Without<Order>),
     >,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     // Правил нет почти никогда — и считать тогда нечего.
     if !idle
         .iter()
@@ -315,7 +305,7 @@ pub(crate) fn assign_self_study(
     {
         return;
     }
-    let owners = owners_of(&map, &structures, &placed);
+    let owners = rooms.owners();
     let mut taken: Vec<(i32, i32)> = desks
         .iter()
         .filter(|(s, _)| !s.teacher)
@@ -332,11 +322,7 @@ pub(crate) fn assign_self_study(
         })
         .collect();
     // Радист собирающегося отряда сидит брифинг, а не урок (§12.286).
-    let gathering: Vec<(i32, i32)> = missions
-        .iter()
-        .filter(|m| !m.gone)
-        .map(|m| m.key())
-        .collect();
+    let gathering = gathering_keys(&missions);
     let mut free: Vec<_> = idle
         .iter()
         .filter(|(.., posted)| posted.is_none_or(|p| !gathering.contains(&p.spot)))
@@ -375,8 +361,8 @@ pub(crate) fn assign_self_study(
         if busy.contains(&cat_e) {
             continue; // уже сел — учеником другого навыка или учителем
         }
-        let reach = Reach::all(&map, &tiles, at);
-        let mut options: Vec<(i32, (i32, i32))> = desk_cells(&map, &tiles, &owners, skill)
+        let reach = Reach::all(map, tiles, at);
+        let mut options: Vec<(i32, (i32, i32))> = desk_cells(map, tiles, &owners, skill)
             .filter(|cell| !taken.contains(cell))
             .filter_map(|(x, y)| reach.dist_at(x, y).map(|d| (d, (x, y))))
             .collect();
@@ -384,7 +370,7 @@ pub(crate) fn assign_self_study(
 
         for (_, desk) in options {
             // Кто учит за этой партой: никто не нужен, уже сидит или найдётся.
-            let tutor = match lectern_of(&map, &tiles, &owners, desk) {
+            let tutor = match lectern_of(map, tiles, &owners, desk) {
                 None => None,
                 Some(lectern) => match manned.iter().find(|t| t.lectern == lectern) {
                     Some(t) if t.teaches(&rules, lectern, skill, xp) => None,
@@ -401,7 +387,7 @@ pub(crate) fn assign_self_study(
                             .collect();
                         able.sort_unstable_by_key(|&(level, id, ..)| (level, id));
                         let found = able.into_iter().find_map(|(_, _, e, from, t_xp)| {
-                            find_path(&map, &tiles, from, lectern).map(|p| (e, t_xp, p))
+                            find_path(map, tiles, from, lectern).map(|p| (e, t_xp, p))
                         });
                         let Some((tutor_e, t_xp, path)) = found else {
                             continue; // учить некому — правило ученика не сажает
@@ -429,7 +415,7 @@ pub(crate) fn assign_self_study(
             }
             busy.push(cat_e);
             taken.push(desk);
-            let path = find_path(&map, &tiles, at, desk).unwrap_or_default();
+            let path = find_path(map, tiles, at, desk).unwrap_or_default();
             commands.entity(cat_e).insert((
                 Study {
                     skill,

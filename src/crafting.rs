@@ -31,7 +31,7 @@ use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
 use crate::path::Reach;
 use crate::skills::{SKILL_CRAFT, level_of};
-use crate::slots::{Owners, owners_of, slot_cells};
+use crate::slots::{Owners, Rooms, slot_cells};
 
 /// Первая свободная клетка мастерской по обходу карты; `None` — свободных нет.
 ///
@@ -312,8 +312,7 @@ pub(crate) const RULE_BATCH: i32 = 5;
 /// игроком штуки срезались бы тем же тиком; теперь срезать оно умеет только
 /// свои, и повод отпал.
 pub(crate) fn plan_craft(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<CraftRules>,
     techs: Res<Techs>,
     stocking: Res<Stocking>,
@@ -323,11 +322,8 @@ pub(crate) fn plan_craft(
     // (§12.239).
     paws: Query<(&Haul, &Carrying)>,
     deals: Query<&Deal>,
-    // Разметка по объектам (§12.161): станок-штамп — один слот, а не столько,
-    // сколько в нём клеток.
-    structs: Res<StructureRules>,
-    placed: Query<&Structure>,
 ) {
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
     // Дешёвый выход для мира без правил (все тесты чужих механик и начало
     // партии). **Заказы правила он обязан учитывать**: снятый порог — это ноль,
     // и по одним только порогам система вышла бы отсюда, не убрав за собой те
@@ -347,7 +343,7 @@ pub(crate) fn plan_craft(
     // игрока. Ведём список вручную: `commands` отложены до конца тика, и
     // заведённый выше заказ на втором витке выглядел бы несуществующим.
     let mut taken: Vec<(i32, i32)> = bench.orders.iter().map(|(_, o)| o.cell).collect();
-    let owners = owners_of(&map, &structs, &placed);
+    let owners = rooms.owners();
 
     // **Чем база может заплатить станкам прямо сейчас** (§12.239) — тем же
     // выражением, что режет ручную заявку (§12.129).
@@ -400,7 +396,7 @@ pub(crate) fn plan_craft(
         }
         // Недостача есть — кладём на свободный станок одну порцию. Свободного
         // нет: правило молчит и ждёт, как ждёт кнопка у игрока.
-        let Some(cell) = free_shop(&map, &tiles, &owners, &taken) else {
+        let Some(cell) = free_shop(map, tiles, &owners, &taken) else {
             continue;
         };
         // Новый заказ сразу обещает свой материал: следующий рецепт в этом же
@@ -601,19 +597,17 @@ fn batch_of(rule: &CraftRule, short: i32, free: &[(usize, i32)]) -> i32 {
 /// `left` при этом не меняется — порог видит ровно то же число, что и до
 /// деления (§12.97).
 pub(crate) fn spread_craft(
-    map: Res<BaseMap>,
-    tiles: Res<TileRules>,
+    rooms: Rooms,
     rules: Res<CraftRules>,
     mut commands: Commands,
     mut orders: Query<(Entity, &mut Craft)>,
-    structs: Res<StructureRules>,
-    placed: Query<&Structure>,
 ) {
-    let owners = owners_of(&map, &structs, &placed);
+    let (map, tiles) = (&*rooms.map, &*rooms.tiles);
+    let owners = rooms.owners();
     let mut taken: Vec<(i32, i32)> = orders.iter().map(|(_, o)| o.cell).collect();
     // Витков не больше, чем свободных ячеек: каждый занимает одну, а делённый
     // заказ уменьшается вдвое — цикл сходится сам.
-    while let Some(cell) = free_shop(&map, &tiles, &owners, &taken) {
+    while let Some(cell) = free_shop(map, tiles, &owners, &taken) {
         let Some((order_e, _, _)) = orders
             .iter()
             .filter(|(_, o)| o.left > RULE_BATCH)

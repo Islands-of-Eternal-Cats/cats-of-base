@@ -20,6 +20,7 @@
 use std::collections::HashSet;
 
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 
 use crate::components::{Structure, StructureRules, TileRules};
 use crate::map::BaseMap;
@@ -210,16 +211,30 @@ pub(crate) fn slot_cells(
     out
 }
 
-/// Разметка по объектам для системы: тот же `Owners::of`, но берущий список из
-/// запроса. Фасад строит её из `World` своим путём — выражение при этом одно.
-pub(crate) fn owners_of(
-    map: &BaseMap,
-    rules: &StructureRules,
-    placed: &Query<&Structure>,
-) -> Owners {
-    Owners::of(
-        map,
-        rules,
-        placed.iter().map(|s| (s.def, s.anchor, s.rot, s.serial)),
-    )
+/// Карта базы и объекты на ней — одним параметром системы (§12.646).
+///
+/// Кто считает слоты и места, тому нужны все четыре: клетки, роли тайлов, штампы и
+/// их постановка. Врозь это четыре параметра из шестнадцати, что даёт системе bevy.
+#[derive(SystemParam)]
+pub(crate) struct Rooms<'w, 's> {
+    pub(crate) map: Res<'w, BaseMap>,
+    pub(crate) tiles: Res<'w, TileRules>,
+    structures: Res<'w, StructureRules>,
+    placed: Query<'w, 's, &'static Structure>,
+}
+
+impl Rooms<'_, '_> {
+    /// Разметка по объектам: тот же `Owners::of`, но берущий список из запроса.
+    /// Фасад строит её из `World` своим путём — выражение при этом одно.
+    ///
+    /// Обходит карту, поэтому зовут её **раз на систему**, а не на кота.
+    pub(crate) fn owners(&self) -> Owners {
+        Owners::of(
+            &self.map,
+            &self.structures,
+            self.placed
+                .iter()
+                .map(|s| (s.def, s.anchor, s.rot, s.serial)),
+        )
+    }
 }
