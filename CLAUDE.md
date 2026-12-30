@@ -112,7 +112,7 @@ cargo fmt
 отказа считаются **одной функцией** на команду, систему и снимок. Второго экземпляра не заводить ни в Rust, ни в JS:
 вид покажет живую кнопку, которую фасад отклонит. Прежде чем писать условие, найди существующее:
 `may_build` · `tile_is_open` · `work_spot`/`worked_cells` · `outcome` · `order_take` · `duration` · `field_lack` · `quote` · `craft_room` · `free_to_spend` ·
-`go_who` · `node_gate` · `desk_gate` · `outfit_gate` · `kit_gate` · `role_gate` · `unfit_of` · `workers_of` · `node_snap` · `topic_is_open` · `raid_is_open`.
+`go_who` · `order_door` · `node_gate` · `desk_gate` · `outfit_gate` · `kit_gate` · `role_gate` · `unfit_of` · `workers_of` · `node_snap` · `topic_is_open` · `raid_is_open`.
 
 **5. Приказ не срывает начатую работу**, а кот с *невыполнимым* приказом считается свободным — иначе он не
 построит себе выход. `Order::tried_version` отмечает **провал** маршрута, а не попытку: иначе приказ после сна или раны

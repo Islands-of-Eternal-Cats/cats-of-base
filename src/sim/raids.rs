@@ -6,7 +6,7 @@ use crate::hex::{Hex, spot_of};
 use crate::map::BaseMap;
 use crate::missions::{Readiness, gather_squad, nearest_exit, sway};
 use crate::save::note;
-use crate::sites::{aim_of, order_is_clear, targets_of};
+use crate::sites::{aim_of, targets_of};
 use crate::snapshot::ReserveSnap;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
@@ -684,48 +684,7 @@ impl Sim {
     /// есть ли за чем идти. Спрашивается **раньше отряда** (§12.116): чужая
     /// немилость сама не пройдёт, а занятый отряд освободится.
     fn order_gate(&mut self, def: usize, rule: &MissionRule) -> Result<(), Refusal> {
-        // Заказчик должен с базой разговаривать (§12.43). Известность решает,
-        // дорос ли ты вообще; репутация — станут ли говорить именно эти.
-        if !self.world.resource::<Standing>().covers(&rule.needs) {
-            return Err("trust");
-        }
-        // Обычный заказ на заражённом участке закрыт, и это вся цена
-        // бездействия (§12.198): игрок теряет возможности, а не котов.
-        if !order_is_clear(
-            self.world.resource::<SiteRules>(),
-            self.world.resource::<Blights>(),
-            rule,
-        ) {
-            return Err("blight");
-        }
-        // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
-        // сколько бы сильным ни был отряд (§12.24). Технология — тем же
-        // выражением (§12.260).
-        if !rule.unlocked(
-            self.world.resource::<Fame>().0,
-            self.world.resource::<Techs>(),
-            self.world.resource::<BaseMap>(),
-            self.world.resource::<Raids>(),
-        ) {
-            return Err("fame");
-        }
-        // Однократный заказ после успеха больше не существует (§12.260), как и
-        // вычищенное место (§12.546). За своим идут, только пока есть за кем
-        // (§12.40): пленных в отряд при этом не берут — они `Away`.
-        // Зачистке без очага, логова или жилы идти некуда (§12.199).
-        let aimless = rule.targeted()
-            && targets_of(
-                self.world.resource::<MissionRules>(),
-                self.world.resource::<SiteRules>(),
-                self.world.resource::<Blights>(),
-                self.world.resource::<MapPlaces>(),
-                def,
-            )
-            .is_empty();
-        if aimless || self.raid_is_idle(def, rule) || rule.for_captive() && !self.has_captive() {
-            return Err("none");
-        }
-        Ok(())
+        self.order_door(def, rule, false).why()
     }
 
     /// Найдётся ли заявке место: стол и сам заказ. От состава не зависит.

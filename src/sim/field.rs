@@ -4,7 +4,6 @@ use super::forecast::{add_shorts, short_pct};
 use super::{NEARBY_AT, Sim};
 use crate::components::*;
 use crate::hex::{Hex, board, on_board, spot_code, spot_of};
-use crate::map::BaseMap;
 use crate::missions::{
     FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_hexes,
     field_road, field_route, field_stay, field_way, field_work, gather_squad, on_road, order_way,
@@ -389,26 +388,8 @@ impl Sim {
         }) {
             return Err("same");
         }
-        let (sites, blights) = (
-            self.world.resource::<SiteRules>(),
-            self.world.resource::<Blights>(),
-        );
-        let clear = if at_home {
-            crate::sites::order_is_clear(sites, blights, &rule)
-        } else {
-            rule.targeted() || crate::sites::site_is_clear(sites, blights, rule.site())
-        };
-        let open = clear
-            && rule.unlocked(
-                self.world.resource::<Fame>().0,
-                self.world.resource::<Techs>(),
-                self.world.resource::<BaseMap>(),
-                self.world.resource::<Raids>(),
-            )
-            && !self.raid_is_idle(def, &rule)
-            && self.world.resource::<Standing>().covers(&rule.needs)
-            && !(rule.for_captive() && !self.has_captive());
-        if !open {
+        // Почему закрыт, говорит карточка самого заказа.
+        if self.order_door(def, &rule, !at_home).why().is_err() {
             return Err("closed");
         }
         let cats: Vec<Entity> = self

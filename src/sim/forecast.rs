@@ -837,12 +837,7 @@ impl Sim {
         let free = self.free_cats();
         let mut out = Vec::new();
         for (def, rule) in rules.iter().enumerate().filter(|(_, r)| r.nearby()) {
-            if !rule.unlocked(
-                self.world.resource::<Fame>().0,
-                self.world.resource::<Techs>(),
-                self.world.resource::<BaseMap>(),
-                self.world.resource::<Raids>(),
-            ) {
+            if !self.order_unlocked(rule) {
                 continue;
             }
             let tally = self.world.resource::<RaidTally>().of(def);

@@ -343,7 +343,7 @@ pub(crate) fn stage_danger(rules: &BlightRules, blight: Option<Blight>) -> i32 {
 /// Заказ **без места** не закрывается никогда: вылазка за своим идёт за котом,
 /// а не в точку, и запирать её картой значило бы сделать плен необратимым
 /// (§12.40).
-pub(crate) fn site_is_clear(sites: &SiteRules, blights: &Blights, site: Option<usize>) -> bool {
+fn site_is_clear(sites: &SiteRules, blights: &Blights, site: Option<usize>) -> bool {
     match site {
         Some(s) => on_site(sites, blights, s).is_none(),
         None => true,
@@ -356,11 +356,19 @@ pub(crate) fn site_is_clear(sites: &SiteRules, blights: &Blights, site: Option<u
 /// ни у дороги назад (§12.349), ни у плена (§12.40). Иначе заказ со своим
 /// участком закрывает заражённый участок; зачистка и вылазка за своим местом
 /// не закрываются — у зачистки цель, а не место.
-pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &MissionRule) -> bool {
+///
+/// `outside` — спрашивает отряд, который уже снаружи (§12.498): заросший вход
+/// его не держит, выходить ему не надо.
+pub(crate) fn order_is_clear(
+    sites: &SiteRules,
+    blights: &Blights,
+    rule: &MissionRule,
+    outside: bool,
+) -> bool {
     if rule.entrance() {
         return true;
     }
-    if home_overgrown(sites, blights) {
+    if !outside && home_overgrown(sites, blights) {
         return false;
     }
     rule.targeted() || site_is_clear(sites, blights, rule.site())

@@ -2,20 +2,105 @@
 //! новостей (инвариант 14).
 
 use super::Sim;
+use super::raids::Refusal;
 use crate::components::*;
-use crate::hex::spot_code;
+use crate::hex::{Hex, spot_code};
 use crate::map::BaseMap;
 use crate::missions::{Crew, nearest_exit, order_time};
 use crate::sites::{order_is_clear, targets_of};
 use crate::snapshot::RaidGates;
 use bevy_ecs::prelude::*;
 
+/// Открыт ли заказ сам по себе, кто бы ни шёл, — ответы порознь (§12.647).
+///
+/// Собирает их только `Sim::order_door`: снимку нужны все сразу, заявке —
+/// первый отказ (`why`), отряду снаружи — открыт ли вообще.
+pub(super) struct OrderDoor {
+    /// Известность, технология, постройка и заказ-предшественник (§12.24,
+    /// §12.260).
+    pub(super) unlocked: bool,
+    /// Заказчик с базой разговаривает (§12.43).
+    pub(super) welcome: bool,
+    /// Место не заражено, и вход не зарос (§12.198, §12.497).
+    pub(super) reachable: bool,
+    /// **Есть ли у вылазки цель вообще** (§12.199): за своим идут, пока есть
+    /// кого спасать (§12.40), на зачистку — пока есть что тушить (§12.198), на
+    /// однократный — пока не выполнен (§12.260), на место с запасом — пока он
+    /// есть (§12.546). Такой заказ **прячется** из списка: это не «пока
+    /// нельзя», а «сейчас такого не существует».
+    pub(super) possible: bool,
+    /// Куда этим заказом можно пойти (`targets_of`).
+    pub(super) targets: Vec<Hex>,
+}
+
+impl OrderDoor {
+    /// Первый отказ тегом. Порядок значим: чужая немилость сама не пройдёт, а
+    /// заказа, о котором не слышали, нет и смысла обсуждать.
+    pub(super) fn why(&self) -> Result<(), Refusal> {
+        if !self.welcome {
+            Err("trust")
+        } else if !self.reachable {
+            Err("blight")
+        } else if !self.unlocked {
+            Err("fame")
+        } else if !self.possible {
+            Err("none")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl Sim {
+    /// Открыт ли заказ сам по себе (инвариант 14) — **одно выражение** на
+    /// снимок (`raid_gates`), заявку с базы (`order_gate`) и приказ отряду
+    /// снаружи (`field_gate`). Новое условие — сюда.
+    ///
+    /// `rule` — заказ с числами своей ступени (`rule_at`); `outside` — см.
+    /// `order_is_clear`.
+    pub(super) fn order_door(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        outside: bool,
+    ) -> OrderDoor {
+        let captive = !rule.for_captive() || self.has_captive();
+        let (sites, blights) = (
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+        );
+        let targets = targets_of(
+            self.world.resource::<MissionRules>(),
+            sites,
+            blights,
+            self.world.resource::<MapPlaces>(),
+            def,
+        );
+        OrderDoor {
+            unlocked: self.order_unlocked(rule),
+            welcome: self.world.resource::<Standing>().covers(&rule.needs),
+            reachable: order_is_clear(sites, blights, rule, outside),
+            possible: captive
+                && (!rule.targeted() || !targets.is_empty())
+                && !self.raid_is_idle(def, rule),
+            targets,
+        }
+    }
+
+    /// `MissionRule::unlocked` по шкалам этой базы.
+    pub(super) fn order_unlocked(&self, rule: &MissionRule) -> bool {
+        rule.unlocked(
+            self.world.resource::<Fame>().0,
+            self.world.resource::<Techs>(),
+            self.world.resource::<BaseMap>(),
+            self.world.resource::<Raids>(),
+        )
+    }
+
     /// Открыта ли вылазка и есть ли у неё цель — то, что решает ядро, а не
     /// интерфейс (§12.24).
     ///
-    /// Ровно те же две проверки, что и в `launch`: известность как ворота и
-    /// «есть ли кого спасать» у вылазки за своим. Третьего экземпляра этих
+    /// Ворота — тот же `order_door`, что у заявки. Второго экземпляра этих
     /// правил в JS быть не должно — он однажды разойдётся с ядром и покажет
     /// кнопку, которую заявка отклонит.
     ///
@@ -25,48 +110,14 @@ impl Sim {
         let Some(rule) = self.order_now(def) else {
             return RaidGates::default();
         };
-        // Куда пойдёт этот заказ (§12.198). У зачистки список целей и есть
-        // ответ на «есть ли он вообще»: нет очага — нет и заказа.
-        let targets = targets_of(
-            self.world.resource::<MissionRules>(),
-            self.world.resource::<SiteRules>(),
-            self.world.resource::<Blights>(),
-            self.world.resource::<MapPlaces>(),
-            def,
-        );
+        let door = self.order_door(def, &rule, false);
         RaidGates {
-            // Известность и технология — одно выражение (§12.260): заявка
-            // спрашивает его же.
-            unlocked: rule.unlocked(
-                self.world.resource::<Fame>().0,
-                self.world.resource::<Techs>(),
-                self.world.resource::<BaseMap>(),
-                self.world.resource::<Raids>(),
-            ),
-            welcome: self.world.resource::<Standing>().covers(&rule.needs),
+            unlocked: door.unlocked,
+            welcome: door.welcome,
             met: self.world.resource::<RaidsMet>().met(def),
-            // **Есть ли у вылазки цель вообще** (§12.199). Вопрос один на два
-            // вида заказов без своего места: за своим идут, пока есть кого
-            // спасать (§12.40), на зачистку — пока есть что тушить (§12.198).
-            // Оба **прячутся** из списка, когда цели нет, и это не «пока
-            // нельзя», а «сейчас такого не существует»: ждать нечего и целиться
-            // не во что.
-            //
-            // Третий такой заказ — однократный (§12.260): урок, пройденный
-            // успехом (журнал `Raids`), больше не существует.
-            possible: (!rule.for_captive() || self.has_captive())
-                && (!rule.targeted() || !targets.is_empty())
-                && !self.raid_is_idle(def, &rule),
-            // Место заказа не заражено (§12.198). Только про заказ **со своим
-            // местом**: у зачистки места нет, у неё цель, — и разводить эти два
-            // вопроса пришлось ровно потому, что прячется один, а второй обязан
-            // остаться видимым с причиной словом (§12.79).
-            reachable: order_is_clear(
-                self.world.resource::<SiteRules>(),
-                self.world.resource::<Blights>(),
-                &rule,
-            ),
-            targets: targets.into_iter().map(spot_code).collect(),
+            possible: door.possible,
+            reachable: door.reachable,
+            targets: door.targets.into_iter().map(spot_code).collect(),
             work_slow: order_time(
                 &rule,
                 self.world.resource::<SiteRules>(),
