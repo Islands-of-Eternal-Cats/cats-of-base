@@ -224,6 +224,8 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
     ("NeedRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("FoodRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("MeterRules", "правила: пересобирает `Sim::new` из рулсета"),
+    ("ActionRules", "правила: пересобирает `Sim::new` из рулсета"),
+    ("DriftRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("HealthRules", "правила: пересобирает `Sim::new` из рулсета"),
 ];
 

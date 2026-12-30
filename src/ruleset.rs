@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::components::GoalTest;
+use crate::components::{GoalTest, Scale};
 use crate::ground::{Ground, PLAIN, PLAIN_STEP};
 use crate::hex::{Hex, hex_adjacent};
 
@@ -68,6 +68,12 @@ pub(crate) struct Ruleset {
     /// здоровье.
     #[serde(default)]
     pub(crate) meters: Vec<MeterDef>,
+    /// Действия на месте (§12.640): медитация. Пусто = только те, что даёт `fills` тайла.
+    #[serde(default)]
+    pub(crate) actions: Vec<ActionDef>,
+    /// Как шкалы меняются сами (§12.640), сверх того, что умеет игра.
+    #[serde(default)]
+    pub(crate) drifts: Vec<DriftDef>,
     /// Виды мест на карте штаба (§12.631): логова, жилы. Пусто = мест нет.
     #[serde(default)]
     pub(crate) places: Vec<PlaceDef>,
@@ -972,6 +978,7 @@ impl Ruleset {
             serde_yaml::from_str(yaml).map_err(|e| format!("ruleset parse error: {e}"))?;
         (rs.check_orders()).map_err(|e| format!("ruleset missions: {e}"))?;
         (rs.check_meters()).map_err(|e| format!("ruleset meters: {e}"))?;
+        (rs.check_actions()).map_err(|e| format!("ruleset actions: {e}"))?;
         rs.lay_roads().map_err(|e| format!("ruleset roads: {e}"))?;
         Ok(rs)
     }
@@ -1062,6 +1069,10 @@ impl Ruleset {
             named(&format!("заказ «{}»", m.id), &m.spends)?;
         }
         for m in &self.meters {
+            // Имена общих шкал заняты: иначе `scales` действия указывал бы на обе.
+            if ["energy", "food", "health"].contains(&m.id.as_str()) {
+                return Err(format!("шкала «{}»: имя занято самой игрой", m.id));
+            }
             let fail = |why: &str| Err(format!("шкала «{}»: {why}", m.id));
             if m.max <= 0 || m.low < 0 || m.low > m.max {
                 return fail("нужно 0 ≤ low ≤ max и max больше нуля");
@@ -1072,15 +1083,127 @@ impl Ruleset {
                 .max();
             let falls = cost.is_some() || ticks.iter().any(|&n| n < 0);
             let filled = self.tiles.iter().any(|t| t.fills.contains_key(&m.id));
+            // Действие восполняет её с уровня `start`, а не `low`.
+            let starts = (self.actions.iter())
+                .filter_map(|a| a.scales.get(&m.id).filter(|s| s.tick > 0))
+                .map(|s| s.start)
+                .max();
+            let from = starts.map(|s| s + 1).max(filled.then_some(m.low));
+            let filled = from.is_some();
             if falls && !filled && ticks.iter().all(|&n| n <= 0) {
                 return fail("тратится, а восполнить нечем");
             }
             // Кот между `low` и ценой не пошёл бы ни на заказ, ни восполнять.
-            if filled && cost.is_some_and(|&n| n > m.low) {
-                return fail("заказ стоит дороже `low`: кот застрял бы между ними");
+            if from.is_some_and(|low| cost.is_some_and(|&n| n > low)) {
+                return fail(
+                    "заказ дороже уровня, с которого идут восполнять: кот застрял бы между ними",
+                );
             }
             if cost.is_some_and(|&n| n > m.max) {
                 return fail("заказ стоит больше полной шкалы");
+            }
+        }
+        Ok(())
+    }
+
+    /// Шкала по имени и её полный уровень (§12.640). Выключенной (`max: 0`) нет.
+    pub(crate) fn scale(&self, id: &str) -> Option<(Scale, i32)> {
+        let (scale, max) = match id {
+            "energy" => (Scale::Energy, self.energy.max),
+            "food" => (Scale::Food, self.food.max),
+            "health" => (Scale::Health, self.health.max),
+            _ => {
+                let i = self.meters.iter().position(|m| m.id == id)?;
+                (Scale::Meter(i), self.meters[i].max)
+            }
+        };
+        (max > 0).then_some((scale, max))
+    }
+
+    /// Все действия на месте: сперва по одному на каждый `fills` тайла, потом `actions:`.
+    /// `fills` — короткая запись действия, второй механики за ней нет.
+    pub(crate) fn all_actions(&self) -> Vec<ActionDef> {
+        let mut out = Vec::new();
+        for t in &self.tiles {
+            for m in &self.meters {
+                let Some(&tick) = t.fills.get(&m.id) else {
+                    continue;
+                };
+                let name = if m.label.is_empty() { &m.id } else { &m.label };
+                let step = ActionScaleDef {
+                    tick,
+                    start: m.low - 1,
+                    stop: None,
+                };
+                out.push(ActionDef {
+                    id: format!("{}_{}", t.id, m.id),
+                    label: name.clone(),
+                    tile: t.id.clone(),
+                    onto: false,
+                    scales: BTreeMap::from([(m.id.clone(), step)]),
+                    look: ActionLookDef {
+                        going: m.look.going.clone(),
+                        doing: m.look.filling.clone(),
+                    }
+                    .or(
+                        format!("идёт восполнить: {name}"),
+                        format!("восполняет: {name}"),
+                    ),
+                });
+            }
+        }
+        out.extend(self.actions.iter().map(|a| {
+            let name = if a.label.is_empty() { &a.id } else { &a.label };
+            ActionDef {
+                look: (a.look.clone()).or(format!("идёт: {name}"), name.clone()),
+                ..a.clone()
+            }
+        }));
+        out
+    }
+
+    /// Действия собраны без противоречий (§12.640): место и шкалы есть, а пороги не
+    /// гоняют кота туда-сюда и не доводят его до лазарета.
+    pub(crate) fn check_actions(&self) -> Result<(), String> {
+        for a in &self.actions {
+            let fail = |why: String| Err(format!("действие «{}»: {why}", a.id));
+            let Some(tile) = self.tiles.iter().find(|t| t.id == a.tile) else {
+                return fail(format!("тайла «{}» нет", a.tile));
+            };
+            if a.onto && tile.solid {
+                return fail(format!("на «{}» не встать, а сказано `onto`", tile.id));
+            }
+            if !a.scales.values().any(|s| s.tick > 0) {
+                return fail("ничего не восполняет, и встать с места было бы незачем".into());
+            }
+            for (id, s) in &a.scales {
+                let Some((scale, max)) = self.scale(id) else {
+                    return fail(format!("шкалы «{id}» нет"));
+                };
+                let stop = s.stop.unwrap_or(if s.tick > 0 { max } else { -1 });
+                let good = match s.tick {
+                    0 => return fail(format!("«{id}»: `tick` не бывает нулём")),
+                    1.. => 0 <= s.start && s.start < stop && stop <= max,
+                    _ => 0 <= stop && stop < s.start && s.start <= max,
+                };
+                if !good {
+                    return fail(format!(
+                        "«{id}»: восполняют от `start` вверх до `stop`, тратят от `start` \
+                         вниз до `stop`, и всё — в пределах 0…{max}"
+                    ));
+                }
+                if scale == Scale::Health && s.tick < 0 && stop + s.tick < self.health.hurt {
+                    return fail(format!(
+                        "«health»: `stop` слишком низко, кот довёл бы себя до раны \
+                         (порог {})",
+                        self.health.hurt
+                    ));
+                }
+            }
+        }
+        for d in &self.drifts {
+            if self.scale(&d.scale).is_none() {
+                return Err(format!("ход «{}»: шкалы «{}» нет", d.id, d.scale));
             }
         }
         Ok(())
@@ -1365,6 +1488,66 @@ pub(crate) struct MeterDef {
     /// Как шкала выглядит и какими словами зовётся — только для вида.
     #[serde(default)]
     pub(crate) look: MeterLookDef,
+}
+
+/// Действие на месте (§12.640): кот сам идёт к тайлу, когда того просят его шкалы, и
+/// двигает их, пока не пора вставать.
+#[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActionDef {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) label: String,
+    /// `id` тайла, на котором это делают. Место на одного кота.
+    pub(crate) tile: String,
+    /// Кот встаёт на само место. Иначе — рядом, как у алтаря.
+    #[serde(default)]
+    pub(crate) onto: bool,
+    /// `{ шкала: что с ней }`: `energy`, `food`, `health` или своя из `meters:`.
+    pub(crate) scales: BTreeMap<String, ActionScaleDef>,
+    #[serde(default)]
+    pub(crate) look: ActionLookDef,
+}
+
+/// Что действие делает со шкалой. Восполняемая (`tick` больше нуля) зовёт кота на уровне
+/// `start` и ниже, а отпускает на `stop`. Та, что тратится, пускает с уровня `start` и
+/// выше, а на `stop` поднимает. Разрыв между ними не даёт коту бегать туда-сюда.
+#[derive(Debug, Deserialize, Clone, Copy, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActionScaleDef {
+    pub(crate) tick: i32,
+    pub(crate) start: i32,
+    /// Не сказано — до полной. У той, что тратится, обязателен.
+    #[serde(default)]
+    pub(crate) stop: Option<i32>,
+}
+
+/// Слова карточки кота: «идёт» и «делает». Пусто — общие, из имени действия.
+#[derive(Debug, Deserialize, Clone, Serialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct ActionLookDef {
+    pub(crate) going: String,
+    pub(crate) doing: String,
+}
+
+impl ActionLookDef {
+    fn or(self, going: String, doing: String) -> Self {
+        let pick = |own: String, common| if own.is_empty() { common } else { own };
+        ActionLookDef {
+            going: pick(self.going, going),
+            doing: pick(self.doing, doing),
+        }
+    }
+}
+
+/// Ход шкалы от занятия кота (§12.640) — то же, что `tick` у своей шкалы, но для любой:
+/// «здоровье понемногу возвращается во сне».
+#[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DriftDef {
+    pub(crate) id: String,
+    pub(crate) scale: String,
+    pub(crate) tick: MeterTick,
 }
 
 /// Перемена шкалы за тик: больше нуля — копится, меньше — тратится.

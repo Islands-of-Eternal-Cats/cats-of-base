@@ -34,6 +34,7 @@ impl Sim {
             blights: self.blights.clone(),
             jobs: crate::tasks::task_labels(),
             meters: self.meters.clone(),
+            actions: self.actions.clone(),
             places: self.places.clone(),
             abilities: self.abilities.clone(),
             items: self.items.clone(),

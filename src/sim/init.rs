@@ -57,6 +57,7 @@ impl Sim {
 
         let goals = named_goals(&world, std::mem::take(&mut rs.goals));
         let structures = structure_snaps(&world, &rs);
+        let actions = rs.all_actions();
         let schedule = build_schedule();
         let mut sim = Sim {
             world,
@@ -73,6 +74,7 @@ impl Sim {
             sites: rs.sites,
             outskirts: rs.outskirts,
             blights: rs.blights,
+            actions,
             meters: rs.meters,
             places: rs.places,
             recruits: rs.recruits,
@@ -148,6 +150,8 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     world.insert_resource(rules::faction_rules(ids));
     world.insert_resource(rules::blight_rules(ids));
     world.insert_resource(rules::meter_rules(ids));
+    world.insert_resource(rules::action_rules(ids));
+    world.insert_resource(rules::drift_rules(ids));
     world.insert_resource(rules::place_rules(ids));
     world.insert_resource(rules::mission_rules(ids));
     world.insert_resource(rules::recruit_rules(ids));

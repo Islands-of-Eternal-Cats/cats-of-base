@@ -115,13 +115,43 @@ export function meterLabel(i) {
 export function meterWord(i, word) {
   const own = (meta?.meters ?? [])[i]?.look?.[word];
   if (own) return own;
-  const name = meterLabel(i);
   return {
     low: "мало: пойдёт восполнить",
     empty: "пусто",
-    going: `идёт восполнить: ${name}`,
-    filling: `восполняет: ${name}`,
   }[word];
+}
+
+// Действия на месте (§12.640): слова несёт палитра `actions`, ветки по имени действия
+// здесь не заводить. Шкалу там зовут по `id`: своя — из палитры, общих три.
+const SCALE_LABEL = {
+  energy: "Бодрость",
+  food: "Сытость",
+  health: "Здоровье",
+};
+
+function scaleLabel(id) {
+  if (SCALE_LABEL[id]) return SCALE_LABEL[id];
+  return meterLabel((meta?.meters ?? []).findIndex((m) => m.id === id));
+}
+
+export const actionWord = (def, going) => {
+  const look = (meta?.actions ?? [])[def]?.look;
+  return (going ? look?.going : look?.doing) || "занят";
+};
+
+/// Что делают на этом тайле — по строке на действие: «восполняет: Мана».
+export function tileActions(id) {
+  return (meta?.actions ?? [])
+    .filter((a) => a.tile === id)
+    .map((a) => {
+      const named = (up) =>
+        [...a.scales]
+          .filter(([, s]) => s.tick > 0 === up)
+          .map(([scale]) => scaleLabel(scale))
+          .join(", ");
+      const costs = named(false);
+      return `восполняет: ${named(true)}${costs ? ` · тратит: ${costs}` : ""}`;
+    });
 }
 
 // Набор `{шкала: число}` из палитры — парами «номер, число».

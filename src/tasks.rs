@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::components::{Away, Order, Path};
 
+mod acting;
 mod assignment;
 mod crafting;
 mod duty;
@@ -21,13 +22,13 @@ mod eating;
 mod equipping;
 mod haul;
 mod healing;
-mod refilling;
 mod researching;
 mod rest;
 mod squad;
 mod study;
 mod treating;
 
+pub(crate) use acting::*;
 pub(crate) use assignment::*;
 pub(crate) use crafting::*;
 pub(crate) use duty::*;
@@ -35,7 +36,6 @@ pub(crate) use eating::*;
 pub(crate) use equipping::*;
 pub(crate) use haul::*;
 pub(crate) use healing::*;
-pub(crate) use refilling::*;
 pub(crate) use researching::*;
 pub(crate) use rest::*;
 pub(crate) use squad::*;
@@ -114,7 +114,7 @@ macro_rules! task_table {
         /// Не лежит: ни сна, ни лечения.
         pub(crate) type Upright = ($(Without<$lie>,)+);
 
-        /// Не отлучился по своей нужде: ни еды, ни своей шкалы, ни снаряжения.
+        /// Не отлучился по своей нужде: ни еды, ни действия на месте, ни снаряжения.
         pub(crate) type NoErrand = ($(Without<$err>,)+);
 
         /// Ни одного дела **на базе**. Отряд сюда не входит: боец на сборе
@@ -240,7 +240,7 @@ task_table! {
     }
     errand {
         eating: Eating,
-        refilling: Refilling,
+        acting: Acting,
         equipping: Equipping,
     }
     squad {

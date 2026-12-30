@@ -36,6 +36,8 @@ const SECTIONS: &[(&str, Check)] = &[
     ("sites", reads::<SiteDef>),
     ("blights", reads::<BlightDef>),
     ("meters", reads::<MeterDef>),
+    ("actions", reads::<ActionDef>),
+    ("drifts", reads::<DriftDef>),
     ("places", reads::<PlaceDef>),
     ("recruits", reads::<RecruitDef>),
     ("research", reads::<ResearchDef>),

@@ -11,8 +11,8 @@ import {
   wounded,
 } from "../state.js";
 import {
+  actionWord,
   itemLabel,
-  meterWord,
   missionLabel,
   nodeAt,
   radioOnBase,
@@ -102,8 +102,8 @@ export function jobLabel(e) {
     // (`JOB_TIPS`).
     case "nap":
       return "дремлет";
-    case "refill":
-      return meterWord(e.refill, going ? "going" : "filling");
+    case "act":
+      return actionWord(e.act, going);
     // Боец отряда (§12.337): что он делает, зависит от стадии сбора, а не от
     // задачи — задача у него одна (`Squad`) от «Отправить» до шлюза. Стадию
     // везёт вылазка (`briefing`, `march`), вид её только называет.

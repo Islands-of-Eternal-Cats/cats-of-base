@@ -555,6 +555,7 @@ pub(crate) fn tire(
     placed: Query<&Structure>,
     food: Res<FoodRules>,
     meter_rules: Res<MeterRules>,
+    actions: Res<ActionRules>,
     needs: Res<NeedRules>,
     stats: Res<StatRules>,
     mut cats: Query<
@@ -589,6 +590,9 @@ pub(crate) fn tire(
         )
     };
     for (pos, mut energy, fed, meters, cat, doing) in &mut cats {
+        if crate::meters::held_by_action(&actions, &doing, Scale::Energy) {
+            continue; // бодрость сейчас ведёт действие (§12.640)
+        }
         // Дремлет тот, у кого нет ничего, а под лапами место для сна (§12.52).
         // Карта и правила тайлов в `Busy` не ходят, поэтому признак считает
         // вызывающий — ровно как в снапшоте.

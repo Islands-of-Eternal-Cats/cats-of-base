@@ -23,6 +23,7 @@ import {
   AUTO_LABEL,
   HIDDEN_TILES,
   factionName,
+  tileActions,
   tileEverBuilt,
 } from "../labels.js";
 import { esc, plural, spanText } from "../ui/text.js";
@@ -411,6 +412,7 @@ function tileRoleWords(t) {
   if (t.capacity > 0) words.push(`хранит ${t.capacity}`);
   if (t.rest > 0) words.push("на ней спят");
   if (t.heal > 0) words.push("лечат раненых");
+  words.push(...tileActions(t.id));
   if (t.teaches?.length) words.push("учат");
   if (t.lab) words.push("ведут науку");
   if (t.shop) words.push("делают вещи");

@@ -1591,7 +1591,6 @@ fn a_party_outside_is_refused_by_a_short_meter() {
     let (mut sim, near, _) = field_world();
     sim.world.insert_resource(MeterRules(vec![MeterRule {
         max: 100,
-        low: 60,
         ..Default::default()
     }]));
     sim.world.resource_mut::<MissionRules>().0[near].spends = vec![(0, 50)];

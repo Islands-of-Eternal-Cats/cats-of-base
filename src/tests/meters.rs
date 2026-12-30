@@ -107,13 +107,13 @@ fn mana_and_an_altar_need_only_yaml() {
 
     sim.add_altar();
     sim.tick_n(2);
-    assert_eq!(sim.job_of(&cat).0, "refill", "пошёл сам");
+    assert_eq!(sim.job_of(&cat).0, "act", "пошёл сам");
     let json = sim.save().expect("снимок");
     let mut sim = Sim::load_from(&yaml, &json).expect("загрузка");
     sim.open_rules();
-    assert_eq!(sim.job_of(&cat).0, "refill", "и после загрузки идёт");
+    assert_eq!(sim.job_of(&cat).0, "act", "и после загрузки идёт");
     for _ in 0..600 {
-        if sim.job_of(&cat).0 != "refill" {
+        if sim.job_of(&cat).0 != "act" {
             break;
         }
         sim.tick();
@@ -137,7 +137,7 @@ fn a_source_takes_one_cat_at_a_time() {
     }
     for _ in 0..1_500 {
         sim.tick();
-        let mut q = sim.world.query::<&Refilling>();
+        let mut q = sim.world.query::<&Acting>();
         assert!(q.iter(&sim.world).count() <= 1, "у алтаря двое");
     }
     for cat in &cats {
@@ -153,10 +153,10 @@ fn a_lost_source_lets_the_cat_go() {
     sim.add_altar();
     sim.set_mana(&cat, 100);
     sim.tick_n(2);
-    assert_eq!(sim.job_of(&cat).0, "refill");
+    assert_eq!(sim.job_of(&cat).0, "act");
     sim.force_tile(AT.0, AT.1, 0);
     sim.tick_n(60);
-    assert_ne!(sim.job_of(&cat).0, "refill");
+    assert_ne!(sim.job_of(&cat).0, "act");
 }
 
 /// Пустая шкала жжёт бодрость во столько раз быстрее, сколько сказано в `starve`.

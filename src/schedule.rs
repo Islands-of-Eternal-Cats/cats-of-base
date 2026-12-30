@@ -13,7 +13,7 @@ use crate::goals::check_goals;
 use crate::hauling::{assign_hauls, assign_tidy, mark_loose_scrap, settle_stacks, work_hauls};
 use crate::health::{assign_heal, assign_treat, heal};
 use crate::jobs::{assign_jobs, prune_structures, work_jobs};
-use crate::meters::tick_meters;
+use crate::meters::tick_scales;
 use crate::missions::{gather_squad, regrow_reserves, run_missions};
 use crate::movement::{escape_voids, move_units, note_clutter, retry_orders, spread_units};
 use crate::needs::{assign_nap, assign_rest, collapse_exhausted, doze, sleep, tire};
@@ -24,7 +24,7 @@ use crate::seen::{note_reached, note_seen};
 use crate::sites::grow_blights;
 use crate::skills::train_skills;
 use crate::study::{assign_self_study, assign_study, assign_tutor, study};
-use crate::tasks::{assign_eat, assign_refill, work_eat, work_refill};
+use crate::tasks::{assign_action, assign_eat, work_action, work_eat};
 use crate::things::reconcile_things;
 use crate::timeline::run_timeline;
 use crate::trade::run_trade;
@@ -188,8 +188,8 @@ pub(crate) fn build_schedule() -> Schedule {
         collapse_exhausted,
         assign_heal,
         assign_eat,
-        // Своя шкала (§12.634) — вплотную за сном; вложено по той же арности, что ниже.
-        (assign_rest, assign_refill).chain(),
+        // Действие на месте (§12.640) — вплотную за сном; вложено по той же арности, что ниже.
+        (assign_rest, assign_action).chain(),
         assign_treat,
         assign_equip,
         // Учитель садится сразу за учеником (§12.258): вложенной цепочкой —
@@ -217,7 +217,7 @@ pub(crate) fn build_schedule() -> Schedule {
         work_hauls,
         work_equip,
         work_eat,
-        work_refill,
+        work_action,
         work_jobs,
         prune_structures,
         work_research,
@@ -245,7 +245,7 @@ pub(crate) fn build_schedule() -> Schedule {
         heal,
         tire,
         hunger,
-        tick_meters,
+        tick_scales,
         train_skills,
         note_seen,
         note_reached,

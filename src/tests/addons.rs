@@ -8,11 +8,18 @@ const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 
 /// Боевые аддоны: имя папки, `addon.yaml`, `wiki.md`. Полноту держит
 /// `every_shipped_addon_is_listed`.
-const SHIPPED: &[(&str, &str, &str)] = &[(
-    "mana",
-    include_str!("../../assets/addons/mana/addon.yaml"),
-    include_str!("../../assets/addons/mana/wiki.md"),
-)];
+const SHIPPED: &[(&str, &str, &str)] = &[
+    (
+        "mana",
+        include_str!("../../assets/addons/mana/addon.yaml"),
+        include_str!("../../assets/addons/mana/wiki.md"),
+    ),
+    (
+        "meditation",
+        include_str!("../../assets/addons/meditation/addon.yaml"),
+        include_str!("../../assets/addons/meditation/wiki.md"),
+    ),
+];
 
 fn set(addons: &[(&str, &str)]) -> Vec<(String, String)> {
     (addons.iter())
@@ -20,7 +27,7 @@ fn set(addons: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn with(id: &str) -> String {
+pub(super) fn with(id: &str) -> String {
     let (_, text, _) = SHIPPED.iter().find(|a| a.0 == id).expect("аддон");
     merge(CORE, &set(&[(id, text)])).expect("склейка")
 }

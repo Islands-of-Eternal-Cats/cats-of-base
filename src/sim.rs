@@ -29,7 +29,7 @@
 use crate::components::*;
 use crate::hex::Hex;
 use crate::ruleset::{
-    AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef,
+    AbilityDef, ActionDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef,
     OutskirtsDef, PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef,
     StatDef, TileDef,
 };
@@ -96,6 +96,8 @@ pub struct Sim {
     pub(crate) abilities: Vec<AbilityDef>,
     pub(crate) blights: Vec<BlightDef>,
     pub(crate) meters: Vec<MeterDef>,
+    /// Действия на месте (§12.640) — в порядке `ActionRules`.
+    pub(crate) actions: Vec<ActionDef>,
     pub(crate) places: Vec<PlaceDef>,
     pub(crate) recruits: Vec<RecruitDef>,
     pub(crate) research: Vec<ResearchDef>,

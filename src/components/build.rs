@@ -220,8 +220,6 @@ pub(crate) struct TileRule {
     /// Девятый случай той же схемы, и близнец `rest` — лечиться, как и спать,
     /// можно где угодно, лазарет лишь быстрее (§12.37).
     pub(crate) heal: i32,
-    /// Какие шкалы восполняет: `(шкала, сколько за тик)` (§12.634).
-    pub(crate) fills: Vec<(usize, i32)>,
     /// Шлюз: отсюда отряд уходит на миссию и сюда же возвращается. Четвёртый
     /// случай той же схемы после `capacity`, `teaches` и `rest` — комната
     /// получает смысл сверх цвета в палитре, а не новый слой карты (§12.22).
@@ -399,13 +397,6 @@ impl TileRules {
     /// Докуда высыпаются на этой клетке; ноль — до полной (§12.52).
     pub(crate) fn wake_of(&self, tile: i16) -> i32 {
         self.of(tile).map_or(0, |r| r.wake)
-    }
-
-    /// Сколько очков шкалы `meter` эта клетка даёт за тик (§12.634).
-    pub(crate) fn fill_of(&self, tile: i16, meter: usize) -> i32 {
-        self.of(tile)
-            .and_then(|r| r.fills.iter().find(|(m, _)| *m == meter))
-            .map_or(0, |&(_, n)| n)
     }
 
     pub(crate) fn heal_of(&self, tile: i16) -> i32 {

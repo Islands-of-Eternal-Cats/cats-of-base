@@ -2,7 +2,7 @@
 //! индексами, состояния здесь нет.
 
 use crate::components::*;
-use crate::ruleset::TargetDef;
+use crate::ruleset::{ActionDef, TargetDef};
 use crate::ruleset::{Ruleset, SLOT};
 use std::collections::BTreeMap;
 
@@ -155,7 +155,6 @@ pub(super) fn tile_rules(ids: &Ids) -> TileRules {
                 rest: t.rest,
                 wake: t.wake,
                 heal: t.heal,
-                fills: ids.meters(&t.fills),
                 gate: t.gate,
                 muster: t.muster,
                 brief: t.brief,
@@ -498,9 +497,43 @@ pub(super) fn meter_rules(ids: &Ids) -> MeterRules {
         (ids.rs.meters.iter())
             .map(|m| MeterRule {
                 max: m.max,
-                low: m.low,
-                tick: m.tick,
                 starve: m.starve,
+            })
+            .collect(),
+    )
+}
+
+/// Действия на месте (§12.640). Имена и числа уже проверил `Ruleset::check_actions`.
+pub(super) fn action_rules(ids: &Ids) -> ActionRules {
+    let rule = |a: &ActionDef| {
+        let steps = (a.scales.iter()).filter_map(|(id, s)| {
+            let (scale, max) = ids.rs.scale(id)?;
+            Some(ActionStep {
+                scale,
+                tick: s.tick,
+                start: s.start,
+                stop: s.stop.unwrap_or(max),
+                max,
+            })
+        });
+        Some(ActionRule {
+            tile: ids.tile(&a.tile)? as i16,
+            onto: a.onto,
+            steps: steps.collect(),
+        })
+    };
+    ActionRules(ids.rs.all_actions().iter().filter_map(rule).collect())
+}
+
+/// Ход шкал от занятия: свои по порядку палитры, потом `drifts:`.
+pub(super) fn drift_rules(ids: &Ids) -> DriftRules {
+    let own = ids.rs.meters.iter().map(|m| (&m.id, m.tick));
+    let more = ids.rs.drifts.iter().map(|d| (&d.scale, d.tick));
+    DriftRules(
+        own.chain(more)
+            .filter_map(|(id, tick)| {
+                let (scale, max) = ids.rs.scale(id)?;
+                Some(DriftRule { scale, tick, max })
             })
             .collect(),
     )

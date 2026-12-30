@@ -189,7 +189,7 @@ impl Sim {
                 health_max: hurts.max,
                 health_hurt: hurts.hurt,
                 meters: cat.get::<Meters>().map(|m| m.0.clone()).unwrap_or_default(),
-                refill: cat.get::<Refilling>().map(|r| r.meter),
+                act: cat.get::<Acting>().map(|a| a.action),
                 job: job_of(cat_e, busy, assignment, &facts),
                 // Клетка, над которой кот работает прямо сейчас: только
                 // дошедший, идущий ещё не стучит.

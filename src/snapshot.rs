@@ -6,8 +6,9 @@
 use serde::Serialize;
 
 use crate::ruleset::{
-    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef, OutskirtsDef,
-    PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    AbilityDef, ActionDef, BlightDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef,
+    OutskirtsDef, PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef,
+    StatDef, TileDef,
 };
 
 #[derive(Serialize)]
@@ -41,6 +42,8 @@ pub(crate) struct MapMeta {
     pub(crate) jobs: Vec<crate::tasks::TaskLabel>,
     /// Свои шкалы кота (§12.634): в снимке у кота только уровни (`EntitySnap::meters`).
     pub(crate) meters: Vec<MeterDef>,
+    /// Действия на месте (§12.640): слова, место и какие шкалы двигают.
+    pub(crate) actions: Vec<ActionDef>,
     /// Виды мест (§12.631): имена, сроки и подача для карты и справочника.
     pub(crate) places: Vec<PlaceDef>,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
@@ -1193,8 +1196,8 @@ pub(crate) struct EntitySnap {
     pub(crate) health_hurt: i32,
     /// Уровни своих шкал по палитре `meters` (§12.634).
     pub(crate) meters: Vec<i32>,
-    /// Какую из них кот сейчас восполняет (`job` — `refill`).
-    pub(crate) refill: Option<usize>,
+    /// Каким действием занят (`actions`), если `job` — `act`.
+    pub(crate) act: Option<usize>,
     /// Чем кот занят прямо сейчас — ключ из `Busy::job`, текст живёт в UI
     /// (§12.41). Одно поле вместо флага на задачу: задач одиннадцать, они
     /// исключают друг друга, а набор флагов пришлось бы расширять при каждой

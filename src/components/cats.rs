@@ -377,9 +377,68 @@ pub(crate) struct MeterRules(pub(crate) Vec<MeterRule>);
 #[derive(Default, Clone)]
 pub(crate) struct MeterRule {
     pub(crate) max: i32,
-    pub(crate) low: i32,
-    pub(crate) tick: MeterTick,
     pub(crate) starve: i32,
+}
+
+/// Шкала кота, какой бы она ни была: своя рулсета или одна из трёх общих (§12.640).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Scale {
+    Energy,
+    Food,
+    Health,
+    /// Индекс палитры `meters:`.
+    Meter(usize),
+}
+
+/// Действия на месте (§12.640): `actions:` рулсета, а перед ними — по действию на каждый
+/// `fills` тайла. Порядок — `Ruleset::all_actions`, им же едет палитра виду.
+#[derive(Resource, Default)]
+pub(crate) struct ActionRules(pub(crate) Vec<ActionRule>);
+
+pub(crate) struct ActionRule {
+    /// Индекс тайла — места действия.
+    pub(crate) tile: i16,
+    /// Кот встаёт на само место, а не рядом.
+    pub(crate) onto: bool,
+    pub(crate) steps: Vec<ActionStep>,
+}
+
+/// Что действие делает с одной шкалой.
+pub(crate) struct ActionStep {
+    pub(crate) scale: Scale,
+    /// За тик: больше нуля — восполняет, меньше — тратит.
+    pub(crate) tick: i32,
+    pub(crate) start: i32,
+    pub(crate) stop: i32,
+    pub(crate) max: i32,
+}
+
+impl ActionRule {
+    /// Пора ли начинать: просела хоть одна из восполняемых, и хватает всех, что тратят.
+    pub(crate) fn starts(&self, level: impl Fn(Scale) -> Option<i32>) -> bool {
+        let ready = |s: &ActionStep| level(s.scale).is_some_and(|l| l >= s.start);
+        let low = |s: &ActionStep| level(s.scale).is_some_and(|l| l <= s.start);
+        self.steps.iter().filter(|s| s.tick < 0).all(ready)
+            && self.steps.iter().filter(|s| s.tick > 0).any(low)
+    }
+
+    /// Пора ли кончать: полны все восполняемые или вышла хоть одна из тех, что тратят.
+    pub(crate) fn ends(&self, level: impl Fn(Scale) -> Option<i32>) -> bool {
+        let spent = |s: &ActionStep| level(s.scale).is_none_or(|l| l <= s.stop);
+        let full = |s: &ActionStep| level(s.scale).is_none_or(|l| l >= s.stop);
+        self.steps.iter().filter(|s| s.tick < 0).any(spent)
+            || self.steps.iter().filter(|s| s.tick > 0).all(full)
+    }
+}
+
+/// Как шкалы меняются сами, от занятия кота: `tick` своих шкал и `drifts:` (§12.640).
+#[derive(Resource, Default)]
+pub(crate) struct DriftRules(pub(crate) Vec<DriftRule>);
+
+pub(crate) struct DriftRule {
+    pub(crate) scale: Scale,
+    pub(crate) tick: MeterTick,
+    pub(crate) max: i32,
 }
 
 /// Правила здоровья из рулсета. `max = 0` — механика выключена целиком: коты не

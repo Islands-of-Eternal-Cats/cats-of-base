@@ -6,6 +6,7 @@
 //! а не юнит-тестом функции. Мир собирается из ASCII-схем (`sim_from`), минуя
 //! YAML; общие хелперы — в этом файле, сами тесты разложены по механикам.
 
+mod actions;
 mod addons;
 mod bins;
 mod blights;
@@ -160,6 +161,8 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(NeedRules::default());
     world.insert_resource(FoodRules::default());
     world.insert_resource(MeterRules::default());
+    world.insert_resource(ActionRules::default());
+    world.insert_resource(DriftRules::default());
     world.insert_resource(HealthRules::default());
     world.insert_resource(MissionRules::default());
     world.insert_resource(RecruitRules::default());
@@ -330,6 +333,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         outskirts: Default::default(),
         blights: Vec::new(),
         meters: Vec::new(),
+        actions: Vec::new(),
         places: Vec::new(),
         recruits: Vec::new(),
         research: Vec::new(),
