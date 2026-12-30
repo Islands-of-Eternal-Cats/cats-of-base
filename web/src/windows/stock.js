@@ -309,334 +309,354 @@ function buildStockWindow() {
   box.insertBefore(freshEl, list);
 
   (meta.items ?? []).forEach((it, item) => {
-    const sides = sidesOf(item);
-    const row = document.createElement("div");
-    row.className = "ware-row";
-
-    // Избранное — первым в строке: это про саму строку и её место в списке, и
-    // глаз ищет его в одном столбце, а не в конце строк разной длины. Ворот у
-    // него нет вовсе — закрепить можно и то, чем не торгует никто (§12.100).
-    const fav = mkTool("★", () =>
-      sendAction({ type: "setFavorite", item, on: !favorites.includes(item) }),
-    );
-    fav.classList.add("toggle", "ware-fav");
-    // Глазик (§12.418) — рядом со звездой и по тому же доводу: про саму строку,
-    // а не про запас. Скрытая строка уезжает в группу «Скрытые» внизу списка,
-    // правила на предмете работают как работали.
-    const eye = mkTool(EYE_ICON, () =>
-      sendAction({ type: "setHidden", item, on: !hiddenItems.includes(item) }),
-    );
-    eye.classList.add("toggle", "ware-eye");
-    const marks = document.createElement("div");
-    marks.className = "ware-marks";
-    marks.append(fav, eye);
-    row.appendChild(marks);
-
-    const name = document.createElement("div");
-    name.className = "ware-name";
-    // Глиф рядом с подписью, а не вместо неё (§12.109): у строки склада имя
-    // есть, и значок здесь опознаёт предмет с той же скоростью, с какой он
-    // опознаётся в шапке и в ценах, — один словарь на все экраны.
-    // Подпись живёт своим узлом: к ней кадром дописывается «(?)» у предмета,
-    // которого база ещё не поняла (§12.131).
-    name.innerHTML = itemGlyph(item, "sw-glyph");
-    const label = document.createElement("span");
-    label.textContent = it.label || it.id;
-    name.appendChild(label);
-    // Значок «i» в справочник (§12.204) — **перед** глифом и именем (§12.218):
-    // он про саму вещь, а не про её запас, и место у него одно на все шесть
-    // строк проекта. Строится один раз вместе со строкой: окно складское
-    // (§12.118), и статья у предмета за партию не меняется.
-    name.insertAdjacentHTML("afterbegin", wikiMark(`item:${it.id}`));
-    row.appendChild(name);
-
-    // Числа — идиома шапки: главное и `+22` серым, без подписей. Расклад на три
-    // числа §12.53 живёт в подсказке, где он и стоит сегодня.
-    const num = document.createElement("div");
-    num.className = "ware-num";
-    row.appendChild(num);
-
-    // Правила строки: сперва «делать до» (по рецепту, §12.65), потом «сбывать
-    // сверх» (по предмету, §12.88).
-    const rules = document.createElement("div");
-    rules.className = "ware-rules";
-    row.appendChild(rules);
-
-    const keeps = [];
-    const many = recipesGiving(item).length > 1;
-    for (const { r, i: def } of recipesGiving(item)) {
-      const line = document.createElement("div");
-      line.className = "keep";
-      const key = `stock:${def}`;
-      const read = () => stocking[def] ?? 0;
-      const write = (min) => sendAction({ type: "setStock", recipe: def, min });
-      const label = mkKeepLabel(key, read, write);
-      // Кнопка заказа — в конце строки своего порога (§12.105): «делать до N» и
-      // разовый заказ это одно решение с двух сторон, и цена у них общая. Она же
-      // и держит цену фишками — теми же, что у тайлов: полоска порога умеет
-      // пропасть (нет технологии автоматики, нет мастерской), а кнопка остаётся,
-      // и уехавшая с полоской цена исчезала бы вместе с правилом.
-      //
-      // Что рецепт **даёт**, здесь не пишем: строка и есть этот предмет, а
-      // повторять то, подо чем стоишь, нельзя (§12.80). В тулбаре кнопка была
-      // сама по себе, и «что выходит» ей приходилось называть.
-      const make = mkTool(
-        `<span>Произвести</span><b class="qty">×${craftSize(false)}</b>`,
-        (e) =>
-          sendAction({
-            type: "craft",
-            recipe: def,
-            count: craftSize(e.shiftKey),
-          }),
-      );
-      make.classList.add("toggle", "ware-make");
-      // Цена — **под** кнопкой, а не внутри неё: фишек у рецепта бывает одна, а
-      // бывает три, и вшитая в подпись цена делала кнопки разной ширины —
-      // столбец переставал читаться столбцом (тот же довод, по которому
-      // `.ware-rules .keep` вообще сетка).
-      //
-      // Стоит она **в пустой клетке следующей строки** — той, что напротив
-      // «сбывать сверх»: своей строкой цена растила бы каждую строку рецепта на
-      // свою высоту, а колонка заказа у порога сбыта пуста всегда. Держит это
-      // не сетка (строки порога — отдельные гриды, общих колонок у них нет), а
-      // выкладка поверх (`.ware-craft.under`), и включает её `syncStockWindow`,
-      // только если следующая строка видима: у последней строки предмета этого
-      // места нет, и цена там встаёт обычным потоком.
-      const craft = document.createElement("div");
-      craft.className = "ware-craft";
-      const cost = document.createElement("div");
-      cost.className = "ware-cost";
-      cost.innerHTML = costChips(r.cost);
-      craft.append(make, cost);
-      line.append(label, craft);
-      // **Имя рецепта — только когда рецептов больше одного** (§12.100): при
-      // единственном оно повторяет то, подо чем стоит, а повторяющая соседа
-      // строка лишняя (§12.80).
-      if (many) {
-        const who = document.createElement("span");
-        who.className = "ware-recipe";
-        who.textContent = r.label || r.id;
-        line.appendChild(who);
-      }
-      // Почему порог молчит (§12.239): материала нет даже на штуку, и правило
-      // ждёт его у себя, а не на станке. Отдельной строкой под порогом — в
-      // колонку поля слово не влезет, а подсказка причину не показывает, пока
-      // на неё не навели (§12.53).
-      const why = document.createElement("span");
-      why.className = "keep-why";
-      why.hidden = true;
-      line.appendChild(why);
-      rules.appendChild(line);
-      keeps.push({ line, label, make, craft, why, key, def });
-    }
-
-    // Разбор (§12.114): кнопка стоит в строке того, что разбирают, и порога у
-    // неё нет — правило «держать ткани до N» рвало бы надетые комбинезоны без
-    // спроса, а решение необратимо (§12.44). Поэтому в колонке порога пусто, а
-    // цена фишками говорит, что **выходит**: здесь это и есть новость, тогда
-    // как у обычного рецепта выход написан именем строки.
-    const salvages = [];
-    const manySalvage = salvageOf(item).length > 1;
-    for (const { r, i: def } of salvageOf(item)) {
-      const line = document.createElement("div");
-      line.className = "keep";
-      const take = mkTool(
-        `<span>Разобрать</span><b class="qty">×${craftSize(false)}</b>`,
-        (e) =>
-          sendAction({
-            type: "craft",
-            recipe: def,
-            count: craftSize(e.shiftKey),
-          }),
-      );
-      take.classList.add("toggle", "ware-make");
-      const craft = document.createElement("div");
-      craft.className = "ware-craft";
-      const out = document.createElement("div");
-      out.className = "ware-cost";
-      // Стрелка не украшение: под «Произвести» такие же фишки означают цену, и
-      // без неё выход разбора читался бы как «столько это стоит» — то есть
-      // ровно наоборот (§12.114).
-      out.innerHTML = `<span class="ware-out">→</span>` + costChips(r.gives);
-      craft.append(take, out);
-      // Колонка порога у разбора пуста и заполнителя не просит: `.ware-craft`
-      // стоит в сетке явным `grid-column: 2` (§12.105), а пустая подпись
-      // `.keep-val` нарисовала бы пунктир поля, которого здесь нет.
-      line.append(craft);
-      if (manySalvage) {
-        const who = document.createElement("span");
-        who.className = "ware-recipe";
-        who.textContent = r.label || r.id;
-        line.appendChild(who);
-      }
-      rules.appendChild(line);
-      salvages.push({ line, make: take, craft, def });
-    }
-
-    // Правило излишка (§12.115): **одно на предмет**, а куда он уходит —
-    // продажа названной стороне или разбор — поле этого правила. Двух правил
-    // тут быть не может: «продавать сверх 10» и «разбирать сверх 5» меряют один
-    // и тот же излишек одного склада, и предмет сверх десяти подходит под оба.
-    let sale = null;
-    const canTear = salvageOf(item).length > 0;
-    if (sides.length || canTear) {
-      const line = document.createElement("div");
-      line.className = "keep";
-      const key = `sale:${item}`;
-      const read = () => saleOf(item)?.keep ?? 0;
-      const write = (keep) => sendSurplus(item, sides, keep);
-      const label = mkKeepLabel(key, read, write);
-      line.append(label);
-      // Переключатель адресата — **один глиф** в жёлобе слева от числа, идиома
-      // `★` и `◉` из этой же строки. Он про **это** правило и ни про что
-      // больше: сторона строки по-прежнему одна на сделки и тикер (§12.100), а
-      // правило лишь выбирает, ей излишек или мастерской. Куда он уходит
-      // сейчас, говорит сам глагол в подписи — «сбывать» против «разбирать», —
-      // поэтому второй раз писать это на кнопке незачем (§12.80).
-      let dest = null;
-      if (sides.length && canTear) {
-        dest = mkTool("⇄", () => {
-          // Набранное, но не отданное ядру, едет к **новому** адресату — тем
-          // же приёмом, что и при смене покупателя: `endNumEdit(false)` гасит
-          // правку, не записывая её прежнему.
-          const typed = numPending(key);
-          endNumEdit(false);
-          // ⚠️ Куда переключаем, считаем **один раз и явно**, и с этим же
-          // ответом шлём команду. Пересчитать его внутри `sendSurplus` нельзя:
-          // `tearing` спрашивает сперва **действующее правило** (ядро —
-          // источник правды, §12.100), а оно на этот миг ещё старое, — и
-          // команда уходила бы прежнему адресату. Со стоящим правилом это
-          // выглядело как намертво мёртвая кнопка: клик есть, ответа нет.
-          const tear = !tearing(item, sides);
-          surplusMode.set(item, tear ? "salvage" : "sale");
-          const keep = typed ?? saleOf(item)?.keep ?? 0;
-          if (keep > 0) sendSurplus(item, sides, keep, tear);
-          syncStockWindow();
-        });
-        dest.classList.add("toggle", "ware-dest");
-        // Тот же довод, что у кнопки стороны: `blur` пришёл бы раньше `click`
-        // и записал набранное прежнему адресату.
-        dest.addEventListener("mousedown", (e) => e.preventDefault());
-        // **Первым в DOM, а не последним.** Колонку ему задаёт стиль, а строку —
-        // авторазмещение, и оно идёт по порядку детей: поставь его после
-        // подписи, и он уедет во второй ряд, потому что первый курсор уже
-        // прошёл мимо первой колонки.
-        line.prepend(dest);
-      }
-      rules.appendChild(line);
-      sale = { line, label, key, dest };
-    }
-
-    // Торговый блок. Тикер стоит здесь, а не рядом с избранным: у него в данных
-    // **сторона**, и переключатель обязан стоять при своём поле — два чекбокса
-    // подряд различались бы только глифом (§12.100).
-    const trade = document.createElement("div");
-    trade.className = "ware-trade";
-    row.appendChild(trade);
-
-    const tick = mkTool("◉", () => {
-      if (tick.classList.contains("off")) return; // причина уже в подсказке
-      sendAction({
-        type: "setTicker",
-        item,
-        faction: sideOf(item, sides),
-        on: !tickers.some((t) => t.item === item),
-      });
-    });
-    tick.classList.add("toggle", "ware-tick");
-    trade.appendChild(tick);
-
-    let side = null;
-    let rate = null;
-    let sell = null;
-    let none = null;
-    if (sides.length) {
-      // Сторона перебирается кликом по кругу — идиома «Сбыта» (§12.88). Колонка
-      // на фракцию растёт вбок и умирает на четвёртой; список сторон не растёт.
-      side = mkTool("", () => {
-        if (sides.length < 2) return;
-        const now = sideOf(item, sides);
-        const next = sides[(sides.indexOf(now) + 1) % sides.length];
-        picked.set(item, next);
-        // Сторона у строки одна, и ей адресованы все её решения: смена стороны
-        // переписывает и правило автопродажи, и тикер — сразу, а не «когда-
-        // нибудь». Иначе игрок видит одну сторону, а торгуют с другой (§12.88).
-        // Набранное, но ещё не отданное ядру, едет к новому покупателю вместе
-        // с правилом — и **не** уезжает к старому: `endNumEdit(false)` гасит
-        // правку, не записывая её.
-        const typed = numPending(`sale:${item}`);
-        endNumEdit(false);
-        const keep = typed ?? saleOf(item)?.keep ?? 0;
-        if (keep > 0)
-          sendAction({ type: "setSale", faction: next, item, keep });
-        if (tickers.some((t) => t.item === item))
-          sendAction({ type: "setTicker", item, faction: next, on: true });
-        syncStockWindow();
-      });
-      side.classList.add("toggle", "ware-side");
-      // Клик по стороне не гасит открытое поле фокусом: `blur` пришёл бы раньше
-      // `click` и записал набранное **прежнему** покупателю, а строка тут же
-      // прыгнула бы обратно на него (сторона берётся из действующего правила).
-      side.addEventListener("mousedown", (e) => e.preventDefault());
-      trade.appendChild(side);
-
-      rate = document.createElement("span");
-      rate.className = "ware-rate";
-      trade.appendChild(rate);
-
-      // **Кнопка здесь одна, и это «Продать»** (§12.150). Покупка уехала в своё
-      // окно целиком: окно «Склад» отвечает на «что у базы есть и какие правила
-      // это двигают», а купить можно и то, чего база не видела ни разу, — такой
-      // строки здесь нет вовсе (§12.131). Две кнопки в двух окнах про одно
-      // действие — то же, что §12.75 убрала из тулбара.
-      sell = mkTool(`<span>Продать</span><b class="qty">×5</b>`, (ev) => {
-        // Клик — пять штук, Shift — полный контейнер (§12.90).
-        const count = dealSize(ev.shiftKey);
-        sendAction({
-          type: "trade",
-          faction: sideOf(item, sides),
-          item,
-          count,
-          buying: false,
-        });
-      });
-      sell.classList.add("toggle");
-      sell.dataset.item = item;
-      sell.dataset.buying = "";
-      trade.appendChild(sell);
-      tradeButtons.push(sell);
-    } else {
-      none = document.createElement("span");
-      none.className = "ware-none";
-      none.textContent = "никто не берёт";
-      trade.appendChild(none);
-    }
-
-    list.appendChild(row);
-    wareRows.push({
-      item,
-      row,
-      fav,
-      eye,
-      name,
-      label,
-      num,
-      keeps,
-      salvages,
-      sale,
-      // Есть ли у предмета разбор вообще: строка правила спрашивает это каждым
-      // кадром, а палитра рецептов за партию не меняется.
-      canTear,
-      tick,
-      side,
-      rate,
-      sell,
-      none,
-      sides,
-      it,
-    });
+    const row = buildWareRow(it, item);
+    list.appendChild(row.row);
+    wareRows.push(row);
   });
 
+  buildHiddenHead(list);
+}
+
+// Строка предмета: узлы строятся раз, дальше их освежает `syncWareRow`.
+function buildWareRow(it, item) {
+  const sides = sidesOf(item);
+  const row = document.createElement("div");
+  row.className = "ware-row";
+  const { fav, eye } = wareMarks(row, item);
+  const { name, label } = wareName(row, it, item);
+
+  // Числа — идиома шапки: главное и `+22` серым, без подписей. Расклад на три
+  // числа §12.53 живёт в подсказке, где он и стоит сегодня.
+  const num = document.createElement("div");
+  num.className = "ware-num";
+  row.appendChild(num);
+
+  // Правила строки: сперва «делать до» (по рецепту, §12.65), потом «сбывать
+  // сверх» (по предмету, §12.88).
+  const rules = document.createElement("div");
+  rules.className = "ware-rules";
+  row.appendChild(rules);
+
+  const recipes = recipesGiving(item);
+  const keeps = recipes.map((got) => keepLine(rules, got, recipes.length > 1));
+  const tears = salvageOf(item);
+  const salvages = tears.map((got) => tearLine(rules, got, tears.length > 1));
+  // Есть ли у предмета разбор вообще: строка правила спрашивает это каждым
+  // кадром, а палитра рецептов за партию не меняется.
+  const canTear = tears.length > 0;
+  const sale =
+    sides.length || canTear ? surplusLine(rules, item, sides, canTear) : null;
+
+  return {
+    item,
+    row,
+    fav,
+    eye,
+    name,
+    label,
+    num,
+    keeps,
+    salvages,
+    sale,
+    canTear,
+    ...tradeBlock(row, item, sides),
+    sides,
+    it,
+  };
+}
+
+function wareMarks(row, item) {
+  // Избранное — первым в строке: это про саму строку и её место в списке, и
+  // глаз ищет его в одном столбце, а не в конце строк разной длины. Ворот у
+  // него нет вовсе — закрепить можно и то, чем не торгует никто (§12.100).
+  const fav = mkTool("★", () =>
+    sendAction({ type: "setFavorite", item, on: !favorites.includes(item) }),
+  );
+  fav.classList.add("toggle", "ware-fav");
+  // Глазик (§12.418) — рядом со звездой и по тому же доводу: про саму строку,
+  // а не про запас. Скрытая строка уезжает в группу «Скрытые» внизу списка,
+  // правила на предмете работают как работали.
+  const eye = mkTool(EYE_ICON, () =>
+    sendAction({ type: "setHidden", item, on: !hiddenItems.includes(item) }),
+  );
+  eye.classList.add("toggle", "ware-eye");
+  const marks = document.createElement("div");
+  marks.className = "ware-marks";
+  marks.append(fav, eye);
+  row.appendChild(marks);
+  return { fav, eye };
+}
+
+function wareName(row, it, item) {
+  const name = document.createElement("div");
+  name.className = "ware-name";
+  // Глиф рядом с подписью, а не вместо неё (§12.109): у строки склада имя
+  // есть, и значок здесь опознаёт предмет с той же скоростью, с какой он
+  // опознаётся в шапке и в ценах, — один словарь на все экраны.
+  // Подпись живёт своим узлом: к ней кадром дописывается «(?)» у предмета,
+  // которого база ещё не поняла (§12.131).
+  name.innerHTML = itemGlyph(item, "sw-glyph");
+  const label = document.createElement("span");
+  label.textContent = it.label || it.id;
+  name.appendChild(label);
+  // Значок «i» в справочник (§12.204) — **перед** глифом и именем (§12.218):
+  // он про саму вещь, а не про её запас, и место у него одно на все шесть
+  // строк проекта. Строится один раз вместе со строкой: окно складское
+  // (§12.118), и статья у предмета за партию не меняется.
+  name.insertAdjacentHTML("afterbegin", wikiMark(`item:${it.id}`));
+  row.appendChild(name);
+  return { name, label };
+}
+
+function recipeName(r) {
+  const who = document.createElement("span");
+  who.className = "ware-recipe";
+  who.textContent = r.label || r.id;
+  return who;
+}
+
+// Кнопка станка: клик — штука, Shift — пять.
+function craftButton(word, def) {
+  const b = mkTool(
+    `<span>${word}</span><b class="qty">×${craftSize(false)}</b>`,
+    (e) =>
+      sendAction({ type: "craft", recipe: def, count: craftSize(e.shiftKey) }),
+  );
+  b.classList.add("toggle", "ware-make");
+  return b;
+}
+
+// Порог «делать до N» и разовый заказ одного рецепта.
+function keepLine(rules, { r, i: def }, many) {
+  const line = document.createElement("div");
+  line.className = "keep";
+  const key = `stock:${def}`;
+  const read = () => stocking[def] ?? 0;
+  const write = (min) => sendAction({ type: "setStock", recipe: def, min });
+  const label = mkKeepLabel(key, read, write);
+  // Кнопка заказа — в конце строки своего порога (§12.105): «делать до N» и
+  // разовый заказ это одно решение с двух сторон, и цена у них общая. Она же
+  // и держит цену фишками — теми же, что у тайлов: полоска порога умеет
+  // пропасть (нет технологии автоматики, нет мастерской), а кнопка остаётся,
+  // и уехавшая с полоской цена исчезала бы вместе с правилом.
+  //
+  // Что рецепт **даёт**, здесь не пишем: строка и есть этот предмет, а
+  // повторять то, подо чем стоишь, нельзя (§12.80). В тулбаре кнопка была
+  // сама по себе, и «что выходит» ей приходилось называть.
+  const make = craftButton("Произвести", def);
+  // Цена — **под** кнопкой, а не внутри неё: фишек у рецепта бывает одна, а
+  // бывает три, и вшитая в подпись цена делала кнопки разной ширины —
+  // столбец переставал читаться столбцом (тот же довод, по которому
+  // `.ware-rules .keep` вообще сетка).
+  //
+  // Стоит она **в пустой клетке следующей строки** — той, что напротив
+  // «сбывать сверх»: своей строкой цена растила бы каждую строку рецепта на
+  // свою высоту, а колонка заказа у порога сбыта пуста всегда. Держит это
+  // не сетка (строки порога — отдельные гриды, общих колонок у них нет), а
+  // выкладка поверх (`.ware-craft.under`), и включает её `syncStockWindow`,
+  // только если следующая строка видима: у последней строки предмета этого
+  // места нет, и цена там встаёт обычным потоком.
+  const craft = document.createElement("div");
+  craft.className = "ware-craft";
+  const cost = document.createElement("div");
+  cost.className = "ware-cost";
+  cost.innerHTML = costChips(r.cost);
+  craft.append(make, cost);
+  line.append(label, craft);
+  // **Имя рецепта — только когда рецептов больше одного** (§12.100): при
+  // единственном оно повторяет то, подо чем стоит, а повторяющая соседа
+  // строка лишняя (§12.80).
+  if (many) line.appendChild(recipeName(r));
+  // Почему порог молчит (§12.239): материала нет даже на штуку, и правило
+  // ждёт его у себя, а не на станке. Отдельной строкой под порогом — в
+  // колонку поля слово не влезет, а подсказка причину не показывает, пока
+  // на неё не навели (§12.53).
+  const why = document.createElement("span");
+  why.className = "keep-why";
+  why.hidden = true;
+  line.appendChild(why);
+  rules.appendChild(line);
+  return { line, label, make, craft, why, key, def };
+}
+
+// Разбор (§12.114): кнопка стоит в строке того, что разбирают, и порога у
+// неё нет — правило «держать ткани до N» рвало бы надетые комбинезоны без
+// спроса, а решение необратимо (§12.44). Поэтому в колонке порога пусто, а
+// цена фишками говорит, что **выходит**: здесь это и есть новость, тогда
+// как у обычного рецепта выход написан именем строки.
+function tearLine(rules, { r, i: def }, many) {
+  const line = document.createElement("div");
+  line.className = "keep";
+  const take = craftButton("Разобрать", def);
+  const craft = document.createElement("div");
+  craft.className = "ware-craft";
+  const out = document.createElement("div");
+  out.className = "ware-cost";
+  // Стрелка не украшение: под «Произвести» такие же фишки означают цену, и
+  // без неё выход разбора читался бы как «столько это стоит» — то есть
+  // ровно наоборот (§12.114).
+  out.innerHTML = `<span class="ware-out">→</span>` + costChips(r.gives);
+  craft.append(take, out);
+  // Колонка порога у разбора пуста и заполнителя не просит: `.ware-craft`
+  // стоит в сетке явным `grid-column: 2` (§12.105), а пустая подпись
+  // `.keep-val` нарисовала бы пунктир поля, которого здесь нет.
+  line.append(craft);
+  if (many) line.appendChild(recipeName(r));
+  rules.appendChild(line);
+  return { line, make: take, craft, def };
+}
+
+// Правило излишка (§12.115): **одно на предмет**, а куда он уходит —
+// продажа названной стороне или разбор — поле этого правила. Двух правил
+// тут быть не может: «продавать сверх 10» и «разбирать сверх 5» меряют один
+// и тот же излишек одного склада, и предмет сверх десяти подходит под оба.
+function surplusLine(rules, item, sides, canTear) {
+  const line = document.createElement("div");
+  line.className = "keep";
+  const key = `sale:${item}`;
+  const read = () => saleOf(item)?.keep ?? 0;
+  const write = (keep) => sendSurplus(item, sides, keep);
+  const label = mkKeepLabel(key, read, write);
+  line.append(label);
+  // Переключатель адресата — **один глиф** в жёлобе слева от числа, идиома
+  // `★` и `◉` из этой же строки. Он про **это** правило и ни про что
+  // больше: сторона строки по-прежнему одна на сделки и тикер (§12.100), а
+  // правило лишь выбирает, ей излишек или мастерской. Куда он уходит
+  // сейчас, говорит сам глагол в подписи — «сбывать» против «разбирать», —
+  // поэтому второй раз писать это на кнопке незачем (§12.80).
+  let dest = null;
+  if (sides.length && canTear) {
+    dest = destButton(item, sides, key);
+    // **Первым в DOM, а не последним.** Колонку ему задаёт стиль, а строку —
+    // авторазмещение, и оно идёт по порядку детей: поставь его после
+    // подписи, и он уедет во второй ряд, потому что первый курсор уже
+    // прошёл мимо первой колонки.
+    line.prepend(dest);
+  }
+  rules.appendChild(line);
+  return { line, label, key, dest };
+}
+
+function destButton(item, sides, key) {
+  const dest = mkTool("⇄", () => {
+    // Набранное, но не отданное ядру, едет к **новому** адресату — тем
+    // же приёмом, что и при смене покупателя: `endNumEdit(false)` гасит
+    // правку, не записывая её прежнему.
+    const typed = numPending(key);
+    endNumEdit(false);
+    // ⚠️ Куда переключаем, считаем **один раз и явно**, и с этим же
+    // ответом шлём команду. Пересчитать его внутри `sendSurplus` нельзя:
+    // `tearing` спрашивает сперва **действующее правило** (ядро —
+    // источник правды, §12.100), а оно на этот миг ещё старое, — и
+    // команда уходила бы прежнему адресату. Со стоящим правилом это
+    // выглядело как намертво мёртвая кнопка: клик есть, ответа нет.
+    const tear = !tearing(item, sides);
+    surplusMode.set(item, tear ? "salvage" : "sale");
+    const keep = typed ?? saleOf(item)?.keep ?? 0;
+    if (keep > 0) sendSurplus(item, sides, keep, tear);
+    syncStockWindow();
+  });
+  dest.classList.add("toggle", "ware-dest");
+  // Тот же довод, что у кнопки стороны: `blur` пришёл бы раньше `click`
+  // и записал набранное прежнему адресату.
+  dest.addEventListener("mousedown", (e) => e.preventDefault());
+  return dest;
+}
+
+function tradeBlock(row, item, sides) {
+  // Торговый блок. Тикер стоит здесь, а не рядом с избранным: у него в данных
+  // **сторона**, и переключатель обязан стоять при своём поле — два чекбокса
+  // подряд различались бы только глифом (§12.100).
+  const trade = document.createElement("div");
+  trade.className = "ware-trade";
+  row.appendChild(trade);
+
+  const tick = mkTool("◉", () => {
+    if (tick.classList.contains("off")) return; // причина уже в подсказке
+    sendAction({
+      type: "setTicker",
+      item,
+      faction: sideOf(item, sides),
+      on: !tickers.some((t) => t.item === item),
+    });
+  });
+  tick.classList.add("toggle", "ware-tick");
+  trade.appendChild(tick);
+
+  let side = null;
+  let rate = null;
+  let sell = null;
+  let none = null;
+  if (sides.length) {
+    side = sideButton(item, sides);
+    trade.appendChild(side);
+
+    rate = document.createElement("span");
+    rate.className = "ware-rate";
+    trade.appendChild(rate);
+
+    // **Кнопка здесь одна, и это «Продать»** (§12.150). Покупка уехала в своё
+    // окно целиком: окно «Склад» отвечает на «что у базы есть и какие правила
+    // это двигают», а купить можно и то, чего база не видела ни разу, — такой
+    // строки здесь нет вовсе (§12.131). Две кнопки в двух окнах про одно
+    // действие — то же, что §12.75 убрала из тулбара.
+    sell = mkTool(`<span>Продать</span><b class="qty">×5</b>`, (ev) => {
+      // Клик — пять штук, Shift — полный контейнер (§12.90).
+      const count = dealSize(ev.shiftKey);
+      sendAction({
+        type: "trade",
+        faction: sideOf(item, sides),
+        item,
+        count,
+        buying: false,
+      });
+    });
+    sell.classList.add("toggle");
+    sell.dataset.item = item;
+    sell.dataset.buying = "";
+    trade.appendChild(sell);
+    tradeButtons.push(sell);
+  } else {
+    none = document.createElement("span");
+    none.className = "ware-none";
+    none.textContent = "никто не берёт";
+    trade.appendChild(none);
+  }
+  return { tick, side, rate, sell, none };
+}
+
+function sideButton(item, sides) {
+  // Сторона перебирается кликом по кругу — идиома «Сбыта» (§12.88). Колонка
+  // на фракцию растёт вбок и умирает на четвёртой; список сторон не растёт.
+  const side = mkTool("", () => {
+    if (sides.length < 2) return;
+    const now = sideOf(item, sides);
+    const next = sides[(sides.indexOf(now) + 1) % sides.length];
+    picked.set(item, next);
+    // Сторона у строки одна, и ей адресованы все её решения: смена стороны
+    // переписывает и правило автопродажи, и тикер — сразу, а не «когда-
+    // нибудь». Иначе игрок видит одну сторону, а торгуют с другой (§12.88).
+    // Набранное, но ещё не отданное ядру, едет к новому покупателю вместе
+    // с правилом — и **не** уезжает к старому: `endNumEdit(false)` гасит
+    // правку, не записывая её.
+    const typed = numPending(`sale:${item}`);
+    endNumEdit(false);
+    const keep = typed ?? saleOf(item)?.keep ?? 0;
+    if (keep > 0)
+      sendAction({ type: "setSale", faction: next, item, keep });
+    if (tickers.some((t) => t.item === item))
+      sendAction({ type: "setTicker", item, faction: next, on: true });
+    syncStockWindow();
+  });
+  side.classList.add("toggle", "ware-side");
+  // Клик по стороне не гасит открытое поле фокусом: `blur` пришёл бы раньше
+  // `click` и записал набранное **прежнему** покупателю, а строка тут же
+  // прыгнула бы обратно на него (сторона берётся из действующего правила).
+  side.addEventListener("mousedown", (e) => e.preventDefault());
+  return side;
+}
+
+function buildHiddenHead(list) {
   // Группа «Скрытые» (§12.418): заголовок-кнопка под обычными строками,
   // свёрнутая по умолчанию. Скрытое не исчезает совсем — иначе вернуть строку
   // было бы нечем, — а уходит под заголовок со счётом.
@@ -803,10 +823,36 @@ function syncMake(k, rs, fresh, ready, lack) {
   );
 }
 
+// Есть ли где торговать и где мастерить: ячейка поста и ячейка станка.
+const canTrade = () => posts > 0;
+const canCraft = () => shops > 0;
+
 export function syncStockWindow() {
   if (!stockWinOpen || !meta) return;
   const recipeSnaps = lastSnap?.recipes ?? [];
 
+  syncStockWarns(recipeSnaps);
+  const freshRecipes = newlyOpen("recipe");
+  syncStockFresh(recipeSnaps, freshRecipes);
+  syncStockBusy();
+
+  const soon = incomingByItem(lastSnap);
+  const owed = owedByItem(lastSnap);
+  for (const r of wareRows)
+    syncWareRow(r, { recipeSnaps, freshRecipes, soon, owed });
+
+  // Подпись «×N» у кнопок заказа: она зависит только от зажатого Shift, но
+  // кадром её тоже надо освежить — окно могли открыть с уже зажатой клавишей.
+  syncCraftSize();
+
+  // Состояние кнопок сделки — общим `syncTradeButtons`: считает его `tradeState`,
+  // одно место на окно и на ленту (§12.100).
+  syncTradeButtons();
+
+  orderWareRows();
+}
+
+function syncStockWarns(recipeSnaps) {
   // **Три состояния, а не два** (§12.100). Технологии нет — не показываем
   // ничего: правило ещё не механика игры, и полоска «делать до —» обещала бы
   // то, чего в мире нет (§12.94). Технология есть, а ячейки нет — показываем
@@ -815,8 +861,6 @@ export function syncStockWindow() {
   //
   // Порядок важен: сперва спрашиваем технологию, потом ячейку. Наоборот —
   // и база без мастерской звала бы строить её, ещё не зная рецептов.
-  const canTrade = posts > 0;
-  const canCraft = shops > 0;
   const warns = [];
   // ⚠️ **Третье состояние у торговли завелось со §12.223** — до неё их было
   // два, потому что поста не закрывала никакая технология. Теперь закрывает
@@ -826,17 +870,19 @@ export function syncStockWindow() {
   // Ворота берём **у самого тайла**, общим `doorTileClosed`: второй экземпляр
   // этого правила в JS разошёлся бы с ядром (инвариант 14).
   const tradeKnown = !doorTileClosed(lastSnap ?? {}, (p) => p.trade);
-  if (!canTrade && tradeKnown)
+  if (!canTrade() && tradeKnown)
     warns.push("Торговля недоступна: нет «Торгового поста»");
   // Про мастерскую говорим, только если рецепты уже открыты: иначе это
   // предупреждение про механику, которой у игрока ещё нет.
   const anyRecipe = recipeSnaps.some((r) => r?.unlocked);
-  if (!canCraft && anyRecipe)
+  if (!canCraft() && anyRecipe)
     warns.push("Производство недоступно: нет «Мастерской»");
   const warnHtml = warns.map((w) => `<div>${w}</div>`).join("");
   if (warnEl.innerHTML !== warnHtml) warnEl.innerHTML = warnHtml;
   warnEl.hidden = !warns.length;
+}
 
+function syncStockFresh(recipeSnaps, freshRecipes) {
   // Нового в этом окне два вида, и они про разное (§12.136).
   //
   // **Умение**: «Комбинезон» и вчера стоял в списке со своим курсом и запасом,
@@ -847,7 +893,6 @@ export function syncStockWindow() {
   // подсвечивать нечего — вся строка и есть новость, — поэтому указатель просто
   // ведёт к ней. Ресурсы идут первыми: «в мире появилась вещь» — событие
   // крупнее, чем «у знакомой вещи появилась кнопка».
-  const freshRecipes = newlyOpen("recipe");
   const freshItems = newlyOpen("item");
   const named = [
     ...[...freshItems].map(
@@ -866,353 +911,365 @@ export function syncStockWindow() {
   const freshHtml = named.length ? `<span>Новое:</span>${named.join("")}` : "";
   if (freshEl.innerHTML !== freshHtml) freshEl.innerHTML = freshHtml;
   freshEl.hidden = !named.length;
+}
 
-  syncStockBusy();
+function syncWareRow(r, { recipeSnaps, freshRecipes, soon, owed }) {
+  const st = stock[r.item] ?? {
+    stored: 0,
+    loose: 0,
+    booked: 0,
+    on_base: 0,
+  };
+  syncShown(r, st, recipeSnaps);
+  if (r.row.hidden) return;
+  const known = st.understood !== false;
+  syncWareHead(r, st, known, stockLine(r.item, st, soon, owed));
 
-  const soon = incomingByItem(lastSnap);
-  const owed = owedByItem(lastSnap);
-  for (const r of wareRows) {
-    const st = stock[r.item] ?? {
-      stored: 0,
-      loose: 0,
-      booked: 0,
-      on_base: 0,
-    };
-    // **Четвёртое состояние строки, и оно раньше трёх остальных** (§12.131):
-    // предмета, которого база ни разу не видела, в списке нет вовсе. Скрытие
-    // считает ядро (`seen`) и только здесь да в шапке: везде, где предмет
-    // назван ценой, требованием, добычей или содержимым кучи, он показывается
-    // всегда — скрытая цена это отказ без причины (§12.53).
-    //
-    // Строки при этом строятся все и живут своими узлами: окно собирается один
-    // раз при открытии (§12.118), и `hidden` — то, что меняется кадром.
-    //
-    // Одно исключение, и оно про кнопку: **открытый рецепт делает строку
-    // видимой**, даже если предмет ещё ни разу не появлялся. «Произвести»
-    // живёт в строке выхода, и первую аптечку иначе нечем было бы сделать —
-    // строка спрятана, кнопка вместе с ней, и рецепт, за который заплачено
-    // темой, не нажать вовсе. Знание тут и есть знакомство: раз база умеет
-    // это делать, предмет ей известен.
-    const makeable = r.keeps.some((k) => recipeSnaps[k.def]?.unlocked);
-    // Скрытая игроком строка (§12.418) стоит под заголовком «Скрытые» и видна,
-    // только пока группа раскрыта; сюжетная вещь без запаса не стоит нигде.
-    r.shown = (st.seen || makeable) && !keepsakeGone(r.item);
-    r.tucked = hiddenItems.includes(r.item);
-    r.row.hidden = !r.shown || (r.tucked && !hiddenOpen);
-    r.eye.classList.toggle("on", r.tucked);
-    liveTitle(
-      r.eye,
-      r.tucked
-        ? "Вернуть строку в список"
-        : "Скрыть строку: уедет в группу «Скрытые» внизу",
-    );
-    if (r.row.hidden) continue;
-    const name = esc(itemKnownName(r.item));
+  const craftGate = autoGateHint("crafting");
+  for (const k of r.keeps)
+    syncKeep(k, recipeSnaps[k.def] ?? {}, st, known, craftGate, freshRecipes);
 
-    // **Третье состояние строки** (§12.131): предмет виден, но база ещё не
-    // поняла, что это. Он лежит, он продаётся — и больше ничего: ни одна
-    // механика не берёт его в дело, поэтому кнопки производства, разбора и
-    // порога у такой строки нет. Сказано это **словом**, а не пустым местом:
-    // «Ткань(?)» отвечает на «почему тут ничего нельзя», а голая строка
-    // читалась бы как поломка (§12.53).
-    const known = st.understood !== false;
-    const mark = known ? r.it.label || r.it.id : `${r.it.label || r.it.id}(?)`;
-    if (r.label.textContent !== mark) r.label.textContent = mark;
-    r.name.classList.toggle("unknown", !known);
-    liveTitle(
-      r.name,
-      known
-        ? ""
-        : `${name}: что это такое, база пока не поняла. Лежит и продаётся; ` +
-            `в дело пойдёт, когда наука её разберёт`,
-    );
+  // Открыт ли разбор **прямо сейчас** — считается по снимку, а не по палитре
+  // (§12.114, §12.126). `r.canTear` говорит лишь «такой рецепт в игре есть»,
+  // и повешенное на него правило «разбирать сверх N» предлагало бы дорогу,
+  // которой у базы ещё нет: ядро (`set_salvage_rule`) спрашивает только
+  // технологию **автоматики**, значит команда прошла бы и правило молча
+  // не сработало бы ни разу — отказ без причины (§12.53).
+  let liveTear = false;
+  for (const k of r.salvages)
+    if (syncTear(k, recipeSnaps[k.def] ?? {}, known, freshRecipes))
+      liveTear = true;
 
-    // Числа и их расклад — ровно то же, что в шапке (§12.53).
-    const line = stockLine(r.item, st, soon, owed);
-    setHtml(r.num, line.html);
-    liveTitle(r.num, line.tip);
+  const who = r.sides.length ? sideOf(r.item, r.sides) : null;
+  const fac = who === null ? null : (meta.factions ?? [])[who];
+  if (r.sale) syncSurplus(r, fac, known, liveTear);
+  syncTrade(r, who, fac);
+}
 
-    const isFav = favorites.includes(r.item);
-    r.fav.classList.toggle("on", isFav);
-    liveTitle(
-      r.fav,
-      isFav
-        ? "Убрать из избранного"
-        : "В избранное: строка встанет наверх списка",
-    );
+// Стоит ли строка в списке, и под каким заголовком.
+function syncShown(r, st, recipeSnaps) {
+  // **Четвёртое состояние строки, и оно раньше трёх остальных** (§12.131):
+  // предмета, которого база ни разу не видела, в списке нет вовсе. Скрытие
+  // считает ядро (`seen`) и только здесь да в шапке: везде, где предмет
+  // назван ценой, требованием, добычей или содержимым кучи, он показывается
+  // всегда — скрытая цена это отказ без причины (§12.53).
+  //
+  // Строки при этом строятся все и живут своими узлами: окно собирается один
+  // раз при открытии (§12.118), и `hidden` — то, что меняется кадром.
+  //
+  // Одно исключение, и оно про кнопку: **открытый рецепт делает строку
+  // видимой**, даже если предмет ещё ни разу не появлялся. «Произвести»
+  // живёт в строке выхода, и первую аптечку иначе нечем было бы сделать —
+  // строка спрятана, кнопка вместе с ней, и рецепт, за который заплачено
+  // темой, не нажать вовсе. Знание тут и есть знакомство: раз база умеет
+  // это делать, предмет ей известен.
+  const makeable = r.keeps.some((k) => recipeSnaps[k.def]?.unlocked);
+  // Скрытая игроком строка (§12.418) стоит под заголовком «Скрытые» и видна,
+  // только пока группа раскрыта; сюжетная вещь без запаса не стоит нигде.
+  r.shown = (st.seen || makeable) && !keepsakeGone(r.item);
+  r.tucked = hiddenItems.includes(r.item);
+  r.row.hidden = !r.shown || (r.tucked && !hiddenOpen);
+  r.eye.classList.toggle("on", r.tucked);
+  liveTitle(
+    r.eye,
+    r.tucked
+      ? "Вернуть строку в список"
+      : "Скрыть строку: уедет в группу «Скрытые» внизу",
+  );
+}
 
-    // Производство (§12.65, §12.105). Число, которое меряет порог, — **в
-    // подсказке**, а не в строке: две почти одинаковые цифры рядом читаются как
-    // ошибка вёрстки чаще, чем как разница запасов (§12.100).
-    //
-    // ⚠️ **Видимость кнопки и видимость порога расходятся, и это главное здесь.**
-    // Строку целиком прячет только отсутствие технологии рецепта: механики ещё
-    // нет, и обещать её нечем (§12.94). Два других условия — про правило и
-    // только про него: без технологии автоматики (§12.93) правила нет, а руками
-    // заказать можно всегда; без мастерской правило не сработает ни разу, но
-    // «нет мастерской» — это ровно то решение, к которому игрок целится, и оно
-    // остаётся на месте с причиной словом (§12.94). Поэтому `hidden` висит на
-    // трёх элементах порога, а не на строке: свяжи их снова, и кнопка пропадала
-    // бы у базы, которой всего-то и нужно построить станок.
-    const craftGate = autoGateHint("crafting");
-    for (const k of r.keeps) {
-      stocking[k.def] = (lastSnap?.stocking ?? [])[k.def] ?? 0;
-      const min = stocking[k.def];
-      const rs = recipeSnaps[k.def] ?? {};
-      const open = rs.unlocked ?? false;
-      if (!numEditing(k.key)) {
-        k.label.textContent = min > 0 ? `делать до ${min}` : "делать до —";
-      }
-      k.line.classList.toggle("on", min > 0 && !craftGate);
-      k.line.hidden = !open || !known;
-      // Нет станка — полоски порога нет, а причина написана красным в шапке
-      // окна: порог без мастерской не сработает ни разу (§12.100).
-      k.label.hidden = !!craftGate || !canCraft;
-      // «ждёт: Ткань» (§12.239): что именно не даёт порогу заказать, считает
-      // ядро (`waits`). Пишем только на изменении — строка синхронизируется
-      // каждым кадром (§12.84).
-      const waits = rs.waits ?? [];
-      k.why.hidden = k.label.hidden || min <= 0 || !waits.length;
-      if (!k.why.hidden) {
-        const text = `ждёт: ${waits.map(itemName).join(", ")}`;
-        if (k.why.textContent !== text) k.why.textContent = text;
-        liveTitle(
-          k.why,
-          "На складе не хватает даже на одну штуку. Правило закажет само, " +
-            "как только материал ляжет на склад, — станок до тех пор свободен",
-        );
-      }
-      liveTitle(
-        k.line,
-        craftGate ??
-          (min > 0
-            ? `Коты сами делают, пока на базе меньше ${min} шт. Сейчас на базе ` +
-              `${st.on_base} — это склад вместе с полом и лапами, за вычетом ` +
-              `обещанного покупателю. Клик по числу — ввести другое`
-            : `Держать запас: коты будут делать сами, когда просядет. Считается ` +
-              `не склад, а вся база — сейчас на ней ${st.on_base}`),
-      );
+// Имя, числа и звезда.
+function syncWareHead(r, st, known, line) {
+  const name = esc(itemKnownName(r.item));
 
-      syncMake(
-        k,
-        rs,
-        freshRecipes,
-        (room) =>
-          `Произвести: клик — штука, Shift — пять, но не больше ${room} — ` +
-          `на столько хватает складского (валяющееся сперва уберут)`,
-        () =>
-          `На складе не хватает даже на штуку: ${payHint(
-            (meta.recipes ?? [])[k.def]?.cost,
-          )}`,
-      );
-    }
+  // **Третье состояние строки** (§12.131): предмет виден, но база ещё не
+  // поняла, что это. Он лежит, он продаётся — и больше ничего: ни одна
+  // механика не берёт его в дело, поэтому кнопки производства, разбора и
+  // порога у такой строки нет. Сказано это **словом**, а не пустым местом:
+  // «Ткань(?)» отвечает на «почему тут ничего нельзя», а голая строка
+  // читалась бы как поломка (§12.53).
+  const mark = known ? r.it.label || r.it.id : `${r.it.label || r.it.id}(?)`;
+  if (r.label.textContent !== mark) r.label.textContent = mark;
+  r.name.classList.toggle("unknown", !known);
+  liveTitle(
+    r.name,
+    known
+      ? ""
+      : `${name}: что это такое, база пока не поняла. Лежит и продаётся; ` +
+          `в дело пойдёт, когда наука её разберёт`,
+  );
 
-    // Разбор (§12.114). Ворота у кнопки те же, что у «Произвести», и считает их
-    // то же ядро — расходиться им нельзя. Порога здесь нет вовсе, поэтому и
-    // видимость одна: нет технологии рецепта — нет строки.
-    // Открыт ли разбор **прямо сейчас** — считается по снимку, а не по палитре
-    // (§12.114, §12.126). `r.canTear` говорит лишь «такой рецепт в игре есть»,
-    // и повешенное на него правило «разбирать сверх N» предлагало бы дорогу,
-    // которой у базы ещё нет: ядро (`set_salvage_rule`) спрашивает только
-    // технологию **автоматики**, значит команда прошла бы и правило молча
-    // не сработало бы ни разу — отказ без причины (§12.53).
-    let liveTear = false;
-    for (const k of r.salvages) {
-      const rs = recipeSnaps[k.def] ?? {};
-      const open = rs.unlocked ?? false;
-      if (open && known) liveTear = true;
-      k.line.hidden = !open || !known;
-      // **У разбора нехватка материала — отказ, а не ожидание** (§12.114d):
-      // заказ на пять при одном на базе стал бы правилом «съедать каждый
-      // следующий трофей», которое негде снять. Сколько заявка примет, считает
-      // ядро (`room`) — тем же выражением, которым режет её `start_craft`. С
-      // §12.129 это то же самое число, что у соседней кнопки: ворота у них
-      // общие, и мерят они **склад** — станок снабжают только с него (§12.130).
-      syncMake(
-        k,
-        rs,
-        freshRecipes,
-        (room) =>
-          `Разобрать: клик — штука, Shift — пять, но не больше ${room} — ` +
-          `столько сейчас на складе. Обратно не собрать`,
-        () =>
-          "Разбирать нечего: на складе этого нет (валяющееся сперва уберут)",
-      );
-    }
+  // Числа и их расклад — ровно то же, что в шапке (§12.53).
+  setHtml(r.num, line.html);
+  liveTitle(r.num, line.tip);
 
-    const who = r.sides.length ? sideOf(r.item, r.sides) : null;
-    const fac = who === null ? null : (meta.factions ?? [])[who];
+  const isFav = favorites.includes(r.item);
+  r.fav.classList.toggle("on", isFav);
+  liveTitle(
+    r.fav,
+    isFav
+      ? "Убрать из избранного"
+      : "В избранное: строка встанет наверх списка",
+  );
+}
 
-    // Порог автопродажи (§12.87, §12.88).
-    if (r.sale) {
-      const saleGate = autoGateHint("sales");
-      const keep = saleOf(r.item)?.keep ?? 0;
-      // Куда целит правило — это его же поле (§12.115), и от него зависит
-      // всё остальное в строке: и глагол, и ворота, и причина отказа.
-      // Прицел на разбор законен, только пока дорога туда открыта: правило,
-      // поставленное ядром, перебивает всё (оно и есть источник правды), а
-      // заготовка выбора при закрытом рецепте гасится — иначе строка говорила
-      // бы «разбирать сверх N» о разборе, которого база не умеет.
-      const ruleTears = (() => {
-        const rule = saleOf(r.item);
-        return !!rule && (rule.faction === null || rule.faction === undefined);
-      })();
-      const tears = ruleTears || (liveTear && tearing(r.item, r.sides));
-      // Ворота у адресатов разные, и это не мелочь: разбор — заказ мастерской,
-      // значит открывает его технология производства, а не сбыта (§12.93).
-      const gate = tears ? autoGateHint("crafting") : saleGate;
-      // Куда правило вообще может уйти сейчас: технология плюс место работы.
-      // Считаем **обе** дороги, а не только выбранную, потому что от этого
-      // зависит, показывать ли строку целиком (см. ниже).
-      const canSell = !saleGate && canTrade;
-      // Непонятое не разбирают (§12.131) — но **продают**, и потому строка
-      // правила остаётся: у неё есть что сказать одной из двух дорог.
-      const canScrap =
-        known && !autoGateHint("crafting") && canCraft && liveTear;
-      if (!numEditing(r.sale.key)) {
-        const verb = tears ? "разбирать" : "сбывать";
-        r.sale.label.textContent =
-          keep > 0 ? `${verb} сверх ${keep}` : `${verb} сверх —`;
-      }
-      if (r.sale.dest) {
-        // Дороги в разбор ещё нет — переключателя тоже: он предлагал бы выбор
-        // из одного варианта, а второй его вариант не существует (§12.126).
-        // То же с другой стороны (§12.240): сбыт не изучен — выбирать не из чего.
-        r.sale.dest.hidden = !liveTear || !!saleGate;
-        r.sale.dest.classList.toggle("on", tears);
-        // Ворота **другой** стороны: переключение при стоящем правиле — это
-        // команда, и ядро откажет ей по своей технологии (§12.93). Пока правила
-        // нет, переключать можно всегда: это ещё не решение, а прицел.
-        const otherGate = tears ? saleGate : autoGateHint("crafting");
-        const stuck = keep > 0 && !!otherGate;
-        r.sale.dest.classList.toggle("off", stuck);
-        liveTitle(
-          r.sale.dest,
-          stuck
-            ? otherGate
-            : tears
-              ? `Излишек уходит в мастерскую, на разбор. Клик — отдать его на ` +
-                `продажу «${fac?.label ?? "?"}»`
-              : `Излишек уходит на продажу «${fac?.label ?? "?"}». Клик — отдать ` +
-                `его в мастерскую, на разбор`,
-        );
-      }
-      // Закрыта технология выбранной дороги — число не правится вовсе, а на
-      // подписи стоит причина словом: ядро такую команду отклонит (§12.93).
-      r.sale.label.classList.toggle("off", !!gate);
-      liveTitle(r.sale.label, gate ?? "Клик — ввести число");
-      const open = tears ? canScrap : canSell;
-      r.sale.line.classList.toggle("on", keep > 0 && open);
-      r.sale.line.classList.toggle("off", !open);
-      // ⚠️ **Строка прячется, только когда закрыты ОБЕ дороги.** Пряталась она
-      // по выбранной — и переключатель адресата убивал сам себя: база без
-      // мастерской, клик по `⇄`, строка уходит в `hidden` вместе с кнопкой, и
-      // вернуть излишек на продажу больше нечем. Отказ, стирающий орган отказа,
-      // — это не «правило пока не работает», а тупик (§12.53, §12.94: «нет
-      // мастерской» это решение, к которому игрок целится, и оно остаётся на
-      // месте с причиной словом). Ни туда, ни сюда — тогда строки и правда нет:
-      // сказать ею нечего.
-      r.sale.line.hidden = !canSell && !canScrap;
-      liveTitle(
-        r.sale.line,
-        gate ??
-          (tears && !canCraft
-            ? "Разбирать негде: мастерской нет"
-            : !tears && !canTrade
-              ? "Сбывать некуда: торгового поста нет"
-              : tears
-                ? keep > 0
-                  ? `Коты разбирают всё, что на складе сверх ${keep} шт. ` +
-                    `(лежащее на полу не в счёт — сперва уберут; надетое не в счёт ` +
-                    `вовсе). Клик по числу — ввести другое`
-                  : "Отдавать излишек в разбор: всё, что на складе сверх порога, " +
-                    "коты сами отнесут в мастерскую"
-                : keep > 0
-                  ? `Коты продают «${fac?.label ?? "?"}» всё, что на складе сверх ` +
-                    `${keep} шт. (лежащее на полу не в счёт — сперва уберут).${
-                      posts ? "" : " Но торгового поста ещё нет."
-                    } Клик по числу — ввести другое`
-                  : "Продавать излишек: всё, что на складе сверх порога, коты " +
-                    "отнесут на пост сами"),
-      );
-    }
-
-    // Тикер (§12.100). Сторона обязательна — без неё торговать нечем, — поэтому
-    // у неторгуемого предмета кнопка гаснет классом, а не пропадает: дырка в
-    // столбце читается как поломка (§12.53).
-    // Весь торговый блок — тикер, сторона, курс и кнопки — прячется вместе с
-    // постом: торговать без него нельзя ничем, и шесть строк мёртвых кнопок
-    // говорят меньше, чем одна красная строка наверху.
-    for (const node of [r.tick, r.side, r.rate, r.sell, r.none])
-      if (node) node.hidden = !canTrade;
-
-    const onTicker = tickers.some((t) => t.item === r.item);
-    r.tick.classList.toggle("on", onTicker);
-    r.tick.classList.toggle("off", !r.sides.length);
-    liveTitle(
-      r.tick,
-      !r.sides.length
-        ? `«${name}» не берёт никто — торговать по нему нечем`
-        : onTicker
-          ? "Убрать из ленты на главном экране"
-          : `В ленту: строка встанет на главный экран, и по ней можно будет ` +
-            `торговать с «${fac?.label ?? "?"}» в один клик`,
-    );
-
-    if (r.side) {
-      const one = r.sides.length < 2;
-      const label = esc(fac?.label || fac?.id || "—");
-      if (r.side.textContent !== label) r.side.textContent = label;
-      r.side.classList.toggle("off", one);
-      liveTitle(
-        r.side,
-        one
-          ? `Этот товар берёт только «${fac?.label ?? "?"}» — выбирать не из кого`
-          : `Торгуем с «${fac?.label ?? "?"}». Клик — другая сторона; порог и ` +
-              `тикер переезжают вместе с ней`,
-      );
-    }
-
-    // Сторона у кнопок сделки — **не своя, а строкина**: её выбирают кликом, и
-    // приколоченная в `dataset` при сборке она осталась бы от первой стороны.
-    // `syncTradeButtons` читает именно `dataset`, поэтому обновляем перед ним.
-    if (who !== null && r.sell) r.sell.dataset.faction = who;
-
-    if (r.rate) {
-      const q = quoteOf(who, r.item);
-      const only = sellOnly(r.item);
-      const html = !q
-        ? "—"
-        : only
-          ? rateText(q, false)
-          : `${rateText(q, true)}<span class="ware-sep">·</span>${rateText(q, false)}`;
-      if (r.rate.innerHTML !== html) r.rate.innerHTML = html;
-      liveTitle(
-        r.rate,
-        !q
-          ? ""
-          : only
-            ? `Продажа ${q.sell}¤ за штуку · купить нельзя: добывают только коты` +
-              (q.next_in > 0
-                ? ` · через ${q.next_in} станет ${q.next_sell}¤`
-                : "")
-            : `Покупка ${q.buy}¤ · продажа ${q.sell}¤ за штуку` +
-              (q.next_in > 0
-                ? ` · через ${q.next_in} станет ${q.next_buy}¤ / ${q.next_sell}¤`
-                : ""),
-      );
-    }
+// Производство (§12.65, §12.105). Число, которое меряет порог, — **в
+// подсказке**, а не в строке: две почти одинаковые цифры рядом читаются как
+// ошибка вёрстки чаще, чем как разница запасов (§12.100).
+//
+// ⚠️ **Видимость кнопки и видимость порога расходятся, и это главное здесь.**
+// Строку целиком прячет только отсутствие технологии рецепта: механики ещё
+// нет, и обещать её нечем (§12.94). Два других условия — про правило и
+// только про него: без технологии автоматики (§12.93) правила нет, а руками
+// заказать можно всегда; без мастерской правило не сработает ни разу, но
+// «нет мастерской» — это ровно то решение, к которому игрок целится, и оно
+// остаётся на месте с причиной словом (§12.94). Поэтому `hidden` висит на
+// трёх элементах порога, а не на строке: свяжи их снова, и кнопка пропадала
+// бы у базы, которой всего-то и нужно построить станок.
+function syncKeep(k, rs, st, known, craftGate, freshRecipes) {
+  stocking[k.def] = (lastSnap?.stocking ?? [])[k.def] ?? 0;
+  const min = stocking[k.def];
+  const open = rs.unlocked ?? false;
+  if (!numEditing(k.key)) {
+    k.label.textContent = min > 0 ? `делать до ${min}` : "делать до —";
   }
+  k.line.classList.toggle("on", min > 0 && !craftGate);
+  k.line.hidden = !open || !known;
+  // Нет станка — полоски порога нет, а причина написана красным в шапке
+  // окна: порог без мастерской не сработает ни разу (§12.100).
+  k.label.hidden = !!craftGate || !canCraft();
+  // «ждёт: Ткань» (§12.239): что именно не даёт порогу заказать, считает
+  // ядро (`waits`). Пишем только на изменении — строка синхронизируется
+  // каждым кадром (§12.84).
+  const waits = rs.waits ?? [];
+  k.why.hidden = k.label.hidden || min <= 0 || !waits.length;
+  if (!k.why.hidden) {
+    const text = `ждёт: ${waits.map(itemName).join(", ")}`;
+    if (k.why.textContent !== text) k.why.textContent = text;
+    liveTitle(
+      k.why,
+      "На складе не хватает даже на одну штуку. Правило закажет само, " +
+        "как только материал ляжет на склад, — станок до тех пор свободен",
+    );
+  }
+  liveTitle(
+    k.line,
+    craftGate ??
+      (min > 0
+        ? `Коты сами делают, пока на базе меньше ${min} шт. Сейчас на базе ` +
+          `${st.on_base} — это склад вместе с полом и лапами, за вычетом ` +
+          `обещанного покупателю. Клик по числу — ввести другое`
+        : `Держать запас: коты будут делать сами, когда просядет. Считается ` +
+          `не склад, а вся база — сейчас на ней ${st.on_base}`),
+  );
 
-  // Подпись «×N» у кнопок заказа: она зависит только от зажатого Shift, но
-  // кадром её тоже надо освежить — окно могли открыть с уже зажатой клавишей.
-  syncCraftSize();
+  syncMake(
+    k,
+    rs,
+    freshRecipes,
+    (room) =>
+      `Произвести: клик — штука, Shift — пять, но не больше ${room} — ` +
+      `на столько хватает складского (валяющееся сперва уберут)`,
+    () =>
+      `На складе не хватает даже на штуку: ${payHint(
+        (meta.recipes ?? [])[k.def]?.cost,
+      )}`,
+  );
+}
 
-  // Состояние кнопок сделки — общим `syncTradeButtons`: считает его `tradeState`,
-  // одно место на окно и на ленту (§12.100).
-  syncTradeButtons();
+// Разбор (§12.114). Ворота у кнопки те же, что у «Произвести», и считает их
+// то же ядро — расходиться им нельзя. Порога здесь нет вовсе, поэтому и
+// видимость одна: нет технологии рецепта — нет строки.
+function syncTear(k, rs, known, freshRecipes) {
+  const open = rs.unlocked ?? false;
+  k.line.hidden = !open || !known;
+  // **У разбора нехватка материала — отказ, а не ожидание** (§12.114d):
+  // заказ на пять при одном на базе стал бы правилом «съедать каждый
+  // следующий трофей», которое негде снять. Сколько заявка примет, считает
+  // ядро (`room`) — тем же выражением, которым режет её `start_craft`. С
+  // §12.129 это то же самое число, что у соседней кнопки: ворота у них
+  // общие, и мерят они **склад** — станок снабжают только с него (§12.130).
+  syncMake(
+    k,
+    rs,
+    freshRecipes,
+    (room) =>
+      `Разобрать: клик — штука, Shift — пять, но не больше ${room} — ` +
+      `столько сейчас на складе. Обратно не собрать`,
+    () =>
+      "Разбирать нечего: на складе этого нет (валяющееся сперва уберут)",
+  );
+  return open && known;
+}
 
-  orderWareRows();
+// Порог автопродажи (§12.87, §12.88).
+function syncSurplus(r, fac, known, liveTear) {
+  const saleGate = autoGateHint("sales");
+  const keep = saleOf(r.item)?.keep ?? 0;
+  // Куда целит правило — это его же поле (§12.115), и от него зависит
+  // всё остальное в строке: и глагол, и ворота, и причина отказа.
+  // Прицел на разбор законен, только пока дорога туда открыта: правило,
+  // поставленное ядром, перебивает всё (оно и есть источник правды), а
+  // заготовка выбора при закрытом рецепте гасится — иначе строка говорила
+  // бы «разбирать сверх N» о разборе, которого база не умеет.
+  const ruleTears = (() => {
+    const rule = saleOf(r.item);
+    return !!rule && (rule.faction === null || rule.faction === undefined);
+  })();
+  const tears = ruleTears || (liveTear && tearing(r.item, r.sides));
+  // Ворота у адресатов разные, и это не мелочь: разбор — заказ мастерской,
+  // значит открывает его технология производства, а не сбыта (§12.93).
+  const gate = tears ? autoGateHint("crafting") : saleGate;
+  // Куда правило вообще может уйти сейчас: технология плюс место работы.
+  // Считаем **обе** дороги, а не только выбранную, потому что от этого
+  // зависит, показывать ли строку целиком (см. ниже).
+  const canSell = !saleGate && canTrade();
+  // Непонятое не разбирают (§12.131) — но **продают**, и потому строка
+  // правила остаётся: у неё есть что сказать одной из двух дорог.
+  const canScrap =
+    known && !autoGateHint("crafting") && canCraft() && liveTear;
+  if (!numEditing(r.sale.key)) {
+    const verb = tears ? "разбирать" : "сбывать";
+    r.sale.label.textContent =
+      keep > 0 ? `${verb} сверх ${keep}` : `${verb} сверх —`;
+  }
+  if (r.sale.dest) {
+    // Дороги в разбор ещё нет — переключателя тоже: он предлагал бы выбор
+    // из одного варианта, а второй его вариант не существует (§12.126).
+    // То же с другой стороны (§12.240): сбыт не изучен — выбирать не из чего.
+    r.sale.dest.hidden = !liveTear || !!saleGate;
+    r.sale.dest.classList.toggle("on", tears);
+    // Ворота **другой** стороны: переключение при стоящем правиле — это
+    // команда, и ядро откажет ей по своей технологии (§12.93). Пока правила
+    // нет, переключать можно всегда: это ещё не решение, а прицел.
+    const otherGate = tears ? saleGate : autoGateHint("crafting");
+    const stuck = keep > 0 && !!otherGate;
+    r.sale.dest.classList.toggle("off", stuck);
+    liveTitle(
+      r.sale.dest,
+      stuck
+        ? otherGate
+        : tears
+          ? `Излишек уходит в мастерскую, на разбор. Клик — отдать его на ` +
+            `продажу «${fac?.label ?? "?"}»`
+          : `Излишек уходит на продажу «${fac?.label ?? "?"}». Клик — отдать ` +
+            `его в мастерскую, на разбор`,
+    );
+  }
+  // Закрыта технология выбранной дороги — число не правится вовсе, а на
+  // подписи стоит причина словом: ядро такую команду отклонит (§12.93).
+  r.sale.label.classList.toggle("off", !!gate);
+  liveTitle(r.sale.label, gate ?? "Клик — ввести число");
+  const open = tears ? canScrap : canSell;
+  r.sale.line.classList.toggle("on", keep > 0 && open);
+  r.sale.line.classList.toggle("off", !open);
+  // ⚠️ **Строка прячется, только когда закрыты ОБЕ дороги.** Пряталась она
+  // по выбранной — и переключатель адресата убивал сам себя: база без
+  // мастерской, клик по `⇄`, строка уходит в `hidden` вместе с кнопкой, и
+  // вернуть излишек на продажу больше нечем. Отказ, стирающий орган отказа,
+  // — это не «правило пока не работает», а тупик (§12.53, §12.94: «нет
+  // мастерской» это решение, к которому игрок целится, и оно остаётся на
+  // месте с причиной словом). Ни туда, ни сюда — тогда строки и правда нет:
+  // сказать ею нечего.
+  r.sale.line.hidden = !canSell && !canScrap;
+  liveTitle(
+    r.sale.line,
+    gate ?? surplusTip(tears, keep, fac),
+  );
+}
+
+function surplusTip(tears, keep, fac) {
+  return tears && !canCraft()
+          ? "Разбирать негде: мастерской нет"
+          : !tears && !canTrade()
+            ? "Сбывать некуда: торгового поста нет"
+            : tears
+              ? keep > 0
+                ? `Коты разбирают всё, что на складе сверх ${keep} шт. ` +
+                  `(лежащее на полу не в счёт — сперва уберут; надетое не в счёт ` +
+                  `вовсе). Клик по числу — ввести другое`
+                : "Отдавать излишек в разбор: всё, что на складе сверх порога, " +
+                  "коты сами отнесут в мастерскую"
+              : keep > 0
+                ? `Коты продают «${fac?.label ?? "?"}» всё, что на складе сверх ` +
+                  `${keep} шт. (лежащее на полу не в счёт — сперва уберут).${
+                    posts ? "" : " Но торгового поста ещё нет."
+                  } Клик по числу — ввести другое`
+                : "Продавать излишек: всё, что на складе сверх порога, коты " +
+                  "отнесут на пост сами";
+}
+
+function syncTrade(r, who, fac) {
+  const name = esc(itemKnownName(r.item));
+
+  // Тикер (§12.100). Сторона обязательна — без неё торговать нечем, — поэтому
+  // у неторгуемого предмета кнопка гаснет классом, а не пропадает: дырка в
+  // столбце читается как поломка (§12.53).
+  // Весь торговый блок — тикер, сторона, курс и кнопки — прячется вместе с
+  // постом: торговать без него нельзя ничем, и шесть строк мёртвых кнопок
+  // говорят меньше, чем одна красная строка наверху.
+  for (const node of [r.tick, r.side, r.rate, r.sell, r.none])
+    if (node) node.hidden = !canTrade();
+
+  const onTicker = tickers.some((t) => t.item === r.item);
+  r.tick.classList.toggle("on", onTicker);
+  r.tick.classList.toggle("off", !r.sides.length);
+  liveTitle(
+    r.tick,
+    !r.sides.length
+      ? `«${name}» не берёт никто — торговать по нему нечем`
+      : onTicker
+        ? "Убрать из ленты на главном экране"
+        : `В ленту: строка встанет на главный экран, и по ней можно будет ` +
+          `торговать с «${fac?.label ?? "?"}» в один клик`,
+  );
+
+  // Сторона у кнопок сделки — **не своя, а строкина**: её выбирают кликом, и
+  // приколоченная в `dataset` при сборке она осталась бы от первой стороны.
+  // `syncTradeButtons` читает именно `dataset`, поэтому обновляем перед ним.
+  if (who !== null && r.sell) r.sell.dataset.faction = who;
+
+  if (r.side) syncSide(r, fac);
+  if (r.rate) syncRate(r, who);
+}
+
+function syncSide(r, fac) {
+  const one = r.sides.length < 2;
+  const label = esc(fac?.label || fac?.id || "—");
+  if (r.side.textContent !== label) r.side.textContent = label;
+  r.side.classList.toggle("off", one);
+  liveTitle(
+    r.side,
+    one
+      ? `Этот товар берёт только «${fac?.label ?? "?"}» — выбирать не из кого`
+      : `Торгуем с «${fac?.label ?? "?"}». Клик — другая сторона; порог и ` +
+          `тикер переезжают вместе с ней`,
+  );
+}
+
+function syncRate(r, who) {
+  const q = quoteOf(who, r.item);
+  const only = sellOnly(r.item);
+  const html = !q
+    ? "—"
+    : only
+      ? rateText(q, false)
+      : `${rateText(q, true)}<span class="ware-sep">·</span>${rateText(q, false)}`;
+  if (r.rate.innerHTML !== html) r.rate.innerHTML = html;
+  liveTitle(
+    r.rate,
+    !q
+      ? ""
+      : only
+        ? `Продажа ${q.sell}¤ за штуку · купить нельзя: добывают только коты` +
+          (q.next_in > 0
+            ? ` · через ${q.next_in} станет ${q.next_sell}¤`
+            : "")
+        : `Покупка ${q.buy}¤ · продажа ${q.sell}¤ за штуку` +
+          (q.next_in > 0
+            ? ` · через ${q.next_in} станет ${q.next_buy}¤ / ${q.next_sell}¤`
+            : ""),
+  );
 }
 
 // Избранные — наверх, остальные по палитре. Переставляем **узлы**, а не

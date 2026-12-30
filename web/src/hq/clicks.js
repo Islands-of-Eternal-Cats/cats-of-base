@@ -67,10 +67,34 @@ import { clearMapPick } from "./aim.js";
 import { setSkillPin, skillPin, skillShow } from "./crewline.js";
 import { hideLiveTip } from "../ui/livetip.js";
 
-
-/// Слушатели окна. Зовёт `main.js` — на своём месте в порядке подписки.
+/// Слушатели окна. Зовёт `main.js` — на своём месте в порядке подписки; порядок
+/// вызовов здесь — тоже порядок подписки.
 export function initHqClicks() {
   raidWinEl.classList.add("screen");
+  initCrewPicks();
+  initSquadEdit();
+  initCrewDrag();
+  initSlots();
+  initHeads();
+  initSkillMarks();
+  initFolds();
+  initLaunch();
+  initField();
+  initClose();
+}
+
+// Отмеченные свободные коты — в порядке снимка.
+const pickedFree = () => (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+
+// Решение принято: отметки и добавленные группы снимаются.
+function dropPicks() {
+  nearbyPick.clear();
+  squadJoin.clear();
+  syncNearbyPick();
+}
+
+// Кого берут в вылазку: клик по коту и «Новый отряд».
+function initCrewPicks() {
   // В панели клетки команд нет ни одной (§12.80). Состав отряда (§12.61) и
   // дежурство на связи (§12.60) правились строками прямо в ней, и панель рации
   // выросла в самый плотный экран игры: кнопка штаба, список всех котов базы по
@@ -132,6 +156,10 @@ export function initHqClicks() {
     syncNearbyPick();
     renderRaidWindow();
   });
+}
+
+// Правка группы: удалить, включить карандаш, добавить и вычеркнуть кота.
+function initSquadEdit() {
   // Клик мимо снимает взвод крестика отряда.
   document.addEventListener(
     "mousedown",
@@ -178,6 +206,10 @@ export function initHqClicks() {
   });
   onPanelClick(raidWinEl, ".crew-add", crewAdd);
   onPanelClick(raidWinEl, ".crew-out", crewOut);
+}
+
+// Перетаскивание кота между группами (§12.392).
+function initCrewDrag() {
   raidWinEl.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || crewDrag) return;
     const pick = e.target.closest(".crew-pick");
@@ -233,6 +265,10 @@ export function initHqClicks() {
     },
     true,
   );
+}
+
+// Слоты в строке кота: радист, специализация, снаряжение.
+function initSlots() {
   // Строка списка радиста (§12.357): приписать или снять — те же команды, что
   // раньше у кнопки рации в строке кота.
   onPanelClick(raidWinEl, ".radio-pick", (b) => {
@@ -265,6 +301,10 @@ export function initHqClicks() {
   // деле». Замену прежней вещи в слоте делает ядро (`Sim::set_outfit`).
   onPanelClick(raidWinEl, ".slot-pick", pickSlotItem);
   onPanelClick(raidWinEl, ".slot-teach", teachFromSlot);
+}
+
+// Шапка отряда и крестик карточки.
+function initHeads() {
   // Шапка отряда в общем списке (§12.349, §12.489): клик берёт отряд в
   // вылазку, повторный снимает. Отрядов дома и свободных котов в одной вылазке
   // бывает сколько угодно — первый взятый отряд ведущий (`launch_nodes`).
@@ -287,6 +327,10 @@ export function initHqClicks() {
     if (!pickedHex) pickLead(null);
     clearMapPick();
   });
+}
+
+// Кто ещё умеет: значки «Связи» и «Науки» в строках.
+function initSkillMarks() {
   raidWinEl.addEventListener("mouseover", (e) =>
     skillShow(e.target.closest("[data-ab]")?.dataset.ab),
   );
@@ -300,6 +344,10 @@ export function initHqClicks() {
     setSkillPin(skillPin === b.dataset.ab ? "" : b.dataset.ab);
     skillShow(b.dataset.ab);
   });
+}
+
+// Свёрнутый список, рейка и сворачивание групп.
+function initFolds() {
   onPanelClick(raidWinEl, ".list-fold", () => {
     localStorage.setItem("sp-hq-list", "0");
     setCrewEdit(null);
@@ -329,6 +377,10 @@ export function initHqClicks() {
     setFold(key, !folded);
     renderRaidWindow();
   });
+}
+
+// Отправить на заказ и отозвать заявку.
+function initLaunch() {
   // Свободный кот (§12.349, §12.359): клик всегда отмечает его идти без
   // отряда — зачисляет только «+» в режиме правки.
   onPanelClick(raidWinEl, ".nearby-pick", (b, e) => {
@@ -350,7 +402,7 @@ export function initHqClicks() {
   onPanelClick(raidWinEl, ".nearby-go", (b) => {
     if (b.classList.contains("off")) return;
     const def = Number(b.dataset.def);
-    const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+    const units = pickedFree();
     if (!units.length) return;
     const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
     // Дальний заказ свободные коты берут со столом (§12.469): та же вылазка, что
@@ -358,9 +410,7 @@ export function initHqClicks() {
     if (!(meta.missions ?? [])[def]?.nearby)
       sendAction({ type: "launchNodes", mission: def, cells: [], units, site });
     else sendAction({ type: "scavenge", mission: def, units, site });
-    nearbyPick.clear();
-    squadJoin.clear();
-    syncNearbyPick();
+    dropPicks();
   });
   onPanelClick(raidWinEl, ".raid-go", (b) => {
     // Классом, а не `disabled` (§12.121). Причина отказа у заказа написана
@@ -376,7 +426,7 @@ export function initHqClicks() {
     const y = Number(b.dataset.y);
     // Ведущий отряд с добавленными отрядами и отмеченными свободными котами —
     // одна вылазка (§12.489): `launch_nodes`, первый стол ведущий.
-    const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+    const units = pickedFree();
     const joins = joinedCells(x, y);
     if (units.length || joins.length) {
       sendAction({
@@ -386,9 +436,7 @@ export function initHqClicks() {
         units,
         site,
       });
-      nearbyPick.clear();
-      squadJoin.clear();
-      syncNearbyPick();
+      dropPicks();
       return;
     }
     sendAction({
@@ -415,6 +463,10 @@ export function initHqClicks() {
       def: b.dataset.solo ? Number(b.dataset.def) : null,
     }),
   );
+}
+
+// Приказы отряду снаружи, «Дойти сюда» и автовылазка.
+function initField() {
   // Полевой отряд (§12.498): приказ «выполнить» из карточки заказа и «Домой»
   // из строки вылазки. Ворота — в ядре; погашенная кнопка молчит.
   onPanelClick(raidWinEl, ".field-order", (b) => {
@@ -447,16 +499,14 @@ export function initHqClicks() {
     else if (cmd === "fieldGo") sendAction({ type: "fieldGo", x, y, site: code });
     else {
       // Состав любой (§12.523): отряды, свободные коты или и те и другие.
-      const units = (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id));
+      const units = pickedFree();
       sendAction({
         type: "sortie",
         cells: x === NEARBY_X ? [] : [x, y, ...joinedCells(x, y)],
         units,
         site: b.dataset.home ? -1 : code,
       });
-      nearbyPick.clear();
-      squadJoin.clear();
-      syncNearbyPick();
+      dropPicks();
     }
     setPickedHex(null);
     renderRaidWindow();
@@ -475,13 +525,15 @@ export function initHqClicks() {
       type: "setAutoSquad",
       mission: Number(b.dataset.def),
       cells: x === NEARBY_X ? [] : [x, y, ...joinedCells(x, y)],
-      units: (lastSnap?.free ?? []).filter((id) => nearbyPick.has(id)),
+      units: pickedFree(),
     });
-    nearbyPick.clear();
-    squadJoin.clear();
-    syncNearbyPick();
+    dropPicks();
     renderRaidWindow();
   });
+}
+
+// Закрыть окно и список слота.
+function initClose() {
   onPanelClick(raidWinEl, ".raidwin-close", () => closeRaidWindow());
   // Клик по затемнению — тот же выход, что и Escape: окно модальное, и промах
   // мимо него это почти всегда «хватит».
