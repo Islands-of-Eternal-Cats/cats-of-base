@@ -61,7 +61,7 @@ struct Times {
 impl Sim {
     /// Отряды поимённо: с §12.152 у каждого гаража свой состав, и панель
     /// обязана называть его словом — иначе кнопка вылазки берёт отряд ниоткуда.
-    pub(super) fn team_snaps(&mut self) -> Vec<NodeSnap> {
+    pub(crate) fn team_snaps(&mut self) -> Vec<NodeSnap> {
         let plan = self.outfit_plan();
         let keys = self.squad_keys();
         let labels = self.squad_labels();
@@ -69,7 +69,9 @@ impl Sim {
             .zip(labels)
             .map(|((x, y), name)| {
                 let named = name != squad_label(y as usize, "");
-                self.node_snap(x, y, name, named, &plan)
+                let mut node = self.node_snap(x, y, name, named, &plan);
+                self.name_refusals(&mut node, |s, def, aim| s.node_gate(def, x, y, aim));
+                node
             })
             .collect()
     }

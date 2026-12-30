@@ -1,11 +1,12 @@
 //! Прогноз вылазки: сила, срок, исход, кто держит сбор. Те же выражения, что у
 //! заявки (инвариант 14).
 
+use super::raids::Refusal;
 use super::snapshot::bits;
 use super::{NEARBY_AT, Sim};
 use crate::components::*;
 use crate::gear::OutfitPlan;
-use crate::hex::{Hex, spot_code};
+use crate::hex::{Hex, spot_code, spot_of};
 use crate::map::BaseMap;
 use crate::missions::{
     Crew, OrderTake, Readiness, Stamina, crew_danger, crew_force, crew_traits, duration,
@@ -588,6 +589,7 @@ impl Sim {
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
+                    why: String::new(),
                     danger,
                     share: o.share,
                     failed: o.failed,
@@ -704,6 +706,8 @@ impl Sim {
             .map(|(def, r)| {
                 let take = self.take_of(def, r, order_traits[def]);
                 NodeOrder {
+                    // Ворота знает тот, кто зовёт: `name_refusals`.
+                    why: String::new(),
                     cast: Forecast {
                         road: road_spans[def],
                         back: back_spans[def],
@@ -777,6 +781,22 @@ impl Sim {
         }
     }
 
+    /// Вписать в прогноз отказы заявки (§12.621) — по каждому заказу и по каждой
+    /// его цели. Отдельно от `node_snap`: команда у группы, смеси и свободных
+    /// котов своя, а состав там бывает подменён (`crew_view`).
+    pub(super) fn name_refusals(
+        &mut self,
+        node: &mut NodeSnap,
+        gate: impl Fn(&mut Self, usize, Option<Hex>) -> Refusal,
+    ) {
+        for (def, order) in node.orders.iter_mut().enumerate() {
+            order.why = gate(self, def, None).to_string();
+        }
+        for aim in &mut node.aims {
+            aim.why = gate(self, aim.def, spot_of(aim.spot)).to_string();
+        }
+    }
+
     /// «Пошарить рядом» для снимка (§12.349): строка на каждый заказ без
     /// отряда. Кто свободен идти — тем же правилом, что у заявки (`launch_at`:
     /// не в отряде, не на вылазке, на базе); добыча следующего выхода — тем же
@@ -840,10 +860,13 @@ impl Sim {
             .filter(|id| free.contains(id))
             .cloned()
             .collect();
-        self.crew_view = Some((NEARBY_AT, picked));
+        self.crew_view = Some((NEARBY_AT, picked.clone()));
         let plan = self.outfit_plan();
-        let node = self.node_snap(NEARBY_AT.0, NEARBY_AT.1, String::new(), false, &plan);
+        let mut node = self.node_snap(NEARBY_AT.0, NEARBY_AT.1, String::new(), false, &plan);
         self.crew_view = None;
+        self.name_refusals(&mut node, |s, def, aim| {
+            s.nodes_gate(def, &[], &picked, aim)
+        });
         node
     }
 
@@ -870,6 +893,9 @@ impl Sim {
         node.fit = unfit.is_empty();
         node.unfit = unfit;
         node.busy = busy;
+        self.name_refusals(&mut node, |s, def, aim| {
+            s.nodes_gate(def, &cells, &extra, aim)
+        });
         Some(node)
     }
 

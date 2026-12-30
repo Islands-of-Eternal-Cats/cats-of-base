@@ -57,10 +57,6 @@ export let raidUi = null;
 // новость на закрытии можно только про них.
 export const raidSeenDefs = new Set();
 
-// Заказы, по которым отряд уже вышел: двух вылазок по одному заказу не бывает
-// (§12.59), и гасить надо именно свою кнопку.
-export let running = new Set();
-
 // Место с запасом, где хватит и ещё одному отряду (§12.564). Считает ядро.
 export const raidShared = (i) => !!raids[i]?.shared;
 
@@ -208,10 +204,6 @@ export function setRaidWinOpen(v) {
 
 export function setRaidUi(v) {
   raidUi = v;
-}
-
-export function setRunning(v) {
-  running = v;
 }
 
 export function setHomeRevealDue(v) {

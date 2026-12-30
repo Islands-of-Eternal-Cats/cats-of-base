@@ -1,5 +1,6 @@
 //! Автовылазки: правило игрока на отряд (§12.67, §12.525).
 
+use super::raids::{Refusal, Sortie};
 use super::{NEARBY_AT, Sim};
 use crate::components::*;
 use crate::gear::OutfitPlan;
@@ -352,12 +353,32 @@ impl Sim {
     }
 
     /// Отправить отряд правила: весь состав, свой стол.
-    pub(super) fn launch_rule(&mut self, rule: &AutoSquad, aim: Option<Hex>) -> bool {
-        if !self.rule_seated(rule) || self.rule_mission(rule).is_some() {
-            return false;
+    fn launch_rule(&mut self, rule: &AutoSquad) {
+        // Участок не назван (§12.198): обычный заказ идёт к себе домой, а
+        // зачистка — на **самый запущенный очаг**.
+        if let Ok(plan) = self.rule_plan(rule, None) {
+            self.commit_crew(plan);
+        }
+    }
+
+    /// Ворота заявки отряда правила — и для кнопки у его группы.
+    pub(super) fn rule_plan(
+        &mut self,
+        rule: &AutoSquad,
+        aim: Option<Hex>,
+    ) -> Result<Sortie, Refusal> {
+        if self.rule_mission(rule).is_some() {
+            return Err("busy");
+        }
+        if !self.rule_seated(rule) {
+            return Err("tables");
         }
         self.rule_view(rule, |s, teams, units| {
-            s.launch_crew(rule.def, units.to_vec(), teams.to_vec(), aim, rule.table)
+            s.crew_plan(rule.def, units, teams, aim, rule.table)
+        })
+        .map(|mut plan| {
+            plan.ruled = true;
+            plan
         })
     }
 
@@ -440,9 +461,7 @@ impl Sim {
             if self.raid_is_dry(&node) {
                 continue;
             }
-            // Участок не назван (§12.198): обычный заказ идёт к себе домой, а
-            // зачистка — на **самый запущенный очаг**.
-            self.launch_rule(&rule, None);
+            self.launch_rule(&rule);
         }
     }
 

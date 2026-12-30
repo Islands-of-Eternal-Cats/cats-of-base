@@ -875,6 +875,8 @@ pub(crate) struct AimSnap {
     pub(crate) def: usize,
     /// Гекс-цель ключом `hex::spot_code` (§12.495).
     pub(crate) spot: i32,
+    /// Ворота заявки на эту цель — как `NodeOrder::why`.
+    pub(crate) why: String,
     /// Сложность у этой цели: своя у заказа плюс ступень очага, уже урезанная
     /// проводником.
     pub(crate) danger: i32,
@@ -1458,6 +1460,10 @@ pub(crate) struct NodeSnap {
 /// `short` и `weak` у них общие, и карточка заказа читает их одинаково.
 #[derive(Serialize)]
 pub(crate) struct NodeOrder {
+    /// Ворота заявки тегом (`Sim::node_gate`, §12.621): пусто — пойдут. Тем же
+    /// выражением, каким заявку примет `launch_node`, `launch_nodes`, `scavenge`.
+    /// Цель не названа — как у правила: самая тяжёлая из свободных.
+    pub(crate) why: String,
     pub(crate) cast: Forecast,
     /// Весь срок, с дорогой домой, — без связи.
     pub(crate) span: i32,

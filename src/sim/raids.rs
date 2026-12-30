@@ -12,6 +12,27 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
 
+/// Отказ заявке тегом; слово подбирает вид (`RAID_WHY` в `hq/cards.js`).
+/// Полный список — у `Sim::node_gate`.
+pub(crate) type Refusal = &'static str;
+
+/// Заявка, прошедшая все ворота: осталось записать её в мир (`Sim::commit`).
+pub(super) struct Sortie {
+    def: usize,
+    /// Стол брифинга, а у заявки без стола — ближайший шлюз.
+    node: (i32, i32),
+    solo: bool,
+    aim: Option<usize>,
+    spot: Option<Hex>,
+    /// Ведущая группа; пусто — идут свободные коты.
+    key: Option<(i32, i32)>,
+    /// Прочие группы того же отряда.
+    joined: Vec<(i32, i32)>,
+    /// Ведёт правило: разовых выборов игрока такая заявка не тратит.
+    pub(super) ruled: bool,
+    party: Party,
+}
+
 /// Состав заявки (`Sim::launch_party`).
 struct Party {
     /// Все, кого берут, и клетка каждого.
@@ -446,22 +467,10 @@ impl Sim {
             &mut self.world,
             format!("scavenge {def} {} {site}", units.join(",")),
         );
-        // Кот отряда на автоповторе занят им (§12.525).
-        let rules = self.world.resource::<AutoRaids>();
-        if units.iter().any(|id| rules.has_unit(id)) {
-            return false;
-        }
-        // Кот группы ходит с ней, а без неё — только остатком (§12.616).
-        let free = self.free_cats();
-        for id in units.iter().filter(|id| !free.contains(id)) {
-            if self
-                .unit_on_base(id)
-                .is_some_and(|e| self.world.get::<Enlisted>(e).is_some())
-            {
-                return false;
-            }
-        }
-        self.launch_at(def, units, None, spot_of(site), true)
+        let open = (self.world.resource::<MissionRules>().0.get(def))
+            .is_some_and(|rule| rule.free_may_go(&units));
+        // Без групп это та же заявка, что `launch_nodes` свободных котов.
+        open && self.launch_nodes_plan(def, Vec::new(), units, spot_of(site))
     }
 
     /// Отправить в вылазку отряд, приписанный к гаражу `(x, y)` (§12.61,
@@ -491,39 +500,11 @@ impl Sim {
         let Some((x, y)) = self.squad_at(x, y, true) else {
             return false;
         };
-        if !self.node_is_free(x, y) {
+        let Ok(plan) = self.node_plan(def, x, y, spot_of(site)) else {
             return false;
-        }
-        // Отряд на автомиссии расписан (§12.400, отменяет автопаузу §12.72):
-        // на **другой** заказ его не отпускают, пока игрок сам не снял правило
-        // (паузы у правила с §12.440 нет). Прежде приказ усыплял правило
-        // молча, и рутина вставала без решения игрока — вернувшийся отряд
-        // оставался дома, и об этом говорил только приглушённый значок.
-        // Свой заказ правила не держит: правило уходит через эту же кнопку.
-        let ruled = self.world.resource::<AutoRaids>().of(x, y);
-        if ruled.is_some_and(|d| d != def) {
-            return false;
-        }
-        // **Заказ назначается отряду, а не готовым лапам** (§12.191, сужает
-        // §12.148). Ворот «все готовы» здесь больше нет: неготовый кот не
-        // отменяет решение игрока, а откладывает уход. Отряд записывается в
-        // вылазку целиком, спящие и раненые ждут своего часа у себя, и сбор
-        // кончается ровно тогда, когда последний из состава встал на шлюз
-        // (`run_missions`).
-        //
-        // §12.148 при этом цел: узел по-прежнему уходит **всем составом или
-        // никак**, — изменилось только то, что «никак» стало «пока никак».
-        // Правило автовылазки ждёт готовности по-прежнему (`squad_is_fit` в
-        // `run_auto_raids`): оно принимает решение без присмотра и занимало бы
-        // слот на всё время сна.
-        let aim = spot_of(site);
-        // Группа на автоповторе уходит со своим отрядом и своим столом
-        // (§12.525): «сходите прямо сейчас» состава не меняет.
-        if let Some(rule) = self.world.resource::<AutoRaids>().rule(x, y).cloned() {
-            return self.launch_rule(&rule, aim);
-        }
-        let units = self.roster_of(x, y);
-        self.launch_crew(def, units, vec![(x, y)], aim, None)
+        };
+        self.commit_crew(plan);
+        true
     }
 
     /// Заявка вылазки отрядами `teams` (первый — ведущий) и котами `units`
@@ -537,33 +518,11 @@ impl Sim {
         aim: Option<Hex>,
         table: Option<(i32, i32)>,
     ) -> bool {
-        // Рядом с базой стол не нужен и группе (§12.541): прямо к шлюзу.
-        let table = if self.order_needs_table(def) {
-            let from = self.node_crew(&units).first().map(|&(_, at)| at);
-            // Отряд на автоповторе садится за свой стол, прочие — за свободный.
-            let Some(table) = table.or_else(|| self.free_node_cell(from)) else {
-                return false;
-            };
-            Some(table)
-        } else {
-            None
+        let Ok(plan) = self.crew_plan(def, &units, &teams, aim, table) else {
+            return false;
         };
-        self.crew_key = teams.first().copied();
-        let ok = self.launch_at(def, units, table, aim, table.is_none());
-        self.crew_key = None;
-        if ok && teams.len() > 1 {
-            let mut q = self.world.query::<&mut Mission>();
-            if let Some(mut m) = q
-                .iter_mut(&mut self.world)
-                .find(|m| m.crew == Some(teams[0]))
-            {
-                m.joined = teams[1..].to_vec();
-            }
-        }
-        if ok {
-            self.stay_pick.clear();
-        }
-        ok
+        self.commit_crew(plan);
+        true
     }
 
     /// Садится ли отряд с этим заказом за стол брифинга (§12.541).
@@ -611,33 +570,7 @@ impl Sim {
             .iter()
             .filter_map(|&[x, y]| self.squad_at(x, y, true))
             .collect();
-        let Some((cells, extra)) = self.combo_of(&pick, &units) else {
-            return units.is_empty()
-                && pick
-                    .iter()
-                    .find(|&&(x, y)| !self.roster_of(x, y).is_empty())
-                    .is_some_and(|&(x, y)| self.launch_node(def, x, y, site));
-        };
-        // Названный свободный кот, которого свободным уже нет (ушёл, зачислен),
-        // отклоняет заявку целиком — подрезать список значило бы решать за
-        // игрока, кто пойдёт (как у `scavenge`).
-        if extra.len() != units.len() || cells.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
-            return false;
-        }
-        // Отряд на автомиссии в общую вылазку не берут (§12.400), как и в
-        // одиночную (`launch_node`).
-        if cells
-            .iter()
-            .any(|&(x, y)| self.world.resource::<AutoRaids>().of(x, y).is_some())
-        {
-            return false;
-        }
-        let mut units = self.rosters_of(&cells);
-        units.extend(extra);
-        units.sort_unstable();
-        units.dedup();
-        let aim = spot_of(site);
-        self.launch_crew(def, units, cells, aim, None)
+        self.launch_nodes_plan(def, pick, units, spot_of(site))
     }
 
     /// Кто из списка уйдёт прямо сейчас — сущность и клетка (§12.70).
@@ -755,46 +688,23 @@ impl Sim {
         aim
     }
 
-    /// Ворота заявки, не зависящие от состава: место, стол, известность,
-    /// заказчик, есть ли за кем идти.
-    fn launch_gate(
-        &mut self,
-        def: usize,
-        rule: &MissionRule,
-        node: Option<(i32, i32)>,
-        spot: Option<Hex>,
-        solo: bool,
-    ) -> bool {
+    /// Открыт ли заказ сам по себе — кто бы ни шёл: заказчик, место, известность,
+    /// есть ли за чем идти. Спрашивается **раньше отряда** (§12.116): чужая
+    /// немилость сама не пройдёт, а занятый отряд освободится.
+    fn order_gate(&mut self, def: usize, rule: &MissionRule) -> Result<(), Refusal> {
+        // Заказчик должен с базой разговаривать (§12.43). Известность решает,
+        // дорос ли ты вообще; репутация — станут ли говорить именно эти.
+        if !self.world.resource::<Standing>().covers(&rule.needs) {
+            return Err("trust");
+        }
+        // Обычный заказ на заражённом участке закрыт, и это вся цена
+        // бездействия (§12.198): игрок теряет возможности, а не котов.
         if !order_is_clear(
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             rule,
         ) {
-            return false;
-        }
-        // Отряд идёт любого размера (§12.522): предел заказа меряет работников,
-        // а прочие ждут рядом.
-        // Одиночка (§12.349) слота не просит: стола у него нет. Второй на тот же
-        // заказ разом не уходит — двух вылазок по одному заказу не бывает (§12.59).
-        //
-        // **Кроме «Пошарить рядом»** (§12.363): туда ходят разом и отряды, и
-        // свободные коты, сколько угодно вылазок, — предел у заказа один на
-        // всех, по сумме **работников** (`nearby_room`, §12.522): мест нет —
-        // отказ, осталось меньше отряда — прочие подождут рядом.
-        // Названный стол выбран раньше — своим отрядом на правиле он и занят.
-        let taken = if node.is_some() {
-            self.raids_running()
-        } else {
-            self.tables_busy()
-        };
-        if !solo && taken >= self.node_count() {
-            return false;
-        }
-        match self.nearby_room(def) {
-            Some(0) => return false,
-            Some(_) => {}
-            None if self.order_taken(def, rule, spot, None) => return false,
-            None => {}
+            return Err("blight");
         }
         // Известность — ворота: за дело, о котором ещё не слышали, не берутся,
         // сколько бы сильным ни был отряд (§12.24). Технология — тем же
@@ -805,31 +715,60 @@ impl Sim {
             self.world.resource::<BaseMap>(),
             self.world.resource::<Raids>(),
         ) {
-            return false;
+            return Err("fame");
         }
         // Однократный заказ после успеха больше не существует (§12.260), как и
-        // вычищенное место (§12.546).
-        if self.raid_is_idle(def, rule) {
-            return false;
+        // вычищенное место (§12.546). За своим идут, только пока есть за кем
+        // (§12.40): пленных в отряд при этом не берут — они `Away`.
+        // Зачистке без очага, логова или жилы идти некуда (§12.199).
+        let aimless = rule.targeted()
+            && targets_of(
+                self.world.resource::<MissionRules>(),
+                self.world.resource::<SiteRules>(),
+                self.world.resource::<Blights>(),
+                self.world.resource::<Lairs>(),
+                self.world.resource::<Veins>(),
+                def,
+            )
+            .is_empty();
+        if aimless || self.raid_is_idle(def, rule) || rule.rescue && !self.has_captive() {
+            return Err("none");
         }
-        // Вторые ворота: заказчик должен с базой разговаривать (§12.43).
-        // Известность решает, дорос ли ты вообще; репутация — станут ли с тобой
-        // говорить именно эти. Отказ молчаливый, как и на нехватку известности:
-        // причину игрок читает в панели, где её называет словом `RaidSnap`.
-        if !self.world.resource::<Standing>().covers(&rule.needs) {
-            return false;
-        }
-        // За своим идут, только пока есть за кем (§12.40). Вылазка с `rescue`
-        // без пленного — это вылазка без цели: добычи у неё нет, а вернуть ей
-        // некого. Пленных в отряд при этом не берут — но отдельной проверки на
-        // это нет и не нужно: пленный `Away`, а ушедших список уже отсекает.
-        if rule.rescue && !self.has_captive() {
-            return false;
-        }
-        true
+        Ok(())
     }
 
-    /// Кто идёт по заявке. `None` — этим составом нельзя.
+    /// Найдётся ли заявке место: стол и сам заказ. От состава не зависит.
+    fn slot_gate(
+        &mut self,
+        def: usize,
+        rule: &MissionRule,
+        node: Option<(i32, i32)>,
+        spot: Option<Hex>,
+        solo: bool,
+    ) -> Result<(), Refusal> {
+        // Одиночка (§12.349) слота не просит: стола у него нет.
+        // Названный стол выбран раньше — своим отрядом на правиле он и занят.
+        if !solo && node.is_none() {
+            let lack = self.table_lack();
+            if !lack.is_empty() {
+                return Err(lack);
+            }
+        }
+        if !solo && self.raids_running() >= self.node_count() {
+            return Err("tables");
+        }
+        // Второй на тот же заказ разом не уходит (§12.59). **Кроме «Пошарить
+        // рядом»** (§12.363): туда ходят сколько угодно вылазок, а предел один
+        // на всех, по сумме **работников** (`nearby_room`, §12.522): мест нет —
+        // отказ, осталось меньше отряда — прочие подождут рядом.
+        match self.nearby_room(def) {
+            Some(0) => Err("room"),
+            None if self.order_taken(def, rule, spot, None) => Err("taken"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Кто идёт по заявке.
     fn launch_party(
         &mut self,
         def: usize,
@@ -838,7 +777,7 @@ impl Sim {
         node: Option<(i32, i32)>,
         spot: Option<Hex>,
         solo: bool,
-    ) -> Option<Party> {
+    ) -> Result<Party, Refusal> {
         // **Идут все, кто готов; неготовые остаются дома** (§12.70). До §12.70
         // список требовалось иметь ровно по составу, и любой неготовый отменял
         // вылазку целиком — то есть один невыносливый кот держал свою бригаду на
@@ -869,6 +808,11 @@ impl Sim {
         } else {
             self.ready_crew(units)
         };
+        if crew.is_empty() {
+            // Названы, но никого не поднять: спят при «Беречь себя» или ранены.
+            // Свободных заявка, в отличие от группы, не ждёт (§12.70).
+            return Err(if units.is_empty() { "empty" } else { "rest" });
+        }
         // Кот, уже взятый на вылазку, идёт на неё (§12.349); кота группы отсеяла
         // команда (`scavenge`). Названный занятый отклоняет заявку целиком: подрезать список значило бы решать за
         // игрока, кто пойдёт.
@@ -877,7 +821,7 @@ impl Sim {
                 .iter()
                 .any(|&(e, _)| self.world.get::<Squad>(e).is_some())
         {
-            return None;
+            return Err("busy");
         }
         // Кого трогать нельзя: спящего заявка не будит (§12.51), раненого не
         // поднимает (§12.37). Им хватает записи в отряд — маршрут проложит
@@ -896,13 +840,13 @@ impl Sim {
         let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
         let workers = self.workers_of(&cats, def, None);
         if workers.len() < need {
-            return None;
+            return Err("few");
         }
         // Возможности отряда (§12.260): заказ спрашивает не кота по имени, а
         // то, что отряд несёт, — тем же `crew_traits`, каким снимок называет
         // недостающее.
         if !self.traits_of(&workers).covers(rule.abilities) {
-            return None;
+            return Err("lacks");
         }
         // Бодрость (§12.514): кому не хватит на дорогу и плату заказа, сперва
         // выспится — отряд подождёт (`Mission::rest`); а кому не хватит и
@@ -913,9 +857,9 @@ impl Sim {
             .iter()
             .any(|(_, r)| matches!(r, Readiness::Never(_)))
         {
-            return None;
+            return Err("tired");
         }
-        Some(Party {
+        Ok(Party {
             crew,
             ready,
             cats,
@@ -923,6 +867,7 @@ impl Sim {
         })
     }
 
+    /// Заявка списком котов, мимо групп: сюжет, автовыход и тесты.
     pub(crate) fn launch_at(
         &mut self,
         def: usize,
@@ -931,40 +876,47 @@ impl Sim {
         asked: Option<Hex>,
         solo: bool,
     ) -> bool {
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+        let Ok(plan) = self.sortie_plan(def, &units, node, asked, solo) else {
             return false;
         };
+        self.commit(plan);
+        true
+    }
+
+    /// Все ворота заявки разом, мир не меняя: готовая вылазка или тег отказа.
+    fn sortie_plan(
+        &mut self,
+        def: usize,
+        units: &[String],
+        node: Option<(i32, i32)>,
+        asked: Option<Hex>,
+        solo: bool,
+    ) -> Result<Sortie, Refusal> {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Err("none");
+        };
+        self.order_gate(def, &rule)?;
         // **Без стола — только рядом с базой** (§12.367): свободные коты идут на
         // заказы рядом с базой, сюжетный «один» — названный кот; дальние —
         // только отрядом из-за стола брифинга. И наоборот: на «приходи один»
         // отряд не ведут.
-        if solo && !rule.free_may_go(&units) {
-            return false;
+        if rule.alone.is_some() && !(solo && rule.free_may_go(units)) {
+            return Err("alone");
         }
-        if !solo && rule.alone.is_some() {
-            return false;
+        if solo && !rule.free_may_go(units) {
+            return Err("notable");
         }
-        let aim = self.launch_aim(def, &rule, asked);
-        // Ворота места, и их двое — по одному на каждый вид заказа (§12.198).
+        // Двери нет — собираться незачем: из-за стола отряд не выйдет никогда.
+        if self.exit_cells_of().is_empty() {
+            return Err("exit");
+        }
         // Заказ на зачистку без цели — это заказ, которого нет: очаг зачистили,
-        // пока отряд собирался, и идти больше некуда. Обычный заказ на
-        // заражённом участке закрыт, и это вся цена бездействия: игрок теряет
-        // возможности, а не котов.
-        let Some((aim, spot)) = aim else {
-            return false;
+        // пока отряд собирался, и идти больше некуда.
+        let Some((aim, spot)) = self.launch_aim(def, &rule, asked) else {
+            return Err("none");
         };
-        if !self.launch_gate(def, &rule, node, spot, solo) {
-            return false;
-        }
-        let Some(Party {
-            crew,
-            ready,
-            cats,
-            workers,
-        }) = self.launch_party(def, &rule, &units, node, spot, solo)
-        else {
-            return false;
-        };
+        self.slot_gate(def, &rule, node, spot, solo)?;
+        let party = self.launch_party(def, &rule, units, node, spot, solo)?;
 
         // Место брифинга, которое держит этот слот, — дом отряда (§12.279).
         // Свободное берётся в порядке обхода карты, то есть детерминированно
@@ -978,19 +930,208 @@ impl Sim {
             None if solo => {
                 let map = self.world.resource::<BaseMap>();
                 let tiles = self.world.resource::<TileRules>();
-                match nearest_exit(map, tiles, crew[0].1) {
-                    Some(gate) => gate,
-                    None => return false,
-                }
+                nearest_exit(map, tiles, party.crew[0].1).ok_or("exit")?
             }
-            None => match self.free_node_cell(None) {
-                Some(spot) => spot,
-                None => return false,
-            },
+            None => self.free_node_cell(None).ok_or("tables")?,
         };
+        Ok(Sortie {
+            def,
+            node,
+            solo,
+            aim,
+            spot,
+            key: self.crew_key,
+            joined: Vec::new(),
+            ruled: false,
+            party,
+        })
+    }
+
+    /// Ворота заявки группами и свободными котами: стол и `sortie_plan`. Без
+    /// групп — вылазка свободных котов.
+    pub(super) fn crew_plan(
+        &mut self,
+        def: usize,
+        units: &[String],
+        teams: &[(i32, i32)],
+        aim: Option<Hex>,
+        table: Option<(i32, i32)>,
+    ) -> Result<Sortie, Refusal> {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Err("none");
+        };
+        self.order_gate(def, &rule)?;
+        // Рядом с базой стол не нужен и группе (§12.541): прямо к шлюзу. Не
+        // нужен он и сюжетному одиночке (§12.367).
+        let alone = teams.is_empty() && rule.free_may_go(units);
+        let table = if rule.needs_table() && !alone {
+            // Отряд на автоповторе садится за свой стол, прочие — за свободный.
+            let from = self.node_crew(units).first().map(|&(_, at)| at);
+            match table.or_else(|| self.free_node_cell(from)) {
+                Some(table) => Some(table),
+                None if self.node_count() == 0 => return Err("notable"),
+                None => return Err("tables"),
+            }
+        } else {
+            None
+        };
+        self.crew_key = teams.first().copied();
+        let plan = self.sortie_plan(def, units, table, aim, table.is_none());
+        self.crew_key = None;
+        plan.map(|plan| Sortie {
+            joined: teams.iter().skip(1).copied().collect(),
+            ..plan
+        })
+    }
+
+    /// Ворота заявки одной группы (`launch_node`).
+    fn node_plan(
+        &mut self,
+        def: usize,
+        x: i32,
+        y: i32,
+        aim: Option<Hex>,
+    ) -> Result<Sortie, Refusal> {
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Err("none");
+        };
+        self.order_gate(def, &rule)?;
+        if !self.node_is_free(x, y) {
+            return Err("busy");
+        }
+        // **Заказ назначается отряду, а не готовым лапам** (§12.191, сужает
+        // §12.148): неготовый кот не отменяет решение игрока, а откладывает
+        // уход. Правило автовылазки ждёт готовности по-прежнему (`squad_is_fit`):
+        // оно решает без присмотра и занимало бы слот на всё время сна.
+        let Some(auto) = self.world.resource::<AutoRaids>().rule(x, y).cloned() else {
+            let units = self.roster_of(x, y);
+            return self.crew_plan(def, &units, &[(x, y)], aim, None);
+        };
+        // Отряд на автомиссии расписан (§12.400): на **другой** заказ его не
+        // отпускают, пока игрок сам не снял правило. Свой заказ правила не
+        // держит: группа уходит со своим отрядом и своим столом (§12.525) —
+        // «сходите прямо сейчас» состава не меняет.
+        if auto.def != def {
+            return Err("auto");
+        }
+        self.rule_plan(&auto, aim)
+    }
+
+    /// Ворота общей заявки (`launch_nodes`).
+    fn nodes_plan(
+        &mut self,
+        def: usize,
+        pick: &[(i32, i32)],
+        units: &[String],
+        aim: Option<Hex>,
+    ) -> Result<Sortie, Refusal> {
+        let Some((cells, extra)) = self.combo_of(pick, units) else {
+            // Названные свободными уже не свободны.
+            if !units.is_empty() {
+                return Err("busy");
+            }
+            let one = pick
+                .iter()
+                .copied()
+                .find(|&(x, y)| !self.roster_of(x, y).is_empty());
+            return match one {
+                Some((x, y)) => self.node_plan(def, x, y, aim),
+                None => self.crew_plan(def, &[], &[], aim, None),
+            };
+        };
+        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+            return Err("none");
+        };
+        self.order_gate(def, &rule)?;
+        // Названный свободный кот, которого свободным уже нет (ушёл, зачислен),
+        // отклоняет заявку целиком — подрезать список значило бы решать за
+        // игрока, кто пойдёт.
+        if extra.len() != units.len() || cells.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
+            return Err("busy");
+        }
+        // Отряд на автомиссии в общую вылазку не берут (§12.400), как и в
+        // одиночную.
+        let rules = self.world.resource::<AutoRaids>();
+        if cells.iter().any(|&(x, y)| rules.of(x, y).is_some()) {
+            return Err("auto");
+        }
+        let mut units = self.rosters_of(&cells);
+        units.extend(extra);
+        units.sort_unstable();
+        units.dedup();
+        self.crew_plan(def, &units, &cells, aim, None)
+    }
+
+    fn launch_nodes_plan(
+        &mut self,
+        def: usize,
+        pick: Vec<(i32, i32)>,
+        units: Vec<String>,
+        aim: Option<Hex>,
+    ) -> bool {
+        let Ok(plan) = self.nodes_plan(def, &pick, &units, aim) else {
+            return false;
+        };
+        self.commit_crew(plan);
+        true
+    }
+
+    /// Почему группа `(x, y)` не пойдёт на заказ — тегом для снимка; пусто —
+    /// пойдёт. Те же ворота, что у `launch_node` (инвариант 14).
+    ///
+    /// Теги по старшинству — сперва то, что чинит решение игрока (§12.116):
+    /// `trust` · `blight` · `fame` · `none` (идти не за чем) · `busy` · `auto` ·
+    /// `notable` · `tables` · `alone` · `exit` · `room` · `taken` · `empty` ·
+    /// `rest` · `few` · `lacks` · `tired`.
+    pub(crate) fn node_gate(&mut self, def: usize, x: i32, y: i32, aim: Option<Hex>) -> Refusal {
+        self.node_plan(def, x, y, aim).err().unwrap_or_default()
+    }
+
+    /// То же для общей вылазки групп `pick` и свободных котов `units`; без групп —
+    /// для одних свободных («Окрестности»).
+    pub(crate) fn nodes_gate(
+        &mut self,
+        def: usize,
+        pick: &[(i32, i32)],
+        units: &[String],
+        aim: Option<Hex>,
+    ) -> Refusal {
+        (self.nodes_plan(def, pick, units, aim).err()).unwrap_or_default()
+    }
+
+    /// Записать заявку групп: разовый выбор «кто остаётся дома» истрачен.
+    pub(super) fn commit_crew(&mut self, plan: Sortie) {
+        let ruled = plan.ruled;
+        self.commit(plan);
+        if !ruled {
+            self.stay_pick.clear();
+        }
+    }
+
+    /// Завести вылазку по готовой заявке: ворота уже пройдены.
+    fn commit(&mut self, plan: Sortie) {
+        let Sortie {
+            def,
+            node,
+            solo,
+            aim,
+            spot,
+            key: lead,
+            joined,
+            ruled,
+            party:
+                Party {
+                    crew,
+                    ready,
+                    cats,
+                    workers,
+                },
+        } = plan;
         let workers = self.workers_field(&cats, &workers);
-        self.worker_pick.remove(&def);
-        let part = match self.crew_key {
+        if !ruled {
+            self.worker_pick.remove(&def);
+        }
+        let part = match lead {
             Some(_) => None,
             None => self.part_of(&cats),
         };
@@ -1015,8 +1156,8 @@ impl Sim {
             abilities: 0,
             gather: 0,
             solo,
-            crew: self.crew_key,
-            joined: Vec::new(),
+            crew: lead,
+            joined,
             part,
             workers,
             drained: 0,
@@ -1035,7 +1176,7 @@ impl Sim {
         self.muster_crew(mission_e, crew, &ready);
         // Без стола дежурного не зовут (§12.468), но своего радиста группы
         // сбор ждёт и там (§12.541).
-        let key = self.crew_key.unwrap_or(node);
+        let key = lead.unwrap_or(node);
         if !solo || self.has_operator(key) {
             self.summon_operators(key);
         }
@@ -1045,7 +1186,6 @@ impl Sim {
         // Прогоняется сразу, а не следующим тиком: без маршрута взятый кот
         // выглядел бы свободным для раздатчиков, стоящих в цепочке раньше.
         let _ = self.world.run_system_once(gather_squad);
-        true
     }
 
     /// Записать котов в вылазку (§12.191, §12.498): всех — в отряд, готовых —

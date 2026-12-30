@@ -81,7 +81,7 @@ impl Sim {
     }
 
     /// Найдётся ли стол ещё одной вылазке: `notable` · `tables`, пусто — да.
-    fn table_lack(&mut self) -> &'static str {
+    pub(super) fn table_lack(&mut self) -> &'static str {
         if self.node_count() == 0 {
             "notable"
         } else if self.tables_busy() >= self.node_count() {

@@ -1,13 +1,12 @@
 // Панели «Вылазки» и «В плену».
 
 import { onPanelClick } from "../ui/dom.js";
-import { NEARBY_X, raidDone, setRunning } from "../hq/state.js";
+import { NEARBY_X } from "../hq/state.js";
 import { openRaidWindow } from "../hq/window.js";
 import { captives, exits, meta, raids } from "../state.js";
 import { esc, scaleText } from "../ui/text.js";
 import {
   raidHead,
-  raidKey,
   sceneRaid,
   tripGains,
   tripMark,
@@ -59,13 +58,6 @@ export function renderCaptivePanel() {
 // складывать нечего — у каждого своё имя заказа, свой срок и своя репутация.
 export function renderMissionPanel(list) {
   const raidsOut = (list ?? []).filter((m) => !sceneRaid(m));
-  // Идущие вылазки — по заказу, а не по счёту: кнопка гасится именно у своей
-  // (§12.59). У зачистки ключ — заказ и очаг (§12.315): в разные очаги идут
-  // разные отряды, и занят только тот, куда уже пошли.
-  // Отработавшие заказа не держат (§12.563).
-  setRunning(new Set(
-    raidsOut.filter((m) => !raidDone(m)).map((m) => raidKey(m.def, m.spot)),
-  ));
   // Ноль гаражей — ноль отрядов, и панели нет вовсе: это «выйти некуда»,
   // и говорит об этом дверь «Вылазки» (§12.166), а не пустая панель.
   // «Пошарить рядом» (§12.349) стоит в панели той же строкой, что вылазка

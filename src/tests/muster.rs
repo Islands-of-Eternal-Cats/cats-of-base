@@ -131,10 +131,11 @@ fn the_door_is_chosen_only_once_everyone_is_seated() {
 #[test]
 fn without_a_door_the_squad_waits_at_the_table() {
     let mut sim = hall();
-    sim.force_tile(NEAR.0, NEAR.1, 0);
-    sim.force_tile(FAR.0, FAR.1, 0);
     let def = sim.set_mission(2, 30, &[]);
     assert!(sim.launch(def, squad(&["a", "b"])));
+    // Двери снесли уже после заявки: без них её не приняли бы (§12.621).
+    sim.force_tile(NEAR.0, NEAR.1, 0);
+    sim.force_tile(FAR.0, FAR.1, 0);
 
     sim.tick_n(200);
     assert!(!sim.is_away("a") && !sim.is_away("b"), "уйти некуда");
