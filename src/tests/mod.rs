@@ -6,6 +6,7 @@
 //! а не юнит-тестом функции. Мир собирается из ASCII-схем (`sim_from`), минуя
 //! YAML; общие хелперы — в этом файле, сами тесты разложены по механикам.
 
+mod addons;
 mod bins;
 mod blights;
 mod captivity;
@@ -347,6 +348,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         // Схема собрана мимо YAML, рулсета за ней нет — отпечатывать нечего.
         // Тесты сохранения работают на боевом `core.yaml`, где он настоящий.
         ruleset: 0,
+        addons: Vec::new(),
         worker_pick: std::collections::BTreeMap::new(),
         nearby_pick: Vec::new(),
         stay_pick: Vec::new(),

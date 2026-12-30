@@ -1,5 +1,5 @@
 {
-    "version": 0, "ruleset": 7, "build": "",
+    "version": 0, "ruleset": 7, "build": "", "addons": ["mana"],
     "map": {
         "width": 2, "height": 2, "cells": [0, 1, -1, 2], "version": 5,
         "ever": [true, true, true, false, true]

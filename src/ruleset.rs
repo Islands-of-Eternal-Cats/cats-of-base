@@ -14,6 +14,10 @@ use crate::hex::{Hex, hex_adjacent};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Ruleset {
+    /// Какие аддоны вписаны в этот текст (§12.639). В `core.yaml` раздела нет: его
+    /// ставит склейка (`addons::merge`), и отсюда набор берёт сохранение.
+    #[serde(default)]
+    pub(crate) addons: Vec<String>,
     pub(crate) grid: GridDef,
     #[serde(default)]
     pub(crate) items: Vec<ItemDef>,
@@ -201,6 +205,7 @@ pub(crate) struct GridDef {
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TileDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -444,6 +449,7 @@ pub(crate) struct TileDef {
 /// Кого посадить за тему, рулсет не описывает: исполнителя берёт симуляция —
 /// но только из тех, кому хватает «Науки» (§12.26).
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ResearchDef {
     /// Он же имя технологии на выходе: у темы и результата одно имя.
     pub(crate) id: String,
@@ -502,6 +508,7 @@ pub(crate) struct ResearchDef {
 /// и **допуска по навыку здесь нет** — рецепт открывает технология, а «Ремесло»
 /// только ускоряет работу.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RecipeDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -536,6 +543,7 @@ pub(crate) struct RecipeDef {
 /// ядро (`reveal`), а не интерфейс, — иначе «повреждённые данные» это просто
 /// непоказанный текст, лежащий в JS.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct EventDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -619,6 +627,7 @@ pub(crate) struct AutomationDef {
 /// (`GoalTest`) — произвольного предиката в YAML нет и не будет.
 /// Способ достижения рулсет не описывает: игрок ищет его сам, в этом вся затея.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GoalDef {
     pub(crate) id: String,
     /// Название достижения: именное и в прошедшем смысле.
@@ -952,6 +961,21 @@ pub(crate) struct MissionDef {
 }
 
 impl Ruleset {
+    /// Разобрать текст рулсета и сверить записи между собой. Одно чтение на мир и на
+    /// проверку аддона (§12.639).
+    ///
+    /// Дорогу участка считают гексы (§12.491), а заказ на участке берёт её у участка
+    /// (§12.292): прокладываем здесь, до того, как заказ прочтут правила и палитра
+    /// `meta`, — иначе вид и ядро увидели бы разные числа.
+    pub(crate) fn read(yaml: &str) -> Result<Ruleset, String> {
+        let mut rs: Ruleset =
+            serde_yaml::from_str(yaml).map_err(|e| format!("ruleset parse error: {e}"))?;
+        (rs.check_orders()).map_err(|e| format!("ruleset missions: {e}"))?;
+        (rs.check_meters()).map_err(|e| format!("ruleset meters: {e}"))?;
+        rs.lay_roads().map_err(|e| format!("ruleset roads: {e}"))?;
+        Ok(rs)
+    }
+
     /// Цена гексов карты (§12.602): по дорогам участков (`at` и `road`) —
     /// `outskirts.road`, прочие обычные.
     pub(crate) fn ground(&self) -> Ground {
@@ -1170,6 +1194,7 @@ pub(crate) struct PrologueDef {
 /// вся разница между картой и списком: список хранил заказы, карта хранит
 /// места, и заказы у мест приходят и уходят.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SiteDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1400,6 +1425,7 @@ pub(crate) struct PlaceRankDef {
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PlaceSeedDef {
     pub(crate) at: Hex,
     pub(crate) rank: i32,
@@ -1441,6 +1467,7 @@ pub(crate) struct PlaceLookDef {
 /// типа», а конкретный кот со своей биографией: нанимается один раз и приходит
 /// уже умеющим — ровно тот «навык из найма», который предсказал §12.18.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RecruitDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1495,6 +1522,7 @@ pub(crate) struct RecruitDef {
 /// в этом индексе ложью. Порядок записей `structures:` — свой индекс, и ходит
 /// он только в командах постройки.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StructureDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1556,6 +1584,7 @@ pub(crate) struct StockDef {
 /// Предмет. Порядок записей `items:` — индекс, который лежит в кучах, в лапах
 /// и в ценах тайлов и уходит в снапшот (§12.21).
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ItemDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1692,6 +1721,7 @@ pub(crate) struct UnitDef {
 /// Возможность отряда (§12.260): тег, который снаряжение вешает на весь отряд.
 /// Порядок записей — индекс; в правилах от неё остаётся бит маски.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AbilityDef {
     pub(crate) id: String,
     /// Слово, которым вид называет недостающее: «нужен сбор образцов».
@@ -1707,6 +1737,7 @@ pub(crate) struct AbilityDef {
 /// Перк: коту он выдаётся по `id` в `units:`, здесь лежит только подпись для
 /// интерфейса. Эффект перка знает код — как и у `cost`/`capacity` у тайлов.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PerkDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1728,6 +1759,7 @@ pub(crate) struct PerkDef {
 /// он лежит в `Skills::xp` и уходит в снапшот. Код обращается к навыку по `id`,
 /// поэтому записи можно переставлять, но не переименовывать.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SkillDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1765,6 +1797,7 @@ pub(crate) struct SkillDef {
 /// Что фракция делает, знает не она, а вылазка: `patron`, `against` и
 /// `standing` у записи в `missions:`. Здесь только подпись, цвет и предел.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FactionDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1883,6 +1916,7 @@ impl From<PriceRaw> for PriceDef {
 /// Что параметр делает, знает не он, а навык: `stat` + `demands` у записи в
 /// `skills:`. Здесь только подпись — как у перка.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StatDef {
     pub(crate) id: String,
     #[serde(default)]

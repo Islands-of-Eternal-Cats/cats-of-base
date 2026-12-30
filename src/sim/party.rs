@@ -79,7 +79,8 @@ impl Sim {
     /// Снять снимок партии (§12.45). Наружу — JSON-текст: главный поток кладёт
     /// его в `localStorage` или отдаёт файлом, воркеру хранить нечем.
     pub fn save(&self) -> Result<String, JsValue> {
-        let file = capture(&self.world, self.ruleset);
+        let mut file = capture(&self.world, self.ruleset);
+        file.addons = self.addons.clone();
         serde_json::to_string(&file)
             .map_err(|e| JsValue::from_str(&format!("save serialize error: {e}")))
     }
@@ -92,6 +93,29 @@ impl Sim {
     /// снимка от другого контента дала бы не ошибку, а тихо другой мир.
     pub fn load(ruleset_yaml: &str, save_json: &str) -> Result<Sim, JsValue> {
         Sim::load_from(ruleset_yaml, save_json).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Какие аддоны нужны этому сохранению (§12.639). Спрашивают до `load`: из них
+    /// собирают рулсет. У нечитаемого файла набор пуст, а отказ назовёт сам `load`.
+    pub fn addons_of(save_json: &str) -> Vec<String> {
+        crate::addons::of_save(save_json)
+    }
+
+    /// Рулсет с аддонами: `ids[i]` — папка, `texts[i]` — её `addon.yaml`. Пустой набор
+    /// возвращает текст как есть, и сохранения без аддонов остаются верны.
+    pub fn with_addons(
+        core: &str,
+        ids: Vec<String>,
+        texts: Vec<String>,
+    ) -> Result<String, JsValue> {
+        let set: Vec<_> = ids.into_iter().zip(texts).collect();
+        crate::addons::merge(core, &set).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Строка аддона для меню: имя, пояснение и ошибка, с которой его не включить.
+    pub fn addon_card(core: &str, id: &str, text: &str) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&crate::addons::card(core, id, text))
+            .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// Отладочный журнал команд — «как игрок дошёл до такого состояния»

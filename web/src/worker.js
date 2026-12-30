@@ -76,13 +76,61 @@ let structStale = true;
 // Текст рулсета нужен и после старта: из него собирается и новая партия, и
 // загруженная — правил в снимке нет и быть не должно (§12.45).
 let yamlText = null;
+// Аддоны (§12.639): тексты и строки меню. Набор партии называет игрок в меню или само
+// сохранение, а склеивает его с рулсетом ядро.
+let addons = [];
 let sinceSave = 0;
 let lastSaveAt = 0;
 // Менялся ли мир с последнего снимка. Без этого вкладка, забытая на паузе,
 // переписывала бы одно и то же каждые двадцать секунд до конца времён.
 let dirty = false;
 
-function announce() {
+/// Файл из `assets/`; нет его — пустая строка. Дев-сервер на чужой путь отвечает
+/// страницей игры, поэтому HTML — тоже «нет файла».
+async function asset(path) {
+  try {
+    const r = await fetch(`${import.meta.env.BASE_URL}${path}`);
+    const html = (r.headers.get("content-type") ?? "").includes("text/html");
+    return r.ok && !html ? await r.text() : "";
+  } catch {
+    return "";
+  }
+}
+
+/// Прочесть аддоны из списка `addons/index.json`. Беда с ними игру не роняет: без
+/// списка их просто нет, а сломанный стоит в меню с причиной.
+async function loadAddons() {
+  let ids = [];
+  try {
+    ids = JSON.parse((await asset("addons/index.json")) || "[]");
+  } catch (err) {
+    console.error("addons/index.json", err);
+  }
+  return Promise.all(
+    ids.map(async (id) => {
+      const [text, wiki] = await Promise.all([
+        asset(`addons/${id}/addon.yaml`),
+        asset(`addons/${id}/wiki.md`),
+      ]);
+      const card = text
+        ? Sim.addon_card(yamlText, id, text)
+        : { id, label: id, hint: "", error: "файл addon.yaml не загрузился" };
+      return { id, text, wiki, card };
+    }),
+  );
+}
+
+/// Рулсет с этим набором аддонов. Чего в игре нет, то названо ошибкой.
+function rulesWith(ids) {
+  const set = ids.map((id) => {
+    const a = addons.find((x) => x.id === id);
+    if (!a?.text) throw new Error(`нужен аддон «${id}», а в игре его нет`);
+    return a;
+  });
+  return Sim.with_addons(yamlText, ids, set.map((a) => a.text));
+}
+
+function announce(ids) {
   lastMapVersion = sim.map_version();
   sinceSave = 0;
   lastSaveAt = performance.now();
@@ -99,6 +147,9 @@ function announce() {
     tickMs: SIM_DT_MS,
     // Метка сборки ядра (§12.467): по ней сверяют, на каком коде снят сейв.
     build: Sim.build_id(),
+    addons: addons.map((a) => a.card),
+    // Статьи справочника от аддонов этой партии.
+    addonWiki: ids.map((id) => addons.find((a) => a.id === id).wiki),
   });
 }
 
@@ -107,8 +158,9 @@ async function boot() {
   yamlText = await (
     await fetch(`${import.meta.env.BASE_URL}rulesets/core.yaml`)
   ).text();
+  addons = await loadAddons();
   sim = new Sim(yamlText);
-  announce();
+  announce([]);
   last = performance.now();
   loop();
 }
@@ -437,9 +489,10 @@ onmessage = (e) => {
     // Отказ — это чужая версия формата или чужой рулсет, и он именно отказ:
     // молча загруженная чужая партия была бы тихо другим миром.
     try {
-      sim = Sim.load(yamlText, m.json);
+      const ids = Sim.addons_of(m.json);
+      sim = Sim.load(rulesWith(ids), m.json);
       live = true;
-      announce();
+      announce(ids);
     } catch (err) {
       postMessage({
         type: "loadFailed",
@@ -452,7 +505,14 @@ onmessage = (e) => {
     // свободная игра. Ставится до первого тика и дальше не меняется.
     // Сид партии (§12.619) бросает вид, один раз: ядро случайности не знает.
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    sim = Sim.new_game(yamlText, m.mode === "challenge", seed);
+    const ids = m.addons ?? [];
+    try {
+      sim = Sim.new_game(rulesWith(ids), m.mode === "challenge", seed);
+    } catch (err) {
+      // Порознь аддоны проверены при старте, а вместе могут и не сойтись (§12.639).
+      postMessage({ type: "newFailed", message: String(err?.message || err) });
+      return;
+    }
     live = true;
     // Обжитая база (§12.501): пролог проходит автопилот ядра, порциями — между
     // ними главный поток рисует полоску. Тиков воркера в это время нет: цикл
@@ -462,7 +522,7 @@ onmessage = (e) => {
         postMessage({ type: "settling", share: sim.settle_share() });
       }
     }
-    announce();
+    announce(ids);
   } else if (m.type === "trace" && sim) {
     postMessage({ type: "traced", text: sim.trace() });
   }

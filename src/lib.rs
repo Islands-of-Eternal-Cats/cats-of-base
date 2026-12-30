@@ -52,6 +52,7 @@
 // придётся распаковать.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
+mod addons;
 mod chance;
 mod components;
 mod crafting;

@@ -47,17 +47,64 @@ export function pickSaveFile() {
   savePicker.click();
 }
 
-/// Новая партия в режиме `free` или `challenge`. Чистит автосейв и прочитанные
-/// новости: у новой партии своя лента, а старые ключи гасили бы в ней новости,
-/// которых игрок не видел (§12.120).
+// Аддоны (§12.639): строки меню от ядра и что игрок отметил. Отметка — его настройка и
+// живёт между партиями; у идущей партии набор свой и не меняется.
+let addons = [];
+const ADDONS_KEY = "sp.addons";
+
+export function setAddons(list) {
+  addons = list;
+}
+
+function savedAddons() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(ADDONS_KEY) ?? "[]");
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+}
+
+/// Отмеченные и исправные — в порядке списка игры, а не кликов: порядок склейки
+/// решает индексы палитр.
+function pickedAddons() {
+  const on = new Set(savedAddons());
+  return addons.filter((a) => !a.error && on.has(a.id)).map((a) => a.id);
+}
+
+function toggleAddon(id) {
+  const on = new Set(pickedAddons());
+  if (!on.delete(id)) on.add(id);
+  localStorage.setItem(ADDONS_KEY, JSON.stringify([...on]));
+}
+
+/// Заказана новая партия, а мир ещё не пришёл.
+let newAsked = false;
+
+/// Мир новой партии готов: чистим автосейв и прочитанные новости прежней. У новой
+/// партии своя лента, а старые ключи гасили бы в ней новости, которых игрок не видел
+/// (§12.120). До ответа воркера стирать нельзя: партия с аддонами может не собраться.
+export function dropOldParty(ready = true) {
+  if (newAsked && ready) {
+    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(NEWS_SEEN_KEY);
+    setNewsSeen(new Set());
+  }
+  newAsked = false;
+}
+
+/// Новая партия в режиме `free` или `challenge`.
 export function startGame(mode) {
-  localStorage.removeItem(SAVE_KEY);
-  localStorage.removeItem(NEWS_SEEN_KEY);
-  setNewsSeen(new Set());
+  newAsked = true;
   // Обжитая база (§12.501) — только если пролог уже пройден и игрок выбрал
   // его пропустить: новичку раскоп и есть обучение.
   setSettleStart(prologueSkipped());
-  worker.postMessage({ type: "newGame", mode, settled: settleStart });
+  worker.postMessage({
+    type: "newGame",
+    mode,
+    settled: settleStart,
+    addons: pickedAddons(),
+  });
   hideMainMenu();
   if (settleStart) showSettling(0);
   worldAsked = true;
@@ -133,6 +180,22 @@ export function showMainMenu() {
       ),
     );
   }
+  // Аддоны (§12.639): сломанный не прячем — гасим и называем причину.
+  const picked = new Set(pickedAddons());
+  const addonRows = addons
+    .map((a) => {
+      const on = picked.has(a.id);
+      return (
+        `<button class="menu-check menu-addon${on ? " on" : ""}${a.error ? " off" : ""}" ` +
+        `role="checkbox" aria-checked="${on}" ` +
+        `${a.error ? 'aria-disabled="true" ' : ""}` +
+        `data-menu="addon" data-addon="${esc(a.id)}">` +
+        `<i class="menu-box-tick">${on ? "✓" : ""}</i>` +
+        `<div><b>${esc(a.label)}</b>` +
+        `<span>${esc(a.error ? `не включить: ${a.error}` : a.hint)}</span></div></button>`
+      );
+    })
+    .join("");
   // Без выбранного режима «Старт» погашен и называет причину (§12.53, §12.526).
   // Залит он, только когда продолжать нечего: иначе главное — «Продолжить».
   const startLook = !mode
@@ -148,6 +211,7 @@ export function showMainMenu() {
     head +
     `<div class="menu-cap">Новая игра</div>` +
     `<div role="radiogroup" aria-label="Режим новой игры">${modes.join("")}</div>` +
+    (addonRows ? `<div class="menu-cap">Аддоны</div>${addonRows}` : "") +
     start +
     `<div class="menu-sep"></div>` +
     item("load", "Загрузить файл", "снимок партии с диска", false) +
@@ -207,6 +271,12 @@ export function initMenu() {
       showMainMenu();
       // Меню собрано заново — фокус клавиатуры возвращаем на выбранный режим.
       menuEl.querySelector(`[data-menu="${act}"]`)?.focus();
+    } else if (act === "addon") {
+      const { addon } = e.target.closest("[data-addon]").dataset;
+      if (addons.find((a) => a.id === addon)?.error) return;
+      toggleAddon(addon);
+      showMainMenu();
+      menuEl.querySelector(`[data-addon="${addon}"]`)?.focus();
     } else if (act === "start") {
       const mode = menuMode();
       if (!mode) return;

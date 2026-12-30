@@ -79,7 +79,7 @@ pub(crate) const FORMAT: u32 = 75;
 /// Форма снимка, снятая с исходников: `FORMAT` и отпечаток всех типов, которые
 /// он тянет за собой. Новое число называет сам упавший сторож.
 #[cfg(test)]
-pub(crate) const SHAPE: (u32, u64) = (75, 0x5709_f0d1_a74b_bc2f);
+pub(crate) const SHAPE: (u32, u64) = (75, 0x71c4_a6ae_42da_2c1a);
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —
@@ -112,6 +112,7 @@ pub(crate) fn capture(world: &World, ruleset: u64) -> SaveFile {
         version: FORMAT,
         ruleset,
         build: BUILD.to_string(),
+        addons: Vec::new(),
         map: map_dto(world.resource::<BaseMap>()),
         state: state_dto(world),
         entities: ids

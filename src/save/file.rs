@@ -22,6 +22,10 @@ pub(crate) struct SaveFile {
     /// же, а метка в загрузке не участвует.
     #[serde(default)]
     pub(crate) build: String,
+    /// Аддоны партии по порядку склейки (§12.639): по ним рулсет собирают ещё до
+    /// загрузки. Пусто — игра без аддонов, как и у прежних файлов.
+    #[serde(default)]
+    pub(crate) addons: Vec<String>,
     pub(crate) map: MapDto,
     pub(crate) state: StateDto,
     /// Сущности в порядке возрастания их `Entity::index()`. Порядок значим:

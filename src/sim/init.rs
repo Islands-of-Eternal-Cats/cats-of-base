@@ -25,17 +25,7 @@ impl Sim {
     pub fn new(ruleset_yaml: &str) -> Result<Sim, JsValue> {
         console_error_panic_hook::set_once();
 
-        let mut rs: Ruleset = serde_yaml::from_str(ruleset_yaml)
-            .map_err(|e| JsValue::from_str(&format!("ruleset parse error: {e}")))?;
-        // Дорогу участка считают гексы (§12.491), а заказ на участке берёт её
-        // у участка (§12.292): прокладываем до того, как заказ прочтут правила
-        // и палитра `meta`, — иначе вид и ядро увидели бы разные числа.
-        rs.check_orders()
-            .map_err(|e| JsValue::from_str(&format!("ruleset missions: {e}")))?;
-        rs.check_meters()
-            .map_err(|e| JsValue::from_str(&format!("ruleset meters: {e}")))?;
-        rs.lay_roads()
-            .map_err(|e| JsValue::from_str(&format!("ruleset roads: {e}")))?;
+        let mut rs = Ruleset::read(ruleset_yaml).map_err(|e| JsValue::from_str(&e))?;
 
         let mut world = World::new();
         {
@@ -95,6 +85,7 @@ impl Sim {
             day: rs.day,
             news: rs.news,
             ruleset: fingerprint(ruleset_yaml),
+            addons: rs.addons,
             nearby_pick: Vec::new(),
             worker_pick: std::collections::BTreeMap::new(),
             stay_pick: Vec::new(),

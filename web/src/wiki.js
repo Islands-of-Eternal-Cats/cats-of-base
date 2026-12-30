@@ -37,6 +37,16 @@ const FILES = [
 // и игра обязана работать без него (файл не доехал — значков «i» просто нет).
 const articles = new Map();
 
+// Ключи, пришедшие от аддонов партии (§12.639): со сменой мира уходят.
+let addonKeys = [];
+
+/// Поставить статьи аддонов новой партии вместо прежних. Статью самой игры аддон не
+/// перекрывает: его записи новые, и ключи у них свои.
+export function setAddonArticles(texts) {
+  for (const key of addonKeys) articles.delete(key);
+  addonKeys = texts.flatMap((text) => parseFile(text));
+}
+
 let loaded = false;
 // Тексты разобраны. Отдельно от `loaded`: тот ставится в начале загрузки,
 // чтобы не грузить дважды, а этот — когда статьи уже есть.
@@ -98,8 +108,10 @@ function splitGist(lines) {
 }
 
 /// Разобрать файл раздела. Статья начинается со строки `## ключ | Заголовок`;
-/// заголовок необязателен — без него его даст палитра (`label` записи).
+/// заголовок необязателен — без него его даст палитра (`label` записи). Возвращает
+/// ключи прочитанных статей.
 function parseFile(text) {
+  const keys = [];
   let key = null;
   let title = "";
   let lines = [];
@@ -113,6 +125,7 @@ function parseFile(text) {
     const [teaser, teaserGist] =
       cut < 0 ? ["", ""] : splitGist(lines.slice(0, cut));
     const [body, gist] = splitGist(lines.slice(cut + 1));
+    keys.push(key);
     articles.set(key, { title, teaser, body, tech, gist, teaserGist });
   };
   for (const raw of text.split(/\r?\n/)) {
@@ -127,6 +140,7 @@ function parseFile(text) {
     if (key) lines.push(raw);
   }
   flush();
+  return keys;
 }
 
 /// Есть ли статья. По этому и только по этому появляется значок «i»: кнопка,

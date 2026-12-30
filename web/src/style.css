@@ -1719,6 +1719,35 @@ body.crew-dragging * {
   background: var(--accent);
   border-color: var(--accent);
 }
+/* Аддон — строкой с пояснением: выбирают его, прочитав, что он меняет (§12.639). */
+.menu-addon {
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  margin: 0 0 12px 2px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.menu-addon .menu-box-tick {
+  flex: none;
+  margin-top: 1px;
+}
+.menu-addon span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu-addon.off {
+  cursor: default;
+}
+.menu-addon.off b {
+  color: var(--muted);
+}
 .menu-info {
   display: flex;
   align-items: center;

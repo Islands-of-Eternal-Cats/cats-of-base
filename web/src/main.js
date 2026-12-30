@@ -1,7 +1,7 @@
 // Главный поток: PixiJS-рендер + ввод игрока. Логики нет — рисуем данные из воркера
 // и шлём команды (постройка тайлов, приказы движения).
 
-import { loadWiki } from "./wiki.js";
+import { loadWiki, setAddonArticles } from "./wiki.js";
 import {
   autoOpen,
   autoTidy,
@@ -31,6 +31,8 @@ import {
 import {
   gameLive,
   initMenu,
+  dropOldParty,
+  setAddons,
   setGameLive,
   setWorldAsked,
   showMainMenu,
@@ -287,6 +289,8 @@ worker.onmessage = (e) => {
     setRubbleSeen(null);
     setTeachSeen(null);
     setMeta(m.meta);
+    setAddons(m.addons ?? []);
+    setAddonArticles(m.addonWiki ?? []);
     setPaletteColors(meta.palette.map((p) => hex(p.color)));
     setItemColors((meta.items ?? []).map((i) => hex(i.color)));
     // Новая партия и поднятый снимок выделения не наследуют: панель клетки
@@ -345,6 +349,7 @@ worker.onmessage = (e) => {
     delete finaleEl.dataset.hold;
     setChallengeSeen(null);
     setChallengeDue(null);
+    dropOldParty();
     if (worldAsked) {
       setWorldAsked(false);
       setGameLive(true);
@@ -407,6 +412,14 @@ worker.onmessage = (e) => {
     setWorldAsked(false);
     showError(`Сохранение не загрузилось: ${m.message}.`);
     if (!gameLive) showMainMenu();
+  } else if (m.type === "newFailed") {
+    // Партия не собралась: прежний мир и автосейв на месте, меню возвращается.
+    hideSettling();
+    setSettleStart(false);
+    dropOldParty(false);
+    setWorldAsked(false);
+    showError(`Новая партия не собралась: ${m.message}.`);
+    showMainMenu();
   } else if (m.type === "error") {
     showError(m.message);
   }
