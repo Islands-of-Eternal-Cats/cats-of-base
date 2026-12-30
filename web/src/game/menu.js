@@ -49,11 +49,14 @@ export function pickSaveFile() {
 
 // Аддоны (§12.639): строки меню от ядра и что игрок отметил. Отметка — его настройка и
 // живёт между партиями; у идущей партии набор свой и не меняется.
+//
+// Меню показывает их только в режиме отладки (§12.641): без ключа список пуст, и
+// отмеченное раньше в новую партию не попадёт.
 let addons = [];
 const ADDONS_KEY = "sp.addons";
 
 export function setAddons(list) {
-  addons = list;
+  addons = DEBUG ? list : [];
 }
 
 function savedAddons() {
