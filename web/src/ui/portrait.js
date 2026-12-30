@@ -52,7 +52,7 @@ export function facePip(id, tips, cls = "", mark = "", attrs = "") {
   const e = (lastSnap?.entities ?? []).find((u) => u.id === id);
   const tip = [
     id,
-    e?.raid_force != null ? `сила ${e.raid_force}` : "",
+    e?.raid.force != null ? `сила ${e.raid.force}` : "",
     ...tips,
   ]
     .filter(Boolean)

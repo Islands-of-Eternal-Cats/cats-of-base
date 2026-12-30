@@ -33,13 +33,13 @@ export function renderCatPanel(entities) {
   // переживает вылазку (§12.61), то есть это свойство кота, а не его занятие.
   // Ведёт она в штаб этого гаража — дословно строка «Отряд N» в панели отрядов
   // (§12.169): там же и состав, и прогноз, и причина отказа словом.
-  const crew = nodeNameAt(e.crew_x, e.crew_y);
+  const crew = nodeNameAt(e.crew.x, e.crew.y);
   const parts = [
     '<div class="cat-head">' +
       portraitHtml(e.sprite) +
       `<div class="cat-name">${esc(e.id)}` +
       (crew
-        ? ` · <span class="raid-open raid-link" data-x="${e.crew_x}" data-y="${e.crew_y}">${esc(crew)}</span>`
+        ? ` · <span class="raid-open raid-link" data-x="${e.crew.x}" data-y="${e.crew.y}">${esc(crew)}</span>`
         : "") +
       "</div>" +
       '<button class="cat-x" data-key="cat-x" aria-label="Закрыть">×</button></div>',
@@ -79,20 +79,20 @@ export function renderCatPanel(entities) {
   // ходку кота к месту работы, ровно как §12.172 ругает пропадающую полоску.
   // Полный список навыков и потолки живут в «Личном деле».
   const inner =
-    e.training >= 0 && defs[e.training]
+    e.learn.training >= 0 && defs[e.learn.training]
       ? skillBlock(
           e,
-          defs[e.training],
-          e.training,
+          defs[e.learn.training],
+          e.learn.training,
           {
-            note: e.training_now ? undefined : "сейчас не растёт",
+            note: e.learn.training_now ? undefined : "сейчас не растёт",
             flat: true,
           },
         )
       : "";
   if (inner) {
     parts.push(
-      `<div class="cat-skill${e.training_now ? "" : " quiet"}">${inner}</div>`,
+      `<div class="cat-skill${e.learn.training_now ? "" : " quiet"}">${inner}</div>`,
     );
   } else {
     // Кот ещё ни за что не брался — говорим это словом (§12.53). Пустое место

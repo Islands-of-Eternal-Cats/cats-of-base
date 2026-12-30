@@ -55,7 +55,7 @@ export function syncUnits(snap) {
     // какой клетки, в какую и сколько тиков осталось, — а вид добавляет к
     // прогрессу долю текущего тика: тик длится 167 мс на ×1, кадр 16 мс.
     const from = { x: e.x * TILE + TILE / 2, y: e.y * TILE + TILE / 2 };
-    const to = { x: e.to_x * TILE + TILE / 2, y: e.to_y * TILE + TILE / 2 };
+    const to = { x: e.step.x * TILE + TILE / 2, y: e.step.y * TILE + TILE / 2 };
     // Шага не было — садимся на клетку. Сюда же попадают появление кота
     // (найм), возвращение с вылазки и загрузка чужого мира: клетка меняется
     // прыжком, которого ядро шагом сделать не может (только 4-сосед).
@@ -65,12 +65,12 @@ export function syncUnits(snap) {
     c.fromY = from.y;
     c.toX = to.x;
     c.toY = to.y;
-    c.stepLeft = e.step_span > 0 ? e.step_left : 0;
-    c.stepSpan = e.step_span;
-    c.stepDrag = e.step_drag;
+    c.stepLeft = e.step.span > 0 ? e.step.left : 0;
+    c.stepSpan = e.step.span;
+    c.stepDrag = e.step.drag;
     // Клетка, над которой кот стучит (из ядра: он стоит на соседней, §12.250).
-    c.workX = e.work_x ?? -1;
-    c.workY = e.work_y ?? -1;
+    c.workX = e.work.x ?? -1;
+    c.workY = e.work.y ?? -1;
     c.workDemolish = e.job === "demolish";
     // Обследование руины (§12.379) — тот же чертёж, что стройка, но кот не
     // стучит, а **разглядывает**: молоток читался ремонтом раньше ремонта.
@@ -83,7 +83,7 @@ export function syncUnits(snap) {
     c.teaching = (e.job === "teach" || briefing.has(e.id)) && !e.moving;
     // Радист в эфире покачивается тоже, но едва заметно (`teachUnit`).
     c.onAir = e.job === "relay" && !e.moving;
-    if (jump || e.step_span <= 0) {
+    if (jump || e.step.span <= 0) {
       c.x = from.x;
       c.y = from.y;
     }
@@ -118,7 +118,7 @@ export function syncUnits(snap) {
     // над клеткой выше себя**: лицом к площадке, как боковой разворот выше.
     // Остановился без дела — снова лицом: иначе кот, дошедший вверх до
     // лежанки, так и стоял бы к зрителю спиной.
-    const goingUp = e.step_span > 0 && e.to_y < e.y;
+    const goingUp = e.step.span > 0 && e.step.y < e.y;
     const workingUp = !e.moving && c.workX >= 0 && c.workY < e.y;
     const facingAway = (!!table && table.dy < 0) || goingUp || workingUp;
     const turn = partner
@@ -148,7 +148,7 @@ export function syncUnits(snap) {
     // Рисуем то, что на коте надето (§12.268): одежда (`force` у предмета) —
     // комбинезоном, прибор без силы (анализатор, пробоотборник) — на поясе.
     const napping = e.job === "rest" && !e.moving;
-    const worn = napping ? null : wornLook(e.gear);
+    const worn = napping ? null : wornLook(e.outfit.worn);
     // Дремлет (§12.52: задачи нет, а место для сна под лапами) — глаза
     // полуприкрыты: не спит, но и не работает. Ключ `nap` даёт ядро (`Busy`).
     const drowsy = e.job === "nap" && !e.moving;
@@ -158,18 +158,18 @@ export function syncUnits(snap) {
       c.body.clear();
       drawCat(c.body, c.fur, worn, c.arm, napping, drowsy, facingAway);
     }
-    c.load.visible = e.carrying > 0;
+    c.load.visible = e.load.count > 0;
     // Глиф груза — **новый узел** на смене типа, а не подмена контекста у
     // старого: `Graphics` принимает общий контекст только конструктором
     // (`new Graphics(ctx)`), а присваивание `.context` живому узлу молча
     // ничего не рисует — кот носил пустой тёмный кружок. Смена типа редка
     // (ходка целиком идёт одним предметом, инвариант 12), так что пересоздание
     // здесь ничего не стоит.
-    if (e.carrying > 0 && e.carrying_item !== c.loadItem) {
-      c.loadItem = e.carrying_item;
+    if (e.load.count > 0 && e.load.item !== c.loadItem) {
+      c.loadItem = e.load.item;
       c.loadGlyph?.destroy();
       c.loadGlyph = null;
-      const ctx = itemGlyphContext(e.carrying_item);
+      const ctx = itemGlyphContext(e.load.item);
       if (ctx) {
         const size = TILE * 0.3;
         const gl = new Graphics(ctx);
@@ -217,7 +217,7 @@ export function syncUnits(snap) {
       // Навык — задача за партой (`lesson`), а не приписка: у севшего по
       // правилу «в простое» приписки нет, и полоска рисовалась полной
       // (§12.338). Доля — та же, что в карточке парты.
-      const p = lessonFrac(e, e.lesson ?? e.study);
+      const p = lessonFrac(e, e.learn.lesson ?? e.learn.enrolled);
       // Низ, как у заказа станка (§12.96): та же дорожка-и-заливка, то же
       // место относительно фигуры — под лапами, а не над головой рядом с
       // книжкой, где стоят состояния, а не счётный прогресс.

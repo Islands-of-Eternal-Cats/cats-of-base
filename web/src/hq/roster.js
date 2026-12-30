@@ -168,7 +168,7 @@ function homeGroups() {
         n.crew.includes(e.id) && !raid.squad.includes(e.id) && !apartRaid(e),
     );
     if (!home.length) return [];
-    const force = home.reduce((a, e) => a + (e.raid_force ?? 0), 0);
+    const force = home.reduce((a, e) => a + (e.raid.force ?? 0), 0);
     return [{ n, key: `home${n.x},${n.y}`, force }];
   });
 }
@@ -373,7 +373,7 @@ function squadStats(away, raid, node, guide) {
     `<span class="stat stat-ic on${cls}" data-tip="${esc(tip)}">${statGlyph(glyph)}${text}</span>`;
   const out = [];
   const lead = (lastSnap?.entities ?? []).find((e) => e.id === guide);
-  const cut = lead?.guide_cut ?? 0;
+  const cut = lead?.raid.guide_cut ?? 0;
   if (cut > 0) {
     out.push(
       chip("guide", `−${cut} %`, `Сложность заказов −${cut} %: ведёт ${guide}`),
@@ -409,10 +409,10 @@ function homeRest(n, stays, rows) {
   const on = picks.length > 0;
   const ids = on ? picks : stays;
   const cats = (lastSnap?.entities ?? []).filter((e) => ids.includes(e.id));
-  const force = cats.reduce((a, e) => a + (e.raid_force ?? 0), 0);
+  const force = cats.reduce((a, e) => a + (e.raid.force ?? 0), 0);
   const [lead] = cats
-    .filter((e) => (e.guide_step ?? 0) > 0)
-    .sort((a, b) => b.guide_step - a.guide_step || (a.id < b.id ? -1 : 1));
+    .filter((e) => (e.raid.guide_step ?? 0) > 0)
+    .sort((a, b) => b.raid.guide_step - a.raid.guide_step || (a.id < b.id ? -1 : 1));
   const roads = cats
     .flatMap((e) => e.perks ?? [])
     .map((id) => (meta?.perks ?? []).find((p) => p.id === id)?.road ?? 0);
@@ -491,7 +491,7 @@ function crewGroups(sel) {
   // в отряд зачисляет «+», который стоит только в правке состава.
   const free = lastSnap?.free ?? [];
   const cats = (lastSnap?.entities ?? [])
-    .filter((e) => e.crew_x === -1 || apartRaid(e))
+    .filter((e) => e.crew.x === -1 || apartRaid(e))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const ctx = {
     sel,
@@ -723,18 +723,18 @@ function pickedGuide() {
     .filter(
       (e) =>
         nearbyPick.has(e.id) ||
-        (e.crew_x !== -1 &&
-          squadPicked(e.crew_x, e.crew_y) &&
-          !nodeAt(e.crew_x, e.crew_y)?.busy &&
+        (e.crew.x !== -1 &&
+          squadPicked(e.crew.x, e.crew.y) &&
+          !nodeAt(e.crew.x, e.crew.y)?.busy &&
           !crewStay.has(e.id)),
     )
     .sort(
       (a, b) =>
-        (b.guide_step ?? 0) - (a.guide_step ?? 0) ||
+        (b.raid.guide_step ?? 0) - (a.raid.guide_step ?? 0) ||
         (b.stats?.[gs] ?? 0) - (a.stats?.[gs] ?? 0) ||
         (a.id < b.id ? -1 : 1),
     );
-  const led = picked[0]?.guide_step ?? 0;
+  const led = picked[0]?.raid.guide_step ?? 0;
   return { led, guide: led > 0 ? picked[0].id : null };
 }
 
@@ -757,7 +757,7 @@ const outOf = (e) => missionsOut.find((m) => m.squad.includes(e.id));
 
 // Строка кота вне группы: свободного, специалиста или ушедшего без неё.
 function looseRow(e, { sel, free, led, guide, unfit }) {
-  const home = e.crew_x === -1 ? null : nodeAt(e.crew_x, e.crew_y);
+  const home = e.crew.x === -1 ? null : nodeAt(e.crew.x, e.crew.y);
   const note = looseWhy(e);
   // Клик по строке всегда отмечает кота идти без отряда (§12.359): зачисляет
   // только «+» в режиме правки. Раньше та же строка при выбранном отряде
@@ -862,7 +862,7 @@ function looseBox(e, { on, can, trip, home }) {
           ? "ранен"
           : outOf(e)
             ? "уже собирается на вылазку"
-            : e.post_x !== -1
+            : e.post.x !== -1
               ? "держит связь с отрядом"
               : "",
         home?.name,
@@ -908,7 +908,7 @@ function dutyGaps(home) {
     const has = cats.filter((e) => e.role === role);
     const word = has.some((e) => e.away)
       ? `${who} на вылазке`
-      : has.some((e) => e.crew_x !== -1)
+      : has.some((e) => e.crew.x !== -1)
         ? `${who} в группе`
         : none;
     return (

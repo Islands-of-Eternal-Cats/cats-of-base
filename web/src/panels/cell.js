@@ -330,8 +330,8 @@ function goingPart(parts, x, y) {
     );
     if (
       cat &&
-      cat.order_x === x &&
-      cat.order_y === y &&
+      cat.order.x === x &&
+      cat.order.y === y &&
       !(cat.x === x && cat.y === y)
     ) {
       parts.push(`<div class="cat-sub">${esc(cat.id)} уже идёт сюда</div>`);

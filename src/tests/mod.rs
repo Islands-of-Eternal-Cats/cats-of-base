@@ -420,7 +420,7 @@ impl Sim {
     }
 
     /// Клетка площадки, над которой кот работает, ровно как её видит снимок
-    /// (`EntitySnap::work_*`); `(-1, -1)` — не работает или ещё идёт.
+    /// (`EntitySnap::work`); `(-1, -1)` — не работает или ещё идёт.
     fn work_cell_of(&mut self, unit: &str) -> (i32, i32) {
         let sites: std::collections::HashMap<Entity, (i32, i32, bool)> = {
             let mut q = self.world.query::<(Entity, &Blueprint)>();

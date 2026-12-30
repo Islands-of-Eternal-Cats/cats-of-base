@@ -217,7 +217,8 @@ function buildDossier(roster) {
     const btn = mkTool("<span></span>", () => {
       if (btn.classList.contains("off")) return;
       const me = (lastSnap?.entities ?? []).find((e) => e.id === dossierAt);
-      if (me?.study === i) sendAction({ type: "unteach", id: dossierAt });
+      if (me?.learn.enrolled === i)
+        sendAction({ type: "unteach", id: dossierAt });
       else
         sendAction({
           type: "teach",
@@ -312,7 +313,7 @@ function buildDossier(roster) {
         type: "setOutfit",
         id: dossierAt,
         item: i,
-        on: !(me?.outfit ?? []).includes(i),
+        on: !(me?.outfit.want ?? []).includes(i),
       });
     });
     btn.className = "tool dos-teach";
@@ -379,9 +380,9 @@ function syncDossierGear(ui, e) {
     card.classList.toggle("open", !!b?.classList.contains("open"));
   }
   for (const { row, live, btn, def, i } of ui.gear) {
-    const worn = (e.gear ?? []).includes(i);
-    const want = (e.outfit ?? []).includes(i);
-    const gate = (e.outfit_gates ?? [])[i] ?? "";
+    const worn = (e.outfit.worn ?? []).includes(i);
+    const want = (e.outfit.want ?? []).includes(i);
+    const gate = (e.outfit.gates ?? [])[i] ?? "";
     // Незнакомую вещь не показываем, пока её нет ни на коте, ни в приписке:
     // строка про то, о чём база не знает, — отказ без причины (§12.131).
     // Чужая личная вещь (§12.256) — не выбор для этого кота: она бывает только
@@ -445,20 +446,20 @@ function kitButton(slot, item, count, html, tip, off = false) {
 }
 
 // Ячейки рюкзака в «Личном деле» (§12.499). Приписка — по ячейкам, что в
-// рюкзаке и чего не добрать — из ядра (`pack`, `kit_short`).
+// рюкзаке и чего не добрать — из ядра (`pack.has`, `pack.short`).
 function syncDossierPack(ui, e) {
-  const gates = e.kit_gates ?? [];
+  const gates = e.pack.gates ?? [];
   const items = meta.items ?? [];
   // Что вообще можно положить: в рюкзак кладётся и база это видела.
   const choices = items
     .map((def, i) => ({ def, i, gate: gates[i] ?? "pack" }))
     .filter(({ gate }) => gate !== "pack" && gate !== "unseen");
-  const kit = e.kit ?? [];
+  const kit = e.pack.want ?? [];
   const show =
     ui.packRows.length > 0 && (choices.length > 0 || kit.some(([i]) => i >= 0));
   ui.packHead.hidden = !show;
-  const have = new Map((e.pack ?? []).map(([i, n]) => [i, n]));
-  const short = new Map((e.kit_short ?? []).map(([i, n]) => [i, n]));
+  const have = new Map((e.pack.has ?? []).map(([i, n]) => [i, n]));
+  const short = new Map((e.pack.short ?? []).map(([i, n]) => [i, n]));
   ui.packRows.forEach((row, k) => {
     row.hidden = !show;
     if (!show) return;
@@ -561,7 +562,7 @@ export function syncDossier() {
 
   // Шапка: кто это, в каком отряде и чем занят прямо сейчас. Занятие берём тем
   // же `jobLabel`, что и панель, — второго словаря занятий не заводим.
-  const squad = nodeNameAt(e.crew_x, e.crew_y);
+  const squad = nodeNameAt(e.crew.x, e.crew.y);
   // Вылазка — своё, а не отряда (§12.469): кот может уйти и без отряда, и с
   // чужими. Её имя — к занятию, отряд стоит отдельно у имени.
   const raid = (lastSnap?.missions ?? []).find((m) =>
@@ -577,8 +578,8 @@ export function syncDossier() {
   setHtml(ui.name, esc(e.id) + (squad ? " · " : ""));
   setHtml(ui.squad, squad ? esc(squad) : "");
   if (squad) {
-    ui.squad.dataset.x = e.crew_x;
-    ui.squad.dataset.y = e.crew_y;
+    ui.squad.dataset.x = e.crew.x;
+    ui.squad.dataset.y = e.crew.y;
   } else {
     delete ui.squad.dataset.x;
     delete ui.squad.dataset.y;
@@ -600,7 +601,7 @@ export function syncDossier() {
 
   // Когда пришёл. Тик разворачивает в день сам вид (§12.46) — тем же
   // календарём, что и всё остальное.
-  const day = dayOf(e.joined);
+  const day = dayOf(e.record.joined);
   const now = dayOf(lastSnap?.tick ?? 0);
   setHtml(
     ui.life,
@@ -612,7 +613,7 @@ export function syncDossier() {
   for (const { row, live, btn, selfBtn, def, i } of ui.rows) {
     const s = e.skills?.[i];
     if (!s) continue;
-    const learning = e.study === i;
+    const learning = e.learn.enrolled === i;
     // Слово по тегу ворот; пустое — учить можно.
     const why = learning ? null : TEACH_WHY[s.teach];
     // Нетронутый домен прячем целиком — но **только если за партой ему не
@@ -626,7 +627,7 @@ export function syncDossier() {
     // (пробоотборник требует «Науку» 1, §12.269).
     row.hidden = s.level === 0 && s.xp === 0 && !skillOpen(i);
     if (row.hidden) continue;
-    const schooled = (e.schooled ?? []).includes(i)
+    const schooled = (e.record.schooled ?? []).includes(i)
       ? " · доучен за партой"
       : "";
     // Парта этому коту больше ничего не даёт, и дать уже не сможет: её потолок
@@ -714,15 +715,19 @@ export function syncDossier() {
   // История. Пустой её не пишем вовсе: у кота, который никуда не ходил, это
   // не ответ на вопрос, а строка про отсутствие событий — соседняя дата
   // прихода на базу уже сказала, что он новичок.
-  const been = (e.raids_done ?? [])
+  const been = (e.record.raids ?? [])
     .map((t) => `${esc(missionLabel(t.def))} ×${t.count}`)
     .join(" · ");
   const log = [];
   if (been) log.push(`Вылазок: ${been}`);
-  if (e.wounds > 0)
-    log.push(`Доходил до ранения: ${plural(e.wounds, "раз", "раза", "раз")}`);
-  if (e.captures > 0)
-    log.push(`Оставался в плену: ${plural(e.captures, "раз", "раза", "раз")}`);
+  if (e.record.wounds > 0)
+    log.push(
+      `Доходил до ранения: ${plural(e.record.wounds, "раз", "раза", "раз")}`,
+    );
+  if (e.record.captures > 0)
+    log.push(
+      `Оставался в плену: ${plural(e.record.captures, "раз", "раза", "раз")}`,
+    );
   setHtml(
     ui.log,
     log.map((line) => `<div class="cat-sub">${line}</div>`).join(""),

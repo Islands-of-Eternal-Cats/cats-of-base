@@ -110,16 +110,16 @@ export function costFacts(def, share, road = 0) {
     toll + road > 0
       ? [
           "Бодрость",
-          `−${scaleText(toll + road, "energy_max")}`,
+          `−${scaleText(toll + road, "energy")}`,
           [],
           toll > 0
-            ? `работа −${scaleText(toll, "energy_max")}` +
-              (road > 0 ? ` · дорога до −${scaleText(road, "energy_max")}` : "")
+            ? `работа −${scaleText(toll, "energy")}` +
+              (road > 0 ? ` · дорога до −${scaleText(road, "energy")}` : "")
             : "Дорога туда и домой",
         ]
       : null,
     harm > 0
-      ? ["Раны", `<span class="bad">−${scaleText(harm, "health_max")}</span>`]
+      ? ["Раны", `<span class="bad">−${scaleText(harm, "health")}</span>`]
       : null,
     // Плата своими шкалами (§12.634) — в тех же процентах, что бодрость.
     ...meterCounts(def.spends).map(([i, n]) => [

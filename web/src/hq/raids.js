@@ -47,20 +47,20 @@ function squadMissionOf(e) {
   );
 }
 
-// Вылазка, которую дежурный подхватил уже в поле (§12.515): ключ — `pick_x/y`.
+// Вылазка, которую дежурный подхватил уже в поле (§12.515): ключ — `pick`.
 function pickedRaidOf(e) {
-  if (!e || e.pick_x === -1) return null;
+  if (!e || e.pick.x === -1) return null;
   return (lastSnap?.missions ?? []).find(
-    (m) => m.x === e.pick_x && m.y === e.pick_y,
+    (m) => m.x === e.pick.x && m.y === e.pick.y,
   );
 }
 
-// Вылазка, которую дежурный ведёт (§12.517): с самого начала (`post_x/y`) или
+// Вылазка, которую дежурный ведёт (§12.517): с самого начала (`post`) или
 // подхватив в поле.
 export function ledRaidOf(e) {
-  if (e && e.post_x !== -1)
+  if (e && e.post.x !== -1)
     return (lastSnap?.missions ?? []).find(
-      (m) => m.x === e.post_x && m.y === e.post_y,
+      (m) => m.x === e.post.x && m.y === e.post.y,
     );
   return pickedRaidOf(e);
 }
@@ -113,8 +113,8 @@ export function jobLabel(e) {
       return m?.briefing ? "слушает брифинг" : "ждёт отряд";
     }
     case "haul":
-      return e.carrying > 0
-        ? `несёт ${itemLabel(e.carrying_item)}`
+      return e.load.count > 0
+        ? `несёт ${itemLabel(e.load.item)}`
         : "идёт за грузом";
     // Учитель и ученик без учителя (§12.258): оба слова считает ядро —
     // вывести их из клетки в JS значило бы повторить правило пары «парта —
@@ -242,10 +242,10 @@ function partNo(m, n) {
 
 // Вылазка, на которую кот группы ушёл не с ней (§12.616).
 export const apartRaid = (e) =>
-  e.crew_x === -1
+  e.crew.x === -1
     ? undefined
     : missionsOut.find(
-        (m) => m.squad.includes(e.id) && !missionHolds(m, e.crew_x, e.crew_y),
+        (m) => m.squad.includes(e.id) && !missionHolds(m, e.crew.x, e.crew.y),
       );
 
 // Кто ведёт вылазку (§12.469): отряд по имени первой группы; правило

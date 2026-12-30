@@ -48,7 +48,7 @@ export function deskCell(snap, x, y, def) {
   // говорит про домен, а не про место: за какую из свободных парт кот сядет,
   // решает ядро, и назвать здесь одну значило бы обещать не то (§12.16).
   const atDesk = (e) => atStudy(e) && isDesk(tileDefAt(e.x, e.y));
-  const cat = here ?? ents.find((e) => domains.includes(e.study) && !atDesk(e));
+  const cat = here ?? ents.find((e) => domains.includes(e.learn.enrolled) && !atDesk(e));
   if (!cat) {
     const out = [
       `<div class="cat-sub">парта свободна: учит ${deskLabels(def)}</div>`,
@@ -71,10 +71,10 @@ export function deskCell(snap, x, y, def) {
   }
   // Домен — то, чему кот учится за партой сейчас (`lesson`, §12.338), иначе
   // приписка (§12.290): парта учит нескольким.
-  const i = domains.includes(cat.lesson)
-    ? cat.lesson
-    : domains.includes(cat.study)
-      ? cat.study
+  const i = domains.includes(cat.learn.lesson)
+    ? cat.learn.lesson
+    : domains.includes(cat.learn.enrolled)
+      ? cat.learn.enrolled
       : domains[0];
   const pct = Math.round(lessonFrac(cat, i) * 100);
   // Имя ученика стоит в заголовке, а не отдельной строкой под полоской: «sp2
@@ -130,14 +130,14 @@ export function alreadyHere(def, x, y) {
   // Кот уже послан сюда приказом (§12.86): второй клик повторит тот же приказ,
   // то есть не изменит ничего. Проверка стоит **до** ролей, потому что верна
   // для любой клетки — у пола других причин «уже здесь» нет вовсе.
-  if (cat.order_x === x && cat.order_y === y) return true;
+  if (cat.order.x === x && cat.order.y === y) return true;
   if (!isDesk(def)) return false;
   // У парты приписка к **домену**, а не к клетке (§12.84), поэтому «уже здесь»
   // значит «уже учится этому»: кот, идущий к соседней парте того же домена,
   // тоже никуда не денется. Позицию сюда добавлять нельзя — на дороге к парте
   // рамка снова загорелась бы, а это ровно тот случай, на котором её и
   // поймали: она обещает перемену коту, который и так идёт.
-  return deskDomains(def).includes(cat.study);
+  return deskDomains(def).includes(cat.learn.enrolled);
 }
 
 // Сядет ли выбранный кот за эту парту по второму клику (§12.85). Условия те же,
@@ -179,7 +179,7 @@ export function deskWelcomes(def, x, y) {
       const skill = cat?.skills?.[k];
       return skill && skill.xp < skill.desk;
     };
-    const k = domains.includes(cat?.study) ? cat.study : domains.find(gives);
+    const k = domains.includes(cat?.learn.enrolled) ? cat.learn.enrolled : domains.find(gives);
     if (k === undefined || !gives(k)) continue;
     out.push(id);
     free -= 1;

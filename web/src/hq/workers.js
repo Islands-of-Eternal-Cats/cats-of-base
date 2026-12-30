@@ -69,7 +69,7 @@ function workMove(c, id, onto) {
   if (!c.waits.includes(id)) return null;
   if (c.works.length < c.limit) return { units: [...c.works, id] };
   const force = (u) =>
-    (lastSnap?.entities ?? []).find((e) => e.id === u)?.raid_force ?? 0;
+    (lastSnap?.entities ?? []).find((e) => e.id === u)?.raid.force ?? 0;
   const swap = c.works.includes(onto)
     ? onto
     : [...c.works].sort((a, b) => force(a) - force(b))[0];

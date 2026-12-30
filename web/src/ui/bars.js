@@ -37,13 +37,13 @@ export function needBars(e, always) {
   // сытость тает каждый тик, и 998 из 1000 рисовалось бы полоской «100%» —
   // полной шкалой, которую правило и прячет.
   const energyPct =
-    e.energy_max > 0 ? Math.round((e.energy / e.energy_max) * 100) : 100;
-  if (e.energy_max > 0 && (always || energyPct < 100)) {
+    e.energy.max > 0 ? Math.round((e.energy.now / e.energy.max) * 100) : 100;
+  if (e.energy.max > 0 && (always || energyPct < 100)) {
     const pct = energyPct;
-    const spent = e.energy_critical > 0 && e.energy <= e.energy_critical;
+    const spent = e.energy.critical > 0 && e.energy.now <= e.energy.critical;
     const note = spent
       ? "на исходе сил: бросит работу"
-      : e.energy <= e.energy_tired
+      : e.energy.now <= e.energy.tired
         ? "устал: доработает и пойдёт спать"
         : "";
     parts.push(needRow("Бодрость", pct, spent ? "spent" : "rest", note));
@@ -51,13 +51,13 @@ export function needBars(e, always) {
   // Сытость — вторая потребность (§12.36). Цена голода списывается с бодрости,
   // а не со шкалы рядом, поэтому «голоден» надо назвать словом: иначе игрок
   // видит, что коты всё время спят, и не связывает это с пустым складом.
-  const fedPct = e.fed_max > 0 ? Math.round((e.fed / e.fed_max) * 100) : 100;
-  if (e.fed_max > 0 && (always || fedPct < 100)) {
+  const fedPct = e.fed.max > 0 ? Math.round((e.fed.now / e.fed.max) * 100) : 100;
+  if (e.fed.max > 0 && (always || fedPct < 100)) {
     const pct = fedPct;
-    const starving = e.fed <= 0;
+    const starving = e.fed.now <= 0;
     const note = starving
       ? "голодает: бодрость горит вдвое"
-      : e.fed <= e.fed_hungry
+      : e.fed.now <= e.fed.hungry
         ? "проголодался"
         : "";
     parts.push(needRow("Сытость", pct, starving ? "starving" : "fed", note));
@@ -67,13 +67,13 @@ export function needBars(e, always) {
   // вылазки», а порог надо назвать словом: ниже него кота не берут в отряд, и
   // без подписи игрок прочитает молчащую кнопку как поломку.
   const healthPct =
-    e.health_max > 0 ? Math.round((e.health / e.health_max) * 100) : 100;
-  if (e.health_max > 0 && (always || healthPct < 100)) {
+    e.health.max > 0 ? Math.round((e.health.now / e.health.max) * 100) : 100;
+  if (e.health.max > 0 && (always || healthPct < 100)) {
     const pct = healthPct;
-    const hurt = e.health <= e.health_hurt;
+    const hurt = e.health.now <= e.health.hurt;
     const note = hurt
       ? "ранен: не работает и на вылазку не идёт"
-      : e.health < e.health_max
+      : e.health.now < e.health.max
         ? "царапины"
         : "";
     parts.push(needRow("Здоровье", pct, hurt ? "hurt" : "health", note));

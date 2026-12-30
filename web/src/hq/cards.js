@@ -95,13 +95,13 @@ import { wikiMark } from "../ui/wikimark.js";
 import { crewHtml } from "./workers.js";
 
 // Недостающие возможности отряда словом (§12.260): «нужен сбор образцов — у
-// Антенны». Кто её несёт, берётся из самого кота (`EntitySnap::abilities`,
+// Антенны». Кто её несёт, берётся из самого кота (`RaiderSnap::abilities`,
 // считает ядро по надетому); пленных и ушедших не называем — их не взять.
 function abilityWhy(lacks, crew) {
   const names = lacks.map((a) => (meta.abilities ?? [])[a]?.label ?? "?");
   const carriers = (lastSnap?.entities ?? [])
     .filter(
-      (e) => !e.away && lacks.some((a) => (e.abilities ?? []).includes(a)),
+      (e) => !e.away && lacks.some((a) => (e.raid.abilities ?? []).includes(a)),
     )
     .map((e) => e.id);
   // Прибор в отряде есть, но его хозяин ждёт рядом (§12.522).
@@ -482,7 +482,7 @@ const trailsNote = (pct) => (pct > 0 ? `дорога −${pct} %: тропы` : 
 const tripRadio = (m) =>
   !m.away
     ? ((lastSnap?.entities ?? []).find(
-        (e) => e.post_x === m.x && e.post_y === m.y,
+        (e) => e.post.x === m.x && e.post.y === m.y,
       )?.id ?? "")
     : m.boost > 0
       ? m.operator

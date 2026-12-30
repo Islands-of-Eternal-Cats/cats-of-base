@@ -309,7 +309,7 @@ function missionTip(m, def) {
   // с полным прогнозом их не будет вовсе, — и «раны при провале» под ним это
   // цена, которую он не заплатит. Пишем ровно то, что снимут: ноль не пишем.
   const harm = def?.harm ? Math.floor((def.harm * (100 - m.share)) / 100) : 0;
-  if (harm > 0) out.push(`раны ${scaleText(harm, "health_max")}`);
+  if (harm > 0) out.push(`раны ${scaleText(harm, "health")}`);
   // Цена решения — тем же числом, которым ядро посчитает её на возвращении
   // (§12.43). У провала здесь ноль, и это тоже новость.
   if (m.patron >= 0 || m.against >= 0) {

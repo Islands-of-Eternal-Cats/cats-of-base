@@ -347,7 +347,7 @@ impl Sim {
     }
 }
 
-/// Клетка площадки под работой кота для снимка (`EntitySnap::work_*`):
+/// Клетка площадки под работой кота для снимка (`EntitySnap::work`):
 /// `(-1, -1)`, пока кот не дошёл или работы у него нет.
 pub(crate) fn work_cell(
     assignment: Option<&Assignment>,

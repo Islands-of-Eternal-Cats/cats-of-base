@@ -217,9 +217,9 @@ function initCrewDrag() {
     // Ушедший и пленный не тащатся — их нет на базе. Отряд в деле заморожен
     // (§12.22). Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
     // бойцом до её конца не идёт.
-    if (!cat || cat.away || cat.post_x !== -1) return;
+    if (!cat || cat.away || cat.post.x !== -1) return;
     const from =
-      cat.crew_x !== -1 ? { x: cat.crew_x, y: cat.crew_y } : null;
+      cat.crew.x !== -1 ? { x: cat.crew.x, y: cat.crew.y } : null;
     if (from && nodeAt(from.x, from.y)?.busy) return;
     setCrewDrag({
       id: cat.id,

@@ -121,7 +121,7 @@ export function syncStay() {
   const cats = lastSnap?.entities ?? [];
   for (const id of crewStay) {
     const e = cats.find((c) => c.id === id);
-    const n = e && nodeAt(e.crew_x, e.crew_y);
+    const n = e && nodeAt(e.crew.x, e.crew.y);
     if (!n || n.busy || squadRuled(n) || !squadPicked(n.x, n.y))
       crewStay.delete(id);
   }
@@ -261,8 +261,8 @@ function anyLooseCat() {
   return (lastSnap?.entities ?? []).some(
     (e) =>
       !e.away &&
-      !(e.crew_x !== -1) &&
-      !(e.post_x !== -1 && nodeAt(e.post_x, e.post_y)),
+      !(e.crew.x !== -1) &&
+      !(e.post.x !== -1 && nodeAt(e.post.x, e.post.y)),
   );
 }
 
@@ -273,16 +273,16 @@ export function applyJoinFocus() {
   const joined =
     e &&
     (f.x == null
-      ? e.crew_x !== -1
-      : e.crew_x === f.x && e.crew_y === f.y);
+      ? e.crew.x !== -1
+      : e.crew.x === f.x && e.crew.y === f.y);
   if (!joined) {
     if ((lastSnap.tick ?? 0) > f.tick + 30) joinFocus = null;
     return;
   }
   joinFocus = null;
   if (f.x == null) {
-    f.x = e.crew_x;
-    f.y = e.crew_y;
+    f.x = e.crew.x;
+    f.y = e.crew.y;
   }
   const n = nodeAt(f.x, f.y);
   if (!n || squadRuled(n)) return;
@@ -322,7 +322,7 @@ export function crewEditing(x, y) {
 // Остаток ушедшей группы (§12.616): в группе, но на вылазку свободен.
 export const isSpare = (id) =>
   (lastSnap?.free ?? []).includes(id) &&
-  (lastSnap?.entities ?? []).some((e) => e.id === id && e.crew_x !== -1);
+  (lastSnap?.entities ?? []).some((e) => e.id === id && e.crew.x !== -1);
 
 // Шапка остатка: взять всех, кто свободен, повторно — снять.
 export function pickRest(x, y) {

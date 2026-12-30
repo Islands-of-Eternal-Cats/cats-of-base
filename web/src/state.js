@@ -250,7 +250,7 @@ export function takeWorld(snap) {
 export function takeRaids(snap) {
   wounded = new Set(
     snap.entities
-      .filter((e) => e.health_max > 0 && e.health <= e.health_hurt)
+      .filter((e) => e.health.max > 0 && e.health.now <= e.health.hurt)
       .map((e) => e.id),
   );
   captives = snap.entities.filter((e) => e.captive).map((e) => e.id);

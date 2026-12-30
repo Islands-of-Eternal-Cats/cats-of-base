@@ -99,10 +99,12 @@ const TUTOR_GONE = {
 };
 
 export function tutorWaitWord(e) {
-  if (!e?.tutor_wait) return "";
-  if (e.tutor_wait === "none") return "ждёт учителя: учить некому";
-  const say = TUTOR_GONE[e.tutor_wait];
-  return say ? `ждёт учителя: ${say(esc(e.tutor_name ?? ""))}` : "ждёт учителя";
+  if (!e?.learn.tutor_wait) return "";
+  if (e.learn.tutor_wait === "none") return "ждёт учителя: учить некому";
+  const say = TUTOR_GONE[e.learn.tutor_wait];
+  return say
+    ? `ждёт учителя: ${say(esc(e.learn.tutor_name ?? ""))}`
+    : "ждёт учителя";
 }
 
 // Свои шкалы кота (§12.634): имя, цвет и слова — из палитры `meters`, пустое слово
@@ -180,7 +182,7 @@ export function nodeNameAt(x, y) {
 // свяжет пропавший со склада комбинезон с выросшим прогнозом вылазки (§12.29).
 // Пустой комплект показываем тоже — иначе непонятно, что он бывает.
 export function gearLine(e) {
-  const gear = e.gear ?? [];
+  const gear = e.outfit.worn ?? [];
   const force = gear.reduce(
     (sum, i) => sum + ((meta.items ?? [])[i]?.force ?? 0),
     0,
@@ -196,11 +198,11 @@ export function gearLine(e) {
 // заявка на вылазку (§12.38). У спящего с ломом в лапах панель иначе не
 // сказала бы ничего, а лом при этом числится «валяющимся» в шапке.
 export function pawsLine(e) {
-  const held = e.carrying > 0 ? ` ${esc(itemLabel(e.carrying_item))}` : "";
+  const held = e.load.count > 0 ? ` ${esc(itemLabel(e.load.item))}` : "";
   return (
-    (e.carry_max > 0
-      ? `лапы ${e.carrying}/${e.carry_max}`
-      : `в лапах ${e.carrying}`) + held
+    (e.load.max > 0
+      ? `лапы ${e.load.count}/${e.load.max}`
+      : `в лапах ${e.load.count}`) + held
   );
 }
 

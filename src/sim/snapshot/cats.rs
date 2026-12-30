@@ -10,7 +10,10 @@ use crate::path::Reach;
 use crate::sim::Sim;
 use crate::skills::{SKILL_RAID, level_cap_of, level_of};
 use crate::slots::Owners;
-use crate::snapshot::{EntitySnap, SkillSnap, TallySnap};
+use crate::snapshot::{
+    EnergySnap, EntitySnap, FedSnap, HealthSnap, LearnSnap, LoadSnap, OutfitSnap, PackSnap,
+    RaiderSnap, RecordSnap, SkillSnap, StepSnap, TallySnap,
+};
 use crate::study::{Tutor, desk_cap, desk_gate, lectern_of, tutor_cap};
 use bevy_ecs::prelude::*;
 use std::collections::HashMap;
@@ -57,6 +60,10 @@ struct CatRules<'w> {
     items: &'w ItemRules,
     techs: &'w Techs,
     seen: &'w Seen,
+    needs: &'w NeedRules,
+    food: &'w FoodRules,
+    hurts: &'w HealthRules,
+    field: &'w FieldRules,
 }
 
 impl<'w> CatRules<'w> {
@@ -69,6 +76,10 @@ impl<'w> CatRules<'w> {
             items: world.resource(),
             techs: world.resource(),
             seen: world.resource(),
+            needs: world.resource(),
+            food: world.resource(),
+            hurts: world.resource(),
+            field: world.resource(),
         }
     }
 }
@@ -87,38 +98,13 @@ impl Sim {
         let stat_count = self.stats.len();
         let offered = self.offered_roles();
         let ctx = CatRules::of(&self.world);
-        let CatRules {
-            map, tiles, items, ..
-        } = ctx;
-        let needs = self.world.resource::<NeedRules>();
-        let food = self.world.resource::<FoodRules>();
-        let hurts = self.world.resource::<HealthRules>();
-        let pack_slots = self.world.resource::<FieldRules>().pack;
-        // Каков этот кот **в поле** (§12.71). Раньше это знал только узел, и
-        // только про уже зачисленных, — про кота,
-        // которого игрок ещё не взял, окно не знало ничего, и состав
-        // подбирался перебором. Считается здесь, потому что это свойство
-        // кота, а не узла: то же число объясняет карточку кота на карте.
-        let raid = ctx.skills.index_of(SKILL_RAID);
+        let CatRules { map, tiles, .. } = ctx;
         let mut entities = Vec::new();
         for (cat, id, r, p, tasks) in q.iter(&self.world) {
             let cat_e = cat.id();
-            let load = cat.get::<Carrying>();
-            let skills = cat.get::<Skills>();
             let stats = cat.get::<Stats>();
-            let gear = cat.get::<Gear>();
             let captive = cat.get::<Captive>();
             let post = cat.get::<Posted>();
-            let crew = cat.get::<Enlisted>();
-            let record = cat.get::<Record>();
-            // Шаг, который кот делает прямо сейчас (§12.140).
-            let stride = cat.get::<Stride>();
-            // След последнего начисления опыта (§12.17).
-            let trained = cat.get::<Trained>();
-            let kit = facts.kits.iter().find(|k| k.0 == id.0);
-            let tutor = facts.tutor_waits.get(&cat_e);
-            // Приписка снаряжения (§12.268).
-            let outfit = cat.get::<Outfit>().map_or(&[][..], |o| &o.0);
             // Место для сна под лапами — то, из чего `Busy::of` соберёт
             // «дремлет», если задач у кота не нашлось (§12.52). Считается
             // здесь, потому что карта и правила тайлов в `Busy` не ходят.
@@ -128,10 +114,6 @@ impl Sim {
             // добирает его обратно следующим тиком, так что подпись мигала
             // бы «дремлет / без дела» каждый кадр.
             let bed = tiles.rest_of(map.tile_at(p.x, p.y)) > 0;
-            // Слагаемые силы в поле (§12.71): считаются здесь, чтобы сама
-            // сила ниже сложилась **из них**, а не рядом с ними.
-            let raid_skill = raid.map_or(0, |s| level_of(ctx.skills, skills, s));
-            let gear_force = items.force_of_gear(gear);
             let busy = Busy::of(&tasks, bed);
             let DoingItem {
                 order,
@@ -140,73 +122,23 @@ impl Sim {
                 away,
                 ..
             } = tasks;
-            let work = work_cell(assignment, &facts.sites, busy.moving);
-            let guide_step = guide_of(ctx.stats, stats);
+            let away = away.is_some();
             entities.push(EntitySnap {
                 id: id.0.clone(),
                 sprite: r.sprite.clone(),
                 x: p.x,
                 y: p.y,
                 stuck: is_stuck(map, tiles, p, busy),
-                away: away.is_some(),
+                job: job_of(cat_e, busy, assignment, &facts),
+                act: cat.get::<Acting>().map(|a| a.action),
+                moving: busy.moving,
+                away,
                 // Пленный тоже `away` — на карте его нет. Но пропавший кот
                 // обязан быть объясним: «ушёл на вылазку» видно в панели
                 // миссии, а «остался там» — только здесь (§12.40).
                 captive: captive.is_some(),
                 held_at: captive.and_then(|c| c.site).map_or(-1, |s| s as i32),
-                // Куда уже послан (§12.86): панель клетки этим отличает
-                // «пойдут» от «уже идёт».
-                order_x: order.map_or(-1, |o| o.x),
-                order_y: order.map_or(-1, |o| o.y),
-                post_x: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.0),
-                post_y: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.1),
-                pick_x: post.filter(|p| p.picked).map_or(-1, |p| p.spot.0),
-                pick_y: post.filter(|p| p.picked).map_or(-1, |p| p.spot.1),
-                // Дежурный связист (§12.468) — тем же выражением, что и зов.
-                on_call: self.on_call(cat_e),
-                // Специализация (§12.475) и её ворота — теми же `role_of` и
-                // `role_gate`, что у команды; ворота по порядку `meta.roles`.
-                role: self.role_of(cat_e).key(),
-                role_lock: self.role_gate(cat_e, Spec::Free),
-                role_gates: offered.iter().map(|&r| self.role_gate(cat_e, r)).collect(),
-                // В каком отряде числится (§12.61). Отдельно от дежурства:
-                // это разные решения игрока об одном и том же узле — «идёт
-                // отсюда» и «сидит здесь».
-                crew_x: crew.map_or(-1, |c| c.spot.0),
-                crew_y: crew.map_or(-1, |c| c.spot.1),
-                energy: cat.get::<Energy>().map_or(0, |e| e.0),
-                energy_max: needs.max,
-                energy_tired: needs.tired,
-                energy_critical: needs.critical,
-                fed: cat.get::<Fed>().map_or(0, |f| f.0),
-                fed_max: food.max,
-                // Порог голода уходит наружу вместе со шкалой: без него
-                // панель не отличит «наелся минуту назад» от «уже идёт
-                // есть», а второй экземпляр числа в JS однажды разойдётся
-                // с рулсетом (§12.26 — считает ядро, а не интерфейс).
-                fed_hungry: food.hungry,
-                health: cat.get::<Health>().map_or(0, |h| h.0),
-                health_max: hurts.max,
-                health_hurt: hurts.hurt,
-                meters: cat.get::<Meters>().map(|m| m.0.clone()).unwrap_or_default(),
-                act: cat.get::<Acting>().map(|a| a.action),
-                job: job_of(cat_e, busy, assignment, &facts),
-                // Клетка, над которой кот работает прямо сейчас: только
-                // дошедший, идущий ещё не стучит.
-                work_x: work.0,
-                work_y: work.1,
-                moving: busy.moving,
-                // Стоящий кот «идёт» в свою же клетку: нулевой `step_span`
-                // и есть признак, что рисовать нечего.
-                to_x: stride.map_or(p.x, |s| s.to.0),
-                to_y: stride.map_or(p.y, |s| s.to.1),
-                step_left: stride.map_or(0, |s| s.left),
-                step_span: stride.map_or(0, |s| s.span),
-                step_drag: stride.map_or(0, |s| crate::movement::step_drag(s.span)),
-                carrying: load.map_or(0, |c| c.count),
-                carrying_item: load.map_or(-1, |c| c.item as i32),
-                carry_max: cat.get::<Carry>().map_or(0, |c| c.0),
-                skills: skill_snaps(cat, p, study, away.is_some(), &facts, &ctx),
+                skills: skill_snaps(cat, p, study, away, &facts, &ctx),
                 perks: cat.get::<Perks>().map(|p| p.0.clone()).unwrap_or_default(),
                 // Врождённое: полоска опыта, упёршаяся в предел, объясняется
                 // только здесь — без этой строки игрок читает застрявший
@@ -214,94 +146,49 @@ impl Sim {
                 stats: (0..stat_count)
                     .map(|i| stats.map_or(0, |s| s.value_of(i)))
                     .collect(),
-                // Надетое видно в панели кота: снаряжение молча прибавляет
-                // отряду силы, и без этого игрок не свяжет пропавший со
-                // склада комбинезон с выросшим прогнозом вылазки (§12.29).
-                gear: gear.map(|g| g.items().collect()).unwrap_or_default(),
-                gear_left: gear.map_or_else(Vec::new, |g| gear_left(cat_e, g, &facts)),
-                // Приписка и ворота на каждую вещь палитры (§12.268): тег
-                // считает `gear::outfit_gate`, то же выражение, что у фасада.
-                outfit: outfit.to_vec(),
-                outfit_gates: (0..items.0.len())
-                    .map(|i| {
-                        let on = !outfit.contains(&i);
-                        crate::gear::outfit_gate(
-                            items,
-                            ctx.techs,
-                            ctx.seen,
-                            ctx.skills,
-                            i,
-                            on,
-                            away.is_some(),
-                            gear,
-                            skills,
-                        )
-                        .to_string()
-                    })
-                    .collect(),
-                outfit_short: facts.plan.short_of(&id.0).to_vec(),
-                kit: kit.map_or_else(|| vec![(-1, 0); pack_slots], |k| k.1.clone()),
-                pack: kit.map(|k| k.2.clone()).unwrap_or_default(),
-                kit_short: kit.map(|k| k.3.clone()).unwrap_or_default(),
-                kit_gates: (0..items.0.len())
-                    .map(|i| {
-                        crate::gear::kit_gate(items, ctx.techs, ctx.seen, i, true, away.is_some())
-                            .to_string()
-                    })
-                    .collect(),
-                // Приписка, а не задача: `study` в `job` уже есть, но он
-                // молчит про кота, которого увёл сон (§12.84).
-                study: cat.get::<Enrolled>().map_or(-1, |e| e.skill as i32),
-                lesson: study.map_or(-1, |s| s.skill as i32),
-                tutor_wait: match tutor {
-                    Some(Tutor::Nobody) => "none",
-                    Some(Tutor::Gone(_, gone)) => gone.tag(),
-                    _ => "",
+                meters: cat.get::<Meters>().map(|m| m.0.clone()).unwrap_or_default(),
+                // Специализация (§12.475) и её ворота — теми же `role_of` и
+                // `role_gate`, что у команды; ворота по порядку `meta.roles`.
+                role: self.role_of(cat_e).key(),
+                role_lock: self.role_gate(cat_e, Spec::Free),
+                role_gates: offered.iter().map(|&r| self.role_gate(cat_e, r)).collect(),
+                // Дежурный связист (§12.468) — тем же выражением, что и зов.
+                on_call: self.on_call(cat_e),
+                // Клетка, над которой кот работает прямо сейчас: только
+                // дошедший, идущий ещё не стучит.
+                work: work_cell(assignment, &facts.sites, busy.moving).into(),
+                // Куда уже послан (§12.86): панель клетки этим отличает
+                // «пойдут» от «уже идёт».
+                order: order.map(|o| (o.x, o.y)).into(),
+                post: post.filter(|p| !p.picked).map(|p| p.spot).into(),
+                pick: post.filter(|p| p.picked).map(|p| p.spot).into(),
+                // В каком отряде числится (§12.61). Отдельно от дежурства:
+                // это разные решения игрока об одном и том же узле — «идёт
+                // отсюда» и «сидит здесь».
+                crew: cat.get::<Enlisted>().map(|c| c.spot).into(),
+                load: load_snap(cat),
+                learn: learn_snap(cat, study, facts.tutor_waits.get(&cat_e), tick),
+                record: record_snap(cat),
+                outfit: outfit_snap(cat, &id.0, away, &facts, &ctx),
+                pack: pack_snap(&id.0, away, &facts, &ctx),
+                raid: raider_snap(cat, &id.0, &facts, &ctx),
+                energy: EnergySnap {
+                    now: cat.get::<Energy>().map_or(0, |e| e.0),
+                    max: ctx.needs.max,
+                    tired: ctx.needs.tired,
+                    critical: ctx.needs.critical,
                 },
-                tutor_name: match tutor {
-                    Some(Tutor::Gone(name, _)) => name.clone(),
-                    _ => String::new(),
+                fed: FedSnap {
+                    now: cat.get::<Fed>().map_or(0, |f| f.0),
+                    max: ctx.food.max,
+                    hungry: ctx.food.hungry,
                 },
-                // Какой домен растёт и растёт ли сейчас (§12.17): панель
-                // кота показывает один навык, и выбирает его ядро.
-                training: trained.map_or(-1, |t| t.skill as i32),
-                training_now: trained.is_some_and(|t| t.at == tick),
-                // Личное дело (§12.N). Дела может не быть вовсе — так живут
-                // коты из ASCII-схем, собранные мимо `spawn_cat`.
-                joined: record.map_or(0, |r| r.joined),
-                raids_done: record
-                    .map(|r| {
-                        r.raids
-                            .iter()
-                            .map(|&(def, count)| TallySnap { def, count })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                wounds: record.map_or(0, |r| r.wounds),
-                captures: record.map_or(0, |r| r.captures),
-                schooled: record.map(|r| r.schooled.clone()).unwrap_or_default(),
-                // Тем же выражением, каким сила отряда сложится на уходе
-                // (§12.23, инвариант 14): сам кот стоит единицу, уровень
-                // «Вылазки» — сверху, надетое — ещё сверху. Складывать их
-                // в JS значило бы завести второй экземпляр правила силы,
-                // поэтому наружу едет **и** сумма, и слагаемые, а сумма
-                // считается из них же: «+4 силы» само по себе не говорит,
-                // опытный это боец или одетый новичок, а разойтись с
-                // подписью она теперь не может.
-                raid_force: raid_skill + gear_force + 1,
-                raid_force_next: raid_skill
-                    + crate::gear::planned_force(items, gear, facts.plan.coming_of(&id.0))
-                    + 1,
-                raid_skill,
-                gear_force,
-                abilities: bits(items.grants_of_gear(gear)),
-                // Проводник: ступень — чтобы сравнить кандидата с нынешним
-                // ведущим (считается по лучшему, а не по сумме), процент —
-                // чтобы панель называла следствие реакции, а не её шкалу
-                // (§12.71). Какая из ступеней делает проводника, знает ядро:
-                // искать `reflex` по имени в JS — второй экземпляр правила.
-                guide_step,
-                guide_cut: guide_cut(guide_step),
+                health: HealthSnap {
+                    now: cat.get::<Health>().map_or(0, |h| h.0),
+                    max: ctx.hurts.max,
+                    hurt: ctx.hurts.hurt,
+                },
+                step: step_snap(cat, p),
             });
         }
         entities
@@ -441,6 +328,161 @@ fn job_of(
         "teach" if !busy.moving && facts.lonely.contains(&cat) => "wait_pupil",
         "build" if assignment.is_some_and(razed) => "demolish",
         job => job,
+    }
+}
+
+/// Что в лапах и сколько влезет.
+fn load_snap(cat: EntityRef) -> LoadSnap {
+    let load = cat.get::<Carrying>();
+    LoadSnap {
+        count: load.map_or(0, |c| c.count),
+        item: load.map_or(-1, |c| c.item as i32),
+        max: cat.get::<Carry>().map_or(0, |c| c.0),
+    }
+}
+
+/// Учёба кота: приписка, урок, ожидание учителя и растущий домен.
+fn learn_snap(
+    cat: EntityRef,
+    study: Option<&Study>,
+    tutor: Option<&Tutor>,
+    tick: u64,
+) -> LearnSnap {
+    // След последнего начисления опыта (§12.17).
+    let trained = cat.get::<Trained>();
+    LearnSnap {
+        // Приписка, а не задача: `study` в `job` уже есть, но он
+        // молчит про кота, которого увёл сон (§12.84).
+        enrolled: cat.get::<Enrolled>().map_or(-1, |e| e.skill as i32),
+        lesson: study.map_or(-1, |s| s.skill as i32),
+        tutor_wait: match tutor {
+            Some(Tutor::Nobody) => "none",
+            Some(Tutor::Gone(_, gone)) => gone.tag(),
+            _ => "",
+        },
+        tutor_name: match tutor {
+            Some(Tutor::Gone(name, _)) => name.clone(),
+            _ => String::new(),
+        },
+        // Какой домен растёт и растёт ли сейчас (§12.17): панель
+        // кота показывает один навык, и выбирает его ядро.
+        training: trained.map_or(-1, |t| t.skill as i32),
+        training_now: trained.is_some_and(|t| t.at == tick),
+    }
+}
+
+/// Личное дело (§12.N). Дела может не быть вовсе — так живут коты из
+/// ASCII-схем, собранные мимо `spawn_cat`.
+fn record_snap(cat: EntityRef) -> RecordSnap {
+    let record = cat.get::<Record>();
+    RecordSnap {
+        joined: record.map_or(0, |r| r.joined),
+        raids: record
+            .map(|r| {
+                r.raids
+                    .iter()
+                    .map(|&(def, count)| TallySnap { def, count })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        wounds: record.map_or(0, |r| r.wounds),
+        captures: record.map_or(0, |r| r.captures),
+        schooled: record.map(|r| r.schooled.clone()).unwrap_or_default(),
+    }
+}
+
+/// Снаряжение (§12.268): надетое, приписка и ворота на каждую вещь палитры —
+/// тег считает `gear::outfit_gate`, то же выражение, что у фасада.
+///
+/// Надетое видно в панели кота: снаряжение молча прибавляет отряду силы, и без
+/// этого игрок не свяжет пропавший со склада комбинезон с выросшим прогнозом
+/// вылазки (§12.29).
+fn outfit_snap(
+    cat: EntityRef,
+    id: &str,
+    away: bool,
+    facts: &CatFacts,
+    ctx: &CatRules,
+) -> OutfitSnap {
+    let gear = cat.get::<Gear>();
+    let want = cat.get::<Outfit>().map_or(&[][..], |o| &o.0);
+    OutfitSnap {
+        worn: gear.map(|g| g.items().collect()).unwrap_or_default(),
+        left: gear.map_or_else(Vec::new, |g| gear_left(cat.id(), g, facts)),
+        want: want.to_vec(),
+        gates: (0..ctx.items.0.len())
+            .map(|i| {
+                crate::gear::outfit_gate(
+                    ctx.items,
+                    ctx.techs,
+                    ctx.seen,
+                    ctx.skills,
+                    i,
+                    !want.contains(&i),
+                    away,
+                    gear,
+                    cat.get::<Skills>(),
+                )
+                .to_string()
+            })
+            .collect(),
+        short: facts.plan.short_of(id).to_vec(),
+    }
+}
+
+/// Рюкзак (§12.499): приписка, содержимое, недобор и ворота предметов.
+fn pack_snap(id: &str, away: bool, facts: &CatFacts, ctx: &CatRules) -> PackSnap {
+    let kit = facts.kits.iter().find(|k| k.0 == id);
+    PackSnap {
+        want: kit.map_or_else(|| vec![(-1, 0); ctx.field.pack], |k| k.1.clone()),
+        has: kit.map(|k| k.2.clone()).unwrap_or_default(),
+        short: kit.map(|k| k.3.clone()).unwrap_or_default(),
+        gates: (0..ctx.items.0.len())
+            .map(|i| {
+                crate::gear::kit_gate(ctx.items, ctx.techs, ctx.seen, i, true, away).to_string()
+            })
+            .collect(),
+    }
+}
+
+/// Каков кот **в поле** (§12.71) — свойство кота, а не узла: то же число
+/// объясняет карточку кота на карте и подбор состава.
+///
+/// Сумма — тем же выражением, каким сила отряда сложится на уходе (§12.23,
+/// инвариант 14): сам кот стоит единицу, уровень «Вылазки» и надетое — сверху.
+/// Наружу едут **и** сумма, и слагаемые, а сумма считается из них же: «+4 силы»
+/// не говорит, опытный это боец или одетый новичок.
+fn raider_snap(cat: EntityRef, id: &str, facts: &CatFacts, ctx: &CatRules) -> RaiderSnap {
+    let gear = cat.get::<Gear>();
+    let skill = ctx
+        .skills
+        .index_of(SKILL_RAID)
+        .map_or(0, |s| level_of(ctx.skills, cat.get::<Skills>(), s));
+    let worn = ctx.items.force_of_gear(gear);
+    // Проводник (§12.71): ступень — чтобы сравнить кандидата с нынешним ведущим,
+    // процент — чтобы панель называла следствие реакции, а не её шкалу.
+    let guide_step = guide_of(ctx.stats, cat.get::<Stats>());
+    RaiderSnap {
+        force: skill + worn + 1,
+        skill,
+        gear: worn,
+        next: skill + crate::gear::planned_force(ctx.items, gear, facts.plan.coming_of(id)) + 1,
+        abilities: bits(ctx.items.grants_of_gear(gear)),
+        guide_step,
+        guide_cut: guide_cut(guide_step),
+    }
+}
+
+/// Шаг (§12.140). Стоящий кот «идёт» в свою же клетку: нулевой `span` и есть
+/// признак, что рисовать нечего.
+fn step_snap(cat: EntityRef, at: &Position) -> StepSnap {
+    let stride = cat.get::<Stride>();
+    StepSnap {
+        x: stride.map_or(at.x, |s| s.to.0),
+        y: stride.map_or(at.y, |s| s.to.1),
+        left: stride.map_or(0, |s| s.left),
+        span: stride.map_or(0, |s| s.span),
+        drag: stride.map_or(0, |s| crate::movement::step_drag(s.span)),
     }
 }
 

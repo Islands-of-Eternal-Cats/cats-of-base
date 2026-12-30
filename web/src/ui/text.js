@@ -62,7 +62,7 @@ export function whenText(span) {
 export function scaleText(value, field) {
   const max = Math.max(
     0,
-    ...(lastSnap?.entities ?? []).map((e) => e[field] ?? 0),
+    ...(lastSnap?.entities ?? []).map((e) => e[field].max),
   );
   return max > 0 ? `${Math.round((value / max) * 100)} %` : `${value}`;
 }

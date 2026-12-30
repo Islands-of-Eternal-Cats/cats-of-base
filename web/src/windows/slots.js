@@ -63,7 +63,7 @@ function slotTeachRows(e, slot, open) {
   const want = new Map(); // индекс навыка → нужный уровень
   (meta.items ?? []).forEach((def, i) => {
     if (def.slot !== slot.id || def.personal || !open[i]) return;
-    if ((e.outfit_gates ?? [])[i] !== "unskilled") return;
+    if ((e.outfit.gates ?? [])[i] !== "unskilled") return;
     for (const [id, n] of def.skills ?? new Map()) {
       const k = (meta.skills ?? []).findIndex((d) => d.id === id);
       if (k < 0 || (e.skills?.[k]?.level ?? 0) >= n) continue;
@@ -75,7 +75,7 @@ function slotTeachRows(e, slot, open) {
     const def = meta.skills[k];
     const label = esc(def.label || def.id);
     const s = e.skills?.[k];
-    if (e.study === k) {
+    if (e.learn.enrolled === k) {
       // Уже записан: строка состояния, а отменяют в «Личном деле».
       rows.push(
         `<div class="slot-row lock"><span class="slot-name">${label} ${n}</span>` +
@@ -123,8 +123,8 @@ export function skillNeedWhy(def) {
 
 // Сколько выходов осталось надетой вещи; ноль — не изнашивается.
 function wearLeft(e, item) {
-  const k = (e.gear ?? []).indexOf(item);
-  return k < 0 ? 0 : ((e.gear_left ?? [])[k] ?? 0);
+  const k = (e.outfit.worn ?? []).indexOf(item);
+  return k < 0 ? 0 : ((e.outfit.left ?? [])[k] ?? 0);
 }
 
 // Надевается ли вещь вообще — по свойствам из `meta`: сила, сбор, возможность.
@@ -141,17 +141,17 @@ export function wearable(def) {
 // «Личного дела» и на фишку в штабе: разойдись они, и одна сказала бы «сходит
 // сам» там, где другая говорит «не хватит».
 export function gearState(e, i) {
-  const worn = (e.gear ?? []).includes(i);
-  const want = (e.outfit ?? []).includes(i);
+  const worn = (e.outfit.worn ?? []).includes(i);
+  const want = (e.outfit.want ?? []).includes(i);
   const left = wearLeft(e, i);
-  if ((e.outfit_gates ?? [])[i] === "personal") return "личное — не снимается";
+  if ((e.outfit.gates ?? [])[i] === "personal") return "личное — не снимается";
   if (worn) {
     return left > 0
       ? `надето · ещё ${plural(left, "выход", "выхода", "выходов")}`
       : "надето";
   }
   if (!want) return "не носит";
-  return (e.outfit_short ?? []).includes(i)
+  return (e.outfit.short ?? []).includes(i)
     ? "носит · не хватит на базе"
     : "носит · сходит сам";
 }
@@ -182,9 +182,9 @@ export function slotsInPlay() {
 // слоте больше одной не бывает (`Sim::set_outfit` заменяет), надетого — тоже.
 function slotItem(e, slot) {
   const inSlot = (i) => (meta.items ?? [])[i]?.slot === slot;
-  const worn = (e.gear ?? []).find(inSlot);
+  const worn = (e.outfit.worn ?? []).find(inSlot);
   if (worn !== undefined) return worn;
-  const want = (e.outfit ?? []).find(inSlot);
+  const want = (e.outfit.want ?? []).find(inSlot);
   return want === undefined ? -1 : want;
 }
 
@@ -203,9 +203,9 @@ export function gearSlots(e) {
 function slotButton(e, id, label, host) {
   const i = slotItem(e, id);
   const def = i >= 0 ? meta.items[i] : null;
-  const worn = i >= 0 && (e.gear ?? []).includes(i);
-  const want = i >= 0 && (e.outfit ?? []).includes(i);
-  const short = want && !worn && (e.outfit_short ?? []).includes(i);
+  const worn = i >= 0 && (e.outfit.worn ?? []).includes(i);
+  const want = i >= 0 && (e.outfit.want ?? []).includes(i);
+  const short = want && !worn && (e.outfit.short ?? []).includes(i);
   const lock = !!def?.personal;
   const open =
     slotPick?.host === host && slotPick.id === e.id && slotPick.slot === id;
@@ -333,7 +333,7 @@ export function syncSlotPop(host) {
   }
   (meta.items ?? []).forEach((def, i) => {
     if (def.slot !== slot.id || def.personal || !open[i] || i === cur) return;
-    const gate = (e.outfit_gates ?? [])[i] ?? "";
+    const gate = (e.outfit.gates ?? [])[i] ?? "";
     const why = gate === "unskilled" ? skillNeedWhy(def) : OUTFIT_WHY[gate];
     const st = (lastSnap?.stock ?? [])[i];
     const have = (st?.stored ?? 0) + (st?.loose ?? 0);
@@ -481,7 +481,7 @@ function syncRolePop(at, pop) {
     pop.hidden = true;
     return;
   }
-  const squad = e.crew_x !== -1 ? nodeAt(e.crew_x, e.crew_y) : null;
+  const squad = e.crew.x !== -1 ? nodeAt(e.crew.x, e.crew.y) : null;
   const row = (role, why, level = "") => {
     const cur = (e.role ?? "") === role;
     const cost = [];

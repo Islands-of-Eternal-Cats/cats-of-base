@@ -88,7 +88,7 @@ export function command(global, add) {
     if (hand === "nearby") openRaidWindow(null, null, selectedUnits);
     else {
       const e = lastSnap?.entities?.find((u) => u.id === selectedUnits[0]);
-      if (e && e.crew_x !== -1) openRaidWindow(e.crew_x, e.crew_y);
+      if (e && e.crew.x !== -1) openRaidWindow(e.crew.x, e.crew.y);
       else openRaidWindow();
     }
     return;

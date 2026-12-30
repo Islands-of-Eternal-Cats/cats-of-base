@@ -76,7 +76,7 @@ export function crewList(snap, x, y) {
 function crewParty(snap, x, y) {
   const node = nodeAt(x, y);
   const cats = snap.entities ?? [];
-  const crew = cats.filter((e) => e.crew_x === x && e.crew_y === y);
+  const crew = cats.filter((e) => e.crew.x === x && e.crew.y === y);
   // Кто ведёт **ушедший** отряд, знает сама вылазка: `node.guide` считается по
   // готовым идти сейчас, а ушедшие все `away`, то есть у отряда в поле он пуст.
   // Проводник при этом никуда не делся — он замёрз вместе с составом (§12.22).
@@ -94,7 +94,7 @@ function crewParty(snap, x, y) {
     0,
     ...crew
       .filter((e) => (node?.ready ?? []).includes(e.id))
-      .map((e) => e.guide_step ?? 0),
+      .map((e) => e.raid.guide_step ?? 0),
   );
   return {
     x,
@@ -116,8 +116,8 @@ function crewParty(snap, x, y) {
 // перестановки от кадра к кадру недопустимы.
 const byField = (chief) => (a, b) =>
   (b.id === chief ? 1 : 0) - (a.id === chief ? 1 : 0) ||
-  (b.raid_force ?? 0) - (a.raid_force ?? 0) ||
-  (b.guide_step ?? 0) - (a.guide_step ?? 0) ||
+  (b.raid.force ?? 0) - (a.raid.force ?? 0) ||
+  (b.raid.guide_step ?? 0) - (a.raid.guide_step ?? 0) ||
   (a.id < b.id ? -1 : 1);
 
 // Как кот стоит в группе: идёт, остаётся, держит сбор, не нажимается.
@@ -247,7 +247,7 @@ function crewPick(e, party, st) {
 // часто он в форме»: на исход вылазки она не влияет вовсе, и потому идёт
 // последней и приглушённо.
 //
-// Все три приезжают из ядра (`raid_force`, `guide_step`, `stat_steps`): сила
+// Все три приезжают из ядра (`raid.force`, `raid.guide_step`, `stat_steps`): сила
 // отряда считается одним выражением на прогноз и на уход (инвариант 14), а
 // какой параметр делает проводника — знание ядра, а не JS.
 // В строке все способности кота (§12.330),
@@ -257,15 +257,15 @@ function crewPick(e, party, st) {
 // способность есть (реакция со ступени, «Связь» с первого уровня).
 export function fieldLine(e, led, node, guide) {
   // Приписано, но ещё не надето (§12.293): что кот наденет, и какой станет его
-  // сила, когда доберёт. «Станет» считает ядро (`raid_force_next`) тем же
+  // сила, когда доберёт. «Станет» считает ядро (`raid.next`) тем же
   // выражением, что нынешнюю силу, — здесь только подпись. Взять негде —
   // об этом говорит своя красная строка ниже, здесь такие вещи не повторяем.
-  const short = e.outfit_short ?? [];
-  const pending = (e.outfit ?? []).filter(
-    (i) => !(e.gear ?? []).includes(i) && !short.includes(i),
+  const short = e.outfit.short ?? [];
+  const pending = (e.outfit.want ?? []).filter(
+    (i) => !(e.outfit.worn ?? []).includes(i) && !short.includes(i),
   );
-  const now = e.raid_force ?? 0;
-  const next = e.raid_force_next ?? now;
+  const now = e.raid.force ?? 0;
+  const next = e.raid.next ?? now;
   // Сила и реакция — значком с числом, а не словом (§12.328): строка
   // повторяется у каждого кота, и имя параметра довольно прочесть один раз —
   // в подсказке. Значок стоит внутри узла с `data-tip`, так что подсказка
@@ -292,7 +292,7 @@ export function fieldLine(e, led, node, guide) {
   // Роль — компасом у имени (`guideMark`), а что даёт реакция — в подсказке.
   // Ниже первой ступени значка нет вовсе (§12.330): реакция врождённа и не
   // растёт, значит такой кот не поведёт отряд никогда, и число мёртвое.
-  if (gi >= 0 && (e.guide_step ?? 0) > 0) {
+  if (gi >= 0 && (e.raid.guide_step ?? 0) > 0) {
     const st = (meta.stats ?? [])[gi];
     const name = st?.label || st?.id || "";
     // Глифа у параметра может не быть (рулсет — контент): тогда словом, как было.
@@ -316,12 +316,12 @@ export function fieldLine(e, led, node, guide) {
   }
   const toll = Math.max(
     0,
-    ...(e.gear ?? []).map((i) => meta?.items?.[i]?.collects ?? 0),
+    ...(e.outfit.worn ?? []).map((i) => meta?.items?.[i]?.collects ?? 0),
   );
   // Прибор без методики — железка (§12.261): пока база не освоила сбор,
   // строка о нём молчит вовсе — ни цены, ни причины. Освоено ли, говорит
   // ядро (`abilities_on`).
-  const idle = (e.abilities ?? []).some(
+  const idle = (e.raid.abilities ?? []).some(
     (a) => !(lastSnap?.abilities_on ?? []).includes(a),
   );
   if (toll > 0 && !idle) {
@@ -347,7 +347,7 @@ export function fieldLine(e, led, node, guide) {
     );
   }
   // Рюкзак (§12.499): что кот несёт в поле — значком с числом, как сила.
-  const packed = e.pack ?? [];
+  const packed = e.pack.has ?? [];
   if (packed.length) {
     parts.push(
       `<span class="stat" data-tip="${esc(`Рюкзак: ${packText(packed)}`)}">` +
@@ -368,7 +368,7 @@ export function fieldLine(e, led, node, guide) {
   // навыков, и там число уместно.
   // Что наденет и чего не хватит, говорят рамки слотов справа; словом осталась
   // бы вторая строка про то же. У рюкзака слота здесь нет — он значками.
-  const kitShort = e.kit_short ?? [];
+  const kitShort = e.pack.short ?? [];
   if (kitShort.length && !node?.busy && !e.away) {
     parts.push(
       `<span class="stat bad" data-tip="${esc(`В рюкзак нет: ${packText(kitShort)}. Свободного запаса на базе нет: отряд уйдёт без этого`)}">` +
@@ -389,14 +389,14 @@ export function fieldLine(e, led, node, guide) {
 function reflexTip(e, st, leads) {
   const name = st?.label || st?.id || "";
   const steps = st?.steps ?? [];
-  const k = e.guide_step ?? 0;
+  const k = e.raid.guide_step ?? 0;
   if (!steps.length) return name;
   const hi = steps[k];
   const band =
     hi != null ? `${steps[k - 1]}–${hi - 1}` : `${steps[k - 1]} и выше`;
   return (
     `${name}: ступень ${k} из ${steps.length} (${band}) — ` +
-    `сложность заказа −${e.guide_cut ?? 0} %, ` +
+    `сложность заказа −${e.raid.guide_cut ?? 0} %, ` +
     (leads ? "ведёт отряд" : "если поведёт он")
   );
 }
@@ -410,10 +410,10 @@ export function guideMark(e, led, node, guide) {
   if (guide === e.id) {
     return `<span class="crew-guide" data-tip="Ведёт отряд: лучшая реакция">${statGlyph("guide")}</span>`;
   }
-  if (node?.busy || (e.guide_step ?? 0) <= led) return "";
+  if (node?.busy || (e.raid.guide_step ?? 0) <= led) return "";
   const now = ledCut(node);
   return `<span class="crew-guide soon" data-tip="${esc(
-    `Возьмёте — поведёт он: сложность заказа −${e.guide_cut ?? 0} %` +
+    `Возьмёте — поведёт он: сложность заказа −${e.raid.guide_cut ?? 0} %` +
       (now > 0 ? ` вместо нынешних −${now} %` : ""),
   )}">${statGlyph("guide")}</span>`;
 }
@@ -428,18 +428,18 @@ export const SQUAD_FORCE_RULE =
 // соседа и что можно поднять. Единица за самого кота у всех одна и названа
 // правилом в шапке (`SQUAD_FORCE_RULE`), поэтому сумма здесь на глаз не
 // сходится на единицу — и не должна: игрок спрашивает «за счёт чего», а не
-// складывает. Слагаемые — из ядра (`raid_skill`, `gear_force`): сама сила
+// складывает. Слагаемые — из ядра (`raid.skill`, `raid.gear`): сама сила
 // складывается там же, и своё «1» в JS было бы вторым экземпляром правила
 // силы (инвариант 14) — поэтому его здесь и нет.
 function forceWhy(e) {
-  const skill = e.raid_skill ?? 0;
-  const gear = e.gear_force ?? 0;
+  const skill = e.raid.skill ?? 0;
+  const gear = e.raid.gear ?? 0;
   const adds = [
     ...(skill > 0 ? [`опыт вылазок +${skill}`] : []),
     ...(gear > 0 ? [`снаряжение +${gear}`] : []),
   ];
   return (
-    `Сила ${e.raid_force ?? 0}: ` +
+    `Сила ${e.raid.force ?? 0}: ` +
     (adds.length ? adds.join(" · ") : "ни опыта, ни снаряжения")
   );
 }
@@ -448,7 +448,7 @@ function forceWhy(e) {
 // из ступени нельзя: `2 + ступень` в JS это второй экземпляр `raid_danger`.
 function ledCut(node) {
   const who = (lastSnap?.entities ?? []).find((e) => e.id === node?.guide);
-  return who?.guide_cut ?? 0;
+  return who?.raid.guide_cut ?? 0;
 }
 
 export function setSkillPin(v) {
