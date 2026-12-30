@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 
-use super::run::CrewQuery;
+use super::run::{CrewQuery, Member};
 
 /// Состояние кота, от которого зависит запас хода полевого отряда (§12.498).
 /// `None` — шкалы в мире нет (синтетические схемы), и она ничего не держит.
@@ -266,7 +266,7 @@ pub(super) fn rest_due(
     stats: &StatRules,
     hurts: &HealthRules,
     crew: &CrewQuery,
-    squad: &[(Entity, (i32, i32), bool, bool, i32, i32)],
+    squad: &[Member],
     walk: i32,
     // Плата заказа, тики работы на месте и кто работает (§12.522).
     (toll, work, hands): (i32, i32, &[Entity]),
@@ -276,7 +276,8 @@ pub(super) fn rest_due(
     }
     squad
         .iter()
-        .filter(|&&(e, ..)| {
+        .map(|m| m.cat)
+        .filter(|&e| {
             crew.get(e)
                 .is_ok_and(|(.., energy, _, health, cat, _, (_, fed, pack))| {
                     let st = stamina_of(needs, food, items, stats, energy, health, cat, fed, pack);
@@ -284,7 +285,6 @@ pub(super) fn rest_due(
                     readiness(needs, hurts, st, walk, toll) == Readiness::Sleep
                 })
         })
-        .map(|&(e, ..)| e)
         .collect()
 }
 

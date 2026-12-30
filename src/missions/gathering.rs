@@ -11,7 +11,7 @@ use crate::slots::{owners_of, seats_at};
 use super::crew::{Crew, crew_traits, order_crew};
 use super::field::take_order;
 use super::route::{aimed, field_road, field_way, hex_len};
-use super::run::{CrewQuery, DutyQuery, RaidBooks, RaidRules};
+use super::run::{Air, CrewQuery, DutyQuery, Member, RaidBooks, RaidRules};
 use super::seats::{nearest_exit, seat_of, seat_order};
 use super::stamina::rest_due;
 use super::time::{duration, field_work, travel};
@@ -265,11 +265,10 @@ pub(super) fn muster(
     (map, tiles): (&BaseMap, &TileRules),
     crew: &CrewQuery,
     roster: &Query<(Option<&Posted>, Has<Away>), With<UnitId>>,
-    // Дежурные, сила связи по столам и сколько на базе раций с толком.
-    (duty, duty_at, radios): (&DutyQuery, &[((i32, i32), i32)], usize),
+    (duty, air): (&DutyQuery, &Air),
     (mission_e, mission): (Entity, &mut Mission),
     rule_of: Option<&MissionRule>,
-    squad: &[(Entity, (i32, i32), bool, bool, i32, i32)],
+    squad: &[Member],
     hands: &[Entity],
 ) {
     let RaidRules {
@@ -317,8 +316,8 @@ pub(super) fn muster(
         let operator_waits = roster
             .iter()
             .any(|(post, away)| !away && post.is_some_and(|p| p.spot == node))
-            && !duty_at.iter().any(|(spot, _)| *spot == node)
-            && radios > seated_elsewhere;
+            && !air.holds(node)
+            && air.radios > seated_elsewhere;
         // Прогноз срока для сытости (§12.370): тем же `duration` и теми же
         // тропами и приборами, что замёрзнут на уходе, — по нынешнему составу.
         // Срез связью сюда не входит: прогноз про запас, и пусть он будет с
@@ -395,9 +394,7 @@ pub(super) fn muster(
             || !crate::sites::home_overgrown(site_rules, blights))
         && !operator_waits
         && !squad.is_empty()
-        && squad
-            .iter()
-            .all(|&(_, at, walking, ..)| at == gate && !walking);
+        && squad.iter().all(|m| m.at == gate && !m.walking);
     if !ready {
         return;
     }
@@ -425,7 +422,7 @@ pub(super) fn muster(
         }
     }
     mission.gone = true;
-    for &(cat_e, ..) in squad {
-        commands.entity(cat_e).insert(Away);
+    for m in squad {
+        commands.entity(m.cat).insert(Away);
     }
 }

@@ -131,6 +131,39 @@ fn captivity_does_not_depend_on_the_second_squad() {
     );
 }
 
+/// Два провала в один тик, а потерять база может лишь одного: кого — решает
+/// стол вылазки, а не порядок, в котором заявки попали в ECS (§11, §12.627).
+#[test]
+fn who_is_lost_first_does_not_depend_on_the_order_of_launches() {
+    let lost = |raids: [(&str, (i32, i32)); 2]| -> Vec<&str> {
+        let mut sim = gate_world(
+            &["##########", "#a.b..c.d#", "#........#", "##########"],
+            (1, 1),
+        );
+        sim.force_tile(8, 1, 1); // второй шлюз: оба отряда уходят разом
+        sim.set_rescue_mission(3, 5, 0); // после первой потери идти почти некому
+        let doomed = [
+            sim.set_risky_mission(1, 5, 100, 0, &[]),
+            sim.set_risky_mission(1, 5, 100, 0, &[]),
+        ];
+        for (def, (cat, table)) in doomed.into_iter().zip(raids) {
+            assert!(sim.launch_at(def, squad(&[cat]), Some(table), None, false));
+        }
+        sim.tick_n(30);
+        ["a", "d"]
+            .into_iter()
+            .filter(|cat| sim.is_captive(cat))
+            .collect()
+    };
+    let (left, right) = (("a", (1, 1)), ("d", (8, 1)));
+    assert_eq!(
+        lost([left, right]),
+        ["a"],
+        "потерян один — за первым столом"
+    );
+    assert_eq!(lost([right, left]), ["a"], "и он же при обратном порядке");
+}
+
 /// Вылазки за своим в мире нет вовсе — значит и плена нет: оставлять кота там,
 /// откуда его нечем вернуть, — это смерть, которой в игре нет (§12.37).
 #[test]
