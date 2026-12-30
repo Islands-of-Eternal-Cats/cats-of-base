@@ -10,6 +10,15 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
 use wasm_bindgen::prelude::*;
 
+/// Живая вылазка глазами подхвата связи (`Sim::pick_up_links`).
+struct Link {
+    key: (i32, i32),
+    /// Ушли ли.
+    gone: bool,
+    /// Сколько ещё снаружи и сколько из всего — дорога (`time_ahead`).
+    road: Option<(i32, i32)>,
+}
+
 #[wasm_bindgen]
 impl Sim {
     /// Во сколько процентов ускорит дорогу дежурный этого отряда, когда сядет
@@ -228,51 +237,11 @@ impl Sim {
     /// Живёт в фасаде, рядом с зовом дежурного на сбор: кто дежурный, решает
     /// `on_call`, и второго экземпляра этого правила в системе быть не должно.
     pub(super) fn pick_up_links(&mut self) {
-        let pace = self.world.resource::<FieldRules>().step();
-        // Живые вылазки: ключ, ушли ли, сколько ещё снаружи и сколько дороги.
-        type Road = ((i32, i32), bool, Option<(i32, i32)>);
-        let mut raids: Vec<Road> = {
-            let mut q = self.world.query::<&Mission>();
-            let sites = self.world.resource::<SiteRules>();
-            q.iter(&self.world)
-                .filter(|m| !m.solo)
-                .map(|m| {
-                    let road = crate::missions::time_ahead(m, pace, sites);
-                    (m.key(), m.gone, road)
-                })
-                .collect()
-        };
+        let raids = self.links_wanted();
         if raids.is_empty() {
             return;
         }
-        // Сперва те, у кого дороги впереди больше; ничью решает ключ (§11).
-        raids.sort_unstable_by_key(|&((x, y), _, road)| (-road.map_or(0, |(_, all)| all), y, x));
-
-        // Уснувший или раненый, пока отряд в поле, свободен от него:
-        // выспится — подхватит снова, если отряд ещё без связи.
-        let posts: Vec<(Entity, Posted, bool)> = {
-            let mut q = self
-                .world
-                .query::<(Entity, &Posted, Has<Rest>, Has<Healing>, Has<Away>)>();
-            q.iter(&self.world)
-                .map(|(e, p, rest, ill, away)| (e, *p, !rest && !ill && !away))
-                .collect()
-        };
-        let mut leads: Vec<(i32, i32)> = Vec::new();
-        let mut picks: Vec<(Entity, (i32, i32))> = Vec::new();
-        for (e, post, able) in posts {
-            let Some(&(_, out, _)) = raids.iter().find(|(key, ..)| *key == post.spot) else {
-                continue;
-            };
-            if post.picked {
-                picks.push((e, post.spot));
-            } else if able {
-                leads.push(post.spot);
-            } else if out {
-                self.drop_post(e);
-            }
-        }
-
+        let (leads, picks) = self.sort_posts(&raids);
         // Обещанные с заявки садятся первыми, подхват — на оставшиеся рации:
         // дежурного без свободной рации не зовут вовсе (`free_radios`).
         let radios: Vec<(i32, i32)> = {
@@ -283,27 +252,84 @@ impl Sim {
                 .collect()
         };
         let mut room = radios.len().saturating_sub(leads.len());
-        let mut bare: Vec<((i32, i32), i32)> = Vec::new();
-        for &(key, _, road) in &raids {
-            let mine: Vec<Entity> = picks
-                .iter()
-                .filter(|(_, spot)| *spot == key)
-                .map(|&(e, _)| e)
-                .collect();
+        let bare = self.keep_picks(&raids, &leads, &picks, &mut room);
+        if bare.is_empty() || room == 0 {
+            return;
+        }
+        // Сажаем сразу, как `summon_operators`: раздатчики подвоза и стройки
+        // стоят в цепочке раньше и увели бы его тем же тиком.
+        if self.post_idle(bare, &radios, room) {
+            let _ = self.world.run_system_once(crate::relay::assign_relay);
+        }
+    }
+
+    /// Живые вылазки, которым нужна связь: сперва те, у кого дороги впереди
+    /// больше; ничью решает ключ (§11).
+    fn links_wanted(&mut self) -> Vec<Link> {
+        let pace = self.world.resource::<FieldRules>().step();
+        let mut q = self.world.query::<&Mission>();
+        let sites = self.world.resource::<SiteRules>();
+        let mut raids: Vec<Link> = q
+            .iter(&self.world)
+            .filter(|m| !m.solo)
+            .map(|m| Link {
+                key: m.key(),
+                gone: m.gone,
+                road: crate::missions::time_ahead(m, pace, sites),
+            })
+            .collect();
+        raids.sort_unstable_by_key(|r| (-r.road.map_or(0, |(_, all)| all), r.key.1, r.key.0));
+        raids
+    }
+
+    /// Кто уже приписан к этим вылазкам: ключи тех, кого ведёт обещанный с
+    /// заявки, и подхватившие со своей вылазкой.
+    ///
+    /// Обещанный, уснувший или раненый, пока отряд в поле, свободен от него:
+    /// выспится — подхватит снова, если отряд ещё без связи.
+    fn sort_posts(&mut self, raids: &[Link]) -> (Vec<(i32, i32)>, Vec<(Entity, (i32, i32))>) {
+        let posts: Vec<(Entity, Posted, bool)> = {
+            let mut q = self
+                .world
+                .query::<(Entity, &Posted, Has<Rest>, Has<Healing>, Has<Away>)>();
+            q.iter(&self.world)
+                .map(|(e, p, rest, ill, away)| (e, *p, !rest && !ill && !away))
+                .collect()
+        };
+        let mut leads = Vec::new();
+        let mut picks = Vec::new();
+        for (e, post, able) in posts {
+            let Some(raid) = raids.iter().find(|r| r.key == post.spot) else {
+                continue;
+            };
+            if post.picked {
+                picks.push((e, post.spot));
+            } else if able {
+                leads.push(post.spot);
+            } else if raid.gone {
+                self.drop_post(e);
+            }
+        }
+        (leads, picks)
+    }
+
+    /// Оставить подхвативших, кто ещё годен и нужен, прочих отпустить. Отдаёт
+    /// отряды без связи и сколько каждый ещё пробудет снаружи; занятые рации снимает с `room`.
+    fn keep_picks(
+        &mut self,
+        raids: &[Link],
+        leads: &[(i32, i32)],
+        picks: &[(Entity, (i32, i32))],
+        room: &mut usize,
+    ) -> Vec<((i32, i32), i32)> {
+        let mut bare = Vec::new();
+        for &Link { key, road, .. } in raids {
             let wanted = road.filter(|_| !leads.contains(&key));
             let mut held = false;
-            for e in mine {
-                let fit = self.on_call(e)
-                    && self.world.get::<Rest>(e).is_none()
-                    && self.world.get::<Healing>(e).is_none()
-                    && crate::relay::has_reserve(
-                        self.world.resource::<NeedRules>(),
-                        self.world.get::<Energy>(e),
-                        crate::relay::PICK_UNTIL,
-                    );
-                if wanted.is_some() && fit && !held && room > 0 {
+            for &(e, _) in picks.iter().filter(|(_, spot)| *spot == key) {
+                if wanted.is_some() && self.may_hold(e) && !held && *room > 0 {
                     held = true;
-                    room -= 1;
+                    *room -= 1;
                 } else {
                     self.drop_post(e);
                 }
@@ -314,12 +340,31 @@ impl Sim {
                 bare.push((key, leg));
             }
         }
-        if bare.is_empty() || room == 0 {
-            return;
-        }
+        bare
+    }
 
+    /// Может ли подхвативший вести отряд дальше: дежурный, на ногах и бодр.
+    fn may_hold(&self, e: Entity) -> bool {
+        self.on_call(e)
+            && self.world.get::<Rest>(e).is_none()
+            && self.world.get::<Healing>(e).is_none()
+            && crate::relay::has_reserve(
+                self.world.resource::<NeedRules>(),
+                self.world.get::<Energy>(e),
+                crate::relay::PICK_UNTIL,
+            )
+    }
+
+    /// Приписать свободных дежурных к отрядам без связи, не больше `room`.
+    /// Отдаёт, приписан ли хоть один.
+    fn post_idle(
+        &mut self,
+        bare: Vec<((i32, i32), i32)>,
+        radios: &[(i32, i32)],
+        mut room: usize,
+    ) -> bool {
         let mut idle = self.idle_on_call();
-        let mut seated = false;
+        let mut posted = false;
         for (key, leg) in bare {
             if room == 0 {
                 break;
@@ -349,13 +394,9 @@ impl Sim {
                 picked: true,
             });
             room -= 1;
-            seated = true;
+            posted = true;
         }
-        // Сажаем сразу, как `summon_operators`: раздатчики подвоза и стройки
-        // стоят в цепочке раньше и увели бы его тем же тиком.
-        if seated {
-            let _ = self.world.run_system_once(crate::relay::assign_relay);
-        }
+        posted
     }
 
     /// Дежурные, которым сейчас нечем заняться, лучший по «Связи» первым

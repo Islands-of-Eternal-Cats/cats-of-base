@@ -187,10 +187,24 @@ enum Leave<'a> {
     Walk { len: i32, to: Hex },
 }
 
+/// Собирающийся отряд: вылазка, весь состав и те, кто работает на заказе (§12.522).
+pub(super) struct Party<'a> {
+    pub(super) mission: Entity,
+    pub(super) squad: &'a [Member],
+    pub(super) hands: &'a [Entity],
+}
+
 /// Отряд ещё на базе: ждёт сбора у шлюза и уходит, когда готов.
 ///
-/// Зовёт `run_missions` каждый тик, пока наружу не вышел никто. По дороге пишет
-/// прогноз срока (`Mission::due`) и кому сперва выспаться (`Mission::rest`).
+/// Зовёт `run_missions` каждый тик, пока наружу не вышел никто. Порядок этапов
+/// (§12.649): прогноз (`plan_order` или `plan_walk`), ждут ли радиста
+/// (`operator_waits`), все ли готовы — и уход (`depart`).
+///
+/// **Кого взяли, решено в момент клика** (§12.70): спящего, раненого и не
+/// вернувшегося `launch_at` в отряд не записал вовсе, и ждать их некому. Ждут
+/// ровно тех, кто уже в `Squad`, — они идут ногами, и это видимая игроку
+/// беготня, а не простой. Минимум вилки здесь больше не спрашивается (§12.113):
+/// недокомплект разрешён и уже оплачен — долей добычи и сроком.
 pub(super) fn muster(
     commands: &mut Commands,
     raid_rules: &RaidRules,
@@ -199,141 +213,144 @@ pub(super) fn muster(
     crew: &CrewQuery,
     roster: &Query<(Option<&Posted>, Has<Away>), With<UnitId>>,
     (duty, air): (&DutyQuery, &Air),
-    (mission_e, mission): (Entity, &mut Mission),
+    mission: &mut Mission,
     rule_of: Option<&MissionRule>,
-    squad: &[Member],
-    hands: &[Entity],
+    party: &Party,
 ) {
-    let RaidRules {
-        stats: stat_rules,
-        items,
-        perks: perk_rules,
-        health: hurts,
-        abilities: ability_rules,
-        sites: site_rules,
-        field: field_rules,
-        needs,
-        food,
-        ..
-    } = raid_rules;
-    let RaidBooks { raids, blights, .. } = books;
-    let exit = mission.exit;
-    let gate = exit.unwrap_or(mission.node);
-    // Уходим, когда все, кого взяли, стоят на шлюзе: пустой отряд здесь —
-    // это «ещё идут», а не «недобрали».
-    //
-    // **Кого взяли, решено в момент клика** (§12.70): спящего, раненого и не
-    // вернувшегося `launch_at` в отряд не записал вовсе, и ждать их некому.
-    // Ждут ровно тех, кто уже в `Squad`, — они идут ногами, и это видимая
-    // игроку беготня, а не простой.
-    // Минимум вилки здесь больше не спрашивается (§12.113): недокомплект
-    // разрешён и уже оплачен — долей добычи и сроком. Ждать некого, если
-    // все, кого взяли, дошли.
-    // Обещанный дежурный (§12.278, §12.468) держит уход, пока не сел: связь
-    // отряду обещали. Не ждём, когда свободной рации нет.
-
+    let site_rules = &raid_rules.sites;
     // Дорога зачистки — до выбранного гекса (§12.508): срок замёрзнет по ней.
-    let order = rule_of.map(|rule| aimed(rule, site_rules, field_rules, mission.spot));
+    let order = rule_of.map(|rule| aimed(rule, site_rules, &raid_rules.field, mission.spot));
     let order = order.as_deref();
-    // С чем уходят и ждут ли радиста.
-    let (leave, operator_waits) = if let Some(rule) = order {
-        let node = mission.key();
-        let seated_elsewhere = duty
-            .iter()
-            .filter(|(_, d, _, p)| {
-                p.is_none_or(|p| p.spot != node)
-                    && tiles.is_relay_node(map.tile_at(d.spot.0, d.spot.1))
-            })
-            .count();
-        let operator_waits = roster
-            .iter()
-            .any(|(post, away)| !away && post.is_some_and(|p| p.spot == node))
-            && !air.holds(node)
-            && air.radios > seated_elsewhere;
-        // Прогноз срока для сытости (§12.370): тем же `duration` и теми же
-        // тропами и приборами, что замёрзнут на уходе, — по нынешнему составу.
-        // Срез связью сюда не входит: прогноз про запас, и пусть он будет с
-        // запасом.
-        let traits_of = |cats: &dyn Fn(Entity) -> bool| {
-            crew_traits(
-                items,
-                perk_rules,
-                crew.iter()
-                    .filter(|(e, s, ..)| s.0 == mission_e && cats(*e))
-                    .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
-            )
-        };
-        let traits = order_crew(traits_of(&|e| hands.contains(&e)), traits_of(&|_| true));
-        let traits = traits.fielded(rule.abilities, ability_rules.active(raids));
-        mission.due = if squad.is_empty() {
-            0
-        } else {
-            duration(rule, hands.len(), traits)
-        };
-        // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
-        // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
-        mission.rest = rest_due(
-            needs,
-            food,
-            items,
-            stat_rules,
-            hurts,
-            crew,
-            squad,
-            travel(rule, traits),
-            (rule.toll, field_work(rule, hands.len(), traits), hands),
-        );
-        (Leave::Order(rule, traits), operator_waits)
-    } else {
-        // Выход наружу без заказа (§12.498): отряд ждёт только сбора у шлюза —
-        // ни брифинга по заказу, ни прогноза срока, ни радиста. Ушёл — стоит на
-        // гексе базы или идёт к названному гексу.
-        mission.due = 0;
-        // Кому сперва выспаться (§12.514): дорога до названного гекса и
-        // обратно — тем же шагом с тропами, каким отряд пойдёт.
-        let len = hex_len(
-            field_rules.step(),
-            crew_traits(
-                items,
-                perk_rules,
-                crew.iter()
-                    .filter(|(_, s, ..)| s.0 == mission_e)
-                    .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
-            )
-            .road_cut,
-        );
-        let to = mission.field.route.last().copied().unwrap_or(site_rules.1);
-        let walk = 2 * field_road(&site_rules.2, len, site_rules.1, to);
-        mission.rest = rest_due(
-            needs,
-            food,
-            items,
-            stat_rules,
-            hurts,
-            crew,
-            squad,
-            walk,
-            (0, 0, &[]),
-        );
-        (Leave::Walk { len, to }, false)
+    let leave = match order {
+        Some(rule) => plan_order(raid_rules, books, crew, mission, rule, party),
+        None => plan_walk(raid_rules, crew, mission, party),
     };
     // Заросший вход (§12.497) держит сбор: наружу не выйти, пока его не
     // расчистили, — кроме самой расчистки. Отряд ждёт у шлюза, как ждёт
     // спящего.
-    let ready = exit.is_some()
-        && mission.rest.is_empty()
-        && (order.is_some_and(|rule| rule.entrance())
-            || !crate::sites::home_overgrown(site_rules, blights))
-        && !operator_waits
-        && !squad.is_empty()
-        && squad.iter().all(|m| m.at == gate && !m.walking);
-    if !ready {
-        return;
+    let shut = !order.is_some_and(|rule| rule.entrance())
+        && crate::sites::home_overgrown(site_rules, &books.blights);
+    // Без заказа отряд радиста не ждёт (§12.498).
+    let waits = order.is_some() && operator_waits((map, tiles), roster, duty, air, mission.key());
+    let ready = mission.rest.is_empty()
+        && !shut
+        && !waits
+        && !party.squad.is_empty()
+        && mission
+            .exit
+            .is_some_and(|gate| party.squad.iter().all(|m| m.at == gate && !m.walking));
+    if ready {
+        depart(commands, raid_rules, mission, leave, party);
     }
+}
+
+/// Приборы и тропы тех из отряда, кого назовёт `who`.
+fn traits_among(
+    raid_rules: &RaidRules,
+    crew: &CrewQuery,
+    mission_e: Entity,
+    who: impl Fn(Entity) -> bool,
+) -> Crew {
+    crew_traits(
+        &raid_rules.items,
+        &raid_rules.perks,
+        crew.iter()
+            .filter(|(e, s, ..)| s.0 == mission_e && who(*e))
+            .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+    )
+}
+
+/// Прогноз уходящих на заказ: срок (`Mission::due`) и кому сперва выспаться
+/// (`Mission::rest`).
+fn plan_order<'a>(
+    raid_rules: &RaidRules,
+    books: &RaidBooks,
+    crew: &CrewQuery,
+    mission: &mut Mission,
+    rule: &'a MissionRule,
+    party: &Party,
+) -> Leave<'a> {
+    let hands = party.hands;
+    let traits = order_crew(
+        traits_among(raid_rules, crew, party.mission, |e| hands.contains(&e)),
+        traits_among(raid_rules, crew, party.mission, |_| true),
+    )
+    .fielded(rule.abilities, raid_rules.abilities.active(&books.raids));
+    // Прогноз срока для сытости (§12.370): тем же `duration` и теми же
+    // тропами и приборами, что замёрзнут на уходе, — по нынешнему составу.
+    // Срез связью сюда не входит: прогноз про запас, и пусть он будет с
+    // запасом.
+    mission.due = if party.squad.is_empty() {
+        0
+    } else {
+        duration(rule, hands.len(), traits)
+    };
+    // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
+    // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
+    mission.rest = rest_due(
+        raid_rules,
+        crew,
+        party.squad,
+        travel(rule, traits),
+        (rule.toll, field_work(rule, hands.len(), traits), hands),
+    );
+    Leave::Order(rule, traits)
+}
+
+/// Прогноз выхода без заказа (§12.498): ни брифинга, ни срока — отряд ждёт
+/// только сбора у шлюза. Ушёл — стоит на гексе базы или идёт к названному гексу.
+fn plan_walk<'a>(
+    raid_rules: &RaidRules,
+    crew: &CrewQuery,
+    mission: &mut Mission,
+    party: &Party,
+) -> Leave<'a> {
+    let sites = &raid_rules.sites;
+    mission.due = 0;
+    // Кому сперва выспаться (§12.514): дорога до названного гекса и
+    // обратно — тем же шагом с тропами, каким отряд пойдёт.
+    let cut = traits_among(raid_rules, crew, party.mission, |_| true).road_cut;
+    let len = hex_len(raid_rules.field.step(), cut);
+    let to = mission.field.route.last().copied().unwrap_or(sites.1);
+    let walk = 2 * field_road(&sites.2, len, sites.1, to);
+    mission.rest = rest_due(raid_rules, crew, party.squad, walk, (0, 0, &[]));
+    Leave::Walk { len, to }
+}
+
+/// Держит ли уход обещанный дежурный (§12.278, §12.468): связь отряду обещали,
+/// а он ещё не сел. Не ждём, когда свободной рации нет.
+fn operator_waits(
+    (map, tiles): (&BaseMap, &TileRules),
+    roster: &Query<(Option<&Posted>, Has<Away>), With<UnitId>>,
+    duty: &DutyQuery,
+    air: &Air,
+    key: (i32, i32),
+) -> bool {
+    let seated_elsewhere = duty
+        .iter()
+        .filter(|(_, d, _, p)| {
+            p.is_none_or(|p| p.spot != key) && tiles.is_relay_node(map.tile_at(d.spot.0, d.spot.1))
+        })
+        .count();
+    let promised = roster
+        .iter()
+        .any(|(post, away)| !away && post.is_some_and(|p| p.spot == key));
+    promised && !air.holds(key) && air.radios > seated_elsewhere
+}
+
+/// Отряд выходит за шлюз: на заказ или к названному гексу.
+fn depart(
+    commands: &mut Commands,
+    raid_rules: &RaidRules,
+    mission: &mut Mission,
+    leave: Leave,
+    party: &Party,
+) {
+    let sites = &raid_rules.sites;
     let start = Field {
-        at: site_rules.1,
+        at: sites.1,
         // Приказ «выполни и вернись» (§12.530) — только у заказа.
-        back: order.is_some(),
+        back: matches!(leave, Leave::Order(..)),
         ..Field::default()
     };
     match leave {
@@ -344,17 +361,17 @@ pub(super) fn muster(
             mission,
             &start,
             rule,
-            site_rules,
-            field_rules,
+            sites,
+            &raid_rules.field,
             traits,
-            hands.len(),
+            party.hands.len(),
         ),
         Leave::Walk { len, to } => {
-            mission.field = field_way(&site_rules.2, len, &start, to, 0).0;
+            mission.field = field_way(&sites.2, len, &start, to, 0).0;
         }
     }
     mission.gone = true;
-    for m in squad {
+    for m in party.squad {
         commands.entity(m.cat).insert(Away);
     }
 }

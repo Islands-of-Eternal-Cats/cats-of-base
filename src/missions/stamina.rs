@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 
-use super::run::{CrewQuery, Member};
+use super::run::{CrewQuery, Member, RaidRules};
 
 /// Состояние кота, от которого зависит запас хода полевого отряда (§12.498).
 /// `None` — шкалы в мире нет (синтетические схемы), и она ничего не держит.
@@ -260,11 +260,14 @@ pub(crate) fn idle_toll(
 /// `Readiness::Sleep`. Кому не хватит и полной бодрости, ждать незачем — его
 /// не пустила заявка, а если он всё же здесь, сон его не починит.
 pub(super) fn rest_due(
-    needs: &NeedRules,
-    food: &FoodRules,
-    items: &ItemRules,
-    stats: &StatRules,
-    hurts: &HealthRules,
+    RaidRules {
+        needs,
+        food,
+        items,
+        stats,
+        health: hurts,
+        ..
+    }: &RaidRules,
     crew: &CrewQuery,
     squad: &[Member],
     walk: i32,

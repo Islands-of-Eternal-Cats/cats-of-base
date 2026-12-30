@@ -3,10 +3,11 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
+use crate::map::BaseMap;
 use crate::missions::gathering_keys;
 use crate::needs::release_work;
 use crate::path::{Reach, find_path};
-use crate::slots::Rooms;
+use crate::slots::{Owners, Rooms};
 
 use super::desks::{desk_cap, desk_cells, lectern_of, lessons_of, nearest_desk};
 use super::tutor::{Teacher, Tutor, TutorFlags, in_lesson, may_tutor, tutor_cands, tutor_for};
@@ -120,15 +121,13 @@ pub(crate) fn assign_study(
         }
         taken.push(spot);
         let path = find_path(map, tiles, at, spot).unwrap_or_default();
-        commands.entity(cat_e).insert((
-            Study {
-                skill,
-                spot,
-                teacher: false,
-                auto: false,
-            },
-            Path { steps: path },
-        ));
+        let seat = Study {
+            skill,
+            spot,
+            teacher: false,
+            auto: false,
+        };
+        commands.entity(cat_e).insert((seat, Path { steps: path }));
     }
 }
 
@@ -306,126 +305,201 @@ pub(crate) fn assign_self_study(
         return;
     }
     let owners = rooms.owners();
-    let mut taken: Vec<(i32, i32)> = desks
-        .iter()
-        .filter(|(s, _)| !s.teacher)
-        .map(|(s, _)| s.spot)
-        .collect();
-    // Занятые места учителя.
-    let mut manned: Vec<Teacher> = desks
-        .iter()
-        .filter(|(s, _)| s.teacher)
-        .map(|(s, k)| Teacher {
-            lectern: s.spot,
-            skill: s.skill,
-            xp: k.map_or(0, |k| k.xp_of(s.skill)),
-        })
-        .collect();
     // Радист собирающегося отряда сидит брифинг, а не урок (§12.286).
     let gathering = gathering_keys(&missions);
-    let mut free: Vec<_> = idle
+    let mut free: Vec<Loner> = idle
         .iter()
         .filter(|(.., posted)| posted.is_none_or(|p| !gathering.contains(&p.spot)))
-        .map(|(e, id, p, own, enrolled, skills, stats, _)| {
-            (
-                id.0.as_str(),
-                e,
-                (p.x, p.y),
-                own,
-                enrolled.is_some(),
-                skills,
-                stats,
-            )
+        .map(|(cat, id, p, own, enrolled, skills, stats, _)| Loner {
+            id: id.0.as_str(),
+            cat,
+            at: (p.x, p.y),
+            // Записанного игроком ведёт его запись (`assign_study`), а не правило.
+            own: own
+                .filter(|_| enrolled.is_none())
+                .map_or(&[], |s| s.0.as_slice()),
+            skills,
+            stats,
         })
         .collect();
-    free.sort_unstable_by_key(|&(id, ..)| id);
+    free.sort_unstable_by_key(|c| c.id);
 
-    // Кто чему хочет учиться: `(уровень, id, домен, кот, клетка, опыт)`.
-    let mut wants: Vec<(i32, &str, usize, Entity, (i32, i32), i32)> = Vec::new();
-    for &(id, e, at, own, enrolled, skills, stats) in &free {
-        // Записанного игроком ведёт его запись (`assign_study`), а не правило.
-        if enrolled {
-            continue;
-        }
-        for &skill in own.map_or(&[][..], |s| s.0.as_slice()) {
-            let xp = skills.map_or(0, |s| s.xp_of(skill));
-            if rules.taught_cap(skill) > 0 && xp < desk_cap(&rules, stats, skill) {
-                wants.push((rules.level(skill, xp), id, skill, e, at, xp));
-            }
-        }
-    }
-    wants.sort_unstable_by_key(|&(level, id, skill, ..)| (level, id, skill));
-
-    let mut busy: Vec<Entity> = Vec::new();
-    for (_, _, skill, cat_e, at, xp) in wants {
-        if busy.contains(&cat_e) {
+    let mut class = Class::of(&desks);
+    for want in study_wants(&rules, &free) {
+        if class.busy.contains(&want.cat) {
             continue; // уже сел — учеником другого навыка или учителем
         }
-        let reach = Reach::all(map, tiles, at);
-        let mut options: Vec<(i32, (i32, i32))> = desk_cells(map, tiles, &owners, skill)
-            .filter(|cell| !taken.contains(cell))
-            .filter_map(|(x, y)| reach.dist_at(x, y).map(|d| (d, (x, y))))
-            .collect();
-        options.sort_unstable();
-
-        for (_, desk) in options {
-            // Кто учит за этой партой: никто не нужен, уже сидит или найдётся.
-            let tutor = match lectern_of(map, tiles, &owners, desk) {
-                None => None,
-                Some(lectern) => match manned.iter().find(|t| t.lectern == lectern) {
-                    Some(t) if t.teaches(&rules, lectern, skill, xp) => None,
-                    Some(_) => continue, // учит другому или этому коту не учитель
-                    None => {
-                        let mut able: Vec<_> = free
-                            .iter()
-                            .filter(|(_, e, ..)| *e != cat_e && !busy.contains(e))
-                            .filter_map(|&(id, e, from, _, _, skills, _)| {
-                                let t_xp = skills.map_or(0, |s| s.xp_of(skill));
-                                may_tutor(&rules, skill, t_xp, xp)
-                                    .then(|| (-rules.level(skill, t_xp), id, e, from, t_xp))
-                            })
-                            .collect();
-                        able.sort_unstable_by_key(|&(level, id, ..)| (level, id));
-                        let found = able.into_iter().find_map(|(_, _, e, from, t_xp)| {
-                            find_path(map, tiles, from, lectern).map(|p| (e, t_xp, p))
-                        });
-                        let Some((tutor_e, t_xp, path)) = found else {
-                            continue; // учить некому — правило ученика не сажает
-                        };
-                        Some((tutor_e, lectern, t_xp, path))
-                    }
-                },
+        let Some((desk, tutor)) = pick_desk((map, tiles, &owners), &rules, &free, &class, &want)
+        else {
+            continue;
+        };
+        if let Some(Call { cat, teacher, path }) = tutor {
+            class.busy.push(cat);
+            class.manned.push(teacher);
+            let seat = Study {
+                skill: want.skill,
+                spot: teacher.lectern,
+                teacher: true,
+                auto: true,
             };
-            if let Some((tutor_e, lectern, t_xp, path)) = tutor {
-                busy.push(tutor_e);
-                manned.push(Teacher {
-                    lectern,
-                    skill,
-                    xp: t_xp,
+            commands.entity(cat).insert((seat, Path { steps: path }));
+        }
+        class.busy.push(want.cat);
+        class.taken.push(desk);
+        let path = find_path(map, tiles, want.at, desk).unwrap_or_default();
+        let seat = Study {
+            skill: want.skill,
+            spot: desk,
+            teacher: false,
+            auto: true,
+        };
+        commands
+            .entity(want.cat)
+            .insert((seat, Path { steps: path }));
+    }
+}
+
+/// Свободный кот глазами учёбы в простое: и ученик, и учитель.
+struct Loner<'a> {
+    id: &'a str,
+    cat: Entity,
+    at: (i32, i32),
+    /// Навыки, отмеченные правилом; у записанного игроком — пусто.
+    own: &'a [usize],
+    skills: Option<&'a Skills>,
+    stats: Option<&'a Stats>,
+}
+
+impl Loner<'_> {
+    fn xp(&self, skill: usize) -> i32 {
+        self.skills.map_or(0, |s| s.xp_of(skill))
+    }
+}
+
+/// Кто где сидит — вместе с посаженными в этот же тик: команды отложены, и
+/// запрос их ещё не видит.
+struct Class {
+    /// Занятые парты.
+    taken: Vec<(i32, i32)>,
+    /// Занятые места учителя.
+    manned: Vec<Teacher>,
+    /// Кого правило уже посадило.
+    busy: Vec<Entity>,
+}
+
+impl Class {
+    fn of(desks: &Query<(&Study, Option<&Skills>)>) -> Self {
+        let mut class = Class {
+            taken: Vec::new(),
+            manned: Vec::new(),
+            busy: Vec::new(),
+        };
+        for (s, skills) in desks {
+            if s.teacher {
+                class.manned.push(Teacher {
+                    lectern: s.spot,
+                    skill: s.skill,
+                    xp: skills.map_or(0, |k| k.xp_of(s.skill)),
                 });
-                commands.entity(tutor_e).insert((
-                    Study {
-                        skill,
-                        spot: lectern,
-                        teacher: true,
-                        auto: true,
-                    },
-                    Path { steps: path },
-                ));
+            } else {
+                class.taken.push(s.spot);
             }
-            busy.push(cat_e);
-            taken.push(desk);
-            let path = find_path(map, tiles, at, desk).unwrap_or_default();
-            commands.entity(cat_e).insert((
-                Study {
+        }
+        class
+    }
+}
+
+/// Кто чему хочет учиться.
+struct Want {
+    cat: Entity,
+    at: (i32, i32),
+    skill: usize,
+    xp: i32,
+}
+
+/// Очередь к партам (§12.269): младший уровень, `id`, порядок палитры.
+fn study_wants(rules: &SkillRules, free: &[Loner]) -> Vec<Want> {
+    let mut wants: Vec<((i32, &str, usize), Want)> = Vec::new();
+    for c in free {
+        for &skill in c.own {
+            let xp = c.xp(skill);
+            if rules.taught_cap(skill) > 0 && xp < desk_cap(rules, c.stats, skill) {
+                let want = Want {
+                    cat: c.cat,
+                    at: c.at,
                     skill,
-                    spot: desk,
-                    teacher: false,
-                    auto: true,
-                },
-                Path { steps: path },
-            ));
-            break;
+                    xp,
+                };
+                wants.push(((rules.level(skill, xp), c.id, skill), want));
+            }
         }
     }
+    wants.sort_unstable_by_key(|&(key, _)| key);
+    wants.into_iter().map(|(_, want)| want).collect()
+}
+
+/// Учитель, которого поднимают к кафедре, и его дорога.
+struct Call {
+    cat: Entity,
+    teacher: Teacher,
+    path: Vec<(i32, i32)>,
+}
+
+/// Ближайшая парта, за которой ученика есть кому учить, и учитель, если его
+/// надо позвать; `None` вторым — парта учит сама или учитель уже у кафедры.
+fn pick_desk(
+    (map, tiles, owners): (&BaseMap, &TileRules, &Owners),
+    rules: &SkillRules,
+    free: &[Loner],
+    class: &Class,
+    want: &Want,
+) -> Option<((i32, i32), Option<Call>)> {
+    let reach = Reach::all(map, tiles, want.at);
+    let mut options: Vec<(i32, (i32, i32))> = desk_cells(map, tiles, owners, want.skill)
+        .filter(|cell| !class.taken.contains(cell))
+        .filter_map(|(x, y)| reach.dist_at(x, y).map(|d| (d, (x, y))))
+        .collect();
+    options.sort_unstable();
+    options.into_iter().find_map(|(_, desk)| {
+        let Some(lectern) = lectern_of(map, tiles, owners, desk) else {
+            return Some((desk, None));
+        };
+        match class.manned.iter().find(|t| t.lectern == lectern) {
+            // Учит другому или этому коту не учитель — парта не годится.
+            Some(t) => t
+                .teaches(rules, lectern, want.skill, want.xp)
+                .then_some((desk, None)),
+            // Учить некому — правило ученика не сажает.
+            None => call_tutor((map, tiles), rules, free, class, want, lectern)
+                .map(|call| (desk, Some(call))),
+        }
+    })
+}
+
+/// Свободный кот, который научит и дойдёт до кафедры: лучший по уровню, при
+/// равенстве — по `id`.
+fn call_tutor(
+    (map, tiles): (&BaseMap, &TileRules),
+    rules: &SkillRules,
+    free: &[Loner],
+    class: &Class,
+    want: &Want,
+    lectern: (i32, i32),
+) -> Option<Call> {
+    let skill = want.skill;
+    let mut able: Vec<&Loner> = free
+        .iter()
+        .filter(|c| c.cat != want.cat && !class.busy.contains(&c.cat))
+        .filter(|c| may_tutor(rules, skill, c.xp(skill), want.xp))
+        .collect();
+    able.sort_unstable_by_key(|c| (-rules.level(skill, c.xp(skill)), c.id));
+    able.into_iter().find_map(|c| {
+        let path = find_path(map, tiles, c.at, lectern)?;
+        let xp = c.xp(skill);
+        Some(Call {
+            cat: c.cat,
+            teacher: Teacher { lectern, skill, xp },
+            path,
+        })
+    })
 }

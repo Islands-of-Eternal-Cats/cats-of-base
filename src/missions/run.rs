@@ -11,7 +11,7 @@ use crate::sites::spot_danger;
 use crate::skills::{SKILL_RAID, SKILL_RELAY, level_of};
 
 use super::field::{FieldCtx, FieldStep, field_step};
-use super::gathering::muster;
+use super::gathering::{Party, muster};
 use super::loot::{Claims, Earned, claims};
 use super::settle::{Roll, settle_work};
 use super::verdict::{Outcome, crew_danger, crew_force, guide_of, outcome};
@@ -214,10 +214,13 @@ pub(crate) fn run_missions(
                 &crew,
                 &roster,
                 (&duty, &air),
-                (mission_e, &mut mission),
+                &mut mission,
                 rule_of,
-                &squad,
-                &hands,
+                &Party {
+                    mission: mission_e,
+                    squad: &squad,
+                    hands: &hands,
+                },
             );
             continue;
         }
