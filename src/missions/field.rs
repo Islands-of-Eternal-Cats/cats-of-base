@@ -163,6 +163,8 @@ fn pay_work(
 /// спрашивает `field_lack` у каждого кота, хватит ли ему дойти до базы от
 /// точки, где отряд стоит (`field_way`, §12.514), а у работающего — ещё и
 /// доработать. Не хватает одному — домой идут все: отряд не делится.
+///
+/// Этапы (§12.642): рюкзаки → привал, работа **или** дорога → автоповорот.
 pub(crate) fn field_step(
     ctx: FieldCtx,
     mut field: Field,
@@ -188,7 +190,43 @@ pub(crate) fn field_step(
     )
     .road_cut;
     let pace = hex_len(ctx.rules.step(), cut);
-    // Рюкзак — первым (§12.499): поел и перевязался до платы этого тика.
+    use_packs(&ctx, cats, crew);
+    if ctx.needs.max > 0 && !field.camp {
+        field.camp = camp_is_due(&ctx, cats, crew);
+    }
+    if field.camp {
+        field.camp = !sleep_in_camp(&ctx, cats, crew);
+    } else {
+        let done = if field.goal == Goal::Work && !field.moving() {
+            work_on(
+                &ctx, &mut field, mission, rule, out, cats, hands, crew, earned,
+            )
+        } else {
+            walk_on(
+                &ctx, &mut field, mission, rule, out, cats, hands, crew, pace,
+            )
+        };
+        if done {
+            return FieldStep::Settle(field);
+        }
+    }
+    if field.goal != Goal::Home && must_turn(&ctx, &field, mission, rule, cats, hands, crew, pace) {
+        // Отработанное — с собой и тут (§12.545): заказ бросает не игрок,
+        // а запас, но место то же.
+        if let (Some(rule), Some(out)) = (rule, out) {
+            *quit = quit_work(mission, &field, rule, out, false);
+        }
+        turn_home(&mut field, mission, ctx.sites, pace);
+        field.turned = true;
+    }
+    if field.goal == Goal::Home && !field.moving() && field.at == ctx.sites.1 {
+        return FieldStep::Home(field);
+    }
+    FieldStep::Go(field)
+}
+
+/// Рюкзаки отряда — первым делом тика (§12.499): поел и перевязался до платы.
+fn use_packs(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) {
     for &cat_e in cats {
         if let Ok((.., health, _, _, (_, fed, Some(mut pack)))) = crew.get_mut(cat_e) {
             use_pack(
@@ -201,186 +239,218 @@ pub(crate) fn field_step(
             );
         }
     }
-    // Привал (§12.499): уставший со спальником останавливает отряд, и все со
-    // спальником спят до его потолка; остальные стоят. Ни шагов, ни работы.
-    if ctx.needs.max > 0 && !field.camp {
-        field.camp = cats.iter().any(|&e| {
-            crew.get(e)
-                .is_ok_and(|(.., energy, _, _, _, _, (_, _, pack))| {
-                    pack.is_some_and(|p| p.0.iter().any(|&(i, _)| ctx.items.camp_of(i).is_some()))
-                        && energy.is_some_and(|en| en.0 <= ctx.needs.tired)
-                })
-        });
-    }
-    if field.camp {
-        let mut rested = true;
-        for &cat_e in cats {
-            let Ok((.., energy, _, _, stats, _, (_, fed, pack))) = crew.get_mut(cat_e) else {
-                continue;
-            };
-            let Some(mut energy) = energy else { continue };
-            let bag = pack.and_then(|p| p.0.iter().find_map(|&(i, _)| ctx.items.camp_of(i)));
-            match bag {
-                Some((rate, wake)) => {
-                    let ceiling = match wake > 0 {
-                        true => wake.min(ctx.needs.max),
-                        false => ctx.needs.max,
-                    };
-                    if energy.0 < ceiling {
-                        energy.0 = (energy.0 + rate.max(1)).min(ceiling);
-                    }
-                    rested &= energy.0 >= ceiling;
-                }
-                None => {
-                    let rate = idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref());
-                    energy.0 = (energy.0 - rate).max(0);
-                }
-            }
-        }
-        if rested {
-            field.camp = false;
-        }
-    } else if field.goal == Goal::Work && !field.moving() {
-        // Ждущие рядом (§12.522) за тик работы платят простоем.
-        for &cat_e in cats.iter().filter(|e| !hands.contains(e)) {
-            if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
-                && let Some(mut energy) = energy
-            {
-                let rate = idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref());
-                energy.0 = (energy.0 - rate).max(0);
-            }
-        }
-        field.work = (field.work - 1).max(0);
-        if let (Some(rule), Some(out)) = (rule, out) {
-            pay_work(&ctx, &field, mission, rule, out, hands, crew);
-            // Известность заказа по кускам растёт с работой (§12.547).
-            if rule.partial {
-                let whole =
-                    order_fame(ctx.items, frozen(mission), rule, ctx.portion) * out.share / 100;
-                let done = field.work_span - field.work;
-                let now = mission.fame.max(whole * done / field.work_span.max(1));
-                // Наружу — прибавкой: автоповорот ниже снимет заказ вместе со счётом.
-                earned.fame = now - mission.fame;
-                mission.fame = now;
-                // И добыча: собранное — сразу в рюкзаки (§12.548).
-                let done = (done, field.work_span);
-                earned.loot = collect(ctx.items, mission, ctx.portion, out.share, done);
-                for &(item, n) in &earned.loot {
-                    field.carry(item, n);
-                }
-            }
-        }
-        if field.work == 0 {
-            return FieldStep::Settle(field);
-        }
-    } else {
-        let toil = if field.moving() {
-            crate::needs::Toil::Walking
-        } else {
-            crate::needs::Toil::Idle
-        };
-        for &cat_e in cats {
-            if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
-                && let Some(mut energy) = energy
-            {
-                let rate = match toil {
-                    crate::needs::Toil::Walking => {
-                        road_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref())
-                    }
-                    _ => idle_toll(ctx.needs, ctx.food, ctx.stats, stats, fed.as_deref()),
-                };
-                energy.0 = (energy.0 - rate).max(0);
-            }
-        }
-        if field.moving() {
-            advance(&ctx.sites.2, &mut field, pace);
-            // Связь режет дорогу (§12.277, §12.514): по очку `covered` на
-            // процент, сотня — лишний тик пути даром, без платы бодростью, как
-            // у вылазки с базы. Стоящему эфир ничего не копит.
-            mission.covered += ctx.boost;
-            while mission.covered >= 100 && field.moving() {
-                advance(&ctx.sites.2, &mut field, pace);
-                mission.covered -= 100;
-                mission.saved += 1;
-            }
-        }
-        mission.covered = mission.covered.min(100);
-        if !field.moving() {
-            mission.covered = 0;
-        }
-        // Пришли к заказу — начинаем работу. Цель зачистки могла погаснуть,
-        // пока шли (её выжег сосед): делать здесь нечего, и отряд идёт домой,
-        // если так велено, иначе стоит на гексе.
-        if field.goal == Goal::Work && !field.moving() {
-            let live = rule.is_some_and(|r| match (r.target, mission.spot) {
-                (Target::Place(kind), Some(spot)) => {
-                    crate::places::place_is_open(ctx.places, ctx.blights, kind, spot)
-                }
-                (Target::Blight(_) | Target::Entrance, Some(spot)) => {
-                    ctx.blights.at(spot).is_some_and(|b| r.burns(b.def))
-                }
-                _ => true,
-            });
-            if !live {
-                if field.back {
-                    turn_home(&mut field, mission, ctx.sites, pace);
-                } else {
-                    field.goal = Goal::Stand;
-                    drop_order(&mut field, mission);
-                }
-            } else if field.work_span > 0 {
-                field.work = field.work_span;
-            } else {
-                if let (Some(rule), Some(out)) = (rule, out) {
-                    pay_work(&ctx, &field, mission, rule, out, hands, crew);
-                }
-                return FieldStep::Settle(field);
-            }
-        }
-    }
+}
 
-    // Точка невозврата: дойти до базы (и доработать начатое) хватит не всем.
-    // Дорога домой — от точки на ребре (`field_way`, §12.514): она меняется
-    // на тик за тик, без скачка на целый шаг у нового гекса, поэтому шага
-    // запаса нет — автоповорот ровно там, где кончается запас, и ворота
-    // приказа спрашивают ту же дорогу.
-    if field.goal != Goal::Home {
-        let back = field_way(&ctx.sites.2, pace, &field, ctx.sites.1, 0).1;
-        let (stay, toll) = match (field.goal, rule) {
-            (Goal::Work, Some(rule)) if field.work > 0 => {
-                (field.work, (rule.toll - mission.drained).max(0))
-            }
-            _ => (0, 0),
-        };
-        let short = cats.iter().any(|&e| {
-            crew.get(e)
-                .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack))| {
-                    // Раны начатой работы не срывают (§12.530): исход, а с
-                    // ним и плен (§12.40), считается на её конце.
-                    let health = health.filter(|_| !field.back && !field.working());
-                    // Вылазку с базы держит только бодрость — то же, что
-                    // меряла заявка (`readiness`): сытости она не спрашивает,
-                    // и база без еды обязана мочь за едой сходить.
-                    let fed = fed.filter(|_| !field.back);
-                    let cat = stamina_of(
-                        ctx.needs, ctx.food, ctx.items, ctx.stats, energy, health, stats, fed, pack,
-                    );
-                    let toll = stay_toll(hands.contains(&e), toll, cat.idle, stay);
-                    !field_lack(ctx.needs, ctx.hurts, cat, back, back + stay, toll).is_empty()
-                })
-        });
-        if short {
-            // Отработанное — с собой и тут (§12.545): заказ бросает не игрок,
-            // а запас, но место то же.
-            if let (Some(rule), Some(out)) = (rule, out) {
-                *quit = quit_work(mission, &field, rule, out, false);
-            }
-            turn_home(&mut field, mission, ctx.sites, pace);
-            field.turned = true;
+/// Снять с кота бодрость за тик снаружи — одно место на ходьбу, стояние,
+/// ожидание у работы и привал без спальника. `moving` — отряд в пути.
+fn tire_outside(
+    ctx: &FieldCtx,
+    energy: &mut Energy,
+    stats: Option<&Stats>,
+    fed: Option<&Fed>,
+    moving: bool,
+) {
+    let toll = if moving { road_toll } else { idle_toll };
+    let rate = toll(ctx.needs, ctx.food, ctx.stats, stats, fed);
+    energy.0 = (energy.0 - rate).max(0);
+}
+
+/// `tire_outside` каждому из `cats`.
+fn tire_all<'a>(
+    ctx: &FieldCtx,
+    cats: impl Iterator<Item = &'a Entity>,
+    crew: &mut CrewQuery,
+    moving: bool,
+) {
+    for &cat_e in cats {
+        if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+            && let Some(mut energy) = energy
+        {
+            tire_outside(ctx, &mut energy, stats, fed.as_deref(), moving);
         }
     }
-    if field.goal == Goal::Home && !field.moving() && field.at == ctx.sites.1 {
-        return FieldStep::Home(field);
+}
+
+/// Пора ли на привал (§12.499): уставший со спальником останавливает отряд.
+fn camp_is_due(ctx: &FieldCtx, cats: &[Entity], crew: &CrewQuery) -> bool {
+    cats.iter().any(|&e| {
+        crew.get(e)
+            .is_ok_and(|(.., energy, _, _, _, _, (_, _, pack))| {
+                pack.is_some_and(|p| p.0.iter().any(|&(i, _)| ctx.items.camp_of(i).is_some()))
+                    && energy.is_some_and(|en| en.0 <= ctx.needs.tired)
+            })
+    })
+}
+
+/// Тик привала (§12.499): все со спальником спят до его потолка, остальные
+/// стоят. Ни шагов, ни работы. Ответ — выспались ли все.
+fn sleep_in_camp(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) -> bool {
+    let mut rested = true;
+    for &cat_e in cats {
+        let Ok((.., energy, _, _, stats, _, (_, fed, pack))) = crew.get_mut(cat_e) else {
+            continue;
+        };
+        let Some(mut energy) = energy else { continue };
+        let bag = pack.and_then(|p| p.0.iter().find_map(|&(i, _)| ctx.items.camp_of(i)));
+        match bag {
+            Some((rate, wake)) => {
+                let ceiling = match wake > 0 {
+                    true => wake.min(ctx.needs.max),
+                    false => ctx.needs.max,
+                };
+                if energy.0 < ceiling {
+                    energy.0 = (energy.0 + rate.max(1)).min(ceiling);
+                }
+                rested &= energy.0 >= ceiling;
+            }
+            None => tire_outside(ctx, &mut energy, stats, fed.as_deref(), false),
+        }
     }
-    FieldStep::Go(field)
+    rested
+}
+
+/// Тик работы на месте. Ответ — кончилась ли она.
+fn work_on(
+    ctx: &FieldCtx,
+    field: &mut Field,
+    mission: &mut Mission,
+    rule: Option<&MissionRule>,
+    out: Option<Outcome>,
+    cats: &[Entity],
+    hands: &[Entity],
+    crew: &mut CrewQuery,
+    earned: &mut Earned,
+) -> bool {
+    // Ждущие рядом (§12.522) за тик работы платят простоем.
+    tire_all(ctx, cats.iter().filter(|e| !hands.contains(e)), crew, false);
+    field.work = (field.work - 1).max(0);
+    if let (Some(rule), Some(out)) = (rule, out) {
+        pay_work(ctx, field, mission, rule, out, hands, crew);
+        // Известность заказа по кускам растёт с работой (§12.547).
+        if rule.partial {
+            let whole = order_fame(ctx.items, frozen(mission), rule, ctx.portion) * out.share / 100;
+            let done = field.work_span - field.work;
+            let now = mission.fame.max(whole * done / field.work_span.max(1));
+            // Наружу — прибавкой: автоповорот снимет заказ вместе со счётом.
+            earned.fame = now - mission.fame;
+            mission.fame = now;
+            // И добыча: собранное — сразу в рюкзаки (§12.548).
+            let done = (done, field.work_span);
+            earned.loot = collect(ctx.items, mission, ctx.portion, out.share, done);
+            for &(item, n) in &earned.loot {
+                field.carry(item, n);
+            }
+        }
+    }
+    field.work == 0
+}
+
+/// Тик дороги или стояния. Дошёл до заказа — начинает работу; ответ — кончилась
+/// ли она тут же (заказ без работы на месте).
+fn walk_on(
+    ctx: &FieldCtx,
+    field: &mut Field,
+    mission: &mut Mission,
+    rule: Option<&MissionRule>,
+    out: Option<Outcome>,
+    cats: &[Entity],
+    hands: &[Entity],
+    crew: &mut CrewQuery,
+    pace: i32,
+) -> bool {
+    tire_all(ctx, cats.iter(), crew, field.moving());
+    if field.moving() {
+        advance(&ctx.sites.2, field, pace);
+        // Связь режет дорогу (§12.277, §12.514): по очку `covered` на
+        // процент, сотня — лишний тик пути даром, без платы бодростью, как
+        // у вылазки с базы. Стоящему эфир ничего не копит.
+        mission.covered += ctx.boost;
+        while mission.covered >= 100 && field.moving() {
+            advance(&ctx.sites.2, field, pace);
+            mission.covered -= 100;
+            mission.saved += 1;
+        }
+    }
+    mission.covered = mission.covered.min(100);
+    if !field.moving() {
+        mission.covered = 0;
+    }
+    if field.goal != Goal::Work || field.moving() {
+        return false;
+    }
+    // Пришли к заказу — начинаем работу. Цель зачистки могла погаснуть,
+    // пока шли (её выжег сосед): делать здесь нечего, и отряд идёт домой,
+    // если так велено, иначе стоит на гексе.
+    if !target_is_live(ctx, mission, rule) {
+        if field.back {
+            turn_home(field, mission, ctx.sites, pace);
+        } else {
+            field.goal = Goal::Stand;
+            drop_order(field, mission);
+        }
+        return false;
+    }
+    if field.work_span > 0 {
+        field.work = field.work_span;
+        return false;
+    }
+    if let (Some(rule), Some(out)) = (rule, out) {
+        pay_work(ctx, field, mission, rule, out, hands, crew);
+    }
+    true
+}
+
+/// Есть ли ещё что делать там, куда пришёл отряд.
+fn target_is_live(ctx: &FieldCtx, mission: &Mission, rule: Option<&MissionRule>) -> bool {
+    rule.is_some_and(|r| match (r.target, mission.spot) {
+        (Target::Place(kind), Some(spot)) => {
+            crate::places::place_is_open(ctx.places, ctx.blights, kind, spot)
+        }
+        (Target::Blight(_) | Target::Entrance, Some(spot)) => {
+            ctx.blights.at(spot).is_some_and(|b| r.burns(b.def))
+        }
+        _ => true,
+    })
+}
+
+/// Точка невозврата: дойти до базы (и доработать начатое) хватит не всем.
+///
+/// Дорога домой — от точки на ребре (`field_way`, §12.514): она меняется
+/// на тик за тик, без скачка на целый шаг у нового гекса, поэтому шага
+/// запаса нет — автоповорот ровно там, где кончается запас, и ворота
+/// приказа спрашивают ту же дорогу.
+fn must_turn(
+    ctx: &FieldCtx,
+    field: &Field,
+    mission: &Mission,
+    rule: Option<&MissionRule>,
+    cats: &[Entity],
+    hands: &[Entity],
+    crew: &CrewQuery,
+    pace: i32,
+) -> bool {
+    let back = field_way(&ctx.sites.2, pace, field, ctx.sites.1, 0).1;
+    let (stay, toll) = match (field.goal, rule) {
+        (Goal::Work, Some(rule)) if field.work > 0 => {
+            (field.work, (rule.toll - mission.drained).max(0))
+        }
+        _ => (0, 0),
+    };
+    cats.iter().any(|&e| {
+        crew.get(e)
+            .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack))| {
+                // Раны начатой работы не срывают (§12.530): исход, а с
+                // ним и плен (§12.40), считается на её конце.
+                let health = health.filter(|_| !field.back && !field.working());
+                // Вылазку с базы держит только бодрость — то же, что
+                // меряла заявка (`readiness`): сытости она не спрашивает,
+                // и база без еды обязана мочь за едой сходить.
+                let fed = fed.filter(|_| !field.back);
+                let cat = stamina_of(
+                    ctx.needs, ctx.food, ctx.items, ctx.stats, energy, health, stats, fed, pack,
+                );
+                let toll = stay_toll(hands.contains(&e), toll, cat.idle, stay);
+                !field_lack(ctx.needs, ctx.hurts, cat, back, back + stay, toll).is_empty()
+            })
+    })
 }
