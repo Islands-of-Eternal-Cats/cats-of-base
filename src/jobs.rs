@@ -13,7 +13,7 @@ use crate::components::*;
 use crate::demolition::DemolitionFront;
 use crate::hauling::{spill, tidy_pending};
 use crate::map::{BaseMap, DIRS};
-use crate::path::Reach;
+use crate::path::{Idle, Reach, cheapest_pair, idle_by_id};
 use crate::skills::{SKILL_BUILD, level_of};
 
 /// Очков работы, чтобы возвести один тайл.
@@ -618,37 +618,25 @@ pub(crate) fn assign_jobs(
     // `id` (как в `assign_equip`, §12.34), чертежи по клетке.
     open.sort_unstable_by_key(|&(_, (x, y), _)| (y, x));
 
-    // Достижимость считаем по разу на кота: одного обхода хватает, чтобы
-    // сравнить между собой все доступные ему места работы.
     let (map, rules, front) = (&*map, &*rules, front.as_ref());
-    let mut idle: Vec<(&str, Entity, Reach)> = free_cats
-        .iter()
-        .map(|(e, id, p)| (id.0.as_str(), e, Reach::all(map, rules, (p.x, p.y))))
-        .collect();
-    idle.sort_unstable_by_key(|&(id, ..)| id);
+    let cats = free_cats.iter().map(|(e, id, p)| (e, id, p, ()));
+    let mut idle = idle_by_id(map, rules, cats);
 
     // Жадно разбираем самые дешёвые пары (кот, чертёж). Раздача в порядке
     // самих чертежей гнала кота с только что законченной клетки через
     // полкарты — к следующему по счёту чертежу, мимо соседнего (§12.14).
     while !idle.is_empty() && !open.is_empty() {
-        let chosen = idle
-            .iter()
-            .enumerate()
-            .flat_map(|(ci, (_, _, reach))| {
-                open.iter()
-                    .enumerate()
-                    .filter_map(move |(oi, &(_, bp_xy, bp_tile))| {
-                        build_spot(map, rules, reach, bp_xy, bp_tile, front, held)
-                            .map(|(spot, steps)| (steps, ci, oi, spot))
-                    })
-            })
-            .min_by_key(|&(steps, ..)| steps);
+        let chosen = cheapest_pair(&idle, &open, |cat, &(_, xy, tile)| {
+            build_spot(map, rules, &cat.reach, xy, tile, front, held)
+        });
         // Ни одна пара не сошлась — оставшиеся чертежи никому не достать.
-        let Some((_, ci, oi, spot)) = chosen else {
+        let Some((ci, oi, spot)) = chosen else {
             break;
         };
 
-        let (_, cat_e, reach) = idle.remove(ci);
+        let Idle {
+            cat: cat_e, reach, ..
+        } = idle.remove(ci);
         let (bp_e, _, _) = open.remove(oi);
         let path = reach.path_to(spot.0, spot.1).unwrap_or_default();
         if let Ok((_, mut bp)) = blueprints.get_mut(bp_e) {

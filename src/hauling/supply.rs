@@ -151,7 +151,7 @@ type Porters<'w, 's> = Query<
 
 /// Свободные коты, которых можно послать за грузом; ноша в лапах — от
 /// прерванной ходки.
-type FreeCats<'w, 's> = Query<
+pub(super) type FreeCats<'w, 's> = Query<
     'w,
     's,
     (

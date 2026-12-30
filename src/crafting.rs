@@ -29,7 +29,7 @@ use crate::components::*;
 use crate::hauling::{on_base_counts, spill};
 use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
-use crate::path::Reach;
+use crate::path::{Idle, cheapest_pair, idle_by_id};
 use crate::skills::{SKILL_CRAFT, level_of};
 use crate::slots::{Owners, Rooms, slot_cells};
 
@@ -736,37 +736,26 @@ pub(crate) fn assign_craft(
     // двух заказов в одной ячейке не бывает.
     open.sort_unstable_by_key(|&(_, (x, y))| (y, x));
 
-    // Достижимость считаем по разу на кота, коты — по `id` (§12.14, §11).
-    let mut idle: Vec<(&str, Entity, Reach)> = free_cats
-        .iter()
-        .map(|(e, id, p)| (id.0.as_str(), e, Reach::all(&map, &tiles, (p.x, p.y))))
-        .collect();
-    idle.sort_unstable_by_key(|&(id, ..)| id);
+    let cats = free_cats.iter().map(|(e, id, p)| (e, id, p, ()));
+    let mut idle = idle_by_id(&map, &tiles, cats);
 
     // Пара выбирается между котом и **заказом**, а расстояние меряется до его
     // клетки — дословно `assign_jobs` с его парами (кот, чертёж) (§12.14). До
     // §12.96 заказ в паре не участвовал вовсе: он искал себе станок сам, и
-    // выбирать было не из чего. Ключ полный (шаги, кот, заказ), а входные
-    // списки отсортированы — ничья решается явно, а не обходом ECS (§11).
+    // выбирать было не из чего.
     while !idle.is_empty() && !open.is_empty() {
-        let chosen = idle
-            .iter()
-            .enumerate()
-            .flat_map(|(ci, (_, _, reach))| {
-                open.iter().enumerate().filter_map(move |(oi, &(_, cell))| {
-                    reach
-                        .dist_at(cell.0, cell.1)
-                        .map(|steps| (steps, ci, oi, cell))
-                })
-            })
-            .min_by_key(|&(steps, ci, oi, _)| (steps, ci, oi));
+        let chosen = cheapest_pair(&idle, &open, |cat, &(_, cell)| {
+            cat.reach.dist_at(cell.0, cell.1).map(|d| (cell, d))
+        });
         // Ни один кот не дошёл ни до одного станка — заказы ждут, как ждёт
         // чертёж, к которому нет дороги.
-        let Some((_, ci, oi, cell)) = chosen else {
+        let Some((ci, oi, cell)) = chosen else {
             break;
         };
 
-        let (_, cat_e, reach) = idle.remove(ci);
+        let Idle {
+            cat: cat_e, reach, ..
+        } = idle.remove(ci);
         let (order_e, _) = open.remove(oi);
         if let Ok((_, mut order)) = orders.get_mut(order_e) {
             order.assignee = Some(cat_e);

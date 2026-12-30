@@ -21,7 +21,7 @@ use crate::crafting::spill_delivered;
 use crate::hauling::spill;
 use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
-use crate::path::Reach;
+use crate::path::{Idle, cheapest_pair, idle_by_id};
 use crate::skills::{SKILL_SCIENCE, level_of};
 use crate::slots::{Owners, Rooms, seats_at, slot_cells};
 
@@ -131,38 +131,29 @@ pub(crate) fn assign_research(
     // сортируются по клетке, а коты — по `id`: ничью решает ключ, а не история.
     open.sort_unstable_by_key(|&(_, (x, y), _)| (y, x));
 
-    let mut idle: Vec<(&str, Entity, i32, Reach)> = free_cats
-        .iter()
-        .map(|(e, id, p, skills)| {
-            let level = science.map_or(0, |s| level_of(&skill_rules, skills, s));
-            (id.0.as_str(), e, level, Reach::all(map, tiles, (p.x, p.y)))
-        })
-        .collect();
-    idle.sort_unstable_by_key(|&(id, ..)| id);
+    let cats = free_cats.iter().map(|(e, id, p, skills)| {
+        let level = science.map_or(0, |s| level_of(&skill_rules, skills, s));
+        (e, id, p, level)
+    });
+    let mut idle = idle_by_id(map, tiles, cats);
 
     // Допуск отсекает исполнителей, расстояние выбирает из оставшихся (§12.18,
     // §12.14): навык решает «можно ли», а не «кто лучше». Идёт кот **на клетку
     // своей темы**, а не на ближайшую лабораторию: комнату выбрала сама тема.
     while !idle.is_empty() && !open.is_empty() {
-        let chosen = idle
-            .iter()
-            .enumerate()
-            .flat_map(|(ci, (_, _, level, reach))| {
-                open.iter()
-                    .enumerate()
-                    .filter(move |&(_, &(_, _, need))| *level >= need)
-                    .filter_map(move |(ti, &(_, cell, _))| {
-                        reach
-                            .dist_at(cell.0, cell.1)
-                            .map(|steps| (steps, ci, ti, cell))
-                    })
-            })
-            .min_by_key(|&(steps, ci, ti, _)| (steps, ci, ti));
-        let Some((_, ci, ti, cell)) = chosen else {
+        let chosen = cheapest_pair(&idle, &open, |cat, &(_, cell, need)| {
+            if cat.extra < need {
+                return None;
+            }
+            cat.reach.dist_at(cell.0, cell.1).map(|d| (cell, d))
+        });
+        let Some((ci, ti, cell)) = chosen else {
             break; // некому взяться или до лаборатории не дойти
         };
 
-        let (_, cat_e, _, reach) = idle.remove(ci);
+        let Idle {
+            cat: cat_e, reach, ..
+        } = idle.remove(ci);
         let (topic_e, _, _) = open.remove(ti);
         // Оставшиеся места той же темы уходят из очереди: их номера сдвинулись,
         // и заново раздаст их следующий тик. Без этого двое в один тик поехали

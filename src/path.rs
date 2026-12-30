@@ -5,7 +5,9 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use crate::components::TileRules;
+use bevy_ecs::prelude::Entity;
+
+use crate::components::{Position, TileRules, UnitId};
 use crate::map::{BaseMap, WALK_DIRS};
 
 /// Дерево кратчайших путей от клетки по проходимым соседям.
@@ -216,4 +218,53 @@ pub(crate) fn claim_nearest(
         .min_by_key(|&(_, _, d)| d)?;
     free.remove(i);
     Some((cell, reach.path_to(cell.0, cell.1).unwrap_or_default()))
+}
+
+/// Свободный кот в раздаче: обход от его клетки и то, что ещё спросит раздатчик.
+pub(crate) struct Idle<T> {
+    pub(crate) cat: Entity,
+    pub(crate) reach: Reach,
+    pub(crate) extra: T,
+}
+
+/// Свободные коты раздачи **по `id`** (§11), каждый со своим обходом: одного
+/// хватает, чтобы сравнить все доступные коту места (§12.14).
+pub(crate) fn idle_by_id<'a, T>(
+    map: &BaseMap,
+    rules: &TileRules,
+    cats: impl Iterator<Item = (Entity, &'a UnitId, &'a Position, T)>,
+) -> Vec<Idle<T>> {
+    let mut cats: Vec<_> = cats.collect();
+    cats.sort_unstable_by_key(|&(_, id, ..)| id.0.as_str());
+    cats.into_iter()
+        .map(|(cat, _, p, extra)| Idle {
+            cat,
+            reach: Reach::all(map, rules, (p.x, p.y)),
+            extra,
+        })
+        .collect()
+}
+
+/// Самая дешёвая пара (кот, работа): номера в обоих списках и клетка, куда идти.
+/// Одно на раздатчиков, которые раздают жадно (§12.14, §12.648).
+///
+/// `cost` — куда этому коту встать ради этой работы и почём; `None` — не дойти
+/// или нет допуска. Ничью решают номера: сперва кот, потом работа. Поэтому оба
+/// списка обязаны прийти отсортированными, а не в порядке ECS (§11).
+pub(crate) fn cheapest_pair<C, J, K: Ord>(
+    cats: &[C],
+    jobs: &[J],
+    cost: impl Fn(&C, &J) -> Option<((i32, i32), K)>,
+) -> Option<(usize, usize, (i32, i32))> {
+    let mut best: Option<(K, usize, usize, (i32, i32))> = None;
+    for (ci, cat) in cats.iter().enumerate() {
+        for (ji, job) in jobs.iter().enumerate() {
+            if let Some((spot, k)) = cost(cat, job)
+                && best.as_ref().is_none_or(|(least, ..)| k < *least)
+            {
+                best = Some((k, ci, ji, spot));
+            }
+        }
+    }
+    best.map(|(_, ci, ji, spot)| (ci, ji, spot))
 }
