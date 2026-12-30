@@ -1030,7 +1030,9 @@ pub(crate) fn study(
         .filter(|(_, _, s, ..)| s.teacher)
         .map(|(e, _, s, ..)| (e, s.spot))
         .collect();
-    let taken: Vec<(i32, i32)> = students
+    // Правим по ходу: пересевший занимает парту сразу, иначе двое, чьи парты снесли
+    // в один тик, выбрали бы одну и ту же (§12.628).
+    let mut taken: Vec<(i32, i32)> = students
         .iter()
         .filter(|(_, _, s, ..)| !s.teacher)
         .map(|(_, _, s, ..)| s.spot)
@@ -1071,7 +1073,18 @@ pub(crate) fn study(
         })
         .collect();
 
-    for (cat_e, pos, mut task, path, skills, stats, record) in &mut students {
+    // По `id`: свободная парта может быть одна, и решать порядком ECS нельзя (§11).
+    let mut queue: Vec<(&str, Entity)> = cats
+        .iter()
+        .filter(|(e, ..)| students.contains(*e))
+        .map(|(e, id, ..)| (id.0.as_str(), e))
+        .collect();
+    queue.sort_unstable();
+
+    for (_, cat_e) in queue {
+        let Ok((_, pos, mut task, path, skills, stats, record)) = students.get_mut(cat_e) else {
+            continue;
+        };
         // Учитель (§12.258): держится, пока за его партой сидит ученик, которому
         // он ещё может что-то дать. Опыта за это он не получает — учить значит
         // не расти самому, в этом и цена решения игрока.
@@ -1161,6 +1174,7 @@ pub(crate) fn study(
                 commands.entity(cat_e).remove::<(Study, Path, Stride)>();
                 continue;
             };
+            taken.push(spot);
             task.spot = spot;
             // Старый маршрут вёл к снесённой парте: оставить его — значит
             // сперва сходить туда, где учиться уже нечему.

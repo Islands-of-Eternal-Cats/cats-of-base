@@ -348,6 +348,36 @@ fn a_demolished_desk_moves_the_student_or_ends_the_lesson() {
     assert_eq!(sim.xp_of("a", science), xp, "опыт остался при коте");
 }
 
+/// Снесли разом две парты, а свободная осталась одна: садится за неё один
+/// ученик, первый по `id`, второй ждёт в очереди (§12.20, §12.628).
+#[test]
+fn two_students_of_demolished_desks_do_not_share_one() {
+    // `b` в схеме раньше `a`: порядок вставки не должен решать (§11).
+    let mut sim = sim_from(&["########", "#b....a#", "#......#", "########"]);
+    let science = sim.set_skill("science", &[20, 100]);
+    sim.set_taught(science, 2);
+    sim.set_teaches(1, science);
+    sim.force_tile(2, 1, 1);
+    sim.force_tile(5, 1, 1);
+    assert!(sim.teach("a", "science") && sim.teach("b", "science"));
+    sim.tick_n(5);
+    assert_eq!(sim.desk_of("a"), Some((5, 1)));
+    assert_eq!(sim.desk_of("b"), Some((2, 1)));
+
+    sim.force_tile(2, 1, 0);
+    sim.force_tile(5, 1, 0);
+    sim.force_tile(3, 2, 1);
+    for tick in 0..12 {
+        sim.tick_n(1);
+        assert_eq!(sim.desk_of("a"), Some((3, 2)), "тик {tick}: первый по id");
+        assert_eq!(sim.desk_of("b"), None, "тик {tick}: парта одна на одного");
+    }
+
+    sim.force_tile(4, 2, 1);
+    sim.tick_n(1);
+    assert_eq!(sim.desk_of("b"), Some((4, 2)), "приписка цела: дождался");
+}
+
 /// Заявка на учёбу распускает вылазку, как и приказ игрока: состав выбран
 /// поимённо, заменить выбывшего некем (§12.23).
 #[test]
