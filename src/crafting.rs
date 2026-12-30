@@ -23,6 +23,7 @@
 
 use crate::things::{Pick, ThingsMut, shift};
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 
 use crate::components::*;
 use crate::hauling::{on_base_counts, spill};
@@ -316,12 +317,7 @@ pub(crate) fn plan_craft(
     rules: Res<CraftRules>,
     techs: Res<Techs>,
     stocking: Res<Stocking>,
-    mut commands: Commands,
-    mut orders: Query<(Entity, &mut Craft)>,
-    // Кучи нужны правилу дважды и по-разному: считать, сколько добра на базе, и
-    // ронять привезённое, когда порог срезает свой же заказ (§12.102). Запрос
-    // поэтому изменяемый — двух запросов к `Stack` в одной системе быть не может.
-    mut stacks: Query<(Entity, &Position, &mut Stack)>,
+    mut bench: Bench,
     loads: Query<&Carrying>,
     // Груз в лапах с адресом: бронь продажи и материал, едущий к станку
     // (§12.239).
@@ -331,17 +327,15 @@ pub(crate) fn plan_craft(
     // сколько в нём клеток.
     structs: Res<StructureRules>,
     placed: Query<&Structure>,
-    // Вещи (§12.317): срезанный заказ возвращает завезённое со своим состоянием.
-    mut things: ThingsMut,
 ) {
     // Дешёвый выход для мира без правил (все тесты чужих механик и начало
     // партии). **Заказы правила он обязан учитывать**: снятый порог — это ноль,
     // и по одним только порогам система вышла бы отсюда, не убрав за собой те
     // самые заказы, которые игрок и отменял.
-    if stocking.0.iter().all(|&min| min <= 0) && !orders.iter().any(|(_, o)| o.auto) {
+    if stocking.0.iter().all(|&min| min <= 0) && !bench.orders.iter().any(|(_, o)| o.auto) {
         return;
     }
-    let have = on_base_counts(stacks.iter().map(|(_, _, s)| s), loads.iter());
+    let have = on_base_counts(bench.stacks.iter().map(|(_, _, s)| s), loads.iter());
     // **`owed`, а не `booked`**: `have` считает и лапы, а из брони они вычтены
     // (§12.50). Со скидкой порог засчитывал бы своим то, что кот уже несёт
     // покупателю, и не дозаказывал взамен проданного.
@@ -352,97 +346,28 @@ pub(crate) fn plan_craft(
     // есть, — просто молчит, когда свободной ячейки нет, как молчит кнопка у
     // игрока. Ведём список вручную: `commands` отложены до конца тика, и
     // заведённый выше заказ на втором витке выглядел бы несуществующим.
-    let mut taken: Vec<(i32, i32)> = orders.iter().map(|(_, o)| o.cell).collect();
+    let mut taken: Vec<(i32, i32)> = bench.orders.iter().map(|(_, o)| o.cell).collect();
     let owners = owners_of(&map, &structs, &placed);
 
     // **Чем база может заплатить станкам прямо сейчас** (§12.239) — тем же
     // выражением, что режет ручную заявку (§12.129).
     let mut stored: Vec<(usize, i32)> = Vec::new();
-    for (_, p, s) in stacks.iter() {
+    for (_, p, s) in bench.stacks.iter() {
         if tiles.capacity_of(map.tile_at(p.x, p.y)) > 0 {
             bump(&mut stored, s.item, s.count);
         }
     }
-    let booked = crate::trade::booked(deals.iter(), paws.iter());
-    let carried = to_shops(paws.iter());
     let mut free = craft_free(
         &stored,
-        &booked,
-        &carried,
+        &crate::trade::booked(deals.iter(), paws.iter()),
+        &to_shops(paws.iter()),
         &rules,
-        orders.iter().map(|(_, o)| o),
+        bench.orders.iter().map(|(_, o)| o),
     );
 
-    // **Обещано больше, чем есть, — свои заказы отдают неоплаченные штуки**
-    // (§12.239). Ждущий заказ держит станок (§12.96), а если материала нет
-    // совсем, мастер к нему не придёт никогда, и правило, занимающее станки
-    // по одному за тик, забирает их все. Так и встала реальная партия: шесть
-    // заказов на аптечку без единой ткани, и ни одного станка под детали.
-    // Срезаем с конца по клетке (§11) и только до оплаченных штук — дословно
-    // срезание при опущенном пороге (§12.123). Завезённое сверх оставленного
-    // ложится кучей на клетку станка (инвариант 8).
-    if free.iter().any(|&(_, n)| n < 0) {
-        let mut mine: Vec<(Entity, (i32, i32))> = orders
-            .iter()
-            .filter(|(_, o)| o.auto && o.left > 0)
-            .map(|(e, o)| (e, o.cell))
-            .collect();
-        mine.sort_unstable_by_key(|&(_, (x, y))| (y, x));
-        for &(order_e, cell) in mine.iter().rev() {
-            let Ok((_, mut order)) = orders.get_mut(order_e) else {
-                continue;
-            };
-            let Some(rule) = rules.0.get(order.def) else {
-                continue;
-            };
-            let floor = supplied_pieces(rule, &order);
-            let was_left = order.left;
-            while order.left > floor && starved(&rules, &order, &free) {
-                let was = craft_missing(&rules, &order);
-                order.left -= 1;
-                let now = craft_missing(&rules, &order);
-                for (item, n) in was {
-                    bump(&mut free, item, n - count_of(&now, item));
-                }
-            }
-            if order.left == was_left {
-                continue;
-            }
-            // Заказ с нулём штук ниже не считается ни в `ordered`, ни в
-            // недостаче, а раздатчик его не возьмёт (`left <= 0`).
-            let keep = order.left;
-            if trim_order(
-                &mut commands,
-                &mut stacks,
-                &mut things,
-                order_e,
-                &mut order,
-                rule,
-                keep,
-            ) {
-                taken.retain(|&c| c != cell);
-            }
-        }
-    }
+    cut_unpaid(&mut bench, &rules, &mut free, &mut taken);
 
-    // **Сперва рецепты, у которых станка нет вовсе** (§12.97), при равенстве —
-    // по палитре. Без этого чинить нечего: у базы с четырьмя порогами и тремя
-    // станками первый по палитре рецепт с вечной недостачей забирал бы каждый
-    // освободившийся станок, и остальные три порога не сработали бы никогда.
-    // Обход по индексу рецепта, а не по сущностям: порядок обхода ECS зависит
-    // от истории вставок (§11), а палитра — нет.
-    let mut queue: Vec<(usize, usize)> = (0..stocking.0.len())
-        .map(|def| {
-            let held = orders
-                .iter()
-                .filter(|(_, o)| o.def == def && o.auto)
-                .count();
-            (held, def)
-        })
-        .collect();
-    queue.sort_unstable();
-
-    for (_, def) in queue {
+    for def in recipe_queue(&stocking, &bench) {
         let min = stocking.min_of(def);
         let Some(rule) = rules.0.get(def) else {
             continue;
@@ -458,74 +383,23 @@ pub(crate) fn plan_craft(
             0
         };
         // Своё и чужое считаем вместе, а трогаем — только своё (§12.97).
-        let ordered: i32 = orders
+        let ordered: i32 = bench
+            .orders
             .iter()
             .filter(|(_, o)| o.def == def)
             .map(|(_, o)| o.left)
             .sum();
 
         if ordered > want {
-            // Порог просел — срезаем лишнее с конца, и только **своё**: заказ
-            // игрока правилу не принадлежит.
-            //
-            // **Снабжённая штука исключением больше не является** (§12.123).
-            // До §12.102 материал за неё был списан со склада, и отмена сожгла
-            // бы его молча; с тех пор он лежит в `Craft::delivered` и при отмене
-            // ложится кучей на клетку станка (инвариант 8) — то есть цена
-            // отмены это ходка носильщика, а не потеря. Оговорка же стоила
-            // дорого: пониженный порог оставлял по штуке в каждой занятой
-            // ячейке, снять их игроку было нечем (кнопки у заказа правила нет
-            // ни в панели, ни у клетки), и подсказка «снимается в окне „Склад“»
-            // оказывалась неправдой. Реальная партия встала так шестью
-            // заказами на шести станках при пороге в ноль.
-            //
-            // Свои заказы — по клетке: порядок обхода ECS зависит от истории
-            // вставок (§11), а срезаем мы именно «с конца».
-            let mut mine: Vec<(Entity, (i32, i32), i32)> = orders
-                .iter()
-                .filter(|(_, o)| o.def == def && o.auto)
-                .map(|(e, o)| (e, o.cell, o.left))
-                .collect();
-            mine.sort_unstable_by_key(|&(_, (x, y), _)| (y, x));
-
-            let mut cut = ordered - want;
-            for &(order_e, cell, left) in mine.iter().rev() {
-                if cut <= 0 {
-                    break;
-                }
-                let keep = (left - cut).max(0);
-                cut -= left - keep;
-                if let Ok((_, mut order)) = orders.get_mut(order_e)
-                    && trim_order(
-                        &mut commands,
-                        &mut stacks,
-                        &mut things,
-                        order_e,
-                        &mut order,
-                        rule,
-                        keep,
-                    )
-                {
-                    taken.retain(|&c| c != cell);
-                }
-            }
+            cut_extra(&mut bench, rule, def, ordered - want, &mut taken);
             continue;
         }
-
-        // Недостача есть — кладём на свободный станок одну порцию. Свободного
-        // нет: правило молчит и ждёт, как ждёт кнопка у игрока.
-        let short = want - ordered;
-        if short <= 0 {
-            continue;
-        }
-        // **Порция — не больше, чем база может оплатить** (§12.239). Материала
-        // нет — правило ждёт у себя, а не на станке: станок остаётся свободным
-        // для другого порога, а правило перепроверит на следующем тике.
-        let batch = if short >= RULE_BATCH { RULE_BATCH } else { 1 };
-        let size = batch.min(pieces_affordable(&free, &rule.cost));
+        let size = batch_of(rule, want - ordered, &free);
         if size <= 0 {
             continue;
         }
+        // Недостача есть — кладём на свободный станок одну порцию. Свободного
+        // нет: правило молчит и ждёт, как ждёт кнопка у игрока.
         let Some(cell) = free_shop(&map, &tiles, &owners, &taken) else {
             continue;
         };
@@ -534,7 +408,7 @@ pub(crate) fn plan_craft(
         for &(item, per) in &rule.cost {
             bump(&mut free, item, -per * size);
         }
-        commands.spawn(Craft {
+        bench.commands.spawn(Craft {
             def,
             left: size,
             progress: 0,
@@ -545,6 +419,161 @@ pub(crate) fn plan_craft(
         });
         taken.push(cell);
     }
+}
+
+/// Станки с заказами и то, что под ними лежит, — всё, что правило-порог меняет.
+#[derive(SystemParam)]
+pub(crate) struct Bench<'w, 's> {
+    commands: Commands<'w, 's>,
+    orders: Query<'w, 's, (Entity, &'static mut Craft)>,
+    // Кучи нужны правилу дважды и по-разному: считать, сколько добра на базе, и
+    // ронять привезённое, когда порог срезает свой же заказ (§12.102). Запрос
+    // поэтому изменяемый — двух запросов к `Stack` в одной системе быть не может.
+    stacks: Query<'w, 's, (Entity, &'static Position, &'static mut Stack)>,
+    // Вещи (§12.317): срезанный заказ возвращает завезённое со своим состоянием.
+    things: ThingsMut<'w, 's>,
+}
+
+impl Bench<'_, '_> {
+    /// Свои заказы правила, подходящие под `pick`, — с конца по клетке: порядок
+    /// обхода ECS зависит от истории вставок (§11). Заказ игрока сюда не входит.
+    fn own_from_end(&self, pick: impl Fn(&Craft) -> bool) -> Vec<Entity> {
+        let mut mine: Vec<((i32, i32), Entity)> = self
+            .orders
+            .iter()
+            .filter(|(_, o)| o.auto && pick(o))
+            .map(|(e, o)| ((o.cell.1, o.cell.0), e))
+            .collect();
+        mine.sort_unstable_by_key(|&(cell, _)| std::cmp::Reverse(cell));
+        mine.into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// Урезать заказ до `keep` штук (`trim_order`); снятый освобождает ячейку.
+    fn trim(&mut self, order_e: Entity, rule: &CraftRule, keep: i32, taken: &mut Vec<(i32, i32)>) {
+        let Ok((_, mut order)) = self.orders.get_mut(order_e) else {
+            return;
+        };
+        let cell = order.cell;
+        if trim_order(
+            &mut self.commands,
+            &mut self.stacks,
+            &mut self.things,
+            order_e,
+            &mut order,
+            rule,
+            keep,
+        ) {
+            taken.retain(|&c| c != cell);
+        }
+    }
+}
+
+/// **Обещано больше, чем есть, — свои заказы отдают неоплаченные штуки**
+/// (§12.239). Ждущий заказ держит станок (§12.96), а если материала нет
+/// совсем, мастер к нему не придёт никогда, и правило, занимающее станки
+/// по одному за тик, забирает их все. Так и встала реальная партия: шесть
+/// заказов на аптечку без единой ткани, и ни одного станка под детали.
+/// Срезаем с конца по клетке (§11) и только до оплаченных штук — дословно
+/// срезание при опущенном пороге (§12.123). Завезённое сверх оставленного
+/// ложится кучей на клетку станка (инвариант 8).
+fn cut_unpaid(
+    bench: &mut Bench,
+    rules: &CraftRules,
+    free: &mut Vec<(usize, i32)>,
+    taken: &mut Vec<(i32, i32)>,
+) {
+    if !free.iter().any(|&(_, n)| n < 0) {
+        return;
+    }
+    for order_e in bench.own_from_end(|o| o.left > 0) {
+        let Ok((_, mut order)) = bench.orders.get_mut(order_e) else {
+            continue;
+        };
+        let Some(rule) = rules.0.get(order.def) else {
+            continue;
+        };
+        let floor = supplied_pieces(rule, &order);
+        let was_left = order.left;
+        while order.left > floor && starved(rules, &order, free) {
+            let was = craft_missing(rules, &order);
+            order.left -= 1;
+            let now = craft_missing(rules, &order);
+            for (item, n) in was {
+                bump(free, item, n - count_of(&now, item));
+            }
+        }
+        // Заказ с нулём штук дальше не считается ни в `ordered`, ни в
+        // недостаче, а раздатчик его не возьмёт (`left <= 0`).
+        let keep = order.left;
+        if keep != was_left {
+            bench.trim(order_e, rule, keep, taken);
+        }
+    }
+}
+
+/// В каком порядке порогам достаются станки.
+///
+/// **Сперва рецепты, у которых станка нет вовсе** (§12.97), при равенстве —
+/// по палитре. Без этого чинить нечего: у базы с четырьмя порогами и тремя
+/// станками первый по палитре рецепт с вечной недостачей забирал бы каждый
+/// освободившийся станок, и остальные три порога не сработали бы никогда.
+/// Обход по индексу рецепта, а не по сущностям: порядок обхода ECS зависит
+/// от истории вставок (§11), а палитра — нет.
+fn recipe_queue(stocking: &Stocking, bench: &Bench) -> Vec<usize> {
+    let mut queue: Vec<(usize, usize)> = (0..stocking.0.len())
+        .map(|def| {
+            let own = |o: &Craft| o.def == def && o.auto;
+            let held = bench.orders.iter().filter(|(_, o)| own(o)).count();
+            (held, def)
+        })
+        .collect();
+    queue.sort_unstable();
+    queue.into_iter().map(|(_, def)| def).collect()
+}
+
+/// Порог просел — срезаем лишнее с конца, и только **своё**: заказ
+/// игрока правилу не принадлежит.
+///
+/// **Снабжённая штука исключением больше не является** (§12.123).
+/// До §12.102 материал за неё был списан со склада, и отмена сожгла
+/// бы его молча; с тех пор он лежит в `Craft::delivered` и при отмене
+/// ложится кучей на клетку станка (инвариант 8) — то есть цена
+/// отмены это ходка носильщика, а не потеря. Оговорка же стоила
+/// дорого: пониженный порог оставлял по штуке в каждой занятой
+/// ячейке, снять их игроку было нечем (кнопки у заказа правила нет
+/// ни в панели, ни у клетки), и подсказка «снимается в окне „Склад“»
+/// оказывалась неправдой. Реальная партия встала так шестью
+/// заказами на шести станках при пороге в ноль.
+fn cut_extra(
+    bench: &mut Bench,
+    rule: &CraftRule,
+    def: usize,
+    mut cut: i32,
+    taken: &mut Vec<(i32, i32)>,
+) {
+    for order_e in bench.own_from_end(|o| o.def == def) {
+        if cut <= 0 {
+            break;
+        }
+        let left = bench.orders.get(order_e).map_or(0, |(_, o)| o.left);
+        let keep = (left - cut).max(0);
+        cut -= left - keep;
+        bench.trim(order_e, rule, keep, taken);
+    }
+}
+
+/// Сколько штук заказать при недостаче `short`: порция (`RULE_BATCH`) или одна,
+/// если порция перелетает порог. Ноль — заказывать нечего или нечем.
+///
+/// **Порция — не больше, чем база может оплатить** (§12.239). Материала
+/// нет — правило ждёт у себя, а не на станке: станок остаётся свободным
+/// для другого порога, а правило перепроверит на следующем тике.
+fn batch_of(rule: &CraftRule, short: i32, free: &[(usize, i32)]) -> i32 {
+    if short <= 0 {
+        return 0;
+    }
+    let batch = if short >= RULE_BATCH { RULE_BATCH } else { 1 };
+    batch.min(pieces_affordable(free, &rule.cost))
 }
 
 /// Растекание заказов по освободившимся станкам (§12.149).
