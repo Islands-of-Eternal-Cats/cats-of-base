@@ -8,11 +8,10 @@ use crate::missions::{guide_cut, guide_of};
 use crate::movement::{Busy, is_stuck};
 use crate::path::Reach;
 use crate::sim::Sim;
-use crate::skills::{
-    SKILL_RAID, Tutor, desk_cap, desk_gate, lectern_of, level_cap_of, level_of, tutor_cap,
-};
+use crate::skills::{SKILL_RAID, level_cap_of, level_of};
 use crate::slots::Owners;
 use crate::snapshot::{EntitySnap, SkillSnap, TallySnap};
+use crate::study::{Tutor, desk_cap, desk_gate, lectern_of, tutor_cap};
 use bevy_ecs::prelude::*;
 use std::collections::HashMap;
 
@@ -363,7 +362,7 @@ impl Sim {
             let tiles = self.world.resource::<TileRules>();
             q.iter(&self.world)
                 .filter(|(_, en, _)| {
-                    crate::skills::desk_cells(map, tiles, owners, en.skill)
+                    crate::study::desk_cells(map, tiles, owners, en.skill)
                         .any(|d| lectern_of(map, tiles, owners, d).is_some())
                 })
                 .map(|(e, en, st)| {

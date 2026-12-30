@@ -5,9 +5,9 @@ use crate::jobs::{BUILD_WORK, site_clutter};
 use crate::map::BaseMap;
 use crate::needs::class_load;
 use crate::sim::Sim;
-use crate::skills::class_sizes;
 use crate::slots::seats_at;
 use crate::snapshot::{BinSnap, BlueprintSnap, ClassSnap, NeedSnap, StackSnap};
+use crate::study::class_sizes;
 
 impl Sim {
     /// Чертежи: сколько сделано, довезли и чего не хватает.

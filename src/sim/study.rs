@@ -5,8 +5,8 @@ use crate::components::*;
 use crate::map::BaseMap;
 use crate::path::{Reach, find_path};
 use crate::save::note;
-use crate::skills::{Desk, Gone, Tutor, desk_cap, desk_gate, lectern_of, lesson_bars, tutor_for};
 use crate::slots::seats_at;
+use crate::study::{Desk, Gone, Tutor, desk_cap, desk_gate, lectern_of, lesson_bars, tutor_for};
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
@@ -22,7 +22,7 @@ impl Sim {
     /// раздатчика (§12.326).
     pub(super) fn lessons(&mut self) -> Vec<((i32, i32), usize)> {
         let mut q = self.world.query::<&Study>();
-        crate::skills::lessons_of(q.iter(&self.world))
+        crate::study::lessons_of(q.iter(&self.world))
     }
 
     /// Отправить кота `unit_id` учиться домену `skill_id`.
@@ -395,7 +395,7 @@ impl Sim {
     }
 
     /// Кот на базе по `id`: ушедших и пленных не берём — их тут нет (§12.40).
-    /// Придёт ли к этому ученику учитель (§12.344) — `skills::tutor_for` над
+    /// Придёт ли к этому ученику учитель (§12.344) — `study::tutor_for` над
     /// всем миром. `lectern` — кафедра, к которой зовут; `None` — любая, и
     /// тогда учащий за любой кафедрой считается занятым.
     pub(crate) fn tutor_of(
@@ -416,7 +416,7 @@ impl Sim {
             .map(|&(e, spot, _)| (e, spot))
             .collect();
         let owners = self.owners();
-        let learning = crate::skills::in_lesson(
+        let learning = crate::study::in_lesson(
             self.world.resource::<BaseMap>(),
             self.world.resource::<TileRules>(),
             &owners,
@@ -424,7 +424,7 @@ impl Sim {
         );
         let mut q = self
             .world
-            .query::<(Entity, &UnitId, Option<&Skills>, crate::skills::TutorFlags)>();
+            .query::<(Entity, &UnitId, Option<&Skills>, crate::study::TutorFlags)>();
         let world = &self.world;
         let xp = world.get::<Skills>(cat_e).map_or(0, |s| s.xp_of(skill));
         let cands = q.iter(world).filter_map(|(e, id, sk, flags)| {

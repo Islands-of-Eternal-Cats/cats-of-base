@@ -32,8 +32,8 @@ use crate::components::*;
 use crate::map::BaseMap;
 use crate::movement::{Busy, JOB_NAP, JOB_REST};
 use crate::path::{Claim, claim_nearest};
-use crate::skills::class_sizes;
 use crate::slots::owners_of;
+use crate::study::class_sizes;
 
 /// Бодрости тратится за тик бодрствования, если рулсет не сказал иного.
 ///
