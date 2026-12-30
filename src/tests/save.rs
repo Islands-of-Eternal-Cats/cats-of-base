@@ -201,14 +201,14 @@ fn every_component_is_either_saved_or_skipped() {
     assert!(
         unlisted.is_empty(),
         "в мире появились типы, которых нет ни в SAVED, ни в SKIPPED: {unlisted:?}.\n\
-         Допиши их в `src/save.rs`: сохраняется — в SAVED, не сохраняется — в SKIPPED \
+         Допиши их в `src/save/roster.rs`: сохраняется — в SAVED, не сохраняется — в SKIPPED \
          с причиной. Иначе снимок молча потеряет их, и мир после загрузки будет другим."
     );
 
     let dead: Vec<&String> = listed.difference(&registered).collect();
     assert!(
         dead.is_empty(),
-        "в списках `src/save.rs` перечислены типы, которых в мире нет: {dead:?}.\n\
+        "в списках `src/save/roster.rs` перечислены типы, которых в мире нет: {dead:?}.\n\
          Похоже, их переименовали или удалили — убери и из списка."
     );
 }
@@ -283,7 +283,7 @@ fn named_types(body: &[String], is_enum: bool) -> BTreeSet<String> {
 #[test]
 fn the_save_shape_matches_its_format() {
     const STD: &[&str] = &["Option", "Vec", "String", "BTreeMap"];
-    let mut defs = type_defs(include_str!("../save.rs"));
+    let mut defs = type_defs(include_str!("../save/file.rs"));
     defs.extend(type_defs(include_str!("../hex.rs")));
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/components");
     for file in std::fs::read_dir(dir).expect("папка компонентов") {
@@ -1106,4 +1106,75 @@ fn a_save_carries_the_build_label() {
         Sim::load(CORE, &old.to_string()).is_ok(),
         "снимок без метки грузится"
     );
+}
+
+/// Снимок, в котором заполнено всё: у каждого поля — своё, не пустое значение, а
+/// прочие варианты перечислений — по сущности на вариант.
+fn full_save() -> serde_json::Value {
+    let text = include_str!("../test_maps/full_save.json");
+    let mut file: serde_json::Value = serde_json::from_str(text).expect("JSON");
+    file["version"] = FORMAT.into();
+    file["build"] = crate::save::BUILD.into();
+    file
+}
+
+/// Каждое поле снимка возвращается из мира тем же (§12.624). Забытое в `restore`
+/// иначе не видит никто: `capture` собирает запись целиком, и пропуск там не
+/// соберётся, а разбор пишет в мир по одному компоненту.
+#[test]
+fn every_field_survives_the_round_trip() {
+    let mut full = full_save();
+    let mut sim = Sim::new(CORE).expect("рулсет");
+    let file = serde_json::from_value(full.clone()).expect("снимок разбирается");
+    crate::save::restore(&mut sim.world, &file);
+    let mut back = serde_json::to_value(crate::save::capture(&sim.world, 7)).expect("JSON");
+
+    // Два поля меняются при загрузке намеренно: версия карты растёт
+    // (инвариант 3), а «виденное» добирается по самому миру.
+    full["map"]["version"] = 6.into();
+    full["state"]["seen"] = back["state"]["seen"].clone();
+    // Шкалы открытого рулсет заводит во всю палитру: хвост из `false` — не разница.
+    for met in ["raids_met", "recruits_met", "sites_met"] {
+        let list = back["state"][met].as_array_mut().expect("шкала");
+        while list.last() == Some(&false.into()) {
+            list.pop();
+        }
+    }
+    for part in ["map", "state", "trace"] {
+        assert_eq!(back[part], full[part], "{part}");
+    }
+    let pairs = back["entities"].as_array().expect("список").iter();
+    for (got, want) in pairs.zip(full["entities"].as_array().expect("список")) {
+        assert_eq!(got, want);
+    }
+
+    // И заполнено в образце действительно всё: новое поле обязано попасть сюда.
+    let cat = &full["entities"][0];
+    let defs = type_defs(include_str!("../save/file.rs"));
+    for (name, sample) in [
+        ("SaveFile", &full),
+        ("MapDto", &full["map"]),
+        ("StateDto", &full["state"]),
+        ("EntityDto", cat),
+        ("RecordDto", &cat["record"]),
+        ("StudyDto", &cat["study"]),
+        ("HealingDto", &cat["healing"]),
+        ("StructureDto", &cat["structure"]),
+        ("BlueprintDto", &cat["blueprint"]),
+        ("ResearchDto", &cat["research"]),
+        ("CraftDto", &cat["craft"]),
+        ("DealDto", &cat["deal"]),
+        ("MissionDto", &cat["mission"]),
+        ("FieldDto", &cat["mission"]["field"]),
+        ("ThingDto", &cat["thing"]),
+    ] {
+        let missed: Vec<&str> = defs[name]
+            .0
+            .iter()
+            .filter_map(|l| l.strip_prefix("pub(crate) ")?.split(':').next())
+            // `off_call` только читается: пишется теперь `role` (§12.475).
+            .filter(|&f| f != "off_call" && sample.get(f).is_none())
+            .collect();
+        assert!(missed.is_empty(), "{name}: в образце нет полей {missed:?}");
+    }
 }
