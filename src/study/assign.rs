@@ -9,7 +9,7 @@ use crate::path::{Reach, find_path};
 use crate::slots::owners_of;
 
 use super::desks::{desk_cap, desk_cells, lectern_of, lessons_of, nearest_desk};
-use super::tutor::{Tutor, TutorFlags, in_lesson, may_tutor, tutor_cands, tutor_for};
+use super::tutor::{Teacher, Tutor, TutorFlags, in_lesson, may_tutor, tutor_cands, tutor_for};
 
 /// Сажает **приписанного** к парте кота, как только тот освободился (§12.84).
 ///
@@ -321,11 +321,15 @@ pub(crate) fn assign_self_study(
         .filter(|(s, _)| !s.teacher)
         .map(|(s, _)| s.spot)
         .collect();
-    // Занятые места учителя: `(место, домен, опыт учителя)`.
-    let mut manned: Vec<((i32, i32), usize, i32)> = desks
+    // Занятые места учителя.
+    let mut manned: Vec<Teacher> = desks
         .iter()
         .filter(|(s, _)| s.teacher)
-        .map(|(s, k)| (s.spot, s.skill, k.map_or(0, |k| k.xp_of(s.skill))))
+        .map(|(s, k)| Teacher {
+            lectern: s.spot,
+            skill: s.skill,
+            xp: k.map_or(0, |k| k.xp_of(s.skill)),
+        })
         .collect();
     // Радист собирающегося отряда сидит брифинг, а не урок (§12.286).
     let gathering: Vec<(i32, i32)> = missions
@@ -382,8 +386,8 @@ pub(crate) fn assign_self_study(
             // Кто учит за этой партой: никто не нужен, уже сидит или найдётся.
             let tutor = match lectern_of(&map, &tiles, &owners, desk) {
                 None => None,
-                Some(lectern) => match manned.iter().find(|(at, ..)| *at == lectern) {
-                    Some(&(_, k, t_xp)) if k == skill && may_tutor(&rules, skill, t_xp, xp) => None,
+                Some(lectern) => match manned.iter().find(|t| t.lectern == lectern) {
+                    Some(t) if t.teaches(&rules, lectern, skill, xp) => None,
                     Some(_) => continue, // учит другому или этому коту не учитель
                     None => {
                         let mut able: Vec<_> = free
@@ -408,7 +412,11 @@ pub(crate) fn assign_self_study(
             };
             if let Some((tutor_e, lectern, t_xp, path)) = tutor {
                 busy.push(tutor_e);
-                manned.push((lectern, skill, t_xp));
+                manned.push(Teacher {
+                    lectern,
+                    skill,
+                    xp: t_xp,
+                });
                 commands.entity(tutor_e).insert((
                     Study {
                         skill,

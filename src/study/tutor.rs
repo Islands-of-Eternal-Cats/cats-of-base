@@ -26,6 +26,33 @@ pub(crate) fn may_tutor(rules: &SkillRules, skill: usize, teacher_xp: i32, pupil
     rules.level(skill, teacher_xp) >= floor && tutor_cap(rules, skill, teacher_xp) > pupil_xp
 }
 
+/// Учитель за своей кафедрой — дошедший или ещё идущий к ней.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Teacher {
+    pub(crate) lectern: (i32, i32),
+    /// Домен урока: кафедру учитель держит одним (§12.290).
+    pub(crate) skill: usize,
+    pub(crate) xp: i32,
+}
+
+impl Teacher {
+    /// Учит ли он ученика, чья кафедра — `lectern`, этому домену (§12.258).
+    ///
+    /// **Одно выражение** (инвариант 14, §12.644) на удержание учителя, на учёбу
+    /// ученика, на учёбу в простое и на слово «ждёт учителя» в снимке. Дошёл ли
+    /// учитель, спрашивают отдельно: ученик правила «в простое» встаёт, только
+    /// когда учителя нет вовсе, а учится всякий лишь при дошедшем.
+    pub(crate) fn teaches(
+        &self,
+        rules: &SkillRules,
+        lectern: (i32, i32),
+        skill: usize,
+        pupil_xp: i32,
+    ) -> bool {
+        self.lectern == lectern && self.skill == skill && may_tutor(rules, skill, self.xp, pupil_xp)
+    }
+}
+
 /// Признаки занятости кандидата в учителя (§12.344, §12.345) — одним запросом на всех,
 /// чтобы `Gone::of` читал везде одно и то же. `Study` здесь нет: `study` держит его на
 /// запись, и кафедру учителя передают отдельно.

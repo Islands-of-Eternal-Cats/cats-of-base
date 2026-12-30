@@ -14,7 +14,7 @@ use crate::snapshot::{
     EnergySnap, EntitySnap, FedSnap, HealthSnap, LearnSnap, LoadSnap, OutfitSnap, PackSnap,
     RaiderSnap, RecordSnap, SkillSnap, StepSnap, TallySnap,
 };
-use crate::study::{Tutor, desk_cap, desk_gate, lectern_of, tutor_cap};
+use crate::study::{Teacher, Tutor, desk_cap, desk_gate, lectern_of};
 use bevy_ecs::prelude::*;
 use std::collections::HashMap;
 
@@ -268,7 +268,7 @@ impl Sim {
 
     /// Кто сидит за партой без учителя (§12.258): причина простоя
     /// словом (§12.53) — игрок приписал ученика сам и обязан видеть,
-    /// почему тот сидит без дела. Тем же `lectern_of` и тем же `tutor_cap`,
+    /// почему тот сидит без дела. Тем же `lectern_of` и тем же `Teacher::teaches`,
     /// какими решает `study`.
     fn class_waits(&mut self, owners: &Owners) -> (Vec<Entity>, Vec<Entity>) {
         let mut q = self
@@ -290,8 +290,13 @@ impl Sim {
             .filter(|(_, _, _, teacher, here, _)| !teacher && *here)
             .filter(|(_, spot, skill, _, _, xp)| {
                 lectern_of(map, tiles, owners, *spot).is_some_and(|at| {
-                    !all.iter().any(|(_, t_spot, _, t, t_here, t_xp)| {
-                        *t && *t_here && *t_spot == at && tutor_cap(rules, *skill, *t_xp) > *xp
+                    !all.iter().any(|&(_, lectern, t_skill, t, t_here, t_xp)| {
+                        let teacher = Teacher {
+                            lectern,
+                            skill: t_skill,
+                            xp: t_xp,
+                        };
+                        t && t_here && teacher.teaches(rules, at, *skill, *xp)
                     })
                 })
             })
