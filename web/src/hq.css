@@ -698,8 +698,7 @@
 .crew-id > b {
   font-weight: 500;
 }
-.crew-note,
-.crew-at {
+.crew-note {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
