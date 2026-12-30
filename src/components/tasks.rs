@@ -5,8 +5,8 @@
 //! дописывается в `tasks!` — и её видят все.
 
 use super::{
-    Assignment, Away, Crafting, Eating, Equipping, Haul, Healing, OnDuty, Order, Path, Researching,
-    Rest, Squad, Study, Treating,
+    Assignment, Away, Crafting, Eating, Equipping, Haul, Healing, OnDuty, Order, Path, Refilling,
+    Researching, Rest, Squad, Study, Treating,
 };
 use bevy_ecs::prelude::{Or, With, Without};
 use bevy_ecs::query::QueryData;
@@ -62,6 +62,7 @@ tasks! {
         crafting: Crafting,
         equipping: Equipping,
         eating: Eating,
+        refilling: Refilling,
         treating: Treating,
         duty: OnDuty,
     }

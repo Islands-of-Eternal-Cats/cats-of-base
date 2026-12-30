@@ -6,8 +6,8 @@
 use serde::Serialize;
 
 use crate::ruleset::{
-    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, MissionDef, OutskirtsDef, PerkDef,
-    PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef, OutskirtsDef,
+    PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
 };
 
 #[derive(Serialize)]
@@ -37,6 +37,8 @@ pub(crate) struct MapMeta {
     /// Гексы карты штаба (`hex::board`, §12.597): поле рисуют по ним.
     pub(crate) board: Vec<[i32; 2]>,
     pub(crate) blights: Vec<BlightDef>,
+    /// Свои шкалы кота (§12.634): в снимке у кота только уровни (`EntitySnap::meters`).
+    pub(crate) meters: Vec<MeterDef>,
     /// Виды мест (§12.631): имена, сроки и подача для карты и справочника.
     pub(crate) places: Vec<PlaceDef>,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
@@ -1196,6 +1198,10 @@ pub(crate) struct EntitySnap {
     /// от «не пойдёт на вылазку», а второй экземпляр числа в JS однажды
     /// разойдётся с рулсетом.
     pub(crate) health_hurt: i32,
+    /// Уровни своих шкал по палитре `meters` (§12.634).
+    pub(crate) meters: Vec<i32>,
+    /// Какую из них кот сейчас восполняет (`job` — `refill`).
+    pub(crate) refill: Option<usize>,
     /// Чем кот занят прямо сейчас — ключ из `Busy::job`, текст живёт в UI
     /// (§12.41). Одно поле вместо флага на задачу: задач одиннадцать, они
     /// исключают друг друга, а набор флагов пришлось бы расширять при каждой
@@ -1775,8 +1781,10 @@ pub(crate) struct GoSnap {
 pub(crate) struct FieldShort {
     /// `UnitId` кота — имя подставляет вид.
     pub(crate) unit: String,
-    /// `hurt` · `tired` · `hungry` — тег `field_lack`.
+    /// `hurt` · `tired` · `hungry` — тег `field_lack`; `meter` — не хватит своей шкалы.
     pub(crate) why: String,
+    /// Какой именно (`meters`, §12.634); есть только у `meter`.
+    pub(crate) meter: Option<usize>,
     /// Недостача в процентах шкалы (бодрости или сытости), вверх; у `hurt` ноль.
     pub(crate) pct: i32,
 }

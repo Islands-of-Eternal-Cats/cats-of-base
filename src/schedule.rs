@@ -13,6 +13,7 @@ use crate::goals::check_goals;
 use crate::hauling::{assign_hauls, assign_tidy, mark_loose_scrap, settle_stacks, work_hauls};
 use crate::health::{assign_heal, assign_treat, heal};
 use crate::jobs::{assign_jobs, prune_structures, work_jobs};
+use crate::meters::{assign_refill, tick_meters, work_refill};
 use crate::missions::{gather_squad, regrow_reserves, run_missions};
 use crate::movement::{escape_voids, move_units, note_clutter, retry_orders, spread_units};
 use crate::needs::{assign_nap, assign_rest, collapse_exhausted, doze, sleep, tire};
@@ -186,7 +187,8 @@ pub(crate) fn build_schedule() -> Schedule {
         collapse_exhausted,
         assign_heal,
         assign_eat,
-        assign_rest,
+        // Своя шкала (§12.634) — вплотную за сном; вложено по той же арности, что ниже.
+        (assign_rest, assign_refill).chain(),
         assign_treat,
         assign_equip,
         // Учитель садится сразу за учеником (§12.258): вложенной цепочкой —
@@ -214,6 +216,7 @@ pub(crate) fn build_schedule() -> Schedule {
         work_hauls,
         work_equip,
         work_eat,
+        work_refill,
         work_jobs,
         prune_structures,
         work_research,
@@ -241,6 +244,7 @@ pub(crate) fn build_schedule() -> Schedule {
         heal,
         tire,
         hunger,
+        tick_meters,
         train_skills,
         note_seen,
         note_reached,

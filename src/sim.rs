@@ -29,8 +29,9 @@
 use crate::components::*;
 use crate::hex::Hex;
 use crate::ruleset::{
-    AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, MissionDef, OutskirtsDef,
-    PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
+    AbilityDef, BlightDef, EventDef, FactionDef, GoalDef, ItemDef, MeterDef, MissionDef,
+    OutskirtsDef, PerkDef, PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef,
+    StatDef, TileDef,
 };
 use crate::snapshot::StructureSnap;
 use bevy_ecs::prelude::*;
@@ -94,6 +95,7 @@ pub struct Sim {
     /// Палитра возможностей отряда (§12.260): едет виду ради слова.
     pub(crate) abilities: Vec<AbilityDef>,
     pub(crate) blights: Vec<BlightDef>,
+    pub(crate) meters: Vec<MeterDef>,
     pub(crate) places: Vec<PlaceDef>,
     pub(crate) recruits: Vec<RecruitDef>,
     pub(crate) research: Vec<ResearchDef>,

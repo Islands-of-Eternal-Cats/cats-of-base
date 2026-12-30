@@ -226,6 +226,11 @@ pub(crate) struct EntityDto {
     pub(crate) fed: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) health: Option<i32>,
+    /// Уровни своих шкал (§12.634) и какую кот восполняет: шкала и клетка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) meters: Option<Vec<i32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) refilling: Option<(usize, (i32, i32))>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) skills: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

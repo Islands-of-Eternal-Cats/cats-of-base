@@ -1,5 +1,6 @@
 //! Кот: место, шаг, потребности, навыки, параметры, приписки и личное дело.
 
+use crate::ruleset::MeterTick;
 use bevy_ecs::prelude::{Component, Entity, Resource};
 
 #[derive(Component)]
@@ -76,6 +77,11 @@ pub(crate) struct Energy(pub(crate) i32);
 /// Компонента нет — кот не голодает вовсе (§12.36).
 #[derive(Component)]
 pub(crate) struct Fed(pub(crate) i32);
+
+/// Свои шкалы рулсета (§12.634): уровни по порядку палитры `meters:`. Компонента нет —
+/// шкал в мире нет.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub(crate) struct Meters(pub(crate) Vec<i32>);
 
 /// Здоровье: **третья шкала, но не третий таймер** (§12.37). Сама не тикает ни
 /// вверх, ни вниз: её роняет вылазка и возвращает лечение. Компонента нет — кот
@@ -282,6 +288,15 @@ pub(crate) struct Eating {
     pub(crate) pile: Entity,
 }
 
+/// Кот восполняет свою шкалу у тайла с `fills` (§12.634) — или идёт к нему.
+#[derive(Component)]
+pub(crate) struct Refilling {
+    /// Индекс палитры `meters:`.
+    pub(crate) meter: usize,
+    /// Клетка, которая восполняет: она занята этим котом. Стоит он рядом с ней.
+    pub(crate) spot: (i32, i32),
+}
+
 /// Личное дело кота: что с ним случилось за партию (§12.N).
 ///
 /// Коты в игре уникальны с рождения — врождённые параметры, перки, свои
@@ -427,6 +442,18 @@ pub(crate) struct FoodRules {
     pub(crate) hungry: i32,
     /// Во сколько раз быстрее тратится бодрость на пустой желудок. Это вся цена
     /// голода: он стоит сил, а не жизни (§12.10). Ноль или единица — даром.
+    pub(crate) starve: i32,
+}
+
+/// Правила своих шкал (§12.634), по палитре `meters:`. Смысл полей — у `MeterDef`.
+#[derive(Resource, Default)]
+pub(crate) struct MeterRules(pub(crate) Vec<MeterRule>);
+
+#[derive(Default, Clone)]
+pub(crate) struct MeterRule {
+    pub(crate) max: i32,
+    pub(crate) low: i32,
+    pub(crate) tick: MeterTick,
     pub(crate) starve: i32,
 }
 

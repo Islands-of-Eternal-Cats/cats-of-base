@@ -17,7 +17,7 @@ import { unitsAt } from "../map/pick.js";
 import { updateSelectionOverlay } from "../map/marks.js";
 import { openBinWindow } from "../windows/bin.js";
 import { openRaidWindow } from "../hq/window.js";
-import { atStudy, itemLabel } from "../labels.js";
+import { atStudy, itemLabel, meterCounts, meterLabel } from "../labels.js";
 import { costChips, itemGlyph } from "../ui/glyph.js";
 import { esc } from "../ui/text.js";
 import { barRow } from "../ui/bars.js";
@@ -78,6 +78,7 @@ function tileRoles(def) {
   // тайл, который и назван «Склад», не должен трижды повторять это слово.
   if (def.rest > 0) roles.push("лежанка");
   if (def.heal > 0) roles.push("койка лазарета");
+  for (const [i] of meterCounts(def.fills)) roles.push(`восполняет: ${meterLabel(i)}`);
   if (def.gate) roles.push("шлюз: отсюда уходят на вылазку");
   // У стола брифинга роль не пишется: её называет само имя тайла в заголовке.
   // Парты в списке нет (§12.80): «учит «Наука»» повторяла бы заголовок

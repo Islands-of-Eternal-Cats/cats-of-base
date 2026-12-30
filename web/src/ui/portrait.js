@@ -1,5 +1,6 @@
 // Портрет кота и метка «не потянет» на нём.
 
+import { meterLabel } from "../labels.js";
 import { esc } from "./text.js";
 import { statGlyph } from "./glyph.js";
 import { lastSnap } from "../state.js";
@@ -69,10 +70,11 @@ const FIELD_SHORT = {
   tired: (p) => `не хватит бодрости на ${p} %`,
   hungry: (p) => `не хватит сытости на ${p} %`,
   hurt: () => "ранен",
+  meter: (p, c) => `«${meterLabel(c.meter)}» — не хватит ${p} %`,
 };
 
 export function shortWhy(c, slept = false) {
-  const text = (FIELD_SHORT[c.why] ?? (() => c.why))(c.pct);
+  const text = (FIELD_SHORT[c.why] ?? (() => c.why))(c.pct, c);
   return slept && c.why === "tired" ? `${text}, даже выспавшись` : text;
 }
 

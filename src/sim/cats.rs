@@ -273,6 +273,9 @@ pub(crate) fn spawn_cat(
     let energy_max = world.resource::<NeedRules>().max;
     let fed_max = world.resource::<FoodRules>().max;
     let health_max = world.resource::<HealthRules>().max;
+    let meters: Vec<i32> = (world.resource::<MeterRules>().0.iter())
+        .map(|m| m.max)
+        .collect();
     // Врождённое собирается первым: потолок стартового опыта зависит от него
     // (§12.42), а не наоборот.
     let born = {
@@ -328,6 +331,9 @@ pub(crate) fn spawn_cat(
     // (§12.37).
     if health_max > 0 {
         cat.insert(Health(health_max));
+    }
+    if !meters.is_empty() {
+        cat.insert(Meters(meters));
     }
     if !skills.is_empty() {
         let mut xp = Skills::default();

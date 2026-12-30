@@ -193,6 +193,8 @@ impl Sim {
                 health: cat.get::<Health>().map_or(0, |h| h.0),
                 health_max: hurts.max,
                 health_hurt: hurts.hurt,
+                meters: cat.get::<Meters>().map(|m| m.0.clone()).unwrap_or_default(),
+                refill: cat.get::<Refilling>().map(|r| r.meter),
                 job: job_of(cat_e, busy, assignment, duty, &facts, &ctx),
                 // Клетка, над которой кот работает прямо сейчас: только
                 // дошедший, идущий ещё не стучит.

@@ -1,7 +1,12 @@
 // Контуры глифов для карты — один контекст на тип.
 
 import { Graphics } from "pixi.js";
-import { ITEM_GLYPHS, RUIN_GLYPHS, TILE_GLYPHS } from "../glyphs.js";
+import {
+  ITEM_GLYPHS,
+  RUIN_GLYPHS,
+  TILE_GLYPHS,
+  tileGlyphKey,
+} from "../glyphs.js";
 import { LOOKS_LIKE } from "../oblique.js";
 import { meta } from "../state.js";
 
@@ -32,7 +37,7 @@ export function tileGlyphContext(i) {
   if (tileGlyphCache.has(i)) return tileGlyphCache.get(i);
   const def = (meta?.palette ?? [])[i];
   // Находка (§12.423) говорит о себе тем же глифом, что вещь из палитры.
-  const d = def && TILE_GLYPHS[LOOKS_LIKE[def.id] ?? def.id];
+  const d = def && TILE_GLYPHS[LOOKS_LIKE[def.id] ?? tileGlyphKey(def)];
   let ctx = null;
   if (d) {
     // Рулсет — контент, и кривой контур в нём не должен ронять карту: тайл

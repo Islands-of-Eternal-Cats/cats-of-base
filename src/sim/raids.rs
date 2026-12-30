@@ -850,6 +850,10 @@ impl Sim {
         {
             return Err("tired");
         }
+        // Своя шкала (§12.634): сбор её не восполнит, поэтому заявка ждёт, а не отряд.
+        if !self.meter_shorts(&workers, rule).is_empty() {
+            return Err("meter");
+        }
         Ok(Party {
             crew,
             ready,
@@ -1073,7 +1077,7 @@ impl Sim {
     /// Теги по старшинству — сперва то, что чинит решение игрока (§12.116):
     /// `trust` · `blight` · `fame` · `none` (идти не за чем) · `busy` · `auto` ·
     /// `notable` · `tables` · `alone` · `exit` · `room` · `taken` · `empty` ·
-    /// `rest` · `few` · `lacks` · `tired`.
+    /// `rest` · `few` · `lacks` · `tired` · `meter`.
     pub(crate) fn node_gate(&mut self, def: usize, x: i32, y: i32, aim: Option<Hex>) -> Refusal {
         self.node_plan(def, x, y, aim).err().unwrap_or_default()
     }

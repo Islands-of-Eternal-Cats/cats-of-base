@@ -1,22 +1,23 @@
 // Шкалы кота: потребности и навык.
 
+import { meterLabel, meterWord } from "../labels.js";
 import { esc } from "./text.js";
 import { meta } from "../state.js";
 
 // Полоска на долю пути или шкалы. `cls` — её краска.
-export const barHtml = (pct, cls = "") =>
-  `<div class="bar"><i${cls ? ` class="${cls}"` : ""} style="width:${pct}%"></i></div>`;
+export const barHtml = (pct, cls = "", tint = "") =>
+  `<div class="bar"><i${cls ? ` class="${cls}"` : ""} style="width:${pct}%${tint ? `;background:${tint}` : ""}"></i></div>`;
 
 // Строка «что — сколько» и полоска под ней (§12.590): шкалы кота, тема, заказ,
 // площадка, склад. `name` и `value` — готовая разметка.
-export const barRow = (name, value, pct, cls) =>
+export const barRow = (name, value, pct, cls, tint) =>
   `<div class="cat-row"><span>${name}</span><b>${value}</b></div>` +
-  barHtml(pct, cls);
+  barHtml(pct, cls, tint);
 
 // Шкала кота с её словом: доля стоит числом и полоской.
-const needRow = (name, pct, cls, note) =>
+const needRow = (name, pct, cls, note, tint) =>
   '<div class="cat-skill">' +
-  barRow(name, `${pct}%`, pct, cls) +
+  barRow(name, `${pct}%`, pct, cls, tint) +
   (note ? `<div class="cat-sub">${note}</div>` : "") +
   "</div>";
 
@@ -77,6 +78,15 @@ export function needBars(e, always) {
         : "";
     parts.push(needRow("Здоровье", pct, hurt ? "hurt" : "health", note));
   }
+  // Свои шкалы рулсета (§12.634) — тем же правилом показа.
+  (e.meters ?? []).forEach((level, i) => {
+    const def = meta.meters[i];
+    const pct = Math.round((level / def.max) * 100);
+    if (!always && pct >= 100) return;
+    const note =
+      level <= 0 ? meterWord(i, "empty") : level < def.low ? meterWord(i, "low") : "";
+    parts.push(needRow(esc(meterLabel(i)), pct, "", esc(note), def.look?.tint));
+  });
   return parts;
 }
 

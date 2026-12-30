@@ -650,6 +650,7 @@ impl Sim {
                 Without<Away>,
                 Without<Equipping>,
                 Without<Eating>,
+                Without<Refilling>,
             )>();
             q.iter(&self.world)
                 .filter(|(p, _)| p.spot == node && (on_air || !p.lent))

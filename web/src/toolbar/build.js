@@ -1,6 +1,6 @@
 // Сборка тулбара и дверей: один раз на мир.
 
-import { TILE_GLYPHS } from "../glyphs.js";
+import { TILE_GLYPHS, tileGlyphKey } from "../glyphs.js";
 import { autoTidy, meta, openSection } from "../state.js";
 import { worker } from "../command.js";
 import { HIDDEN_TILES } from "../labels.js";
@@ -286,7 +286,7 @@ function tileButton(p, i) {
   //
   // Пол глифа не имеет, и подменять его на этот случай нечем — остаётся
   // заливка, как было у всех до §12.109.
-  const glyph = swatch("tile", p.id, p.color);
+  const glyph = swatch("tile", tileGlyphKey(p) || p.id, p.color);
   // Значок «i» — **первым в строке** (§12.218) и внутри самой кнопки, как у
   // темы и кандидата: палитра это столбик кнопок, и вынести сноску наружу
   // значило бы перестроить вёрстку ради неё. Место у него тут единственное

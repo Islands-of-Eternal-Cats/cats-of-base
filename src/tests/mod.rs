@@ -27,6 +27,7 @@ mod items;
 mod jobs;
 mod lairs;
 mod layers;
+mod meters;
 mod missions;
 mod muster;
 mod nearby;
@@ -157,6 +158,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(StatRules::default());
     world.insert_resource(NeedRules::default());
     world.insert_resource(FoodRules::default());
+    world.insert_resource(MeterRules::default());
     world.insert_resource(HealthRules::default());
     world.insert_resource(MissionRules::default());
     world.insert_resource(RecruitRules::default());
@@ -261,6 +263,7 @@ fn sim_from(rows: &[&str]) -> Sim {
             rest: 0,
             wake: 0,
             heal: 0,
+            fills: Default::default(),
             gate: false,
             muster: false,
             brief: 0,
@@ -325,6 +328,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         // Карты у схемы нет (§12.292): ни базы на ней, ни масштаба.
         outskirts: Default::default(),
         blights: Vec::new(),
+        meters: Vec::new(),
         places: Vec::new(),
         recruits: Vec::new(),
         research: Vec::new(),

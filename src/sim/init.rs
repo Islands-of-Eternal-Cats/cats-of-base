@@ -32,6 +32,8 @@ impl Sim {
         // и палитра `meta`, — иначе вид и ядро увидели бы разные числа.
         rs.check_orders()
             .map_err(|e| JsValue::from_str(&format!("ruleset missions: {e}")))?;
+        rs.check_meters()
+            .map_err(|e| JsValue::from_str(&format!("ruleset meters: {e}")))?;
         rs.lay_roads()
             .map_err(|e| JsValue::from_str(&format!("ruleset roads: {e}")))?;
 
@@ -81,6 +83,7 @@ impl Sim {
             sites: rs.sites,
             outskirts: rs.outskirts,
             blights: rs.blights,
+            meters: rs.meters,
             places: rs.places,
             recruits: rs.recruits,
             research: rs.research,
@@ -153,6 +156,7 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     world.insert_resource(rules::prologue_rules(ids));
     world.insert_resource(rules::faction_rules(ids));
     world.insert_resource(rules::blight_rules(ids));
+    world.insert_resource(rules::meter_rules(ids));
     world.insert_resource(rules::place_rules(ids));
     world.insert_resource(rules::mission_rules(ids));
     world.insert_resource(rules::recruit_rules(ids));

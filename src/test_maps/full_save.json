@@ -36,6 +36,7 @@
         {
             "pos": [1, 0], "sprite": "s", "unit": "a", "path": [[1, 1], [0, 1]],
             "stride": [[0, 1], 2, 6], "carry": 4, "energy": 5, "fed": 6, "health": 7,
+            "meters": [12, 13], "refilling": [1, [5, 4]],
             "skills": [8, 9], "stats": [10, 11], "trained": [1, 99],
             "record": {
                 "joined": 1, "raids": [[2, 3]], "wounds": 4, "captures": 5, "schooled": [6]

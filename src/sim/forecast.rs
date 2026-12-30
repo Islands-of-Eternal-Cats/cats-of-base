@@ -382,6 +382,7 @@ impl Sim {
             unit,
             why: "tired".to_string(),
             pct: short_pct(short, max),
+            ..Default::default()
         };
         for def in 0..count {
             let spot = aim_of(
@@ -401,7 +402,12 @@ impl Sim {
                     Readiness::Never(short) => never.push(short_of(unit, short)),
                 }
             }
-            let weak: Vec<FieldShort> = self
+            let rule = self.world.resource::<MissionRules>().0[def].clone();
+            let workers = self.workers_of(&cats, def, None);
+            let (drained, idle): (Vec<_>, Vec<_>) = (self.meter_shorts(&cats, &rule).into_iter())
+                .partition(|s| self.names_of(&workers).contains(&s.unit));
+            add_shorts(&mut never, drained);
+            let mut weak: Vec<FieldShort> = self
                 .sortie_readiness(&cats, def, spot, true)
                 .into_iter()
                 .filter_map(|(unit, r)| match r {
@@ -410,11 +416,30 @@ impl Sim {
                 })
                 .filter(|w| never.iter().all(|n| n.unit != w.unit))
                 .collect();
+            add_shorts(&mut weak, idle);
             weaks.push(weak);
             sleeps.push(sleep);
             nevers.push(never);
         }
         (sleeps, nevers, weaks)
+    }
+
+    /// Кому из этих котов не хватит своей шкалы на плату заказа (§12.634): одно
+    /// выражение на заявку, приказ отряду снаружи и карточки.
+    pub(super) fn meter_shorts(&self, cats: &[Entity], rule: &MissionRule) -> Vec<FieldShort> {
+        let rules = &self.world.resource::<MeterRules>().0;
+        (cats.iter())
+            .filter_map(|&e| {
+                let (i, short) =
+                    crate::meters::short_of(self.world.get::<Meters>(e), &rule.spends)?;
+                Some(FieldShort {
+                    unit: self.world.get::<UnitId>(e)?.0.clone(),
+                    why: "meter".to_string(),
+                    meter: Some(i),
+                    pct: short_pct(short, rules.get(i)?.max),
+                })
+            })
+            .collect()
     }
 
     /// Шаг по гексу у отряда вылазки (`hex_pace`).
@@ -1134,5 +1159,14 @@ impl Sim {
         }
         out.sort_unstable();
         out
+    }
+}
+
+/// Дописать не тянущих, не называя кота дважды: хватит и первой причины.
+pub(super) fn add_shorts(list: &mut Vec<FieldShort>, more: Vec<FieldShort>) {
+    for s in more {
+        if list.iter().all(|x| x.unit != s.unit) {
+            list.push(s);
+        }
     }
 }

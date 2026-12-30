@@ -1,6 +1,8 @@
 // Карточка штаба (§12.556, §12.569): каркас и его части. Заказ, вылазка и «Дойти
 // сюда» — одна карточка: порядок частей знает только `cardHtml`.
 
+import { meta } from "../state.js";
+import { meterCounts, meterLabel } from "../labels.js";
 import { esc, scaleText } from "./text.js";
 import { statGlyph } from "./glyph.js";
 
@@ -119,6 +121,13 @@ export function costFacts(def, share, road = 0) {
     harm > 0
       ? ["Раны", `<span class="bad">−${scaleText(harm, "health_max")}</span>`]
       : null,
+    // Плата своими шкалами (§12.634) — в тех же процентах, что бодрость.
+    ...meterCounts(def.spends).map(([i, n]) => [
+      esc(meterLabel(i)),
+      `−${Math.ceil((100 * n) / meta.meters[i].max)} %`,
+      [],
+      "С каждого, кто работает",
+    ]),
   ];
 }
 

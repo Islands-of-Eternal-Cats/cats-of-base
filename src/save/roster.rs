@@ -17,6 +17,8 @@ pub(crate) const SAVED: &[&str] = &[
     "Energy",
     "Fed",
     "Health",
+    "Meters",
+    "Refilling",
     "Skills",
     "Stats",
     // След последнего начисления опыта (§12.17). Идёт в снимок, а не в
@@ -234,6 +236,7 @@ pub(crate) const SKIPPED: &[(&str, &str)] = &[
     ("UnitRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("NeedRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("FoodRules", "правила: пересобирает `Sim::new` из рулсета"),
+    ("MeterRules", "правила: пересобирает `Sim::new` из рулсета"),
     ("HealthRules", "правила: пересобирает `Sim::new` из рулсета"),
 ];
 

@@ -105,6 +105,31 @@ export function tutorWaitWord(e) {
   return say ? `ждёт учителя: ${say(esc(e.tutor_name ?? ""))}` : "ждёт учителя";
 }
 
+// Свои шкалы кота (§12.634): имя, цвет и слова — из палитры `meters`, пустое слово
+// заменяет общее. Ветки по имени шкалы здесь не заводить.
+export function meterLabel(i) {
+  const m = (meta?.meters ?? [])[i];
+  return m?.label || m?.id || "?";
+}
+
+export function meterWord(i, word) {
+  const own = (meta?.meters ?? [])[i]?.look?.[word];
+  if (own) return own;
+  const name = meterLabel(i);
+  return {
+    low: "мало: пойдёт восполнить",
+    empty: "пусто",
+    going: `идёт восполнить: ${name}`,
+    filling: `восполняет: ${name}`,
+  }[word];
+}
+
+// Набор `{шкала: число}` из палитры — парами «номер, число».
+export const meterCounts = (set) =>
+  (meta?.meters ?? [])
+    .map((m, i) => [i, set instanceof Map ? set.get(m.id) : set?.[m.id]])
+    .filter(([, n]) => n > 0);
+
 // Рецепт и тема — по индексу палитры, как предмет: их `def` в снапшоте это
 // номер записи, а не имя (в отличие от технологии).
 export function recipeLabel(def) {

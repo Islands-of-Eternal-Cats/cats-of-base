@@ -588,10 +588,18 @@ pub(crate) fn tire(
     structures: Res<StructureRules>,
     placed: Query<&Structure>,
     food: Res<FoodRules>,
+    meter_rules: Res<MeterRules>,
     needs: Res<NeedRules>,
     stats: Res<StatRules>,
     mut cats: Query<
-        (&Position, &mut Energy, Option<&Fed>, Option<&Stats>, Doing),
+        (
+            &Position,
+            &mut Energy,
+            Option<&Fed>,
+            Option<&Meters>,
+            Option<&Stats>,
+            Doing,
+        ),
         (With<UnitId>, Without<Away>),
     >,
 ) {
@@ -599,7 +607,7 @@ pub(crate) fn tire(
     // у каждого места учителя.
     let seated: Vec<(i32, i32)> = cats
         .iter()
-        .filter_map(|(pos, _, _, _, doing)| {
+        .filter_map(|(pos, _, _, _, _, doing)| {
             let study = doing.study.filter(|s| !s.teacher)?;
             (doing.path.is_none() && (pos.x, pos.y) == study.spot).then_some(study.spot)
         })
@@ -614,7 +622,7 @@ pub(crate) fn tire(
             &seated,
         )
     };
-    for (pos, mut energy, fed, cat, doing) in &mut cats {
+    for (pos, mut energy, fed, meters, cat, doing) in &mut cats {
         // Дремлет тот, у кого нет ничего, а под лапами место для сна (§12.52).
         // Карта и правила тайлов в `Busy` не ходят, поэтому признак считает
         // вызывающий — ровно как в снапшоте.
@@ -622,8 +630,10 @@ pub(crate) fn tire(
         let busy = Busy::of(&doing, bed);
         let starving = fed.is_some_and(|f| f.0 <= 0);
         let toil = Toil::of(&busy);
-        let rate =
-            tire_rate(&needs, &stats, cat, toil) * if starving { food.starve.max(1) } else { 1 };
+        let rate = tire_rate(&needs, &stats, cat, toil)
+            * if starving { food.starve.max(1) } else { 1 }
+            // Пустая своя шкала изматывает тем же способом (§12.634).
+            * crate::meters::burn(&meter_rules, meters);
         // Учитель на своём месте платит за весь класс (§12.287).
         let load = match doing.study {
             Some(s) if s.teacher && toil == Toil::Working && (pos.x, pos.y) == s.spot => classes

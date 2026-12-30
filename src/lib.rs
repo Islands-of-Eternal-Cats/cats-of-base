@@ -66,6 +66,7 @@ mod health;
 mod hex;
 mod jobs;
 mod map;
+mod meters;
 mod missions;
 mod movement;
 mod needs;

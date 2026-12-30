@@ -454,6 +454,8 @@ impl Busy {
             "eat"
         } else if doing.rest.is_some() {
             JOB_REST
+        } else if doing.refilling.is_some() {
+            "refill"
         } else if doing.treating.is_some() {
             "treat"
         } else if doing.equipping.is_some() {

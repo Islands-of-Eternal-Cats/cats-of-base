@@ -93,6 +93,11 @@ pub(super) fn settle_work(
         hands,
         captive,
     );
+    // Плата своими шкалами (§12.634) — здесь и только здесь.
+    if !rule.spends.is_empty() {
+        let (hands, spends) = (hands.to_vec(), rule.spends.clone());
+        commands.queue(move |w: &mut World| crate::meters::pay(w, &hands, &spends));
+    }
     wear_gear(commands, &raid_rules.items, crew, worn_things, out, hands);
     credit(
         &raid_rules.items,

@@ -175,6 +175,7 @@ pub(crate) fn assign_tutor(
             Without<Study>,
             Without<Equipping>,
             Without<Eating>,
+            Without<Refilling>,
             Without<Healing>,
             Without<Treating>,
             Without<Squad>,

@@ -60,6 +60,10 @@ pub(crate) struct Ruleset {
     /// (§12.198). Пусто = мир сам ничего не порождает.
     #[serde(default)]
     pub(crate) blights: Vec<BlightDef>,
+    /// Свои шкалы кота (§12.634): мана и подобные. Пусто = только бодрость, сытость и
+    /// здоровье.
+    #[serde(default)]
+    pub(crate) meters: Vec<MeterDef>,
     /// Виды мест на карте штаба (§12.631): логова, жилы. Пусто = мест нет.
     #[serde(default)]
     pub(crate) places: Vec<PlaceDef>,
@@ -236,6 +240,9 @@ pub(crate) struct TileDef {
     /// ноль — лечиться можно, просто дольше.
     #[serde(default)]
     pub(crate) heal: i32,
+    /// Какие шкалы (`meters:`) кот восполняет здесь и сколько за тик (§12.634).
+    #[serde(default)]
+    pub(crate) fills: BTreeMap<String, i32>,
     /// Шлюз: отсюда отряд уходит на вылазку и сюда же возвращается с добычей
     /// (§12.22). Четвёртое свойство той же схемы после `cost`/`capacity`/`rest`:
     /// комната значит что-то сверх цвета, а карта остаётся одним слоем.
@@ -829,6 +836,10 @@ pub(crate) struct MissionDef {
     /// Провал забирает всю бодрость — коты падают у шлюза.
     #[serde(default)]
     pub(crate) toll: i32,
+    /// Сколько очков своих шкал (`meters:`, §12.634) отдаёт каждый работавший. Спишется
+    /// на конце работы, а без такого запаса на заказ не пустят.
+    #[serde(default)]
+    pub(crate) spends: BTreeMap<String, i32>,
     /// Во сколько здоровья обходится полный провал; частичный успех ранит той же
     /// долей, какой недобрал добычи (§12.37). Раны копятся за работу на месте
     /// по прогнозу исхода и к концу работы сводятся к нему (§12.369). Ноль = с вылазки возвращаются
@@ -1001,6 +1012,51 @@ impl Ruleset {
             {
                 m.travel = site.travel;
                 m.legs = Some(site.legs);
+            }
+        }
+        Ok(())
+    }
+
+    /// Шкалы собраны без противоречий (§12.634): имена на месте, а просевшую есть чем
+    /// восполнить.
+    pub(crate) fn check_meters(&self) -> Result<(), String> {
+        let named = |who: &str, set: &BTreeMap<String, i32>| {
+            for (id, n) in set {
+                if !self.meters.iter().any(|m| m.id == *id) {
+                    return Err(format!("{who}: шкалы «{id}» нет"));
+                }
+                if *n <= 0 {
+                    return Err(format!("{who}: «{id}» должно быть больше нуля"));
+                }
+            }
+            Ok(())
+        };
+        for t in &self.tiles {
+            named(&format!("тайл «{}»", t.id), &t.fills)?;
+        }
+        for m in &self.missions {
+            named(&format!("заказ «{}»", m.id), &m.spends)?;
+        }
+        for m in &self.meters {
+            let fail = |why: &str| Err(format!("шкала «{}»: {why}", m.id));
+            if m.max <= 0 || m.low < 0 || m.low > m.max {
+                return fail("нужно 0 ≤ low ≤ max и max больше нуля");
+            }
+            let ticks = [m.tick.work, m.tick.walk, m.tick.idle, m.tick.sleep];
+            let cost = (self.missions.iter())
+                .filter_map(|x| x.spends.get(&m.id))
+                .max();
+            let falls = cost.is_some() || ticks.iter().any(|&n| n < 0);
+            let filled = self.tiles.iter().any(|t| t.fills.contains_key(&m.id));
+            if falls && !filled && ticks.iter().all(|&n| n <= 0) {
+                return fail("тратится, а восполнить нечем");
+            }
+            // Кот между `low` и ценой не пошёл бы ни на заказ, ни восполнять.
+            if filled && cost.is_some_and(|&n| n > m.low) {
+                return fail("заказ стоит дороже `low`: кот застрял бы между ними");
+            }
+            if cost.is_some_and(|&n| n > m.max) {
+                return fail("заказ стоит больше полной шкалы");
             }
         }
         Ok(())
@@ -1261,6 +1317,53 @@ pub(crate) struct PlaceDef {
     /// Как место выглядит и каким словом зовётся — только для вида.
     #[serde(default)]
     pub(crate) look: PlaceLookDef,
+}
+
+/// Своя шкала кота (§12.634). Чего в записи нет, того шкала не умеет.
+#[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MeterDef {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) label: String,
+    /// Полная шкала; с ней кот и приходит.
+    pub(crate) max: i32,
+    /// Ниже этого свободный кот идёт восполнять сам. Ноль — не ходит.
+    #[serde(default)]
+    pub(crate) low: i32,
+    /// На сколько шкала меняется за тик на базе — по занятию кота.
+    #[serde(default)]
+    pub(crate) tick: MeterTick,
+    /// Во сколько раз быстрее горит бодрость, пока шкала пуста. Ноль — даром.
+    #[serde(default)]
+    pub(crate) starve: i32,
+    /// Как шкала выглядит и какими словами зовётся — только для вида.
+    #[serde(default)]
+    pub(crate) look: MeterLookDef,
+}
+
+/// Перемена шкалы за тик: больше нуля — копится, меньше — тратится.
+#[derive(Debug, Deserialize, Clone, Copy, Serialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct MeterTick {
+    pub(crate) work: i32,
+    pub(crate) walk: i32,
+    pub(crate) idle: i32,
+    pub(crate) sleep: i32,
+}
+
+/// Подача шкалы (§12.634): ядро её не читает. Пустое слово вид заменяет общим.
+#[derive(Debug, Deserialize, Clone, Serialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct MeterLookDef {
+    /// Цвет полоски.
+    pub(crate) tint: String,
+    /// Слово под полоской: ниже `low`; на нуле.
+    pub(crate) low: String,
+    pub(crate) empty: String,
+    /// Занятие кота: идёт к месту; стоит у него.
+    pub(crate) going: String,
+    pub(crate) filling: String,
 }
 
 /// Чем для места или гекса очага кончается неполная доля (§12.631). Провал не трогает их

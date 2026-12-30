@@ -8,7 +8,7 @@ use super::*;
 #[test]
 fn every_task_makes_the_cat_busy_everywhere() {
     type Give = fn(&mut World, Entity);
-    let cases: [(&str, Give); 12] = [
+    let cases: [(&str, Give); 13] = [
         ("Assignment", |w, e| {
             w.entity_mut(e).insert(Assignment(e));
         }),
@@ -44,6 +44,12 @@ fn every_task_makes_the_cat_busy_everywhere() {
         }),
         ("Eating", |w, e| {
             w.entity_mut(e).insert(Eating { item: 0, pile: e });
+        }),
+        ("Refilling", |w, e| {
+            w.entity_mut(e).insert(Refilling {
+                meter: 0,
+                spot: (1, 1),
+            });
         }),
         ("Healing", |w, e| {
             w.entity_mut(e).insert(Healing {

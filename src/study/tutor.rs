@@ -27,7 +27,7 @@ pub(crate) fn may_tutor(rules: &SkillRules, skill: usize, teacher_xp: i32, pupil
 
 /// Признаки занятости кандидата в учителя (§12.344, §12.345) — одним
 /// кортежем на все запросы, чтобы `Gone::of` читал везде одно и то же:
-/// поле, отряд, рация, сон, лечение и короткие дела (еда, сборы за
+/// поле, отряд, рация, сон, лечение и короткие дела (еда, своя шкала, сборы за
 /// снаряжением, лечение раненого).
 pub(crate) type TutorFlags = (
     Has<Away>,
@@ -36,6 +36,7 @@ pub(crate) type TutorFlags = (
     Has<Rest>,
     Has<Healing>,
     Has<Eating>,
+    Has<Refilling>,
     Has<Equipping>,
     Has<Treating>,
 );
@@ -87,7 +88,8 @@ impl Gone {
     /// Чем занят кот — по его компонентам; `None` — свободен для урока.
     /// `teaching` — кафедра, за которой он сейчас учит (или идёт учить).
     pub(crate) fn of(
-        (away, squad, duty, rest, heal, eat, equip, treat): (
+        (away, squad, duty, rest, heal, eat, refill, equip, treat): (
+            bool,
             bool,
             bool,
             bool,
@@ -115,7 +117,7 @@ impl Gone {
             Some(Gone::Class)
         } else if learning {
             Some(Gone::Lesson)
-        } else if eat || equip || treat {
+        } else if eat || refill || equip || treat {
             Some(Gone::Busy)
         } else {
             None

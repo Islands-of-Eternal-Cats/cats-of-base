@@ -1,6 +1,6 @@
 //! Отряд снаружи: приказы, «Дойти сюда», точка невозврата (§12.498, §12.509).
 
-use super::forecast::short_pct;
+use super::forecast::{add_shorts, short_pct};
 use super::{NEARBY_AT, Sim};
 use crate::components::*;
 use crate::hex::{Hex, board, on_board, spot_code, spot_of};
@@ -211,6 +211,7 @@ impl Sim {
                 unit,
                 why: why.to_string(),
                 pct: share,
+                ..Default::default()
             });
         }
         (tag, shorts)
@@ -286,7 +287,7 @@ impl Sim {
     /// (этот заказ отряд сейчас и делает: приказ начал бы работу заново) ·
     /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
     /// рядом с базой берут только с базы, §12.559) · `closed` (ворота заказа:
-    /// известность, репутация, технология, место) · `taken` · `lacks` · `hurt` · `tired` · `hungry`.
+    /// известность, репутация, технология, место) · `taken` · `lacks` · `hurt` · `tired` · `hungry` · `meter`.
     ///
     /// Ворота заказа — те же, что у заявки с базы (`launch_at`), кроме
     /// заросшего входа: отряд уже снаружи. Запас — «дойти, сделать, вернуться
@@ -331,8 +332,20 @@ impl Sim {
         } else {
             (cats.clone(), cats)
         };
-        let (lack, shorts) = self.fits_of(cats, walk, total, fee);
+        let (mut lack, mut shorts) = self.fits_of(cats, walk, total, fee);
         let (_, mut weak) = self.fits_of(strong, walk, total, |_, _| toll);
+        // Плата своими шкалами (§12.634) — теми же воротами, что у заявки с базы.
+        let rule = self.world.resource::<MissionRules>().0[def].clone();
+        let crew: Vec<Entity> = (self.crew_of(mission_e).into_iter())
+            .map(|(e, _)| e)
+            .collect();
+        let (drained, idle): (Vec<_>, Vec<_>) =
+            (self.meter_shorts(&crew, &rule).into_iter()).partition(|s| workers.contains(&s.unit));
+        if lack.is_empty() && !drained.is_empty() {
+            lack = "meter";
+        }
+        add_shorts(&mut shorts, drained);
+        add_shorts(&mut weak, idle);
         weak.retain(|w| !workers.contains(&w.unit) && shorts.iter().all(|s| s.unit != w.unit));
         (lack, span, shorts, weak)
     }

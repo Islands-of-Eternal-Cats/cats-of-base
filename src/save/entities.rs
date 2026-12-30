@@ -25,6 +25,8 @@ pub(super) fn entity_dto(e: EntityRef, at: impl Fn(Entity) -> Option<u32> + Copy
         energy: e.get::<Energy>().map(|c| c.0),
         fed: e.get::<Fed>().map(|c| c.0),
         health: e.get::<Health>().map(|c| c.0),
+        meters: e.get::<Meters>().map(|m| m.0.clone()),
+        refilling: e.get::<Refilling>().map(|r| (r.meter, r.spot)),
         skills: e.get::<Skills>().map(|s| s.xp.clone()),
         stats: e.get::<Stats>().map(|s| s.0.clone()),
         perks: e.get::<Perks>().map(|p| p.0.clone()),
@@ -142,6 +144,12 @@ fn restore_body(e: &mut EntityWorldMut, dto: &EntityDto) {
     }
     if let Some(c) = dto.health {
         e.insert(Health(c));
+    }
+    if let Some(m) = &dto.meters {
+        e.insert(Meters(m.clone()));
+    }
+    if let Some((meter, spot)) = dto.refilling {
+        e.insert(Refilling { meter, spot });
     }
     if let Some(xp) = &dto.skills {
         e.insert(Skills { xp: xp.clone() });

@@ -40,6 +40,13 @@ impl Ids<'_> {
         self.rs.blights.iter().position(|x| x.id == id)
     }
 
+    /// Набор `{шкала: сколько}` (§12.634); имена уже проверил `Ruleset::check_meters`.
+    fn meters(&self, set: &BTreeMap<String, i32>) -> Vec<(usize, i32)> {
+        (self.rs.meters.iter().enumerate())
+            .filter_map(|(i, m)| set.get(&m.id).map(|&n| (i, n)))
+            .collect()
+    }
+
     pub(super) fn place(&self, id: &str) -> Option<usize> {
         self.rs.places.iter().position(|x| x.id == id)
     }
@@ -148,6 +155,7 @@ pub(super) fn tile_rules(ids: &Ids) -> TileRules {
                 rest: t.rest,
                 wake: t.wake,
                 heal: t.heal,
+                fills: ids.meters(&t.fills),
                 gate: t.gate,
                 muster: t.muster,
                 brief: t.brief,
@@ -484,6 +492,20 @@ pub(super) fn faction_rules(ids: &Ids) -> FactionRules {
     )
 }
 
+/// Свои шкалы кота (§12.634).
+pub(super) fn meter_rules(ids: &Ids) -> MeterRules {
+    MeterRules(
+        (ids.rs.meters.iter())
+            .map(|m| MeterRule {
+                max: m.max,
+                low: m.low,
+                tick: m.tick,
+                starve: m.starve,
+            })
+            .collect(),
+    )
+}
+
 /// Породы очагов.
 pub(super) fn blight_rules(ids: &Ids) -> BlightRules {
     let rs = ids.rs;
@@ -553,6 +575,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 work: m.work,
                 danger: m.danger,
                 toll: m.toll,
+                spends: ids.meters(&m.spends),
                 harm: m.harm,
                 loot: ids.counts(&m.loot),
                 fame: m.fame,

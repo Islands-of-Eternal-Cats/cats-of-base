@@ -1586,3 +1586,38 @@ fn a_gathering_squad_shows_its_way_from_the_base() {
         sim.tick();
     }
 }
+
+/// Своя шкала (§12.634): отряду снаружи отказывают теми же воротами, что и заявке с
+/// базы, и называют кота. Плата — на конце работы, по одному разу.
+#[test]
+fn a_party_outside_is_refused_by_a_short_meter() {
+    let (mut sim, near, _) = field_world();
+    sim.world.insert_resource(MeterRules(vec![MeterRule {
+        max: 100,
+        low: 60,
+        ..Default::default()
+    }]));
+    sim.world.resource_mut::<MissionRules>().0[near].spends = vec![(0, 50)];
+    let (a, b) = (sim.entity_of("a"), sim.entity_of("b"));
+    sim.world.entity_mut(a).insert(Meters(vec![80]));
+    sim.world.entity_mut(b).insert(Meters(vec![30]));
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.tick_until_away("a");
+    let mission = sim.only_mission();
+
+    let (why, _, shorts, _) = sim.field_gate_full(mission, near, None);
+    assert_eq!(why, "meter");
+    let named: Vec<_> = (shorts.iter())
+        .map(|s| (s.unit.as_str(), s.why.as_str(), s.meter, s.pct))
+        .collect();
+    assert_eq!(named, [("b", "meter", Some(0), 20)]);
+
+    sim.world.entity_mut(b).insert(Meters(vec![70]));
+    assert_eq!(sim.field_gate(mission, near, None).0, "");
+    assert!(sim.field_order(GATE.0, GATE.1, near, -1));
+    for _ in 0..300 {
+        sim.tick();
+    }
+    let left = |e| sim.world.get::<Meters>(e).unwrap().0[0];
+    assert_eq!((left(a), left(b)), (30, 20), "списано по разу");
+}

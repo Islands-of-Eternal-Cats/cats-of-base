@@ -5,6 +5,7 @@ import {
   ITEM_GLYPHS,
   STAT_GLYPHS,
   TILE_GLYPHS,
+  tileGlyphKey,
 } from "../glyphs.js";
 import { meta, stock } from "../state.js";
 
@@ -59,8 +60,9 @@ export function itemGlyph(i, cls = "") {
 /// роль, — и пустая строка здесь законный ответ, а не промах.
 export function tileGlyphHtml(i, cls = "") {
   const t = (meta?.palette ?? [])[i];
-  if (!t || !TILE_GLYPHS[t.id]) return "";
-  return glyphHtml(`g-tile-${t.id}`, t.color, cls);
+  const key = tileGlyphKey(t);
+  if (!key) return "";
+  return glyphHtml(`g-tile-${key}`, t.color, cls);
 }
 
 // Значок характеристики в строке отряда (§12.328). Краска — `currentColor`:

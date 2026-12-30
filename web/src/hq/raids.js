@@ -12,6 +12,7 @@ import {
 } from "../state.js";
 import {
   itemLabel,
+  meterWord,
   missionLabel,
   nodeAt,
   radioOnBase,
@@ -108,6 +109,8 @@ export function jobLabel(e) {
     // (`JOB_TIPS`).
     case "nap":
       return "дремлет";
+    case "refill":
+      return meterWord(e.refill, going ? "going" : "filling");
     case "treat":
       return going ? "идёт к раненому" : "лечит раненого";
     case "equip":
