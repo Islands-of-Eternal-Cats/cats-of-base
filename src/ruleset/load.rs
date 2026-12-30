@@ -278,6 +278,10 @@ impl Ruleset {
             if does(Effect::Clear) && !clearable {
                 return fail("`clear` снимать нечего".into());
             }
+            // Счёт места карты (§12.651) лежит у самого места, а набирают заново по заказам.
+            if m.regrows > 0 && matches!(m.target, TargetDef::Place(_)) {
+                return fail("`regrows` у места на карте не бывает: пустое с неё уходит".into());
+            }
             // Плен обратим всегда (§12.40): за своим ходят, чтобы вернуть, и второго
             // пленного там не оставляют.
             if m.target == TargetDef::Captive && (!does(Effect::Free) || does(Effect::Capture)) {

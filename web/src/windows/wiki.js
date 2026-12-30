@@ -236,6 +236,8 @@ function wikiFacts(key) {
     if (entry.nutrition > 0) uses.push("идёт в еду");
     if (entry.mends > 0) uses.push("ускоряет лечение");
     add("Годен", uses.join(" · "));
+    if (entry.pockets > 0)
+      add("Карманы", `ещё ${plural(entry.pockets, "вещь", "вещи", "вещей")} с вылазки`);
     // Состояние штуки (§12.317): сколько выходов у новой вещи и на сколько
     // лечений хватает аптечки — спрошено у рулсета, а не переписано в текст.
     if (entry.wear > 0)

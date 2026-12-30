@@ -11,7 +11,6 @@ import {
 import {
   goAimSent,
   pickedHex,
-  raidShared,
   raidUi,
   siteApproaches,
   siteHexPx,
@@ -32,7 +31,7 @@ import { esc } from "../ui/text.js";
 import { portraitUrl } from "../ui/portrait.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
-import { hexOfCode, placeAt, sameHex } from "./places.js";
+import { hexOfCode, placeAt, sameHex, sharedAt } from "./places.js";
 
 // Путь отряда на карте штаба, который ещё впереди (§12.532): первая точка — где
 // отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Гексы и
@@ -206,7 +205,7 @@ function plannedTrail() {
   const out = fieldOfNode(leadNode());
   // Уже идёт туда — его путь на карте есть. Место занял другой — идти незачем,
   // если вдвоём там не работают (§12.564).
-  if (missionsOut.some((m) => tripPicked(m) && (m === out || !raidShared(m.def))))
+  if (missionsOut.some((m) => tripPicked(m) && (m === out || !sharedAt(m.def, m.spot))))
     return [];
   const route = [...go.route];
   // Встанут рядом с логовом (`GoSnap::beside`), а план ведёт до места, куда

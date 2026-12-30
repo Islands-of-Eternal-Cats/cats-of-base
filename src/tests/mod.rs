@@ -23,6 +23,7 @@ mod gear;
 mod goals;
 mod ground;
 mod hand;
+mod haul;
 mod hauling;
 mod health;
 mod items;
@@ -851,6 +852,7 @@ impl Sim {
                 label: String::new(),
                 color: "#000000".to_string(),
                 force: 0,
+                pockets: 0,
                 wear: 0,
                 uses: 0,
                 mends: 0,
@@ -2391,6 +2393,39 @@ impl Sim {
             .map(|m| left_of(m, pace, sites))
     }
 
+    /// Ходить на заказ, пока известность не дорастёт до `fame`.
+    fn raid_for_fame(&mut self, def: usize, squad: &[&str], fame: i32) {
+        for _ in 0..12 {
+            if self.fame() >= fame {
+                return;
+            }
+            let squad = squad.iter().map(|s| s.to_string()).collect();
+            assert!(self.launch(def, squad), "заказ открыт");
+            self.tick_until_home();
+        }
+        panic!("известность не выросла до {fame}: {}", self.fame());
+    }
+
+    /// Тикать, пока все вылазки не вернутся.
+    fn tick_until_home(&mut self) {
+        for _ in 0..5000 {
+            if self.raid_count() == 0 {
+                return;
+            }
+            self.tick();
+        }
+        panic!("отряд не вернулся");
+    }
+
+    /// Карманы вещи (§12.650).
+    fn set_pockets(&mut self, item: usize, pockets: i32) {
+        let mut rules = self.world.resource_mut::<ItemRules>();
+        if rules.0.len() <= item {
+            rules.0.resize(item + 1, ItemRule::default());
+        }
+        rules.0[item].pockets = pockets;
+    }
+
     /// Сделать предмет снаряжением: сколько силы он даёт отряду (§12.29).
     /// В схеме `sim_from` предметы бессильны, как тайл бесплатен: снаряжение —
     /// контент рулсета, и тесты чужих механик о нём не знают.
@@ -3049,7 +3084,7 @@ impl Sim {
     /// Сколько штук каждого предмета ещё лежит на месте.
     fn reserve_left(&self, mission: usize) -> Vec<(usize, i32)> {
         let rule = &self.world.resource::<MissionRules>().0[mission];
-        self.world.resource::<Reserves>().left(mission, rule)
+        self.world.resource::<Reserves>().stock(mission, rule).0
     }
 
     /// Брошенная работа отдаёт добычу по отработанному (§12.545).

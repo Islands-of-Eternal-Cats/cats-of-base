@@ -35,6 +35,9 @@ pub(crate) struct Crew {
     pub(crate) paws: i32,
     /// В отряде есть прибор, собирающий весь запас (§12.266): доля — 100 %.
     pub(crate) sweep: bool,
+    /// Сколько штук отряд унесёт (§12.650, `load_of`) — вместе с ждущими рядом.
+    /// `None` — предела нет.
+    pub(crate) load: Option<i32>,
 }
 
 impl Crew {
@@ -75,10 +78,14 @@ impl Crew {
 pub(crate) fn crew_traits<'a>(
     items: &ItemRules,
     perks_rules: &PerkRules,
-    cats: impl IntoIterator<Item = (Option<&'a Perks>, Option<&'a Gear>)>,
+    cats: impl IntoIterator<Item = (Option<&'a Perks>, Option<&'a Gear>, Option<&'a Carry>)>,
 ) -> Crew {
     let mut crew = Crew::default();
-    for (perks, gear) in cats {
+    let mut load = Some(0);
+    for (perks, gear, carry) in cats {
+        load = load
+            .zip(super::haul::load_of(items, carry, gear))
+            .map(|(a, b)| a + b);
         crew.road_cut = crew.road_cut.max(perks_rules.road_of(perks));
         crew.work_toll = crew.work_toll.max(items.toll_of_gear(gear));
         crew.abilities |= items.grants_of_gear(gear);
@@ -87,14 +94,17 @@ pub(crate) fn crew_traits<'a>(
         crew.collectors += items.collects_any(gear) as i32;
         crew.sweep |= items.sweeps_any(gear);
     }
+    // Пустой отряд — прогноз «никого не выбрали»: ноши у него нет.
+    crew.load = load.filter(|_| crew.paws > 0);
     crew
 }
 
 /// Свёртка отряда на заказе (§12.522): приборы и возможности — у работников,
-/// тропы — у любого, кто идёт: дорога у отряда общая.
+/// тропы — у любого, кто идёт: дорога у отряда общая. Несут тоже все (§12.650).
 pub(crate) fn order_crew(workers: Crew, all: Crew) -> Crew {
     Crew {
         road_cut: all.road_cut,
+        load: all.load,
         ..workers
     }
 }

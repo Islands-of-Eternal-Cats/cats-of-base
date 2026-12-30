@@ -102,10 +102,9 @@ export const verdictHtml = (failed, share) =>
       ? '<div class="card-verdict">Вся добыча</div>'
       : `<div class="card-verdict bad">${share} % добычи</div>`;
 
-// Бодрость и раны: дорогу и работу порознь называет подсказка.
-export function costFacts(def, share, road = 0) {
-  const toll = def.toll ?? 0;
-  const harm = Math.floor(((def.harm ?? 0) * (100 - (share ?? 100))) / 100);
+// Бодрость и раны: дорогу и работу порознь называет подсказка. `toll` и `harm` —
+// из ядра (`Forecast`): у места с запасом они по ноше отряда (§12.650).
+export function costFacts(def, { toll = def.toll ?? 0, harm = 0, road = 0 }) {
   return [
     toll + road > 0
       ? [

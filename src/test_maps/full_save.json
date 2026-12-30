@@ -17,7 +17,7 @@
         "places": {
             "cells": [{
                 "at": [7, 8], "kind": 1, "rank": 2, "age": 3, "since": 4, "known": true,
-                "by": "Patron"
+                "by": "Patron", "dug": { "taken": [[3, 4]], "age": 0 }
             }],
             "clocks": [{ "lull": 55, "born": 6, "visits": [1, 2], "awake": true }]
         },
@@ -67,12 +67,12 @@
             "mission": {
                 "def": 1, "node": [2, 3], "exit": [4, 5], "brief": 6, "gone": true,
                 "covered": 7, "saved": 8, "span": 9, "site": 10, "spot": [11, 12], "rank": 13,
-                "verdict": [14, true], "cut": 15, "toll": 16, "abilities": 17, "gather": 18,
+                "verdict": [14, true], "cut": 15, "toll": 16, "abilities": 17, "gather": 18, "load": 30,
                 "solo": true, "joined": [[19, 20]], "part": [[21, 22], 23], "crew": [24, 25],
                 "workers": ["a"], "drained": 26, "harmed": 27, "fame": 28, "got": [[1, 29]],
                 "field": {
                     "at": [1, 2], "route": [[3, 4]], "step": 5, "led": 6, "goal": "work",
-                    "spur": 7, "off": 8, "back": true, "work": 9, "work_span": 10,
+                    "spur": 7, "off": 8, "back": true, "work": 9, "work_span": 10, "waited": 12,
                     "carried": [[2, 11]], "rescued": true, "turned": true, "camp": true
                 }
             },

@@ -1,5 +1,6 @@
 //! Карта штаба: участки, очаги и места (§12.631).
 
+use super::Reserve;
 use crate::ground::Ground;
 use crate::hex::Hex;
 use crate::ruleset::PartialEnd;
@@ -164,6 +165,10 @@ pub(crate) struct MapPlace {
     /// Кто раскрыл (§12.554): новость называет источник словом. Пусто — ещё
     /// никто или стояло раскрытым с самого начала.
     pub(crate) by: Option<Found>,
+    /// Что отсюда уже вынесли (§12.651); у места без запаса пусто. Счёт лежит у места,
+    /// а не у заказа: разобрать его сможет и не только база.
+    #[serde(default)]
+    pub(crate) dug: Reserve,
 }
 
 /// Как нашлось место (§12.554).
@@ -239,6 +244,7 @@ impl MapPlaces {
             since,
             known,
             by: None,
+            dug: Reserve::default(),
         });
         self.cells.sort_by_key(|p| p.at);
     }

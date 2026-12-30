@@ -1,5 +1,6 @@
 //! Карта штаба: участки, места и заражённые гексы.
 
+use super::ReserveSnap;
 use serde::Serialize;
 
 /// Участок внешнего мира и очаг на нём (§12.198).
@@ -67,6 +68,10 @@ pub(crate) struct PlaceSnap {
     /// стоят или неизвестно.
     pub(crate) step: &'static str,
     pub(crate) step_in: u64,
+    /// Сколько здесь ещё лежит (§12.651); у места без запаса и у нераскрытого пусто.
+    pub(crate) reserve: Option<ReserveSnap>,
+    /// Хватит ли и ещё одному отряду — как `RaidSnap::shared`, но по этому месту.
+    pub(crate) shared: bool,
 }
 
 /// Заражённый гекс карты штаба (§12.495): всё красное на карте — цель

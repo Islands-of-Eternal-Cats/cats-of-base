@@ -325,6 +325,29 @@ pub(crate) fn stand_off(rules: &PlaceRules, places: &MapPlaces, way: &[Hex], to:
     way.iter().rev().find(|&&h| h != to).copied().unwrap_or(to)
 }
 
+/// Место с запасом, с которого вынесли всё, уходит с карты (§12.651). Кто вынес, здесь
+/// неважно: стоит и выгребенное не базой.
+pub(crate) fn sweep_places(
+    rules: &PlaceRules,
+    missions: &MissionRules,
+    places: &mut MapPlaces,
+    items: &ItemRules,
+) {
+    let bare: Vec<Hex> = (places.cells.iter())
+        .filter(|p| {
+            let order = rules.0.get(p.kind).and_then(|k| k.order);
+            order.and_then(|o| missions.0.get(o)).is_some_and(|rule| {
+                let rule = ranked(rule, rules, Some(p.rank));
+                rule.reserve > 0 && Stock(p.dug.left(&rule)).empty(&rule, items)
+            })
+        })
+        .map(|p| p.at)
+        .collect();
+    for at in bare {
+        lift(rules, places, at);
+    }
+}
+
 /// Отработанный без провала заказ: место снято с карты, а неполная доля у вида с
 /// `partial: rank` лишь сбивает ступень. Снято сильнейшее или стало меньше
 /// обещанного — затишье.
@@ -332,8 +355,7 @@ pub(crate) fn strike(rules: &PlaceRules, places: &mut MapPlaces, at: Hex, share:
     let Some(place) = places.at_mut(at) else {
         return;
     };
-    let kind = place.kind;
-    let Some(rule) = rules.0.get(kind) else {
+    let Some(rule) = rules.0.get(place.kind) else {
         return;
     };
     if share < 100 && rule.partial == PartialEnd::Rank {
@@ -341,7 +363,18 @@ pub(crate) fn strike(rules: &PlaceRules, places: &mut MapPlaces, at: Hex, share:
         place.age = 0;
         return;
     }
-    let strongest = place.rank >= rule.top();
+    lift(rules, places, at);
+}
+
+/// Снять место с карты.
+fn lift(rules: &PlaceRules, places: &mut MapPlaces, at: Hex) {
+    let Some(&MapPlace { kind, rank, .. }) = places.at(at) else {
+        return;
+    };
+    let Some(rule) = rules.0.get(kind) else {
+        return;
+    };
+    let strongest = rank >= rule.top();
     places.cells.retain(|p| p.at != at);
     if strongest || places.of(kind).count() < rule.floor() {
         places.clock_mut(kind).lull = rule.lull;

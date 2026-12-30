@@ -1,0 +1,281 @@
+//! Ноша отряда и проход к месту с запасом (§12.650).
+
+use super::field::cats;
+use super::*;
+
+const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
+const SCRAP: usize = 0;
+const PART: usize = 1;
+const SUIT: usize = 2;
+
+/// Место на две ходки по двадцать лома и две детали, проход на двоих, четверо котов по
+/// четыре штуки в лапах. Полная ходка — 44 очка работы, по два на штуку.
+fn dump() -> (Sim, usize) {
+    let mut sim = sim_from(&["#######", "#ab.cd#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(1, 2, 1);
+    sim.force_tile(2, 2, 1);
+    let def = sim.set_mission(1, 10, &[(SCRAP, 20), (PART, 2)]);
+    sim.set_squad_range(def, 1, 2);
+    sim.set_mission_work(def, 44);
+    sim.set_partial(def);
+    sim.set_reserve(def, 2, 0);
+    for id in ["a", "b", "c", "d"] {
+        sim.set_carry(id, 4);
+    }
+    (sim, def)
+}
+
+fn home(sim: &mut Sim) -> i32 {
+    sim.item_total(SCRAP) + sim.item_total(PART)
+}
+
+fn mission_with(sim: &mut Sim, id: &str) -> Entity {
+    let mut q = sim.world.query::<(&UnitId, &Squad)>();
+    let found = q.iter(&sim.world).find(|(u, _)| u.0 == id);
+    found.expect("в отряде").1.0
+}
+
+fn field_with(sim: &mut Sim, id: &str) -> Field {
+    let m = mission_with(sim, id);
+    sim.world.get::<Mission>(m).expect("вылазка").field.clone()
+}
+
+/// Сколько котов работает на заказе прямо сейчас.
+fn paws_inside(sim: &mut Sim) -> usize {
+    let mut q = sim.world.query::<(&UnitId, &Squad)>();
+    q.iter(&sim.world)
+        .filter(|(id, s)| {
+            let m = sim.world.get::<Mission>(s.0).expect("вылазка");
+            m.field.working() && m.works(&id.0)
+        })
+        .count()
+}
+
+/// Каждый уносит, сколько влезет, и работы ровно на взятое; редкая деталь в ношу
+/// попадает.
+#[test]
+fn a_squad_takes_what_it_can_carry() {
+    for (squad, took, span) in [(vec!["a"], 4, 8), (vec!["a", "b"], 8, 8)] {
+        let (mut sim, def) = dump();
+        assert!(sim.launch(def, cats(&squad)));
+        sim.tick_until_away("a");
+        assert_eq!(field_with(&mut sim, "a").work_span, span);
+        sim.tick_until_home();
+        assert_eq!(home(&mut sim), took, "{squad:?}");
+        assert!(sim.item_total(PART) > 0, "и деталь среди них");
+    }
+}
+
+/// Карманы надетого — сверх лап.
+#[test]
+fn pockets_add_to_the_load() {
+    let (mut sim, def) = dump();
+    sim.set_pockets(SUIT, 4);
+    let cat = sim.entity_of("a");
+    sim.world.entity_mut(cat).insert(Gear(vec![SUIT]));
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 12);
+}
+
+/// Работают двое, а несут все четверо.
+#[test]
+fn those_who_wait_carry_too() {
+    let (mut sim, def) = dump();
+    assert!(sim.launch(def, cats(&["a", "b", "c", "d"])));
+    let mut most = 0;
+    for _ in 0..300 {
+        sim.tick();
+        most = most.max(paws_inside(&mut sim));
+    }
+    assert_eq!(most, 2);
+    assert_eq!(home(&mut sim), 16);
+}
+
+/// Место разбирают до дна, и вынесено ровно то, что лежало.
+#[test]
+fn small_loads_empty_the_place_exactly() {
+    let (mut sim, def) = dump();
+    for _ in 0..20 {
+        if !sim.raid_gates(def).possible {
+            break;
+        }
+        assert!(sim.launch(def, cats(&["a", "b"])));
+        sim.tick_until_home();
+    }
+    assert!(!sim.raid_gates(def).possible);
+    assert_eq!((sim.item_total(SCRAP), sim.item_total(PART)), (40, 4));
+}
+
+/// Второй отряд ждёт ровно столько, сколько обещал прогноз, в проходе не тесно, и своё
+/// он получает.
+#[test]
+fn the_second_squad_waits_as_forecast() {
+    let (mut sim, def) = dump();
+    sim.set_mission_work(def, 440);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    assert!(sim.launch(def, cats(&["c", "d"])));
+    sim.tick_until_away("c");
+    let second = mission_with(&mut sim, "c");
+    let rule = sim.world.resource::<MissionRules>().0[def].clone();
+    let comes = {
+        let field = &sim.world.get::<Mission>(second).expect("в пути").field;
+        let sites = sim.world.resource::<SiteRules>();
+        crate::missions::road_there(field, sim.field_pace(), sites, 0)
+    };
+    let said = sim.wait_at((def, None), &rule, comes, 2, Some(second));
+    assert!(said > 0, "ждать придётся");
+    for _ in 0..500 {
+        sim.tick();
+        assert!(paws_inside(&mut sim) <= 2);
+        if field_with(&mut sim, "c").working() {
+            break;
+        }
+    }
+    let waited = field_with(&mut sim, "c").waited;
+    assert!((waited - said).abs() <= 2, "ждали {waited}, обещали {said}");
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 16);
+}
+
+/// Хватает прохода — работают разом.
+#[test]
+fn a_wide_passage_lets_both_in() {
+    let (mut sim, def) = dump();
+    sim.set_squad_range(def, 1, 4);
+    sim.set_mission_work(def, 440);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    assert!(sim.launch(def, cats(&["c", "d"])));
+    let mut most = 0;
+    for _ in 0..300 {
+        sim.tick();
+        most = most.max(paws_inside(&mut sim));
+    }
+    assert_eq!(most, 4);
+}
+
+/// Ждущего отзывают без штрафа и с пустыми лапами.
+#[test]
+fn a_waiting_squad_is_recalled_for_free() {
+    let (mut sim, def) = dump();
+    sim.set_mission_work(def, 440);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    assert!(sim.launch(def, cats(&["c", "d"])));
+    for _ in 0..200 {
+        sim.tick();
+        if field_with(&mut sim, "c").waiting() {
+            break;
+        }
+    }
+    let m = mission_with(&mut sim, "c");
+    assert!(sim.field_quit(m).is_none(), "бросать нечего");
+    let (x, y) = sim.world.get::<Mission>(m).expect("ждёт").key();
+    assert!(sim.field_home(x, y));
+    assert!(field_with(&mut sim, "c").carried.is_empty());
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 8, "принёс только первый");
+}
+
+/// Ушедшая вылазка по нулевому заказу — без мира вокруг.
+fn gone_mission(node: i32) -> Mission {
+    Mission {
+        def: 0,
+        node: (node, 0),
+        exit: None,
+        brief: 0,
+        site: None,
+        spot: None,
+        rank: 0,
+        gone: true,
+        span: 0,
+        covered: 0,
+        saved: 0,
+        verdict: None,
+        cut: 0,
+        toll: 0,
+        abilities: 0,
+        gather: 0,
+        load: None,
+        solo: false,
+        crew: None,
+        joined: Vec::new(),
+        part: None,
+        workers: Vec::new(),
+        drained: 0,
+        harmed: 0,
+        fame: 0,
+        got: Vec::new(),
+        due: 0,
+        rest: Vec::new(),
+        field: Field::default(),
+    }
+}
+
+/// Очередь — по приходу: меньший отряд не обгоняет большего, даже если поместился бы.
+#[test]
+fn nobody_jumps_the_queue() {
+    let rule = MissionRule {
+        squad_max: 5,
+        reserve: 1,
+        ..Default::default()
+    };
+    let at = |node, work, waited| {
+        let mut m = gone_mission(node);
+        m.field.goal = Goal::Work;
+        m.field.work = work;
+        m.field.work_span = 10;
+        m.field.waited = waited;
+        m
+    };
+    let (inside, big, small) = (at(1, 5, 0), at(3, 0, 9), at(2, 0, 4));
+    let mut passage =
+        crate::missions::Passage::of([(&inside, 3), (&big, 4), (&small, 2)].into_iter());
+    assert!(
+        !passage.open((0, None), big.key(), Some(&rule), 4),
+        "не помещается"
+    );
+    assert!(
+        !passage.open((0, None), small.key(), Some(&rule), 2),
+        "не его очередь"
+    );
+    passage.enter((0, None), big.key(), 4);
+    assert!(
+        !passage.open((0, None), small.key(), Some(&rule), 2),
+        "полно"
+    );
+}
+
+/// Не хватает силы — добыча та же, а раны есть.
+#[test]
+fn a_weak_squad_pays_with_wounds_not_loot() {
+    let (mut sim, def) = dump();
+    sim.set_health_rules(1000, 0, 0);
+    sim.set_mission_harm(def, 440);
+    sim.world.resource_mut::<MissionRules>().0[def].danger = 3;
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 8);
+    assert!(sim.health_of("a") < 1000);
+}
+
+/// **Боевой рулсет**: кот уносит столько же, сколько на базе, в комбинезоне — вдвое
+/// больше, а «Носильщик» множит лапы, но не карманы.
+#[test]
+fn the_shipped_ruleset_loads() {
+    let mut sim = Sim::new(CORE).expect("рулсет");
+    let suit = sim.item_index("suit").expect("комбинезон");
+    let paws = Carry(sim.carry_max_of("excellent"));
+    let items = sim.world.resource::<ItemRules>();
+    let suit = Gear(vec![suit]);
+    let load = |carry: &Carry, gear| crate::missions::load_of(items, Some(carry), gear);
+    assert_eq!(
+        (load(&paws, None), load(&paws, Some(&suit))),
+        (Some(4), Some(8))
+    );
+    let strong = Carry(paws.0 * 4);
+    assert_eq!(load(&strong, None), Some(16));
+    assert_eq!(load(&strong, Some(&suit)), Some(20));
+}

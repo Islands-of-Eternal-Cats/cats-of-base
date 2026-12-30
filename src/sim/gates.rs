@@ -107,7 +107,8 @@ impl Sim {
     /// Состав отряда здесь не проверяется: кого выбрал игрок, знает только
     /// интерфейс, и спрашивать об этом снапшот каждый кадр незачем.
     pub(crate) fn raid_gates(&mut self, def: usize) -> RaidGates {
-        let Some(rule) = self.order_now(def) else {
+        let spot = self.spot_now(def);
+        let Some(rule) = self.rule_at(def, spot) else {
             return RaidGates::default();
         };
         let door = self.order_door(def, &rule, false);
@@ -138,8 +139,8 @@ impl Sim {
                 Vec::new()
             },
             room: self.nearby_room(def),
-            shared: self.raid_is_shared(def, &rule, None),
-            reserve: self.reserve_snap(def, &rule),
+            shared: self.raid_is_shared((def, spot), &rule, None),
+            reserve: self.reserve_snap((def, spot), &rule),
         }
     }
 
@@ -147,23 +148,21 @@ impl Sim {
     /// вычищено до дна (§12.546). Спрашивают его автоправило и `raid_is_idle`.
     pub(crate) fn raid_is_over(&self, def: usize, rule: &MissionRule) -> bool {
         (rule.once && self.world.resource::<Raids>().0.contains(&def))
-            || self.world.resource::<Reserves>().spent(
-                def,
-                rule,
-                self.world.resource::<ItemRules>(),
-            )
+            || (rule.regrows == 0 && self.raid_is_bare(def, rule))
     }
 
     /// Идти сейчас не за чем: заказа больше нет или место ещё не набралось
     /// (§12.550). Одно выражение на снимок, заявку и полевой приказ; правило
     /// автовылазки спрашивает `raid_is_over` — пустое место оно пережидает.
     pub(super) fn raid_is_idle(&self, def: usize, rule: &MissionRule) -> bool {
-        self.raid_is_over(def, rule)
-            || self.world.resource::<Reserves>().empty(
-                def,
-                rule,
-                self.world.resource::<ItemRules>(),
-            )
+        self.raid_is_over(def, rule) || self.raid_is_bare(def, rule)
+    }
+
+    /// Пусто ли единственное место заказа. У мест карты (§12.651) запас у каждого свой, а
+    /// пустые с неё уходят: брать нечего — значит нет и цели.
+    fn raid_is_bare(&self, def: usize, rule: &MissionRule) -> bool {
+        let items = self.world.resource::<ItemRules>();
+        rule.place().is_none() && self.stock_at((def, None), rule).empty(rule, items)
     }
 
     /// Открыт ли кандидат — то же выражение, что и в снимке (`RecruitSnap`).

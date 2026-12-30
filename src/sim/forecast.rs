@@ -57,7 +57,10 @@ impl Sim {
         def: usize,
         walk: Option<i32>,
     ) -> Vec<Entity> {
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+        // Целей у заказа бывает несколько, а работники на все одни: мерим по той, куда
+        // ушла бы заявка без названной.
+        let at = (def, self.spot_now(def));
+        let Some(rule) = self.rule_at(at.0, at.1) else {
             return cats.to_vec();
         };
         let most = match rule.squad_max {
@@ -93,7 +96,9 @@ impl Sim {
             return cats.to_vec();
         }
         let walk = walk.unwrap_or_else(|| travel(&rule, self.traits_of(cats)));
-        let ready = self.readiness_on(cats, walk, |_, _| rule.toll);
+        // Плата — по ноше всего отряда (§12.650): от того, кто работает, она не зависит.
+        let toll = self.hauled_order(at, &rule, self.traits_of(cats)).toll;
+        let ready = self.readiness_on(cats, walk, |_, _| toll);
         let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
         let skills = self.world.resource::<SkillRules>();
         let items = self.world.resource::<ItemRules>();
@@ -124,7 +129,7 @@ impl Sim {
             })
             .collect();
         let samples = self
-            .raid_portion(def, &rule)
+            .raid_portion(at, &rule)
             .iter()
             .any(|&(i, n)| n > 0 && items.collected(i).is_some());
         let picked = crate::missions::pick_workers(&rule, samples, limit, hands);
@@ -159,13 +164,12 @@ impl Sim {
     /// Что принесут с заказа коты со свёрткой `traits` (§12.588): порция —
     /// **следующего** выполнения (§12.349), тем же `Reserves::portion`, что
     /// положит возвращение.
-    pub(super) fn take_of(&self, def: usize, rule: &MissionRule, traits: Crew) -> OrderTake {
-        crate::missions::order_take(
-            self.world.resource::<ItemRules>(),
-            traits.fielded(rule.abilities, self.abilities_active()),
-            rule,
-            &self.raid_portion(def, rule),
-        )
+    pub(super) fn take_of(&self, at: Pitch, rule: &MissionRule, traits: Crew) -> OrderTake {
+        let traits = traits.fielded(rule.abilities, self.abilities_active());
+        let portion = self.crew_portion(at, rule, traits);
+        let items = self.world.resource::<ItemRules>();
+        let rule = crate::missions::hauled(items, traits, rule, &portion);
+        crate::missions::order_take(items, traits, &rule, &portion)
     }
 
     /// Состав узла для прогноза и работники на каждый заказ палитры (§12.522).
@@ -242,10 +246,12 @@ impl Sim {
         let active = self.abilities_active();
         self.orders_now()
             .iter()
+            .enumerate()
             .zip(&workers)
-            .map(|(r, w)| {
-                let traits = self.order_traits(&cats, w);
-                time(r, w.len(), traits.fielded(r.abilities, active))
+            .map(|((def, r), w)| {
+                let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
+                let at = (def, self.spot_now(def));
+                time(&self.hauled_order(at, r, traits), w.len(), traits)
             })
             .collect()
     }
@@ -263,9 +269,12 @@ impl Sim {
             orders.iter().map(|r| travel(r, all)).collect(),
             orders
                 .iter()
+                .enumerate()
                 .zip(&workers)
-                .map(|(r, w)| {
-                    crate::missions::work(r, self.traits_of(w).fielded(r.abilities, active))
+                .map(|((def, r), w)| {
+                    let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
+                    let at = (def, self.spot_now(def));
+                    crate::missions::work(&self.hauled_order(at, r, traits), traits)
                 })
                 .collect(),
         )
@@ -287,9 +296,10 @@ impl Sim {
         crew_traits(
             self.world.resource::<ItemRules>(),
             self.world.resource::<PerkRules>(),
-            cats.iter()
-                .zip(&gears)
-                .map(|(&e, g)| (self.world.get::<Perks>(e), g.as_ref())),
+            cats.iter().zip(&gears).map(|(&e, g)| {
+                let w = &self.world;
+                (w.get::<Perks>(e), g.as_ref(), w.get::<Carry>(e))
+            }),
         )
     }
 
@@ -313,22 +323,15 @@ impl Sim {
         // Мерить всех работниками: потянет ли ждущий, если поставить (§12.555).
         as_workers: bool,
     ) -> Vec<(String, Readiness)> {
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+        let Some(rule) = self.rule_at(def, spot) else {
             return Vec::new();
         };
         let workers = self.workers_of(cats, def, None);
         let traits = self
             .order_traits(cats, &workers)
             .fielded(rule.abilities, self.abilities_active());
-        let walk = travel(
-            &crate::missions::aimed(
-                &rule,
-                self.world.resource::<SiteRules>(),
-                self.world.resource::<FieldRules>(),
-                spot,
-            ),
-            traits,
-        );
+        let walk = travel(&rule, traits);
+        let rule = self.hauled_order((def, spot), &rule, traits);
         // Ждущий рядом платит простоем, а не платой заказа (§12.522).
         let work = field_work(&rule, workers.len(), traits);
         let names = self.names_of(&workers);
@@ -456,8 +459,10 @@ impl Sim {
         crew_traits(
             self.world.resource::<ItemRules>(),
             self.world.resource::<PerkRules>(),
-            cats.iter()
-                .map(|&e| (self.world.get::<Perks>(e), self.world.get::<Gear>(e))),
+            cats.iter().map(|&e| {
+                let w = &self.world;
+                (w.get::<Perks>(e), w.get::<Gear>(e), w.get::<Carry>(e))
+            }),
         )
     }
 
@@ -593,13 +598,10 @@ impl Sim {
                 );
                 let danger = crew_danger(&rule, extra, guide, cats.len());
                 let o = outcome(danger, powers[def]);
-                let aimed = crate::missions::aimed(
-                    &rule,
-                    self.world.resource::<SiteRules>(),
-                    self.world.resource::<FieldRules>(),
-                    Some(spot),
-                );
                 let crew = traits.fielded(rule.abilities, active);
+                // Место с запасом — по ноше (§12.651): у каждого своя.
+                let at = (def, Some(spot));
+                let aimed = self.hauled_order(at, &rule, crew);
                 let road = travel(&aimed, crew);
                 let span = duration(&aimed, workers[def].len(), crew);
                 let linked = |span| crate::missions::linked_span(road, span, boosts[def]);
@@ -607,7 +609,7 @@ impl Sim {
                 let len = hex_len(self.world.resource::<FieldRules>().step(), crew.road_cut);
                 let there = crate::missions::travel_there(&aimed, sites, len, crew);
                 let there = crate::missions::linked_span(there, there, boosts[def]);
-                let take = self.take_of(def, &rule, traits);
+                let take = self.take_of(at, &rule, traits);
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
@@ -615,11 +617,17 @@ impl Sim {
                     danger,
                     share: o.share,
                     failed: o.failed,
+                    reap: crate::missions::reaped(&aimed, o),
+                    toll: aimed.toll,
+                    harm: aimed.harm * (100 - o.share) / 100,
+                    standing: aimed.standing,
+                    load: crew.load.filter(|_| rule.reserve > 0),
+                    wait: self.wait_at(at, &rule, there, workers[def].len(), None),
                     span: linked(span),
                     road: there,
                     back: linked(road) - there,
                     work: field_work(&aimed, workers[def].len(), crew),
-                    work_slow: field_work(&aimed, rule.squad, Crew::default()),
+                    work_slow: field_work(&rule, rule.squad, Crew::default()),
                     road_toll: rate * road,
                     loot: take.loot,
                     fame: take.fame,
@@ -734,7 +742,10 @@ impl Sim {
         let walk_rate = self.walk_rate();
         let orders: Vec<NodeOrder> = (self.orders_now().iter().enumerate())
             .map(|(def, r)| {
-                let take = self.take_of(def, r, order_traits[def]);
+                let at = (def, self.spot_now(def));
+                let take = self.take_of(at, r, order_traits[def]);
+                let traits = order_traits[def].fielded(r.abilities, active);
+                let mine = self.hauled_order(at, r, traits);
                 NodeOrder {
                     // Ворота знает тот, кто зовёт: `name_refusals`.
                     why: String::new(),
@@ -751,6 +762,12 @@ impl Sim {
                         force: powers[def],
                         share: shares[def],
                         failed: fails[def],
+                        reap: crate::missions::reap(&mine, shares[def], fails[def]),
+                        toll: mine.toll,
+                        harm: mine.harm * (100 - shares[def]) / 100,
+                        standing: mine.standing,
+                        load: traits.load.filter(|_| r.reserve > 0),
+                        wait: self.wait_at(at, r, road_spans[def], workers[def].len(), None),
                         road_toll: walk_rate * roads[def],
                         loot: take.loot,
                         fame: take.fame,
@@ -762,7 +779,7 @@ impl Sim {
                     points: works[def],
                     lead: self.guide_among(&workers[def]),
                     force_next: powers_next[def],
-                    loot_next: self.take_of(def, r, next_traits[def]).loot,
+                    loot_next: self.take_of(at, r, next_traits[def]).loot,
                     lacks: bits(r.abilities & !order_traits[def].abilities),
                     sleeps: std::mem::take(&mut sleeps[def]),
                     short: std::mem::take(&mut shorts[def]),
@@ -864,7 +881,7 @@ impl Sim {
                 free: free.clone(),
                 crew,
                 running,
-                loot: self.raid_portion(def, rule),
+                loot: self.raid_portion((def, None), rule),
                 spans: (1..=rule.squad_max.max(1))
                     .map(|paws| duration(rule, paws, Crew::default()))
                     .collect(),

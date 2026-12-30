@@ -286,7 +286,7 @@ impl Sim {
     /// (этот заказ отряд сейчас и делает: приказ начал бы работу заново) ·
     /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
     /// рядом с базой берут только с базы, §12.559) · `closed` (ворота заказа:
-    /// известность, репутация, технология, место) · `taken` · `lacks` · `hurt` · `tired` · `hungry` · `meter`.
+    /// известность, репутация, технология, место) · `taken` · `lacks` · `full` (лапы заняты добычей, §12.650) · `hurt` · `tired` · `hungry` · `meter`.
     ///
     /// Ворота заказа — те же, что у заявки с базы (`launch_at`), кроме
     /// заросшего входа: отряд уже снаружи. Запас — «дойти, сделать, вернуться
@@ -388,6 +388,10 @@ impl Sim {
         }) {
             return Err("same");
         }
+        // Заказ глазами цели: у места добыча и запас свои (§12.651).
+        let Some(rule) = self.rule_at(def, spot) else {
+            return Err("closed");
+        };
         // Почему закрыт, говорит карточка самого заказа.
         if self.order_door(def, &rule, !at_home).why().is_err() {
             return Err("closed");
@@ -424,6 +428,12 @@ impl Sim {
             return Err("lacks");
         }
         let traits = traits.fielded(rule.abilities, self.abilities_active());
+        // С полными лапами (§12.650) работать на месте незачем: класть добычу некуда.
+        let traits = crate::missions::with_load_left(traits, &field);
+        if rule.reserve > 0 && traits.load == Some(0) {
+            return Err("full");
+        }
+        let rule = self.hauled_order((def, spot), &rule, traits);
         let work = field_work(&rule, workers.len(), traits);
         Ok((
             there + back,
@@ -546,7 +556,7 @@ impl Sim {
         self.quit_field(mission_e);
         // Приказ снаружи назад не ведёт: отработал — жди следующего.
         field.back = false;
-        let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
+        let Some(rule) = self.rule_at(def, spot) else {
             return false;
         };
         let cats: Vec<Entity> = self
@@ -562,6 +572,8 @@ impl Sim {
         let traits = self
             .order_traits(&cats, &hands)
             .fielded(rule.abilities, self.abilities_active());
+        let traits = crate::missions::with_load_left(traits, &field);
+        let rule = self.hauled_order((def, spot), &rule, traits);
         let sites = self.world.resource::<SiteRules>().clone();
         let field_rules = *self.world.resource::<FieldRules>();
         let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
@@ -715,6 +727,7 @@ impl Sim {
                 toll: 0,
                 abilities: 0,
                 gather: 0,
+                load: None,
                 solo: false,
                 crew: teams.first().copied(),
                 joined: teams.iter().skip(1).copied().collect(),
@@ -1030,8 +1043,11 @@ impl Sim {
         let workers = self.workers_of(&cats, def, Some(road + back));
         let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
         let traits = self.order_traits(&cats, &workers);
-        let take = self.take_of(def, &rule, traits);
+        let traits = crate::missions::with_load_left(traits, field);
+        let take = self.take_of((def, spot), &rule, traits);
         let traits = traits.fielded(rule.abilities, self.abilities_active());
+        let rule = self.hauled_order((def, spot), &rule, traits);
+        let wait = self.wait_at((def, spot), &rule, road, workers.len(), Some(mission_e));
         // Путь с караваном — это сам заказ, а не дорога к нему (§12.610).
         let led = match spot {
             None => crate::missions::led_time(&rule, self.world.resource::<SiteRules>(), pace),
@@ -1050,6 +1066,12 @@ impl Sim {
             force,
             share: out.share,
             failed: out.failed,
+            reap: crate::missions::reaped(&rule, out),
+            toll: rule.toll,
+            harm: rule.harm * (100 - out.share) / 100,
+            standing: rule.standing,
+            load: traits.load.filter(|_| rule.reserve > 0),
+            wait,
             road_toll: self.walk_rate() * (road + back),
             loot: take.loot,
             fame: take.fame,
@@ -1200,6 +1222,7 @@ impl Sim {
             .collect();
         let (.., out) = self.field_outcome(&rule, spot, &hands, cats.len());
         let m = self.world.get::<Mission>(mission_e)?;
+        let rule = self.mission_order(m, &rule);
         crate::missions::quit_work(m, &field, &rule, out, true)
     }
 

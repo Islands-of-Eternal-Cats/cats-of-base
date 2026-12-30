@@ -598,6 +598,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
         rs.missions
             .iter()
             .map(|m| MissionRule {
+                hauled: false,
                 target: ids.target(&m.target),
                 effects: m.effects.clone(),
                 squad: m.squad.bounds().0,
@@ -686,6 +687,7 @@ pub(super) fn item_rules(ids: &Ids) -> ItemRules {
             .iter()
             .map(|i| ItemRule {
                 force: i.force,
+                pockets: i.pockets,
                 nutrition: i.nutrition,
                 mends: i.mends,
                 collects: i.collects,

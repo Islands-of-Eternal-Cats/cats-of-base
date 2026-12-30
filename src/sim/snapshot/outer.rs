@@ -89,6 +89,10 @@ impl Sim {
             .map(|p| {
                 let step = place_step_in(rules, places, blights, p).filter(|_| p.known);
                 let top = rules.0.get(p.kind).map_or(1, PlaceKind::top);
+                let order = rules.0.get(p.kind).and_then(|k| k.order);
+                let rule = order
+                    .filter(|_| p.known)
+                    .and_then(|def| Some(((def, Some(p.at)), self.rule_at(def, Some(p.at))?)));
                 PlaceSnap {
                     at: p.at,
                     code: spot_code(p.at),
@@ -110,6 +114,10 @@ impl Sim {
                         Some(_) => "send",
                     },
                     step_in: step.unwrap_or(0),
+                    reserve: rule.as_ref().and_then(|(at, r)| self.reserve_snap(*at, r)),
+                    shared: rule
+                        .as_ref()
+                        .is_some_and(|(at, r)| self.raid_is_shared(*at, r, None)),
                 }
             })
             .collect();

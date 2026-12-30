@@ -12,7 +12,8 @@ use crate::skills::{SKILL_RAID, SKILL_RELAY, level_of};
 
 use super::field::{FieldCtx, FieldStep, field_step};
 use super::gathering::{Party, muster};
-use super::loot::{Claims, Earned, claims};
+use super::haul::{Passage, fit_work, hauled};
+use super::loot::{Claims, Earned, claims, frozen};
 use super::settle::{Roll, settle_work};
 use super::verdict::{Outcome, crew_danger, crew_force, guide_of, outcome};
 
@@ -54,6 +55,8 @@ pub(crate) type CrewQuery<'w, 's> = Query<
             Option<&'static Perks>,
             Option<&'static mut Fed>,
             Option<&'static mut Pack>,
+            // Лапы (§12.650): сколько отряд унесёт.
+            Option<&'static Carry>,
         ),
     ),
 >;
@@ -167,7 +170,13 @@ pub(crate) fn run_missions(
         ..
     } = &raid_rules;
     let air = Air::of(&duty, &map, &tiles, skill_rules);
-    let shared = shared_claims(&missions, &raid_rules, &books);
+    let shared = shared_claims(&missions, &raid_rules, place_rules, &books);
+    let mut passage = Passage::of(missions.iter().map(|(e, m)| {
+        let works = crew
+            .iter()
+            .filter(|(_, s, id, ..)| s.0 == e && m.works(&id.0));
+        (m, works.count())
+    }));
     let mut base = Roll {
         cats: roster
             .iter()
@@ -191,7 +200,14 @@ pub(crate) fn run_missions(
             .0
             .get(mission.def)
             .map(|r| crate::places::ranked(r, place_rules, Some(mission.rank)));
-        let rule_of = ranked.as_deref();
+        // Место с запасом — по ноше отряда (§12.650): своя порция, своя работа и плата.
+        let portion = ranked
+            .as_deref()
+            .map_or_else(Vec::new, |rule| portion_of(&shared, &books, &mission, rule));
+        let hauled = ranked
+            .as_deref()
+            .map(|rule| hauled(&raid_rules.items, frozen(&mission), rule, &portion));
+        let rule_of = hauled.as_deref();
         if rule_of.is_none() && mission.def != NO_ORDER {
             continue;
         }
@@ -233,10 +249,16 @@ pub(crate) fn run_missions(
         train_raiders(&mut commands, skill_rules, &mission, &hands);
         let out =
             rule_of.map(|rule| outcome_now(&raid_rules, &books, &mission, rule, &squad, &hands));
-        let portion =
-            rule_of.map_or_else(Vec::new, |rule| portion_of(&shared, &books, &mission, rule));
         let cats: Vec<Entity> = squad.iter().map(|m| m.cat).collect();
         let boost = air.boost_of(mission.key());
+        let (pitch, key) = (mission.pitch(), mission.key());
+        let open = passage.open(pitch, key, rule_of, hands.len());
+        let waited = !mission.field.working();
+        if let Some(rule) = rule_of {
+            let mut field = std::mem::take(&mut mission.field);
+            fit_work(&mut mission, &mut field, rule, hands.len());
+            mission.field = field;
+        }
         let step = step_outside(
             &raid_rules,
             &factions,
@@ -246,8 +268,14 @@ pub(crate) fn run_missions(
             (rule_of, out),
             (&cats, &hands),
             &portion,
-            boost,
+            (boost, open),
         );
+        if let FieldStep::Go(field) = &step
+            && waited
+            && field.working()
+        {
+            passage.enter(pitch, key, hands.len());
+        }
         match step {
             FieldStep::Go(field) => mission.field = field,
             FieldStep::Settle(field) => {
@@ -410,29 +438,34 @@ impl Air {
 fn shared_claims(
     missions: &Query<(Entity, &mut Mission)>,
     raid_rules: &RaidRules,
+    place_rules: &PlaceRules,
     books: &RaidBooks,
-) -> Vec<(usize, Claims)> {
+) -> Vec<(Pitch, Claims)> {
     let rules = &raid_rules.missions;
-    let mut defs: Vec<usize> = missions
+    let mut pitches: Vec<Pitch> = missions
         .iter()
         .filter(|(_, m)| !m.done() && rules.0.get(m.def).is_some_and(|r| r.reserve > 0))
-        .map(|(_, m)| m.def)
+        .map(|(_, m)| m.pitch())
         .collect();
-    defs.sort_unstable();
-    defs.dedup();
-    defs.into_iter()
-        .map(|def| {
+    pitches.sort_unstable();
+    pitches.dedup();
+    pitches
+        .into_iter()
+        .map(|at @ (def, spot)| {
+            let rule = &rules.0[def];
+            let rank = crate::places::rank_of(rule, &books.places, spot);
+            let rule = crate::places::ranked(rule, place_rules, rank);
             let claims = claims(
-                def,
-                &rules.0[def],
+                at,
+                &rule,
                 books.tally.of(def),
-                &books.reserves,
+                Stock::of(&books.reserves, &books.places, def, &rule, spot),
                 &raid_rules.items,
                 raid_rules.field.step(),
                 &raid_rules.sites,
                 missions.iter().map(|(_, m)| m),
             );
-            (def, claims)
+            (at, claims)
         })
         .collect()
 }
@@ -440,18 +473,21 @@ fn shared_claims(
 /// Что лежит на месте для этой вылазки: обещанная доля, а где место не делят —
 /// весь остаток.
 fn portion_of(
-    shared: &[(usize, Claims)],
+    shared: &[(Pitch, Claims)],
     books: &RaidBooks,
     mission: &Mission,
     rule: &MissionRule,
 ) -> Vec<(usize, i32)> {
-    let mine = shared.iter().find(|s| s.0 == mission.def);
+    let mine = shared.iter().find(|s| s.0 == mission.pitch());
     match mine.and_then(|s| s.1.of(mission.key())) {
         Some(portion) => portion.clone(),
         None => {
-            books
-                .reserves
-                .portion(mission.def, rule, books.tally.of(mission.def), &mission.got)
+            let (def, spot) = mission.pitch();
+            Stock::of(&books.reserves, &books.places, def, rule, spot).portion(
+                rule,
+                books.tally.of(def),
+                &mission.got,
+            )
         }
     }
 }
@@ -467,7 +503,7 @@ fn train_raiders(
     mission: &Mission,
     hands: &[Entity],
 ) {
-    if mission.def == NO_ORDER || mission.field.camp {
+    if mission.def == NO_ORDER || mission.field.camp || mission.field.waiting() {
         return;
     }
     if let Some(skill) = skill_rules.index_of(SKILL_RAID) {
@@ -538,7 +574,7 @@ fn step_outside(
     (rule, out): (Option<&MissionRule>, Option<Outcome>),
     (cats, hands): (&[Entity], &[Entity]),
     portion: &[(usize, i32)],
-    boost: i32,
+    (boost, open): (i32, bool),
 ) -> FieldStep {
     let field = std::mem::take(&mut mission.field);
     let def = mission.def;
@@ -558,6 +594,7 @@ fn step_outside(
             portion,
             sites: &raid_rules.sites,
             boost,
+            open,
         },
         field,
         mission,
@@ -570,8 +607,17 @@ fn step_outside(
         &mut earned,
     );
     books.fame.0 += earned.fame;
-    if !earned.loot.is_empty() {
-        books.reserves.take(def, &earned.loot);
+    if !earned.loot.is_empty()
+        && let Some(rule) = rule
+        && let Some(place) = reserve_mut(
+            &mut books.reserves,
+            &mut books.places,
+            def,
+            rule,
+            mission.spot,
+        )
+    {
+        place.take(&earned.loot);
     }
     if let (Some(quit), Some(rule)) = (quit, rule) {
         quit.settle(rule, &mut books.reserves, &mut books.standing, factions);

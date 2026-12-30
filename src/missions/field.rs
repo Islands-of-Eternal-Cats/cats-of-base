@@ -5,6 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::{Crew, crew_traits};
+use super::haul::{has_passage, reaped};
 use super::loot::{Earned, Quit, collect, frozen, order_fame, quit_work};
 use super::route::{advance, field_way, hex_len, order_way};
 use super::run::CrewQuery;
@@ -40,6 +41,8 @@ pub(crate) struct FieldCtx<'a> {
     /// дежурный у рации режет тики пути полевому отряду так же, как вылазке
     /// с базы (§12.514).
     pub(crate) boost: i32,
+    /// Можно ли сейчас начать работу: проход к месту свободен (`Passage`, §12.650).
+    pub(crate) open: bool,
 }
 
 /// Повернуть полевой отряд домой (§12.498): заказ, к которому шли или на
@@ -82,13 +85,16 @@ pub(crate) fn take_order(
     field.goal = Goal::Work;
     field.turned = false;
     field.work_span = field_work(rule, paws, traits);
-    // Заказ прямо у порога: работа начинается без дороги.
-    field.work = if field.moving() { 0 } else { field.work_span };
+    field.waited = 0;
+    // Заказ прямо у порога: работа начинается без дороги. Место с проходом (§12.650)
+    // отряд и тут спросит — следующим же тиком.
+    field.work = match field.moving() || has_passage(rule) {
+        true => 0,
+        false => field.work_span,
+    };
     mission.field = field;
     mission.cut = traits.road_cut;
-    mission.toll = traits.work_toll;
-    mission.abilities = traits.abilities;
-    mission.gather = gather(traits, rule.squad_max);
+    freeze(mission, traits, rule.squad_max);
     mission.verdict = None;
     // Весь срок — туда, работа и домой; с базы это ровно `duration`.
     mission.span = there + mission.field.work_span + back;
@@ -98,11 +104,21 @@ pub(crate) fn take_order(
     mission.got.clear();
 }
 
+/// Записать за вылазкой приборы и ношу отряда: с ними она замрёт на уходе, а до него по
+/// ним делят остаток места (§12.650).
+pub(crate) fn freeze(mission: &mut Mission, traits: Crew, squad_max: usize) {
+    mission.toll = traits.work_toll;
+    mission.abilities = traits.abilities;
+    mission.gather = gather(traits, squad_max);
+    mission.load = traits.load;
+}
+
 /// Снять с отряда заказ (§12.498): `def` отпускается, чтобы заказ снова был
 /// свободен для других (§12.59).
 pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
     field.work = 0;
     field.work_span = 0;
+    field.waited = 0;
     field.back = false;
     mission.def = NO_ORDER;
     mission.site = None;
@@ -186,7 +202,7 @@ pub(crate) fn field_step(
         ctx.perks,
         cats.iter()
             .filter_map(|&e| crew.get(e).ok())
-            .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+            .map(|(.., gear, _, _, _, (perks, _, _, carry))| (perks, gear, carry)),
     )
     .road_cut;
     let pace = hex_len(ctx.rules.step(), cut);
@@ -197,7 +213,7 @@ pub(crate) fn field_step(
     if field.camp {
         field.camp = !sleep_in_camp(&ctx, cats, crew);
     } else {
-        let done = if field.goal == Goal::Work && !field.moving() {
+        let done = if field.goal == Goal::Work && !field.moving() && !field.waiting() {
             work_on(
                 &ctx, &mut field, mission, rule, out, cats, hands, crew, earned,
             )
@@ -228,7 +244,7 @@ pub(crate) fn field_step(
 /// Рюкзаки отряда — первым делом тика (§12.499): поел и перевязался до платы.
 fn use_packs(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) {
     for &cat_e in cats {
-        if let Ok((.., health, _, _, (_, fed, Some(mut pack)))) = crew.get_mut(cat_e) {
+        if let Ok((.., health, _, _, (_, fed, Some(mut pack), _))) = crew.get_mut(cat_e) {
             use_pack(
                 ctx.items,
                 ctx.food,
@@ -263,7 +279,7 @@ fn tire_all<'a>(
     moving: bool,
 ) {
     for &cat_e in cats {
-        if let Ok((.., energy, _, _, stats, _, (_, fed, _))) = crew.get_mut(cat_e)
+        if let Ok((.., energy, _, _, stats, _, (_, fed, _, _))) = crew.get_mut(cat_e)
             && let Some(mut energy) = energy
         {
             tire_outside(ctx, &mut energy, stats, fed.as_deref(), moving);
@@ -275,7 +291,7 @@ fn tire_all<'a>(
 fn camp_is_due(ctx: &FieldCtx, cats: &[Entity], crew: &CrewQuery) -> bool {
     cats.iter().any(|&e| {
         crew.get(e)
-            .is_ok_and(|(.., energy, _, _, _, _, (_, _, pack))| {
+            .is_ok_and(|(.., energy, _, _, _, _, (_, _, pack, _))| {
                 pack.is_some_and(|p| p.0.iter().any(|&(i, _)| ctx.items.camp_of(i).is_some()))
                     && energy.is_some_and(|en| en.0 <= ctx.needs.tired)
             })
@@ -287,7 +303,7 @@ fn camp_is_due(ctx: &FieldCtx, cats: &[Entity], crew: &CrewQuery) -> bool {
 fn sleep_in_camp(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) -> bool {
     let mut rested = true;
     for &cat_e in cats {
-        let Ok((.., energy, _, _, stats, _, (_, fed, pack))) = crew.get_mut(cat_e) else {
+        let Ok((.., energy, _, _, stats, _, (_, fed, pack, _))) = crew.get_mut(cat_e) else {
             continue;
         };
         let Some(mut energy) = energy else { continue };
@@ -328,7 +344,8 @@ fn work_on(
         pay_work(ctx, field, mission, rule, out, hands, crew);
         // Известность заказа по кускам растёт с работой (§12.547).
         if rule.partial {
-            let whole = order_fame(ctx.items, frozen(mission), rule, ctx.portion) * out.share / 100;
+            let whole =
+                order_fame(ctx.items, frozen(mission), rule, ctx.portion) * reaped(rule, out) / 100;
             let done = field.work_span - field.work;
             let now = mission.fame.max(whole * done / field.work_span.max(1));
             // Наружу — прибавкой: автоповорот снимет заказ вместе со счётом.
@@ -336,7 +353,7 @@ fn work_on(
             mission.fame = now;
             // И добыча: собранное — сразу в рюкзаки (§12.548).
             let done = (done, field.work_span);
-            earned.loot = collect(ctx.items, mission, ctx.portion, out.share, done);
+            earned.loot = collect(ctx.items, mission, ctx.portion, reaped(rule, out), done);
             for &(item, n) in &earned.loot {
                 field.carry(item, n);
             }
@@ -391,6 +408,11 @@ fn walk_on(
         return false;
     }
     if field.work_span > 0 {
+        // Проход занят (§12.650) — ждём рядом; бодрость за тик простоя уже взята.
+        if !ctx.open {
+            field.waited += 1;
+            return false;
+        }
         field.work = field.work_span;
         return false;
     }
@@ -434,11 +456,14 @@ fn must_turn(
         (Goal::Work, Some(rule)) if field.work > 0 => {
             (field.work, (rule.toll - mission.drained).max(0))
         }
+        // Ждущий у прохода (§12.650) меряет всю работу: не хватит на неё — домой
+        // сейчас, а не бросив начатое.
+        (Goal::Work, Some(rule)) if field.waiting() => (field.work_span, rule.toll),
         _ => (0, 0),
     };
     cats.iter().any(|&e| {
         crew.get(e)
-            .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack))| {
+            .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack, _))| {
                 // Раны начатой работы не срывают (§12.530): исход, а с
                 // ним и плен (§12.40), считается на её конце.
                 let health = health.filter(|_| !field.back && !field.working());

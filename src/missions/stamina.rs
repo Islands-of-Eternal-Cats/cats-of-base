@@ -282,7 +282,7 @@ pub(super) fn rest_due(
         .map(|m| m.cat)
         .filter(|&e| {
             crew.get(e)
-                .is_ok_and(|(.., energy, _, health, cat, _, (_, fed, pack))| {
+                .is_ok_and(|(.., energy, _, health, cat, _, (_, fed, pack, _))| {
                     let st = stamina_of(needs, food, items, stats, energy, health, cat, fed, pack);
                     let toll = stay_toll(hands.contains(&e), toll, st.idle, work);
                     readiness(needs, hurts, st, walk, toll) == Readiness::Sleep

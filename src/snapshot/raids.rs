@@ -114,6 +114,13 @@ pub(crate) struct AimSnap {
     pub(crate) danger: i32,
     pub(crate) share: i32,
     pub(crate) failed: bool,
+    /// Как в `Forecast`: у места с запасом всё это — по ноше отряда (§12.651).
+    pub(crate) reap: i32,
+    pub(crate) toll: i32,
+    pub(crate) harm: i32,
+    pub(crate) standing: i32,
+    pub(crate) load: Option<i32>,
+    pub(crate) wait: i32,
     /// Срок до этой цели и его слагаемые (§12.508): дорога до гекса
     /// и домой, а не одно число заказа; работа — тиками, уже на лапы. Тем же
     /// `aimed` + `duration`, каким срок замёрзнет на уходе.
@@ -339,6 +346,18 @@ pub(crate) struct Forecast {
     /// силу не входит (§12.60).
     pub(crate) share: i32,
     pub(crate) failed: bool,
+    /// Какую долю названной добычи, известности и репутации получат (`missions::reap`):
+    /// где добычу меряют ношей (§12.650), нехватка силы её не режет.
+    pub(crate) reap: i32,
+    /// Плата заказа бодростью и раны с этим исходом — уже по ноше отряда.
+    pub(crate) toll: i32,
+    pub(crate) harm: i32,
+    /// Сдвиг репутации при полной доле — по ноше.
+    pub(crate) standing: i32,
+    /// Сколько штук отряд унесёт с места с запасом (§12.650); `None` — предела нет.
+    pub(crate) load: Option<i32>,
+    /// Сколько ждать прохода, если выйти сейчас (`Sim::wait_at`); в срок не входит.
+    pub(crate) wait: i32,
     /// Потолок платы бодростью за дорогу туда и домой, без связи (§12.507).
     pub(crate) road_toll: i32,
     /// Что принесут эти работники при полной доле (`missions::order_take`,

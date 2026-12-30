@@ -114,7 +114,9 @@ impl Sim {
             let aimed_rule = ranked
                 .as_deref()
                 .map(|r| crate::missions::aimed(r, sites, field_rules, m.spot));
-            let rule = aimed_rule.as_deref();
+            // Место с запасом — по ноше отряда (§12.650), как в `run_missions`.
+            let own = aimed_rule.as_deref().map(|r| self.mission_order(m, r));
+            let rule = own.as_ref();
             let party = Party::of(&members, e, m, rule, active);
             let odds = self.trip_odds(m, rule, &party);
             // Шаг — по составу, как у самой ходьбы (`field_step`): у вышедших без
@@ -122,7 +124,17 @@ impl Sim {
             let len = hex_len(field_rules.step(), party.road_cut);
             let times = trip_times(m, rule, &party, len, link, sites);
             let road = trail(m, len, sites);
-            let (fame, loot) = self.trip_take(m, rule, party.traits, odds.share);
+            let reap = rule.map_or(odds.share, |r| {
+                crate::missions::reap(r, odds.share, odds.failed)
+            });
+            let wait = match (rule, m.done()) {
+                (Some(r), false) if m.gone && !m.field.working() => {
+                    let comes = crate::missions::road_there(&m.field, len, sites, 0);
+                    self.wait_at(m.pitch(), r, comes, party.hands.len(), Some(e))
+                }
+                _ => 0,
+            };
+            let (fame, loot) = self.trip_take(m, rule, party.traits, reap);
             let away = party.all.iter().any(|c| c.away);
             let on_air = || manned.iter().filter(|(key, ..)| *key == m.key());
             let ids = |cats: &[&Member]| cats.iter().map(|c| c.id.clone()).collect();
@@ -135,7 +147,7 @@ impl Sim {
                 y: m.key().1,
                 left: times.left,
                 total: times.total,
-                eta: times.eta,
+                eta: times.eta + wait,
                 link,
                 task_left: times.task,
                 road_span: times.road,
@@ -176,11 +188,14 @@ impl Sim {
                 guide: odds.guide,
                 share: odds.share,
                 failed: odds.failed,
+                reap,
+                harm: rule.map_or(0, |r| r.harm) * (100 - odds.share) / 100,
+                wait,
                 patron: rule.and_then(|r| r.patron).map_or(-1, |f| f as i32),
                 against: rule.and_then(|r| r.against).map_or(-1, |f| f as i32),
                 // Той же долей, что и добыча: прогноз и результат — одно
                 // выражение, иначе игрок увидит одно, а получит другое.
-                standing: rule.map_or(0, |r| r.standing) * odds.share / 100,
+                standing: rule.map_or(0, |r| r.standing) * reap / 100,
                 // Вылазка за своим возвращает не добычу, а кота, и панель
                 // обязана говорить об этом иначе: «добыча 50 %» под именем
                 // спасательной вылазки читается как «половина кота» (§12.40).
@@ -289,6 +304,7 @@ impl Sim {
             Option<&Rest>,
             Option<&Stats>,
             Option<&Perks>,
+            Option<&Carry>,
         )>();
         let skill_rules = self.world.resource::<SkillRules>();
         let stat_rules = self.world.resource::<StatRules>();
@@ -299,23 +315,25 @@ impl Sim {
         // сверху. Прогноз и результат обязаны быть одним выражением (§12.23).
         let mut members: Vec<Member> = crew
             .iter(&self.world)
-            .map(|(id, squad, away, skills, gear, rest, stats, perks)| {
-                let force = 1
-                    + raid.map_or(0, |s| level_of(skill_rules, skills, s))
-                    + items.force_of_gear(gear);
-                Member {
-                    raid: squad.0,
-                    id: id.0.clone(),
-                    away: away.is_some(),
-                    resting: rest.is_some(),
-                    force,
-                    guide: guide_of(stat_rules, stats),
-                    reflex: guide_value(stat_rules, stats),
-                    // Тропы и прибор — тем же `crew_traits`, что на уходе
-                    // (§12.256); у отряда они складываются «или».
-                    kit: crew_traits(items, perk_rules, [(perks, gear)]),
-                }
-            })
+            .map(
+                |(id, squad, away, skills, gear, rest, stats, perks, carry)| {
+                    let force = 1
+                        + raid.map_or(0, |s| level_of(skill_rules, skills, s))
+                        + items.force_of_gear(gear);
+                    Member {
+                        raid: squad.0,
+                        id: id.0.clone(),
+                        away: away.is_some(),
+                        resting: rest.is_some(),
+                        force,
+                        guide: guide_of(stat_rules, stats),
+                        reflex: guide_value(stat_rules, stats),
+                        // Тропы и прибор — тем же `crew_traits`, что на уходе
+                        // (§12.256); у отряда они складываются «или».
+                        kit: crew_traits(items, perk_rules, [(perks, gear, carry)]),
+                    }
+                },
+            )
             .collect();
         // Порядок состава — по `id`: обход ECS меняется, когда кот получает
         // или теряет компонент, и имена отряда переставлялись бы в подписи.
@@ -347,6 +365,7 @@ impl<'a> Party<'a> {
                 collectors: m.gather,
                 paws: 100,
                 sweep: false,
+                load: m.load,
             },
             false => (hands.iter())
                 .fold(Crew::default(), |a, c| Crew {
@@ -357,6 +376,8 @@ impl<'a> Party<'a> {
                     collectors: a.collectors + c.kit.collectors,
                     paws: a.paws + c.kit.paws,
                     sweep: a.sweep || c.kit.sweep,
+                    // Несут все, а не одни работники (§12.650).
+                    load: all.iter().map(|c| c.kit.load).sum(),
                 })
                 .fielded(rule.map_or(0, |r| r.abilities), active),
         };

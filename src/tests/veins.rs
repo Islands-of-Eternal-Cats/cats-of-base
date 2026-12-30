@@ -170,22 +170,166 @@ fn a_worked_vein_pays_and_leaves_the_map() {
     assert_eq!(sim.item_total(0), 4, "добыча породы, а не заказа");
 }
 
-/// Неполная доля вырабатывает жилу тоже — иначе слабый отряд черпал бы её вечно, —
-/// а провал не трогает.
-#[test]
-fn a_partial_haul_ends_the_vein_and_a_failure_does_not() {
-    for (danger, left) in [(3, 0), (20, 1)] {
-        let (mut sim, m) = vein_world();
-        sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[0].danger = danger;
-        sim.put_veins(&[(NEAR, 1)]);
-        assert!(sim.launch_spot(m, cats(&["a", "b"]), NEAR));
-        sim.tick_n(200);
-        assert_eq!(sim.veins_now().len(), left, "сложность {danger}");
-        assert_eq!(sim.item_total(0) == 0, left == 1, "сложность {danger}");
+/// Жилы — месторождения (§12.651): металл берут по ноше, у котов по четыре штуки в
+/// лапах; на ближней девять штук, на дальней — двадцать.
+fn deposits() -> (Sim, usize) {
+    let (mut sim, m) = vein_world();
+    sim.set_partial(m);
+    sim.set_reserve(m, 1, 0);
+    for (rank, n) in [(0, 9), (1, 20)] {
+        let rank = &mut sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[rank];
+        rank.loot = vec![(0, n)];
+        rank.danger = 1;
+    }
+    for id in ["a", "b", "c"] {
+        sim.set_carry(id, 4);
+    }
+    sim.put_veins(&[(NEAR, 1), (FAR, 2)]);
+    (sim, m)
+}
+
+impl Sim {
+    /// Сколько ещё лежит на жиле; `None` — её на карте нет.
+    fn lies(&self, m: usize, at: Hex) -> Option<i32> {
+        self.world.resource::<MapPlaces>().at(at)?;
+        let rule = self.rule_at(m, Some(at)).expect("заказ");
+        Some(self.stock_at((m, Some(at)), &rule).0[0].1)
     }
 }
 
-/// В разные жилы — разными отрядами, в одну — одним.
+/// Малый отряд ходит несколько раз, большой забирает всё разом; пустая жила уходит с
+/// карты, и только тогда начинается затишье. Соседняя цела.
+#[test]
+fn a_vein_lasts_until_it_is_empty() {
+    for (squad, trips) in [(vec!["a"], vec![5, 1, 0]), (vec!["a", "b", "c"], vec![0])] {
+        let (mut sim, m) = deposits();
+        let kind = &mut sim.world.resource_mut::<PlaceRules>().0[VEIN];
+        (kind.max, kind.lull) = (2, 5000);
+        for left in trips {
+            assert!(sim.launch_spot(m, cats(&squad), NEAR), "{squad:?}");
+            sim.tick_until_home();
+            assert_eq!(sim.lies(m, NEAR), (left > 0).then_some(left), "{squad:?}");
+            let lull = sim.world.resource::<MapPlaces>().clock(VEIN);
+            assert_eq!(lull.map_or(0, |c| c.lull) > 0, left == 0);
+            assert_eq!(sim.item_total(0), 9 - left, "ничего не пропало");
+        }
+        assert_eq!(sim.lies(m, FAR), Some(20));
+    }
+}
+
+/// Прогноз цели считает ношу и остаток именно этой жилы, и он сбывается.
+#[test]
+fn the_forecast_follows_what_is_left() {
+    let (mut sim, m) = deposits();
+    assert!(sim.enlist("a", GATE.0, GATE.1) && sim.enlist("b", GATE.0, GATE.1));
+    let said = |sim: &mut Sim, at| {
+        let aims = sim.node_aims(GATE.0, GATE.1);
+        let aim = aims.iter().find(|a| a.spot == spot_code(at));
+        let aim = aim.expect("прогноз цели");
+        (aim.loot[0].1, aim.work)
+    };
+    let (full, work) = said(&mut sim, NEAR);
+    assert_eq!(full, 8);
+    assert_eq!(said(&mut sim, FAR).0, 8);
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    places.at_mut(NEAR).expect("жила").dug.take(&[(0, 6)]);
+    let (rest, less) = said(&mut sim, NEAR);
+    assert_eq!(rest, 3);
+    assert!(less < work, "и работы меньше: {less} против {work}");
+    assert!(sim.launch_spot(m, cats(&["a", "b"]), NEAR));
+    sim.tick_until_home();
+    assert_eq!(sim.item_total(0), 3);
+    assert_eq!(sim.lies(m, NEAR), None);
+}
+
+/// Провал не приносит ничего и жилу не трогает.
+#[test]
+fn a_failure_leaves_the_vein_whole() {
+    let (mut sim, m) = deposits();
+    sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[0].danger = 20;
+    assert!(sim.launch_spot(m, cats(&["a", "b"]), NEAR));
+    sim.tick_n(200);
+    assert_eq!(sim.lies(m, NEAR), Some(9));
+    assert_eq!(sim.item_total(0), 0);
+}
+
+fn portion_of(sim: &mut Sim, id: &str, rule: &MissionRule) -> i32 {
+    let mut q = sim.world.query::<(&UnitId, &Squad)>();
+    let found = q.iter(&sim.world).find(|(u, _)| u.0 == id);
+    let e = found.expect("в отряде").1.0;
+    let m = sim.world.get::<Mission>(e).expect("вылазка");
+    sim.mission_portion(m, rule)[0].1
+}
+
+/// Второй отряд на ту же жилу — пока ему есть что обещать; у соседней свой счёт и свой
+/// проход.
+#[test]
+fn squads_share_a_vein_while_it_lasts() {
+    let (mut sim, m) = deposits();
+    sim.set_squad_range(m, 1, 1);
+    let near = |sim: &mut Sim| {
+        let rule = sim.rule_at(m, Some(NEAR)).expect("заказ");
+        sim.raid_is_shared((m, Some(NEAR)), &rule, None)
+    };
+    assert!(sim.launch_spot(m, cats(&["a"]), NEAR));
+    assert!(near(&mut sim), "пять штук ещё ничьи");
+    assert!(sim.launch_spot(m, cats(&["b"]), FAR));
+    let rule = sim.rule_at(m, Some(FAR)).expect("заказ");
+    assert_eq!(portion_of(&mut sim, "b", &rule), 4);
+    for _ in 0..200 {
+        sim.tick();
+        let mut q = sim.world.query::<&Mission>();
+        assert!(q.iter(&sim.world).all(|m| !m.field.waiting()), "не мешают");
+    }
+    assert_eq!((sim.lies(m, NEAR), sim.lies(m, FAR)), (Some(5), Some(16)));
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    places.at_mut(NEAR).expect("жила").dug.take(&[(0, 2)]);
+    assert!(sim.launch_spot(m, cats(&["a"]), NEAR));
+    assert!(
+        !sim.launch_spot(m, cats(&["b"]), NEAR),
+        "последние три обещаны"
+    );
+}
+
+/// Жилу выгреб кто-то другой: с карты она уходит сама, а отряд в пути возвращается ни с
+/// чем и не застревает.
+#[test]
+fn a_vein_emptied_by_others_sends_the_squad_home() {
+    let (mut sim, m) = deposits();
+    assert!(sim.launch_spot(m, cats(&["a"]), NEAR));
+    sim.tick_until_away("a");
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    places.at_mut(NEAR).expect("жила").dug.take(&[(0, 9)]);
+    sim.tick();
+    assert_eq!(sim.lies(m, NEAR), None);
+    sim.tick_until_home();
+    assert_eq!(sim.item_total(0), 0);
+    assert_eq!(sim.lies(m, FAR), Some(20));
+}
+
+/// Брошенная работа отдаёт набранное, остальное ждёт на жиле.
+#[test]
+fn a_recalled_squad_leaves_the_rest_in_the_vein() {
+    let (mut sim, m) = deposits();
+    assert!(sim.launch_spot(m, cats(&["a", "b"]), NEAR));
+    for _ in 0..200 {
+        sim.tick();
+        if sim.lies(m, NEAR) != Some(9) {
+            break;
+        }
+    }
+    let (x, y) = {
+        let mut q = sim.world.query::<&Mission>();
+        q.single(&sim.world).expect("вылазка").node
+    };
+    assert!(sim.field_home(x, y));
+    sim.tick_until_home();
+    let got = sim.item_total(0);
+    assert!((1..8).contains(&got), "{got}");
+    assert_eq!(sim.lies(m, NEAR), Some(9 - got));
+}
+
+/// Без запаса и без предела лап заказ на место прежний: одно место — один отряд.
 #[test]
 fn two_squads_take_two_veins_but_never_one() {
     let (mut sim, m) = vein_world();
@@ -230,11 +374,17 @@ fn shipped(seed: u32) -> Sim {
 fn veins_and_the_seed_survive_a_save() {
     let mut live = shipped(77);
     live.tick_n(3);
-    assert_eq!(live.veins_now().len(), 1);
+    let (at, _) = live.veins_now()[0];
+    let mut places = live.world.resource_mut::<MapPlaces>();
+    let dug = &mut places.at_mut(at).expect("жила").dug;
+    dug.take(&[(7, 5)]);
+    let dug = dug.clone();
     let json = live.save().expect("снимок");
     let mut loaded = Sim::load_from(CORE, &json).expect("загрузка");
     loaded.open_rules();
     assert_eq!(loaded.world.resource::<Seed>().0, 77);
+    let kept = loaded.world.resource::<MapPlaces>().at(at).map(|p| &p.dug);
+    assert_eq!(kept, Some(&dug), "и вынутое");
     for sim in [&mut live, &mut loaded] {
         let mut places = sim.world.resource_mut::<MapPlaces>();
         places.clock_mut(SHIPPED).lull = 5;
@@ -300,8 +450,8 @@ fn worth(rs: &Ruleset, loot: &std::collections::BTreeMap<String, i32>) -> f64 {
     loot.iter().map(|(id, &n)| price(id) * f64::from(n)).sum()
 }
 
-/// Жила платит за тик кота не больше каравана, даже у ближнего края кольца, — иначе
-/// ходили бы только за металлом, а остальное покупали.
+/// Жила платит за тик кота не больше каравана, даже у ближнего края кольца и с полной
+/// ношей, — иначе ходили бы только за металлом, а остальное покупали.
 #[test]
 fn the_shipped_veins_never_beat_the_convoy() {
     let mut rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
@@ -312,16 +462,39 @@ fn the_shipped_veins_never_beat_the_convoy() {
     let par = worth(&rs, &convoy.loot) / (crew * f64::from(convoy.travel));
 
     let dig = order("vein");
-    // Работа делится на лапы, дорогу проходит каждый.
+    // Работа на всю жилу делится на лапы и на ношу, дорогу проходит каждый (§12.651).
     let work = f64::from(dig.work) * dig.squad.bounds().0 as f64;
     let mut last = 0.0;
     for k in &veins_of(&rs).ranks {
         let road = f64::from(2 * k.ring[0] * rs.outskirts.pace);
         let whole = worth(&rs, &k.loot);
-        let rate = whole / (work + crew * road);
+        let bulk = f64::from(k.loot.values().sum::<i32>());
+        // Обычный кот в комбинезоне. Носильщик унесёт больше — это его талант.
+        let share = (8.0 / bulk).min(1.0);
+        let rate = whole * share / (work * share + road);
         assert!(rate <= par, "{}: {rate:.2} против {par:.2}", k.label);
         assert!(whole > last, "{}: дальше и опаснее — дороже", k.label);
         last = whole;
+    }
+}
+
+/// Жила рассчитана на большой отряд (§12.651): пятеро в комбинезонах уносят её разом,
+/// двоим без них приходится возвращаться.
+#[test]
+fn the_shipped_veins_are_sized_for_a_big_squad() {
+    let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
+    let dig = rs.missions.iter().find(|m| m.id == "vein").expect("заказ");
+    let suit = rs
+        .items
+        .iter()
+        .find(|i| i.id == "suit")
+        .expect("комбинезон");
+    let paws = 4;
+    let (few, most) = dig.squad.bounds();
+    for k in &veins_of(&rs).ranks {
+        let whole: i32 = k.loot.values().sum::<i32>() * dig.reserve;
+        assert!(whole <= most as i32 * (paws + suit.pockets), "{}", k.label);
+        assert!(whole > few as i32 * (paws + suit.pockets), "{}", k.label);
     }
 }
 

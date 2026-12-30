@@ -505,6 +505,9 @@ pub(crate) struct MissionDto {
     /// Доля сбора образцов (§12.264); `FORMAT` 42.
     #[serde(default)]
     pub(crate) gather: i32,
+    /// Ноша отряда (§12.650). `FORMAT` 76.
+    #[serde(default)]
+    pub(crate) load: Option<i32>,
     /// Одиночка (§12.349). `FORMAT` 51.
     #[serde(default)]
     pub(crate) solo: bool,
@@ -563,6 +566,9 @@ pub(crate) struct FieldDto {
     pub(crate) work: i32,
     #[serde(default)]
     pub(crate) work_span: i32,
+    /// Сколько ждут у прохода (§12.650). `FORMAT` 76.
+    #[serde(default)]
+    pub(crate) waited: i32,
     #[serde(default)]
     pub(crate) carried: Vec<(usize, i32)>,
     #[serde(default)]

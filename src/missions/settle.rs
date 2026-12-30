@@ -5,6 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::field::drop_order;
+use super::haul::reaped;
 use super::loot::{collect, frozen, order_fame};
 use super::route::{field_way, hex_len};
 use super::run::{CrewQuery, RaidBooks, RaidRules};
@@ -117,7 +118,7 @@ pub(super) fn settle_work(
     }
     move_on(
         raid_rules,
-        &mut books.reserves,
+        (&mut books.reserves, &mut books.places),
         mission,
         (rule, out),
         portion,
@@ -282,7 +283,7 @@ fn credit(
     // не отнимает: ворота, которые закрываются, читаются как поломка
     // (§12.24).
     // Заказ по кускам почти всё уже выплатил по ходу работы (§12.547).
-    let whole = order_fame(items, frozen(mission), rule, portion) * out.share / 100;
+    let whole = order_fame(items, frozen(mission), rule, portion) * reaped(rule, out) / 100;
     fame.0 += (whole - mission.fame).max(0);
     mission.fame = mission.fame.max(whole);
     // Журнал совершённого (§12.58). Пишется **здесь и только здесь**:
@@ -306,7 +307,7 @@ fn credit(
     // Заказчику вверх, пострадавшему вниз, и **ровно настолько же**:
     // это и делает нейтралитет нулевым, а не бесплатным. Две зеркальные
     // вылазки, взятые по очереди, оставляют базу там же, где нашли.
-    sway(standing, factions, rule, out.share);
+    sway(standing, factions, rule, reaped(rule, out));
 }
 
 /// Что стало с целью на карте: очаг или место.
@@ -350,7 +351,9 @@ fn hit_target(
         blight_rules.strike(blights, spot, out.share);
     }
     // Место (§12.631) — тем же чтением доли, что и очаг. Вид сверяем по доводу породы.
-    if let (Some(kind), Some(spot)) = (rule.place(), mission.spot)
+    // Место с запасом уходит с карты пустым, а не взятым (`sweep_places`, §12.651).
+    if rule.reserve <= 0
+        && let (Some(kind), Some(spot)) = (rule.place(), mission.spot)
         && places.at(spot).is_some_and(|p| p.kind == kind)
     {
         crate::places::strike(place_rules, places, spot, out.share);
@@ -360,7 +363,7 @@ fn hit_target(
 /// Добыча — отряду, а сам он — домой или ждать следующего приказа.
 fn move_on(
     raid_rules: &RaidRules,
-    reserves: &mut Reserves,
+    (reserves, places): (&mut Reserves, &mut MapPlaces),
     mission: &mut Mission,
     (rule, out): (&MissionRule, Outcome),
     portion: &[(usize, i32)],
@@ -379,9 +382,11 @@ fn move_on(
     // унесённое списывается с запаса места (§12.546).
     let mut field = std::mem::take(&mut mission.field);
     // Заказ по кускам всё уже собрал по ходу работы (§12.548).
-    let got = collect(items, mission, portion, out.share, (1, 1));
-    if rule.reserve > 0 {
-        reserves.take(mission.def, &got);
+    let got = collect(items, mission, portion, reaped(rule, out), (1, 1));
+    if rule.reserve > 0
+        && let Some(place) = reserve_mut(reserves, places, mission.def, rule, mission.spot)
+    {
+        place.take(&got);
     }
     for (item, n) in got {
         field.carry(item, n);

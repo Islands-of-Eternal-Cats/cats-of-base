@@ -113,6 +113,8 @@ pub(crate) enum Phase {
     Travel,
     /// Работают на месте.
     Work,
+    /// Пришли, а проход занят (§12.650).
+    Wait,
     /// Возвращаются на базу.
     Back,
 }
@@ -124,6 +126,7 @@ impl Phase {
         match self {
             Phase::Travel => "travel",
             Phase::Work => "work",
+            Phase::Wait => "wait",
             Phase::Back => "back",
         }
     }
@@ -135,6 +138,7 @@ pub(crate) fn field_phase(field: &Field) -> Option<Phase> {
     match (field.moving(), field.goal) {
         (_, Goal::Home) => Some(Phase::Back),
         (true, _) => Some(Phase::Travel),
+        (false, Goal::Work) if field.waiting() => Some(Phase::Wait),
         (false, Goal::Work) => Some(Phase::Work),
         (false, Goal::Stand) => None,
     }

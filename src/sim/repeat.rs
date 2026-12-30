@@ -339,7 +339,12 @@ impl Sim {
             return false;
         }
         if rule.regrows > 0 {
-            return self.raid_portion(def, rule) != rule.loot;
+            // Отряду с малой ношей ходки ждать незачем: набралась ноша — пора (§12.650).
+            let loaded = node.orders.get(def).is_some_and(|o| {
+                let got: i32 = o.cast.loot.iter().map(|l| l.1).sum();
+                o.cast.load.is_some_and(|load| got >= load)
+            });
+            return !loaded && self.raid_portion((def, None), rule) != rule.loot;
         }
         node.orders
             .get(def)

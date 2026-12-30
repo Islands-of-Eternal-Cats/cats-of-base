@@ -1,6 +1,6 @@
 //! Вылазки: заказы, отряды, группы, связь и журналы.
 
-use super::{ItemRules, Techs};
+use super::{ItemRules, MapPlaces, Techs};
 use crate::hex::Hex;
 pub(crate) use crate::ruleset::Effect;
 use bevy_ecs::prelude::{Component, Entity, Resource};
@@ -84,6 +84,9 @@ pub(crate) struct Mission {
     /// Доля запаса образцов, которую соберёт отряд (§12.264), в процентах —
     /// приборы на лапы, замороженные на уходе по тому же доводу.
     pub(crate) gather: i32,
+    /// Сколько штук отряд унесёт с этого заказа (§12.650), `None` — предела нет.
+    /// Замерзает с приказом; пока отряд собирается — по нынешнему составу.
+    pub(crate) load: Option<i32>,
     /// Без стола брифинга (§12.349): заказ рядом с базой. Слота не занимает, за
     /// столом не рассаживается, идёт прямо к ближайшему шлюзу — `node` у такой
     /// вылазки и есть этот шлюз. Идут свободные коты, а с §12.541 и группы: их
@@ -199,6 +202,9 @@ pub(crate) struct Field {
     pub(crate) work: i32,
     /// Весь срок работы на месте — тем же `duration` минус дорога (§12.70).
     pub(crate) work_span: i32,
+    /// Сколько тиков отряд прождал у прохода (§12.650): кто ждёт дольше, входит
+    /// первым. После входа не растёт.
+    pub(crate) waited: i32,
     /// Добыча с собой: предмет и сколько. Кладётся на шлюз по возвращении —
     /// вещь появляется там, куда её принесли (§12.244).
     pub(crate) carried: Vec<(usize, i32)>,
@@ -220,6 +226,11 @@ impl Field {
     /// Работает ли отряд на заказе прямо сейчас.
     pub(crate) fn working(&self) -> bool {
         self.goal == Goal::Work && self.work > 0
+    }
+
+    /// Пришёл к заказу, а работу не начал: проход занят (§12.650).
+    pub(crate) fn waiting(&self) -> bool {
+        self.goal == Goal::Work && !self.moving() && self.work == 0 && self.work_span > 0
     }
 
     /// Положить добычу в общую ношу, складывая одинаковое.
@@ -251,11 +262,20 @@ impl FieldRules {
     }
 }
 
+/// Место работы: заказ и гекс-цель (`Mission::pitch`).
+pub(crate) type Pitch = (usize, Option<Hex>);
+
 impl Mission {
     /// Отработал ли отряд заказ (§12.563): исход посчитан, и место свободно для
     /// других, хотя сам отряд ещё в дороге.
     pub(crate) fn done(&self) -> bool {
         self.verdict.is_some()
+    }
+
+    /// На каком месте занят отряд: заказ и гекс-цель, если целей у заказа несколько.
+    /// По нему делят запас и проход (§12.650, §12.651).
+    pub(crate) fn pitch(&self) -> Pitch {
+        (self.def, self.spot)
     }
 
     /// Куда собирается или идёт отряд без заказа; `None` — у него заказ.
@@ -630,6 +650,8 @@ pub(crate) struct MissionRule {
     pub(crate) yields: Vec<Vec<(usize, i32)>>,
     /// Круг порций за концом `yields` (§12.349).
     pub(crate) floor: Vec<Vec<(usize, i32)>>,
+    /// Уже пересчитан под ношу отряда (`missions::hauled`, §12.650); в рулсете нет.
+    pub(crate) hauled: bool,
 }
 
 impl MissionRule {
@@ -842,29 +864,79 @@ impl RaidTally {
 #[derive(Resource, Default, Clone)]
 pub(crate) struct Reserves(pub(crate) BTreeMap<usize, Reserve>);
 
-/// Одно место: сколько чего вынесли и сколько тиков набирается следующая ходка.
+/// Одно место — заказа или карты (`MapPlace::dug`): сколько чего вынесли и сколько тиков набирается следующая ходка.
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Reserve {
     pub(crate) taken: Vec<(usize, i32)>,
     pub(crate) age: u32,
 }
 
-impl Reserves {
-    /// Сколько штук каждого предмета ещё лежит. Пусто — запас не считается.
-    pub(crate) fn left(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
-        if rule.reserve <= 0 {
-            return Vec::new();
-        }
-        let taken = self.0.get(&def);
-        rule.loot
-            .iter()
-            .map(|&(item, n)| {
-                let gone = taken
-                    .and_then(|r| r.taken.iter().find(|t| t.0 == item))
-                    .map_or(0, |t| t.1);
-                (item, (n * rule.reserve - gone).max(0))
-            })
+/// Счёт взятого там, где он ведётся: у заказа на место карты (§12.651) — у самого
+/// места, у прочих — по заказу. `None` — места на гексе уже нет.
+pub(crate) fn reserve_mut<'a>(
+    reserves: &'a mut Reserves,
+    places: &'a mut MapPlaces,
+    def: usize,
+    rule: &MissionRule,
+    spot: Option<Hex>,
+) -> Option<&'a mut Reserve> {
+    match rule.place() {
+        None => Some(reserves.0.entry(def).or_default()),
+        Some(kind) => (places.at_mut(spot?))
+            .filter(|p| p.kind == kind)
+            .map(|p| &mut p.dug),
+    }
+}
+
+impl Reserve {
+    /// Сколько штук каждого предмета ещё лежит. `rule` — глазами цели
+    /// (`places::ranked`): у места добыча своей ступени.
+    pub(crate) fn left(&self, rule: &MissionRule) -> Vec<(usize, i32)> {
+        let gone = |item| {
+            let t = self.taken.iter().find(|t| t.0 == item);
+            t.map_or(0, |t| t.1)
+        };
+        (rule.loot.iter())
+            .map(|&(item, n)| (item, (n * rule.reserve - gone(item)).max(0)))
             .collect()
+    }
+
+    /// Списать унесённое.
+    pub(crate) fn take(&mut self, loot: &[(usize, i32)]) {
+        for &(item, n) in loot {
+            match self.taken.iter_mut().find(|t| t.0 == item) {
+                Some(t) => t.1 += n,
+                None => self.taken.push((item, n)),
+            }
+        }
+        self.taken.sort_unstable();
+    }
+}
+
+/// Что ещё лежит там, куда ведёт заказ (§12.546, §12.651). Пусто — запас не считается.
+/// **Одно выражение** на ход работы, прогноз, ворота и снимок (инвариант 14).
+pub(crate) struct Stock(pub(crate) Vec<(usize, i32)>);
+
+impl Stock {
+    /// `rule` — глазами цели (`places::ranked`).
+    pub(crate) fn of(
+        reserves: &Reserves,
+        places: &MapPlaces,
+        def: usize,
+        rule: &MissionRule,
+        spot: Option<Hex>,
+    ) -> Self {
+        if rule.reserve <= 0 {
+            return Self(Vec::new());
+        }
+        let Some(kind) = rule.place() else {
+            return reserves.stock(def, rule);
+        };
+        let place = spot.and_then(|at| places.at(at)).filter(|p| p.kind == kind);
+        Self(match place {
+            Some(place) => place.dug.left(rule),
+            None => rule.loot.iter().map(|l| (l.0, 0)).collect(),
+        })
     }
 
     /// Порция выполнения под номером `turn` при полной доле: `loot_for`, но не
@@ -875,13 +947,12 @@ impl Reserves {
     /// начатой вылазки пусто.
     pub(crate) fn portion(
         &self,
-        def: usize,
         rule: &MissionRule,
         turn: usize,
         got: &[(usize, i32)],
     ) -> Vec<(usize, i32)> {
         let mut out = rule.loot_for(turn).to_vec();
-        for (item, left) in self.left(def, rule) {
+        for &(item, left) in &self.0 {
             let mine = got.iter().find(|g| g.0 == item).map_or(0, |g| g.1);
             for p in out.iter_mut().filter(|p| p.0 == item) {
                 p.1 = p.1.min(left + mine);
@@ -894,54 +965,50 @@ impl Reserves {
     /// берут лапами** (§12.549). Образцы без прибора не собрать, и место, где
     /// остались они одни, для базы пусто. Кроме образцов ничего и не лежало —
     /// считаем их.
-    pub(crate) fn lying(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> (i32, i32) {
+    pub(crate) fn lying(&self, rule: &MissionRule, items: &ItemRules) -> (i32, i32) {
         let bare = rule.loot.iter().any(|l| items.collected(l.0).is_none());
         let counts = |item: usize| !bare || items.collected(item).is_none();
         let sum =
             |all: &[(usize, i32)]| -> i32 { all.iter().filter(|l| counts(l.0)).map(|l| l.1).sum() };
-        (sum(&self.left(def, rule)), sum(&rule.loot) * rule.reserve)
+        (sum(&self.0), sum(&rule.loot) * rule.reserve)
+    }
+
+    /// Брать на месте нечего (§12.550): заказ не показывают и не принимают,
+    /// пока не наберётся новая ходка, — а не наберётся, так и вовсе.
+    pub(crate) fn empty(&self, rule: &MissionRule, items: &ItemRules) -> bool {
+        rule.reserve > 0 && self.lying(rule, items).0 == 0
+    }
+}
+
+impl Reserves {
+    /// Запас заказа, у которого место одно.
+    pub(crate) fn stock(&self, def: usize, rule: &MissionRule) -> Stock {
+        if rule.reserve <= 0 {
+            return Stock(Vec::new());
+        }
+        let untouched = Reserve::default();
+        Stock(self.0.get(&def).unwrap_or(&untouched).left(rule))
     }
 
     /// Есть ли в остатке то, за чем стоит идти (§12.564): одни образцы — ещё не
-    /// дело, как и в `lying`.
+    /// дело, как и в `Stock::lying`.
     pub(crate) fn worth(rest: &[(usize, i32)], rule: &MissionRule, items: &ItemRules) -> bool {
         let bare = rule.loot.iter().any(|l| items.collected(l.0).is_none());
         rest.iter()
             .any(|&(item, n)| n > 0 && (!bare || items.collected(item).is_none()))
     }
 
-    /// Брать на месте нечего (§12.550): заказ не показывают и не принимают,
-    /// пока не наберётся новая ходка, — а не наберётся, так и вовсе.
-    pub(crate) fn empty(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> bool {
-        rule.reserve > 0 && self.lying(def, rule, items).0 == 0
-    }
-
     /// Вычищенное место теряет и образцы (§12.550): они уходят вместе с
     /// завалом, а новая ходка приносит новые.
     pub(crate) fn sweep(&mut self, def: usize, rule: &MissionRule, items: &ItemRules) {
-        if !self.empty(def, rule, items) {
-            return;
+        let stock = self.stock(def, rule);
+        if stock.empty(rule, items) {
+            self.take(def, &stock.0);
         }
-        let rest = self.left(def, rule);
-        self.take(def, &rest);
-    }
-
-    /// Место вычищено и само не наберётся: заказа больше нет. Последнюю штуку
-    /// уносит только законченная работа с полной долей — неполная округляется
-    /// вниз, — поэтому исчезнувший заказ всегда есть в журнале `Raids`.
-    pub(crate) fn spent(&self, def: usize, rule: &MissionRule, items: &ItemRules) -> bool {
-        rule.regrows == 0 && self.empty(def, rule, items)
     }
 
     /// Списать унесённое. Зовётся и с пустым списком: место тронуто.
     pub(crate) fn take(&mut self, def: usize, loot: &[(usize, i32)]) {
-        let place = self.0.entry(def).or_default();
-        for &(item, n) in loot {
-            match place.taken.iter_mut().find(|t| t.0 == item) {
-                Some(t) => t.1 += n,
-                None => place.taken.push((item, n)),
-            }
-        }
-        place.taken.sort_unstable();
+        self.0.entry(def).or_default().take(loot);
     }
 }

@@ -5,6 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::Crew;
+use super::haul::{bulk, pack_load, reaped};
 use super::route::{hex_len, trip_left};
 use super::time::gather;
 use super::verdict::Outcome;
@@ -29,7 +30,7 @@ pub(crate) fn loot_count(
 }
 
 /// Приборы отряда, какими их заморозил приказ.
-pub(super) fn frozen(mission: &Mission) -> Crew {
+pub(crate) fn frozen(mission: &Mission) -> Crew {
     Crew {
         road_cut: 0,
         work_toll: mission.toll,
@@ -38,6 +39,7 @@ pub(super) fn frozen(mission: &Mission) -> Crew {
         collectors: mission.gather,
         paws: 100,
         sweep: false,
+        load: mission.load,
     }
 }
 
@@ -56,12 +58,10 @@ pub(crate) fn order_fame(
     if rule.reserve <= 0 {
         return rule.fame;
     }
-    let count = |loot: &[(usize, i32)]| -> i32 {
-        loot.iter()
-            .map(|&(item, n)| loot_count(items, crew, item, n, rule.squad_max))
-            .sum()
-    };
-    rule.fame * count(portion) / count(&rule.loot).max(1)
+    let (n, full) = bulk(items, crew, rule, portion);
+    // Ноша мелкая (§12.650), и округление вниз съедало бы треть известности за ходку.
+    let up = if rule.hauled { full - 1 } else { 0 };
+    (rule.fame * n + up) / full
 }
 
 /// Что отряд принесёт с заказа при полной доле (§12.588).
@@ -180,7 +180,7 @@ pub(crate) fn quit_work(
     }
     let span = field.work_span.max(1);
     let done = field.work_span - field.work;
-    let share = if out.failed { 0 } else { out.share };
+    let share = if out.failed { 0 } else { reaped(rule, out) };
     let part = |whole: i32| whole * share / 100 * done / span;
     // Штраф округляем вверх: отозвать за тик до конца — всё ещё отозвать.
     let undone = (rule.standing * field.work + span - 1) / span;
@@ -236,38 +236,56 @@ impl Claims {
 /// деле, при равенстве — по ключу. Собранное своё не отнимают ни у кого, поэтому
 /// обещанное первым следующий не уменьшает, а вместе они не берут больше, чем
 /// лежит.
+///
+/// `at` — место, `rule` — заказ глазами цели, `stock` — что там лежит.
 pub(crate) fn claims<'a>(
-    def: usize,
+    at: Pitch,
     rule: &MissionRule,
     turn: usize,
-    reserves: &Reserves,
+    stock: Stock,
     items: &ItemRules,
     pace: i32,
     sites: &SiteRules,
     missions: impl Iterator<Item = &'a Mission>,
 ) -> Claims {
     let mut queue: Vec<(i32, (i32, i32), &Mission)> = missions
-        .filter(|m| m.def == def && !m.done())
+        .filter(|m| m.pitch() == at && !m.done())
         .map(|m| {
             let since = match m.gone {
-                true => m.span - trip_left(m, hex_len(pace, m.cut), sites),
+                // Ожидание у прохода (§12.650) — тоже время в деле, иначе очередь
+                // переставлялась бы, пока первый стоит.
+                true => m.span - trip_left(m, hex_len(pace, m.cut), sites) + m.field.waited,
                 false => i32::MIN,
             };
             (since, m.key(), m)
         })
         .collect();
     queue.sort_unstable_by_key(|&(since, key, _)| (std::cmp::Reverse(since), key));
-    let mut rest = reserves.left(def, rule);
+    let mut rest = stock.0;
     let mut shares = Vec::new();
     for (_, key, m) in queue {
-        let mut portion = rule.loot_for(turn).to_vec();
+        // Ношей меряют и тех, кто ещё собирается: она у них по нынешнему составу.
+        let limit = m.load.filter(|_| rule.reserve > 0);
+        let mut portion = match limit {
+            Some(load) => {
+                let there: Vec<_> = rest
+                    .iter()
+                    .map(|&(item, left)| {
+                        let got = m.got.iter().find(|g| g.0 == item).map_or(0, |g| g.1);
+                        (item, left + got)
+                    })
+                    .collect();
+                pack_load(items, frozen(m), rule, &there, load)
+            }
+            None => rule.loot_for(turn).to_vec(),
+        };
         for (item, left) in &mut rest {
             let got = m.got.iter().find(|g| g.0 == *item).map_or(0, |g| g.1);
             for p in portion.iter_mut().filter(|p| p.0 == *item) {
                 p.1 = p.1.min(*left + got);
                 // Без прибора образцы не унести — они достанутся следующему.
                 // До ухода приборы не посчитаны: держим всё.
-                let takes = match m.gone {
+                let takes = match m.gone || limit.is_some() {
                     true => loot_count(items, frozen(m), *item, p.1, rule.squad_max),
                     false => p.1,
                 };
@@ -286,10 +304,13 @@ pub(crate) fn claims<'a>(
 /// разошлась бы с прогнозом, по которому его послали (инвариант 14).
 pub(crate) fn regrow_reserves(
     rules: Res<MissionRules>,
+    place_rules: Res<PlaceRules>,
     items: Res<ItemRules>,
     mut reserves: ResMut<Reserves>,
+    mut places: ResMut<MapPlaces>,
     missions: Query<&Mission>,
 ) {
+    crate::places::sweep_places(&place_rules, &rules, &mut places, &items);
     for (def, rule) in rules.0.iter().enumerate() {
         reserves.sweep(def, rule, &items);
     }

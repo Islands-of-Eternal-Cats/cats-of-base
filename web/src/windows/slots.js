@@ -243,6 +243,7 @@ export function dossierSlotHtml(e, id, label) {
   const gives = def
     ? [
         (def.force ?? 0) > 0 ? `+${def.force} к силе` : "",
+        (def.pockets ?? 0) > 0 ? `карманы на ${def.pockets}` : "",
         (def.collects ?? 0) > 0 ? "сбор образцов" : "",
       ].filter(Boolean)
     : [];
@@ -339,6 +340,7 @@ export function syncSlotPop(host) {
     const have = (st?.stored ?? 0) + (st?.loose ?? 0);
     const gives = [
       (def.force ?? 0) > 0 ? `+${def.force} сила` : "",
+      (def.pockets ?? 0) > 0 ? `карманы на ${def.pockets}` : "",
       (def.collects ?? 0) > 0 ? "сбор образцов" : "",
     ].filter(Boolean);
     rows.push(

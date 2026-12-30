@@ -38,7 +38,7 @@ import {
   homeHex,
   placeLabel,
   placeOrder,
-  placeRankLine,
+  placeLine,
   placeTip,
   raidHere,
   sameHex,
@@ -169,6 +169,20 @@ export function placeTint(p) {
   return (meta?.items ?? []).find((i) => i.id === id)?.color ?? UNKNOWN_TINT;
 }
 
+// Вторая строка подписи — вблизи: что сейчас на месте. Меняется текстом, а не узлом:
+// пересборка съела бы клик (§12.118).
+function about(g, text) {
+  const el = g?.querySelector(".map-about");
+  if (!el || el.textContent === text) return;
+  el.textContent = text;
+  // Плашка вблизи накрывает обе строки.
+  const plate = g.querySelector(".map-plate");
+  const w = Math.max(plate.width.baseVal.value, text.length * 6.9 + 14);
+  plate.classList.toggle("two", !!text);
+  plate.style.setProperty("--w2", `${w.toFixed(0)}px`);
+  plate.style.setProperty("--x2", `${(-w / 2).toFixed(0)}px`);
+}
+
 // Места на карте (§12.631): раскрытое — шестигранник с глифом и именем, нераскрытое —
 // «?». Клик выбирает, а не отправляет. Пересобирается по ключу, как красные гексы:
 // стоят места сутками, а сроки живут в подписи под картой.
@@ -184,7 +198,11 @@ function syncMapPlaces() {
   const key = list
     .map((p) => [p.code, p.kind, p.known, p.rank, p.held, p.fresh].join(":"))
     .join(";");
-  if (layer.dataset.key === key) return;
+  if (layer.dataset.key === key) {
+    // Остаток тает по ходу работы (§12.651).
+    list.forEach((p, i) => p.known && about(layer.children[i], placeLine(p)));
+    return;
+  }
   layer.dataset.key = key;
   siteView?.mini();
   layer.innerHTML = list
@@ -204,7 +222,7 @@ function syncMapPlaces() {
         (p.known
           ? `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
             siteGlyph(SITE_GLYPHS[glyph] ? glyph : "place", SITE_R * 0.7) +
-            siteName(placeLabel(p), SITE_R + 18, placeRankLine(p))
+            siteName(placeLabel(p), SITE_R + 18, placeLine(p))
           : `<text class="map-place-mark" y="7">?</text>`) +
         CLAIM +
         "</g>"
@@ -482,18 +500,6 @@ export function syncRaidMap() {
       raidUi.home.classList.add("reveal");
     }
   }
-  // Вторая строка подписи — вблизи: что сейчас на месте.
-  const about = (g, text) => {
-    const el = g?.querySelector(".map-about");
-    if (!el || el.textContent === text) return;
-    el.textContent = text;
-    // Плашка вблизи накрывает обе строки.
-    const plate = g.querySelector(".map-plate");
-    const w = Math.max(plate.width.baseVal.value, text.length * 6.9 + 14);
-    plate.classList.toggle("two", !!text);
-    plate.style.setProperty("--w2", `${w.toFixed(0)}px`);
-    plate.style.setProperty("--x2", `${(-w / 2).toFixed(0)}px`);
-  };
   raidUi.marks.forEach((g, i) => about(g, siteLine(i)));
   const home = (lastSnap?.entities ?? []).filter((e) => !e.away).length;
   about(raidUi.home, `${plural(home, "кот", "кота", "котов")} дома`);

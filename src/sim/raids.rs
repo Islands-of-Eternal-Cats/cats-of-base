@@ -4,7 +4,7 @@ use super::{Sim, WorkerPick};
 use crate::components::*;
 use crate::hex::{Hex, spot_of};
 use crate::map::BaseMap;
-use crate::missions::{Readiness, gather_squad, nearest_exit, sway};
+use crate::missions::{Crew, Readiness, gather_squad, nearest_exit, sway};
 use crate::save::note;
 use crate::sites::{aim_of, targets_of};
 use crate::snapshot::ReserveSnap;
@@ -126,17 +126,22 @@ impl Sim {
         Some(crate::missions::aimed(&ranked, sites, field, spot).into_owned())
     }
 
-    /// Заказ глазами цели, которую взяла бы заявка без названной (`aim_of`).
-    pub(super) fn order_now(&self, def: usize) -> Option<MissionRule> {
-        let aim = aim_of(
+    /// Гекс, на который пошла бы заявка без названной цели (`aim_of`).
+    pub(super) fn spot_now(&self, def: usize) -> Option<Hex> {
+        aim_of(
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
             self.world.resource::<MapPlaces>(),
             def,
             None,
-        );
-        self.rule_at(def, aim.and_then(|(_, spot)| spot))
+        )
+        .and_then(|(_, spot)| spot)
+    }
+
+    /// Заказ глазами этой цели.
+    pub(super) fn order_now(&self, def: usize) -> Option<MissionRule> {
+        self.rule_at(def, self.spot_now(def))
     }
 
     /// `order_now` по всем заказам: по ним считаются прогнозы карточек.
@@ -150,12 +155,16 @@ impl Sim {
     /// `Reserves::portion`, что и в `run_missions`.
     ///
     /// Что обещано отрядам, которые место уже разбирают, сюда не входит
-    /// (§12.564).
-    pub(crate) fn raid_portion(&self, def: usize, rule: &MissionRule) -> Vec<(usize, i32)> {
+    /// (§12.564). Здесь и ниже `rule` — глазами цели `at` (`rule_at`).
+    pub(crate) fn raid_portion(
+        &self,
+        at @ (def, _): Pitch,
+        rule: &MissionRule,
+    ) -> Vec<(usize, i32)> {
         let turn = self.world.resource::<RaidTally>().of(def);
         let mut portion = rule.loot_for(turn).to_vec();
         if rule.reserve > 0 {
-            for (item, left) in self.raid_claims(def, rule, None).rest {
+            for (item, left) in self.raid_claims(at, rule, None).rest {
                 for p in portion.iter_mut().filter(|p| p.0 == item) {
                     p.1 = p.1.min(left);
                 }
@@ -164,11 +173,118 @@ impl Sim {
         portion
     }
 
+    /// Порция этого отряда: место с запасом — по ноше (§12.650), прочее — `raid_portion`.
+    /// `crew` — уже `fielded` под заказ.
+    pub(super) fn crew_portion(
+        &self,
+        at: Pitch,
+        rule: &MissionRule,
+        crew: Crew,
+    ) -> Vec<(usize, i32)> {
+        match crew.load.filter(|_| rule.reserve > 0) {
+            Some(load) => crate::missions::pack_load(
+                self.world.resource::<ItemRules>(),
+                crew,
+                rule,
+                &self.raid_claims(at, rule, None).rest,
+                load,
+            ),
+            None => self.raid_portion(at, rule),
+        }
+    }
+
+    /// Заказ глазами отряда с такой ношей (§12.650, `missions::hauled`): по нему считают
+    /// срок, плату и запас хода. `crew` — уже `fielded`.
+    pub(super) fn hauled_order(&self, at: Pitch, rule: &MissionRule, crew: Crew) -> MissionRule {
+        if rule.reserve <= 0 || rule.hauled {
+            return rule.clone();
+        }
+        let portion = self.crew_portion(at, rule, crew);
+        let items = self.world.resource::<ItemRules>();
+        crate::missions::hauled(items, crew, rule, &portion).into_owned()
+    }
+
+    /// То же для идущей вылазки: порция — та, с какой она начинала.
+    pub(super) fn mission_order(&self, m: &Mission, rule: &MissionRule) -> MissionRule {
+        let portion = self.mission_portion(m, rule);
+        let items = self.world.resource::<ItemRules>();
+        crate::missions::hauled(items, crate::missions::frozen(m), rule, &portion).into_owned()
+    }
+
+    /// Сколько ждать прохода отряду, который придёт на место через `comes` тиков
+    /// (§12.650); `me` — его вылазка, если она уже есть. Тех, кто ещё собирается на
+    /// базе, не считаем: когда они выйдут, неизвестно.
+    pub(crate) fn wait_at(
+        &self,
+        at: Pitch,
+        rule: &MissionRule,
+        comes: i32,
+        paws: usize,
+        me: Option<Entity>,
+    ) -> i32 {
+        use crate::missions::{Guest, has_passage, hex_len, passage_wait, road_there};
+        if !has_passage(rule) {
+            return 0;
+        }
+        let (Some(mut missions), Some(mut cats)) = (
+            self.world.try_query::<(Entity, &Mission)>(),
+            self.world.try_query::<(&Squad, &UnitId)>(),
+        ) else {
+            return 0;
+        };
+        let sites = self.world.resource::<SiteRules>();
+        let step = self.world.resource::<FieldRules>().step();
+        let turn_of = |m: &Mission, comes| (comes, std::cmp::Reverse(m.field.waited), m.key());
+        let mine = me
+            .and_then(|e| self.world.get::<Mission>(e))
+            .filter(|m| m.pitch() == at)
+            .map(|m| turn_of(m, comes));
+        let mut inside = Vec::new();
+        let mut ahead = Vec::new();
+        for (e, m) in missions.iter(&self.world) {
+            if Some(e) == me || m.pitch() != at || !m.gone || m.done() {
+                continue;
+            }
+            let works = cats.iter(&self.world);
+            let paws = works.filter(|(s, id)| s.0 == e && m.works(&id.0)).count();
+            if m.field.working() {
+                let work = m.field.work;
+                inside.push(Guest {
+                    comes: 0,
+                    work,
+                    paws,
+                });
+                continue;
+            }
+            let there = road_there(&m.field, hex_len(step, m.cut), sites, 0);
+            let turn = turn_of(m, there);
+            if mine.map_or(there <= comes, |mine| turn < mine) {
+                let work = m.field.work_span;
+                ahead.push((
+                    turn,
+                    Guest {
+                        comes: there,
+                        work,
+                        paws,
+                    },
+                ));
+            }
+        }
+        ahead.sort_unstable_by_key(|&(turn, _)| turn);
+        let ahead: Vec<Guest> = ahead.into_iter().map(|(_, g)| g).collect();
+        let me = Guest {
+            comes,
+            work: 0,
+            paws,
+        };
+        passage_wait(rule.squad_max, &inside, &ahead, me)
+    }
+
     /// Кому сколько обещано на месте с запасом (§12.564); `but` — ключ вылазки,
     /// которую не считать.
     fn raid_claims(
         &self,
-        def: usize,
+        at @ (def, spot): Pitch,
         rule: &MissionRule,
         but: Option<(i32, i32)>,
     ) -> crate::missions::Claims {
@@ -177,11 +293,15 @@ impl Sim {
             .as_mut()
             .map(|q| q.iter(&self.world).collect())
             .unwrap_or_default();
+        let (reserves, places) = (
+            self.world.resource::<Reserves>(),
+            self.world.resource::<MapPlaces>(),
+        );
         crate::missions::claims(
-            def,
+            at,
             rule,
             self.world.resource::<RaidTally>().of(def),
-            self.world.resource::<Reserves>(),
+            Stock::of(reserves, places, def, rule, spot),
             self.world.resource::<ItemRules>(),
             self.world.resource::<FieldRules>().step(),
             self.world.resource::<SiteRules>(),
@@ -194,15 +314,15 @@ impl Sim {
     /// Можно ли разбирать место вместе с теми, кто там уже есть (§12.564): у
     /// него есть запас, и после них что-то останется. Одно выражение на заявку,
     /// полевой приказ и снимок.
-    pub(super) fn raid_is_shared(
+    pub(crate) fn raid_is_shared(
         &self,
-        def: usize,
+        at: Pitch,
         rule: &MissionRule,
         me: Option<(i32, i32)>,
     ) -> bool {
         rule.reserve > 0
             && Reserves::worth(
-                &self.raid_claims(def, rule, me).rest,
+                &self.raid_claims(at, rule, me).rest,
                 rule,
                 self.world.resource::<ItemRules>(),
             )
@@ -229,38 +349,48 @@ impl Sim {
         let key = me
             .and_then(|e| self.world.get::<Mission>(e))
             .map(Mission::key);
-        held && !self.raid_is_shared(def, rule, key)
+        held && !self
+            .rule_at(def, spot)
+            .is_some_and(|rule| self.raid_is_shared((def, spot), &rule, key))
     }
 
     /// Порция идущей вылазки — та, с которой отряд начинал: остаток места
     /// вместе с уже собранным (§12.548).
-    pub(super) fn mission_portion(&self, m: &Mission, rule: &MissionRule) -> Vec<(usize, i32)> {
+    pub(crate) fn mission_portion(&self, m: &Mission, rule: &MissionRule) -> Vec<(usize, i32)> {
         if rule.reserve > 0
-            && let Some(mine) = self.raid_claims(m.def, rule, None).of(m.key())
+            && let Some(mine) = self.raid_claims(m.pitch(), rule, None).of(m.key())
         {
             return mine.clone();
         }
         let turn = self.world.resource::<RaidTally>().of(m.def);
-        self.world
-            .resource::<Reserves>()
-            .portion(m.def, rule, turn, &m.got)
+        self.stock_at(m.pitch(), rule).portion(rule, turn, &m.got)
+    }
+
+    /// Что ещё лежит на этом месте (§12.546, §12.651).
+    pub(crate) fn stock_at(&self, (def, spot): Pitch, rule: &MissionRule) -> Stock {
+        let (reserves, places) = (
+            self.world.resource::<Reserves>(),
+            self.world.resource::<MapPlaces>(),
+        );
+        Stock::of(reserves, places, def, rule, spot)
     }
 
     /// Запас места для карточки и карты (§12.546).
-    pub(super) fn reserve_snap(&self, def: usize, rule: &MissionRule) -> Option<ReserveSnap> {
+    pub(super) fn reserve_snap(&self, at: Pitch, rule: &MissionRule) -> Option<ReserveSnap> {
         if rule.reserve <= 0 {
             return None;
         }
-        let reserves = self.world.resource::<Reserves>();
-        let left = reserves.left(def, rule);
-        let (now, whole) = reserves.lying(def, rule, self.world.resource::<ItemRules>());
+        let stock = self.stock_at(at, rule);
+        let (now, whole) = stock.lying(rule, self.world.resource::<ItemRules>());
+        let left = stock.0;
         let topped = rule
             .loot
             .iter()
             .all(|l| left.contains(&(l.0, l.1 * rule.reserve)));
-        let age = reserves.0.get(&def).map_or(0, |r| r.age);
+        let reserves = self.world.resource::<Reserves>();
+        let age = reserves.0.get(&at.0).map_or(0, |r| r.age);
         Some(ReserveSnap {
-            portion: self.raid_portion(def, rule),
+            portion: self.raid_portion(at, rule),
             share: (now * 100 / whole.max(1)).max(i32::from(now > 0)),
             next: match !topped {
                 true => rule.regrows.saturating_sub(age),
@@ -1081,6 +1211,7 @@ impl Sim {
                     workers,
                 },
         } = plan;
+        let traits = self.order_traits(&cats, &workers);
         let workers = self.workers_field(&cats, &workers);
         if !ruled {
             self.worker_pick.remove(&def);
@@ -1109,6 +1240,7 @@ impl Sim {
             toll: 0,
             abilities: 0,
             gather: 0,
+            load: None,
             solo,
             crew: lead,
             joined,
@@ -1123,6 +1255,13 @@ impl Sim {
             field: Field::default(),
         });
         let mission_e = mission_e.id();
+        // Приборы и ноша — с первого же тика: по ним делят остаток места (§12.650).
+        if let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() {
+            let traits = traits.fielded(rule.abilities, self.abilities_active());
+            if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+                crate::missions::freeze(&mut m, traits, rule.squad_max);
+            }
+        }
         // Спящие в `crew` теперь есть (§12.191) — их отсекает `ready` ниже, и
         // будить их никто не будет. Заснуть по дороге к шлюзу кот тоже может:
         // тогда его ждёт `gather_squad`, который спящего не трогает, потому что

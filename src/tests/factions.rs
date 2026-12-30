@@ -472,16 +472,12 @@ fn the_shipped_ruleset_opens_one_door_by_closing_another() {
             .count()
     }
 
-    // Две «Свалки» — нейтральный старт: обе стороны ещё на нуле.
+    // «Свалка» — нейтральный старт: обе стороны ещё на нуле.
     fn base() -> Sim {
         let mut sim = shipped();
         sim.add_squad(); // стартовый отряд до §12.349
         sim.without_timeline(); // мир по расписанию — шум для чужой механики
-        for _ in 0..2 {
-            assert!(sim.launch(0, squad(&["excellent", "sp2"])), "«Свалка»");
-            sim.tick_n(1200);
-        }
-        assert_eq!(sim.fame(), 20, "лестница известности взята");
+        sim.raid_for_fame(0, &["excellent", "sp2"], 20);
         assert_eq!(
             (sim.standing(0), sim.standing(1)),
             (0, 0),
@@ -490,19 +486,23 @@ fn the_shipped_ruleset_opens_one_door_by_closing_another() {
         sim
     }
 
-    // Ветка Синдиката: два «Разбора ангара».
+    // Ветка Синдиката: «Разбор ангара». Платит он за объём (§12.650), и втроём без
+    // одежды на то же доверие ходят чаще.
     let mut theirs = base();
-    for _ in 0..2 {
+    for _ in 0..12 {
+        if theirs.standing(1) >= 40 {
+            break;
+        }
         assert!(
             theirs.launch(2, squad(&["excellent", "sp2", "sp3"])),
             "«Разбор ангара» — заказ Синдиката, и он никогда не закрыт",
         );
-        theirs.tick_n(2000);
+        theirs.tick_until_home();
     }
-    assert_eq!(theirs.standing(1), 40, "Синдикат доволен");
+    assert!(theirs.standing(1) >= 40, "Синдикат доволен");
     assert_eq!(
         theirs.standing(0),
-        -40,
+        -theirs.standing(1),
         "ровно настолько же недовольна Полиция"
     );
     // «Логово» с §12.552 доверием не закрыто: Полиция подсказывает место, а не

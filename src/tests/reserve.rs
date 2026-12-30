@@ -30,7 +30,7 @@ fn until_home(sim: &mut Sim) {
 fn trip(sim: &mut Sim, def: usize) -> (i32, i32) {
     let before = sim.item_total(0);
     let rule = sim.world.resource::<MissionRules>().0[def].clone();
-    let said = sim.raid_portion(def, &rule)[0].1;
+    let said = sim.raid_portion((def, None), &rule)[0].1;
     assert!(sim.launch(def, cats(&["a", "b"])), "место открыто");
     until_home(sim);
     (sim.item_total(0) - before, said)
@@ -249,7 +249,8 @@ fn loot_moves_into_the_packs_as_the_place_is_worked() {
         let portion = sim
             .world
             .resource::<Reserves>()
-            .portion(near, rule, 0, &m.got);
+            .stock(near, rule)
+            .portion(rule, 0, &m.got);
         assert_eq!(portion, vec![(0, 20)], "порция та, с какой начали");
     }
     until_home(&mut sim);
@@ -335,11 +336,11 @@ fn paid_fame_survives_a_save() {
     assert!(live.launch(def, cats(&["sp1", "sp2", "sp3"])));
     for _ in 0..3000 {
         live.tick();
-        if live.fame() >= 4 {
+        if live.fame() >= 1 && live.mission_phase() == Some("work") {
             break;
         }
     }
-    assert_eq!((live.fame(), live.mission_phase()), (4, Some("work")));
+    assert_eq!((live.fame(), live.mission_phase()), (1, Some("work")));
     let scrap = live.item_index("scrap").expect("лом");
     let home = |s: &mut Sim| s.item_total(scrap);
     let (before, full) = (
@@ -352,8 +353,9 @@ fn paid_fame_survives_a_save() {
     );
     let mut back = Sim::load_from(CORE, &live.save().expect("снимок")).expect("загрузка");
     until_home_long(&mut back);
-    assert_eq!(back.fame(), 10);
     until_home_long(&mut live);
+    // Двое в лапах уносят восемь из двадцати девяти (§12.650).
+    assert_eq!((back.fame(), live.fame()), (3, 3));
     let left = |s: &Sim| s.reserve_left(def).iter().find(|l| l.0 == scrap).unwrap().1;
     assert_eq!(home(&mut back), home(&mut live), "и добыча та же");
     assert!(home(&mut back) > before && left(&back) < full);
@@ -461,7 +463,7 @@ fn shared_quarry(loads: i32) -> (Sim, usize) {
 /// Что обещано следующему отряду.
 fn next_share(sim: &Sim, def: usize) -> i32 {
     let rule = sim.world.resource::<MissionRules>().0[def].clone();
-    sim.raid_portion(def, &rule)[0].1
+    sim.raid_portion((def, None), &rule)[0].1
 }
 
 fn mission_of_cat(sim: &mut Sim, id: &str) -> Entity {
@@ -473,10 +475,11 @@ fn mission_of_cat(sim: &mut Sim, id: &str) -> Entity {
         .0
 }
 
-/// Двое разбирают место разом: первому — полная ходка, второму — остаток, как и
+/// Два отряда на одном месте: первому — полная ходка, второму — остаток, как и
 /// обещал прогноз, а вместе — ровно то, что лежало. Третьему обещать нечего.
+/// Проход на двоих (§12.650), и второй отряд ждёт, пока первый закончит.
 #[test]
-fn two_squads_work_one_place_and_share_what_is_left() {
+fn two_squads_take_turns_and_share_what_is_left() {
     let (mut sim, near) = shared_quarry(2);
     sim.world.resource_mut::<Reserves>().take(near, &[(0, 10)]);
     assert_eq!(next_share(&sim, near), 20);
@@ -487,12 +490,13 @@ fn two_squads_work_one_place_and_share_what_is_left() {
     assert!(sim.launch(near, cats(&["c", "d"])), "второй — туда же");
     assert!(!sim.raid_gates(near).shared, "третьему нечего");
 
-    let mut together = false;
+    let mut waited = false;
     for _ in 0..300 {
         sim.tick();
         let mut q = sim.world.query::<&Mission>();
         let busy = q.iter(&sim.world).filter(|m| m.field.working()).count();
-        together |= busy == 2;
+        assert!(busy < 2, "проход на один отряд");
+        waited |= q.iter(&sim.world).any(|m| m.field.waiting());
         let packed: i32 = q
             .iter(&sim.world)
             .flat_map(|m| &m.field.carried)
@@ -501,7 +505,7 @@ fn two_squads_work_one_place_and_share_what_is_left() {
         let left = sim.reserve_left(near)[0].1;
         assert_eq!(left + packed + sim.item_total(0), 30, "ничего лишнего");
     }
-    assert!(together, "работали разом");
+    assert!(waited, "второй ждал");
     assert_eq!(sim.raid_count(), 0);
     assert_eq!(sim.item_total(0), 30);
     assert_eq!(sim.tally_of(near), 2);
@@ -544,12 +548,12 @@ fn a_place_without_a_reserve_is_not_shared() {
     assert!(!sim.launch(near, cats(&["c", "d"])));
 }
 
-/// Боевой рулсет: вместе разбирают ровно Свалку и ангар.
+/// Боевой рулсет: вместе разбирают Свалку, ангар и жилы (§12.651).
 #[test]
 fn the_shipped_ruleset_shares_only_places_with_a_reserve() {
     let sim = Sim::new(CORE).expect("рулсет");
     let rules = &sim.world.resource::<MissionRules>().0;
     let stocked = rules.iter().filter(|r| r.reserve > 0);
     assert!(stocked.clone().all(|r| r.partial && r.needs_table()));
-    assert_eq!(stocked.count(), 2);
+    assert_eq!(stocked.count(), 3);
 }

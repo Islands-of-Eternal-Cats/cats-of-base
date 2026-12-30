@@ -17,6 +17,7 @@ pub(crate) struct MissionSnap {
     pub(crate) left: i32,
     pub(crate) total: i32,
     /// Когда отряд вернётся, если связь продержат (§12.611): до выхода — весь срок.
+    /// Ожидание прохода (§12.650) сюда входит, в `left` — нет.
     /// Полоску по нему не считать: `total` — без связи.
     pub(crate) eta: i32,
     /// Связь, с которой посчитаны `eta`, `task_left` и `road_span` (`Sim::trip_boost`):
@@ -94,6 +95,10 @@ pub(crate) struct MissionSnap {
     /// Какая доля добычи достанется, в процентах.
     pub(crate) share: i32,
     pub(crate) failed: bool,
+    /// Доля добычи и репутации, раны и ожидание прохода — как в `Forecast` (§12.650).
+    pub(crate) reap: i32,
+    pub(crate) harm: i32,
+    pub(crate) wait: i32,
     /// Чей это заказ и кому он поперёк — индексы палитры фракций; `-1` = ничей
     /// (§12.43).
     pub(crate) patron: i32,

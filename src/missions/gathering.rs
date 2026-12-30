@@ -256,7 +256,7 @@ fn traits_among(
         &raid_rules.perks,
         crew.iter()
             .filter(|(e, s, ..)| s.0 == mission_e && who(*e))
-            .map(|(.., gear, _, _, _, (perks, ..))| (perks, gear)),
+            .map(|(.., gear, _, _, _, (perks, _, _, carry))| (perks, gear, carry)),
     )
 }
 
@@ -276,6 +276,8 @@ fn plan_order<'a>(
         traits_among(raid_rules, crew, party.mission, |_| true),
     )
     .fielded(rule.abilities, raid_rules.abilities.active(&books.raids));
+    // Приборы и ноша — уже сейчас: по ним делят остаток места (§12.650).
+    super::field::freeze(mission, traits, rule.squad_max);
     // Прогноз срока для сытости (§12.370): тем же `duration` и теми же
     // тропами и приборами, что замёрзнут на уходе, — по нынешнему составу.
     // Срез связью сюда не входит: прогноз про запас, и пусть он будет с

@@ -235,7 +235,7 @@ export function openOrders(hex, node, trip) {
         raidHere(i, hex, trip) &&
         shownRaid(i) &&
         !ruledByOther(i, node) &&
-        (!raidTaken(i, hex) || (joins && raidShared(i))),
+        (!raidTaken(i, hex) || (joins && sharedAt(i, targetAt(i, hex)))),
     );
 }
 
@@ -355,9 +355,24 @@ export function targetLabel(code) {
   return p ? placeLabel(p) : "";
 }
 
-// Имя на карте называет ступень, только если она меняется.
-export const placeRankLine = (p) =>
-  meta?.places?.[p.kind]?.grows > 0 ? `ступень ${p.rank}` : "";
+// Строка под именем на карте: сколько лежит (§12.651) или ступень, если она меняется.
+export function placeLine(p) {
+  if (p.reserve) return `лежит ${p.reserve.share} %`;
+  return meta?.places?.[p.kind]?.grows > 0 ? `ступень ${p.rank}` : "";
+}
+
+// Запас места, куда ведёт заказ: у мест карты он у каждого свой (`PlaceSnap::reserve`,
+// §12.651), у прочих — по заказу. `null` — не считается или цель не названа.
+export function reserveAt(i, code) {
+  if (!placeKindOf(i)) return raids[i]?.reserve ?? null;
+  return (code != null && mapPlaceAt(code)?.reserve) || null;
+}
+
+// Хватит ли там и ещё одному отряду (§12.564) — по тому же месту.
+export const sharedAt = (i, code) =>
+  placeKindOf(i)
+    ? code != null && !!mapPlaceAt(code)?.shared
+    : raidShared(i);
 
 // Что место сделает дальше — словом; шаг и срок считает ядро (`PlaceSnap::step`,
 // `step_in`).
