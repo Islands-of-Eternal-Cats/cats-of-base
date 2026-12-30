@@ -1,6 +1,6 @@
 //! Материал: доставка лома на площадку, возврат его при сносе, судьба груза.
 
-use super::sim_from;
+use super::*;
 
 /// Схема на все тесты доставки: коридор `y = 1`, площадка строится в стене под
 /// ним. Стоимость и кучи каждый тест задаёт сам.
@@ -393,4 +393,42 @@ fn a_site_trip_gathers_neighbouring_piles() {
     assert_eq!(most, 3, "все три кучки — одной ходкой, а не по штуке");
     assert_eq!(sim.tile(2, 3), 0, "площадка обеспечена — тайл построен");
     assert_eq!(sim.scrap_total(), 0, "весь лом ушёл в стройку");
+}
+
+/// Склад между двумя котами: `a` пришёл за материалом для чертежа, `b` — с
+/// грузом. Оба работают в один тик, `a` первым.
+fn two_at_one_shelf(capacity: i32, item: usize, load: i32) -> Sim {
+    let mut sim = sim_from(&["######", "#a.b.#", "######"]);
+    sim.set_items(2);
+    sim.set_auto_tidy(false);
+    sim.set_capacity(1, capacity);
+    sim.set_cost_items(2, &[(item, 4)]);
+    sim.force_tile(2, 1, 1);
+    sim.put_item(2, 1, item, 4);
+    assert!(sim.add_blueprint(4, 1, 2));
+    let site = {
+        let mut q = sim.world.query_filtered::<Entity, With<Blueprint>>();
+        q.single(&sim.world).expect("чертёж")
+    };
+    sim.send_load("a", HaulTo::Site(site));
+    sim.give_load("b", 0, load);
+    sim.send_load("b", HaulTo::Store(None));
+    sim.tick();
+    assert_eq!(sim.carrying_of("a"), 4, "материал поднят");
+    sim
+}
+
+#[test]
+fn a_pickup_for_a_site_frees_the_shelf_at_once() {
+    let mut sim = two_at_one_shelf(4, 1, 3);
+    assert_eq!(sim.carrying_of("b"), 0, "место освободилось тем же тиком");
+    assert_eq!(sim.item_at(2, 1, 0), 3);
+}
+
+/// Выбранная до нуля куча доживает до конца тика; сданное в неё пропало бы.
+#[test]
+fn a_load_put_on_an_emptied_pile_is_not_lost() {
+    let mut sim = two_at_one_shelf(10, 0, 3);
+    assert_eq!(sim.carrying_of("b"), 0);
+    assert_eq!(sim.item_at(2, 1, 0), 3, "сданное лежит на складе");
 }
