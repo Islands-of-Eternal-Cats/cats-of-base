@@ -38,7 +38,6 @@ pub(super) fn entity_dto(e: EntityRef, at: impl Fn(Entity) -> Option<u32> + Copy
         order: e.get::<Order>().map(|o| (o.x, o.y, o.tried_version)),
         tasks: tasks_dto(&e, &at),
         posted: e.get::<Posted>().map(|p| p.spot),
-        lent: e.get::<Posted>().is_some_and(|p| p.lent),
         picked: e.get::<Posted>().is_some_and(|p| p.picked),
         role: e.get::<Role>().map(|r| r.0.key().to_string()),
         off_call: false,
@@ -163,7 +162,6 @@ fn restore_tasks(
     if let Some(spot) = dto.posted {
         e.insert(Posted {
             spot,
-            lent: dto.lent,
             picked: dto.picked,
         });
     }

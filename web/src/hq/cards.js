@@ -482,7 +482,7 @@ const trailsNote = (pct) => (pct > 0 ? `дорога −${pct} %: тропы` : 
 const tripRadio = (m) =>
   !m.away
     ? ((lastSnap?.entities ?? []).find(
-        (e) => e.post_lent && e.post_x === m.x && e.post_y === m.y,
+        (e) => e.post_x === m.x && e.post_y === m.y,
       )?.id ?? "")
     : m.boost > 0
       ? m.operator

@@ -1142,9 +1142,6 @@ fn comms_speed_up_a_field_squad() {
         sim.set_comms(3, power);
         sim.force_tile(1, 2, 3);
         sim.set_pace(PACE);
-        if power > 0 {
-            sim.post_relay("c", GATE.0, GATE.1);
-        }
         assert!(sim.go_out(GATE, &["a", "b"], spot_code([4, 0])));
         sim.tick_until_away("a");
         let mut ticks = 0;

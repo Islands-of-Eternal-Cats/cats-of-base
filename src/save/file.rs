@@ -262,16 +262,11 @@ pub(crate) struct EntityDto {
     /// Чем кот занят (§12.635), по порядку `task_table!`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tasks: Vec<TaskDto>,
-    /// Приписка к узлу связи (§12.60) — клетка, а не ссылка: узел это тайл карты.
+    /// Какой вылазке обещан дежурный связист (§12.468) — её ключ, а не ссылка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) posted: Option<(i32, i32)>,
-    /// Приписка временная — дежурный одолжен отряду на вылазку (§12.468).
-    /// Необязательное: у старого снимка все приписки свои, и `false` — ровно
-    /// это, поэтому `FORMAT` не двигается.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) lent: bool,
-    /// Дежурный подхватил отряд уже в поле (§12.515). Необязательное по тому же
-    /// доводу, что `lent`: в старом снимке подхвата не бывает.
+    /// Дежурный подхватил отряд уже в поле (§12.515). Необязательное: в старом
+    /// снимке подхвата не бывает.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) picked: bool,
     /// Специализация, выбранная игроком (§12.475): ключ `Spec::key`, `None` —

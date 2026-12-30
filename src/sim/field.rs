@@ -1080,11 +1080,7 @@ impl Sim {
     /// Связь на новом приказе (§12.611): ещё не вышедшие заведут заявку заново, а
     /// заказ без стола дежурный не ведёт — то же условие, что у `node_order_boosts`.
     fn order_boost(&mut self, mission_e: Entity, rule: &MissionRule) -> i32 {
-        let key = self.world.get::<Mission>(mission_e).map(Mission::key);
-        if !rule.needs_table()
-            && self.at_home(mission_e)
-            && key.is_some_and(|(x, y)| self.operator_lent_at(x, y))
-        {
+        if !rule.needs_table() && self.at_home(mission_e) {
             return 0;
         }
         self.trip_boost(mission_e)

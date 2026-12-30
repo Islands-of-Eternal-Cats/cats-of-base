@@ -16,7 +16,6 @@ import {
   crewDrag,
   crewEdit,
   crewStay,
-  HIDE_SQUAD_RADIO,
   homeReport,
   nearbyPick,
   pickedHex,
@@ -71,7 +70,6 @@ import {
 import { crewBox } from "../ui/crew.js";
 import { portraitHtml } from "../ui/portrait.js";
 import { gearSlots, roleLabel, roleSlot } from "../windows/slots.js";
-import { radioSlotHtml } from "./radio.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
 
 /// Полные характеристики кота словами, без единой шкалы (§12.53): подсказка на
@@ -258,10 +256,7 @@ export function crewEditButton(e, x, y, inSquad, off) {
   if (crewEditing(x, y)) {
     if (!inSquad) return "";
     const n = nodeAt(x, y);
-    const op = e.post_x === x && e.post_y === y;
-    const tip = op
-      ? `Исключить из «${n?.name ?? ""}» — снимет и с рации`
-      : `Исключить из «${n?.name ?? ""}»`;
+    const tip = `Исключить из «${n?.name ?? ""}»`;
     return (
       `<button class="tool crew-edit crew-out" data-key="out@${esc(e.id)}" data-id="${esc(e.id)}"` +
       ` data-x="${x}" data-y="${y}" data-tip="${esc(tip)}">−</button>`
@@ -297,9 +292,6 @@ function crewAddButton(e, why, from = "") {
     ` data-x="${x}" data-y="${y}" data-tip="${esc(tip)}">+</button>`
   );
 }
-
-// Куда идти за правкой — словом в подсказках вне режима.
-export const EDIT_HINT = "Изменить состав — карандаш в шапке группы";
 
 // Шапка отряда: сила, состав и проводник — те самые числа, которые крутит
 // список слева. Сила без заказа ничего не значит, поэтому рядом с ней сразу
@@ -499,11 +491,7 @@ function crewGroups(sel) {
   // в отряд зачисляет «+», который стоит только в правке состава.
   const free = lastSnap?.free ?? [];
   const cats = (lastSnap?.entities ?? [])
-    .filter(
-      (e) =>
-        (e.crew_x === -1 || apartRaid(e)) &&
-        (e.post_lent || e.post_x === -1 || !nodeAt(e.post_x, e.post_y)),
-    )
+    .filter((e) => e.crew_x === -1 || apartRaid(e))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const ctx = {
     sel,
@@ -692,30 +680,21 @@ function nodeGroups(n, sel, acc) {
     rows: [],
   });
   if (folded) return;
-  // Состав и радист — те же строки, что всегда (`crewList`); свободных и
-  // чужих оттуда не берём: свободные стоят своей группой ниже, а чужие —
-  // под своими шапками.
-  for (const g of crewList(lastSnap, n.x, n.y))
-    if (g.head === "" || g.op) nodeRows(n, g, raid, groups, acc);
+  const list = crewList(lastSnap, n.x, n.y);
+  if (list.length) nodeRows(n, list, raid, groups, acc);
 }
 
-// Строки состава или радиста одной группы.
-function nodeRows(n, g, raid, groups, acc) {
+// Строки состава одной группы.
+function nodeRows(n, list, raid, groups, acc) {
   // Ушедшие вторым отрядом стоят под его плашкой (§12.616).
   const apart = (r) =>
     (lastSnap?.entities ?? []).some((e) => e.id === r.id && apartRaid(e));
-  const rows = g.rows.filter((r) => g.op || !apart(r)).map((r) => ({
+  const rows = list.filter((r) => !apart(r)).map((r) => ({
     id: `${n.x},${n.y}:${r.id}`,
     html: r.html,
   }));
-  // Пустое место радиста — слот (§12.357): клик открывает список
-  // кандидатов, как пустой слот снаряжения.
-  if (g.op && !rows.length) {
-    if (HIDE_SQUAD_RADIO) return;
-    rows.push({ id: `${n.x},${n.y}:radio`, html: radioSlotHtml(n) });
-  }
   // Ушли не все: оставшиеся стоят на базе той же группой (§12.556).
-  const stays = raid && !g.op
+  const stays = raid
     ? n.crew.filter((id) => !raid.squad.includes(id) && !apart({ id }))
     : [];
   if (stays.length) {
@@ -723,21 +702,16 @@ function nodeRows(n, g, raid, groups, acc) {
     const slot = [];
     acc.idle.push(slot);
     // Порядок строк — как в группе (`crewList`).
-    acc.rests.push({ slot, n, stays: g.rows.map((r) => r.id).filter((id) => stays.includes(id)) });
+    acc.rests.push({ slot, n, stays: list.map((r) => r.id).filter((id) => stays.includes(id)) });
     for (const r of rows.filter(mine)) rows.splice(rows.indexOf(r), 1);
   }
   groups.push({
-    key: `sq${n.x},${n.y}:${g.op ? "op" : "crew"}`,
+    key: `sq${n.x},${n.y}:crew`,
     inner: true,
-    head: g.op && g.rows.length ? g.head : "",
-    // Состав — зона броска (§12.392), радист — нет: у него свой слот.
-    // Отряд в деле — тоже зона: на нём бросок отвечает причиной. Место
-    // радиста — своя зона: бросок туда сажает за рацию (§12.393).
-    drop: g.op
-      ? HIDE_SQUAD_RADIO
-        ? null
-        : `radio@${n.x},${n.y}`
-      : `${n.x},${n.y}`,
+    head: "",
+    // Состав — зона броска (§12.392). Отряд в деле — тоже зона: на нём бросок
+    // отвечает причиной.
+    drop: `${n.x},${n.y}`,
     rows,
   });
 }
@@ -888,7 +862,7 @@ function looseBox(e, { on, can, trip, home }) {
           ? "ранен"
           : outOf(e)
             ? "уже собирается на вылазку"
-            : e.post_lent
+            : e.post_x !== -1
               ? "держит связь с отрядом"
               : "",
         home?.name,
@@ -1157,10 +1131,10 @@ export function syncCrewRows(sel) {
     }
     if (g.section || g.bare) continue;
     const list = mk(`list:${g.key}`, "crew-list");
-    // Состав и радист отряда — с отступом под его шапкой (§12.353).
+    // Состав отряда — с отступом под его шапкой (§12.353).
     list.classList.toggle("squad-crew", g.key.startsWith("sq"));
-    // Зона броска у группы — вся рамка; своя у строк — только место радиста.
-    const drop = g.inner && !g.drop?.startsWith("radio@") ? null : (g.drop ?? "");
+    // Зона броска у группы — вся рамка.
+    const drop = g.inner ? null : (g.drop ?? "");
     if (drop == null) delete list.dataset.drop;
     else if (list.dataset.drop !== drop) list.dataset.drop = drop;
     order.push(list);

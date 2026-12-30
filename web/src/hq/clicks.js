@@ -7,7 +7,6 @@ import {
   crewDrag,
   crewEdit,
   crewStay,
-  HIDE_SQUAD_RADIO,
   NEARBY_X,
   nearbyPick,
   pickedHex,
@@ -53,8 +52,6 @@ import {
   closeSlotPop,
   pickRole,
   pickSlotItem,
-  setSlotPick,
-  slotPick,
   teachFromSlot,
   toggleSlot,
 } from "../windows/slots.js";
@@ -204,7 +201,6 @@ function initSquadEdit() {
       setCrewEdit(`${x},${y}`);
       pickLead({ x, y }, true);
     }
-    if (slotPick?.slot === "radio") setSlotPick(null);
     renderRaidWindow();
   });
   onPanelClick(raidWinEl, ".crew-add", crewAdd);
@@ -219,16 +215,11 @@ function initCrewDrag() {
     if (!pick || !raidWinEl.contains(pick)) return;
     const cat = (lastSnap?.entities ?? []).find((c) => c.id === pick.dataset.id);
     // Ушедший и пленный не тащатся — их нет на базе. Отряд в деле заморожен
-    // (§12.22). Радист тащится от места радиста своего отряда (§12.393).
-    // Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
+    // (§12.22). Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
     // бойцом до её конца не идёт.
-    if (!cat || cat.away || cat.post_lent) return;
+    if (!cat || cat.away || cat.post_x !== -1) return;
     const from =
-      cat.post_x !== -1 && nodeAt(cat.post_x, cat.post_y)
-        ? { x: cat.post_x, y: cat.post_y, radio: true }
-        : cat.crew_x !== -1
-          ? { x: cat.crew_x, y: cat.crew_y, radio: false }
-          : null;
+      cat.crew_x !== -1 ? { x: cat.crew_x, y: cat.crew_y } : null;
     if (from && nodeAt(from.x, from.y)?.busy) return;
     setCrewDrag({
       id: cat.id,
@@ -270,34 +261,12 @@ function initCrewDrag() {
   );
 }
 
-// Слоты в строке кота: радист, специализация, снаряжение.
+// Слоты в строке кота: специализация, снаряжение.
 function initSlots() {
-  // Строка списка радиста (§12.357): приписать или снять — те же команды, что
-  // раньше у кнопки рации в строке кота.
-  onPanelClick(raidWinEl, ".radio-pick", (b) => {
-    // Не умеет «Связь» (§12.291) или в заявке: погашено классом, причина в подсказке.
-    if (b.classList.contains("off")) return;
-    sendAction({
-      type: b.dataset.off ? "unpostRelay" : "postRelay",
-      id: b.dataset.id,
-      x: Number(b.dataset.x),
-      y: Number(b.dataset.y),
-    });
-    closeSlotPop();
-  });
   onPanelClick(raidWinEl, ".role-pick", pickRole);
   // Слот снаряжения (§12.293): открывает список вещей для слота, повторный клик
   // закрывает. Это осмотр, а не команда — мимо `sendAction`.
   onPanelClick(raidWinEl, ".crew-slot", (b) => {
-    // Назначение радиста отряду скрыто (§12.483).
-    if (b.dataset.slot === "radio" && HIDE_SQUAD_RADIO) return;
-    // Радист — часть состава (§12.354), и меняют его тоже только в правке
-    // (§12.359). Слот снаряжения — нет: он про кота, а не про отряд.
-    if (
-      b.dataset.slot === "radio" &&
-      !crewEditing(...b.dataset.id.slice(1).split(",").map(Number))
-    )
-      return;
     if (toggleSlot(b, "raid")) renderRaidWindow();
   });
   // Строка списка — приписка, та же команда, что «Носить»/«Снять» в «Личном

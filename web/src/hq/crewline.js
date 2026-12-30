@@ -6,7 +6,6 @@ import {
   itemLabel,
   nodeAt,
   perkLabel,
-  radioOnBase,
 } from "../labels.js";
 import { lastSnap, meta, missionsOut, wounded } from "../state.js";
 import { crewBox, crewField, skillChip } from "../ui/crew.js";
@@ -20,12 +19,10 @@ import {
   jobLabel,
   missionHolds,
   relayLevel,
-  roadCutWord,
   ruleOfNode,
   squadRuled,
   takesOrders,
 } from "./raids.js";
-import { radioSlotButton } from "./radio.js";
 import { STAT_GLYPHS } from "../glyphs.js";
 import { itemGlyph, statGlyph } from "../ui/glyph.js";
 import { packText } from "../windows/dossier.js";
@@ -57,46 +54,29 @@ function isToil(e) {
   );
 }
 
-// Состав группы и её радист (§12.61) — строками для списка штаба. Строка —
-// переключатель: клик берёт кота на вылазку или оставляет дома. Свободные и
-// коты других групп сюда не входят: у них в списке свои места (`roster.js`).
+// Состав группы (§12.61) — строками для списка штаба. Строка — переключатель:
+// клик берёт кота на вылазку или оставляет дома. Свободные и коты других групп
+// сюда не входят: у них в списке свои места (`roster.js`).
 //
 // Живёт список **только в штабе** (§12.80): рядом с ним стоит прогноз, который
 // от него и зависит.
 //
 // Своя группа заголовка не носит (§12.334): над ней стоит сводка отряда. Кто из
-// неё сейчас не в форме, сказано на самой строке, а не вторым заголовком. Место
-// радиста стоит всегда, пока рации есть что дать (§12.278): пустое оно и
-// говорит, что отряд уходит без связи.
+// неё сейчас не в форме, сказано на самой строке, а не вторым заголовком.
 export function crewList(snap, x, y) {
   const party = crewParty(snap, x, y);
-  const rows = (cats, op) =>
-    cats.map((e) => ({ id: e.id, html: crewRow(e, party, op) }));
-  const groups = [];
-  if (party.crew.length)
-    groups.push({ head: "", rows: rows(party.crew, false), op: false });
-  if (party.ops.length || radioOnBase())
-    groups.push({
-      head: "Радист · остаётся на базе",
-      rows: rows(party.ops, true),
-      op: true,
-    });
-  return groups;
+  return party.crew.map((e) => ({ id: e.id, html: crewRow(e, party) }));
 }
 
 // Кто в группе и что о ней нужно каждой строке — один раз на список.
 //
 // **Своих** ушедших показываем (§12.40): состав заморожен (§12.22), а не исчез,
 // и список, пустеющий ровно на время вылазки, читается как «отряда нет».
-// Радист (§12.278) числится за рацией группы, но остаётся на базе и в состав не
-// входит; одолженный дежурный группе не принадлежит (§12.517).
+// Дежурный, который ведёт отряд, группе не принадлежит (§12.517).
 function crewParty(snap, x, y) {
   const node = nodeAt(x, y);
   const cats = snap.entities ?? [];
   const crew = cats.filter((e) => e.crew_x === x && e.crew_y === y);
-  const ops = cats.filter(
-    (e) => e.post_x === x && e.post_y === y && !e.post_lent && !e.away,
-  );
   // Кто ведёт **ушедший** отряд, знает сама вылазка: `node.guide` считается по
   // готовым идти сейчас, а ушедшие все `away`, то есть у отряда в поле он пуст.
   // Проводник при этом никуда не делся — он замёрз вместе с составом (§12.22).
@@ -124,7 +104,6 @@ function crewParty(snap, x, y) {
     guide,
     led,
     crew: crew.sort(order),
-    ops: ops.sort(order),
     // Кто держит сбор: список считает ядро (`unfit`, §12.184) — тем же
     // выражением, каким гасит кнопку (§12.148).
     unfit: new Set(node?.unfit ?? []),
@@ -142,13 +121,13 @@ const byField = (chief) => (a, b) =>
   (a.id < b.id ? -1 : 1);
 
 // Как кот стоит в группе: идёт, остаётся, держит сбор, не нажимается.
-function crewStand(e, { x, y, node, raid, unfit }, op) {
+function crewStand(e, { x, y, node, raid, unfit }) {
   // Раненого ядро в отряд не пустит (§12.37), и молчащая строка читалась бы
   // как поломка: причину называем словом, как её называет кнопка вылазки.
   const hurt = wounded.has(e.id);
   // Ушедшие, которым можно приказать (§12.531), не гаснут: клик по строке
   // выбирает их отряд.
-  const orders = !op && !!raid?.squad.includes(e.id) && takesOrders(raid);
+  const orders = !!raid?.squad.includes(e.id) && takesOrders(raid);
   return {
     hurt,
     orders,
@@ -156,12 +135,11 @@ function crewStand(e, { x, y, node, raid, unfit }, op) {
     // есть отзыв (`cancel_mission`), а не правка списка.
     off: !orders && (hurt || !!node?.busy || !!e.away),
     // Зачислен, но сейчас не пойдёт (§12.70): помечен рамкой, а занятие
-    // называет причину на самом коте. Радиста сбор не ждёт.
-    idle: !op && !e.away && unfit.has(e.id),
+    // называет причину на самом коте.
+    idle: !e.away && unfit.has(e.id),
     // Остаётся дома (§12.524): его сняли с вылазки.
-    stay:
-      !op && (crewStay.has(e.id) || !!ruleOfNode(node)?.home.includes(e.id)),
-    taken: !op && !node?.busy && squadPicked(x, y),
+    stay: crewStay.has(e.id) || !!ruleOfNode(node)?.home.includes(e.id),
+    taken: !node?.busy && squadPicked(x, y),
   };
 }
 
@@ -181,14 +159,13 @@ function crewWord(e, { node }, st) {
 
 // Подсказка строки: почему она не нажимается (§12.53, §12.121), почему кот не
 // пойдёт, чего будет стоить его уход — первое, что подошло.
-function crewTip(e, { node }, st, op) {
+function crewTip(e, { node }, st) {
   if (st.orders) return ORDERS_TIP;
   if (st.hurt) return "Ранен — на вылазку не берут, пока не заживёт";
   if (node?.busy) return "Группа в деле: состав не меняют, есть только отзыв";
   if (st.stay) return "Останется дома. Клик — взять на вылазку";
   if (st.idle) return `Сейчас не пойдёт: ${jobLabel(e) || "занят"}`;
-  if (isToil(e))
-    return (op ? "Возьмёте в группу — " : "Уйдёт с отрядом — ") + toilCost(e);
+  if (isToil(e)) return "Уйдёт с отрядом — " + toilCost(e);
   return st.taken ? "Идёт на вылазку. Клик — оставить дома" : "";
 }
 
@@ -205,12 +182,11 @@ function toilCost(e) {
 //
 // Слоты стоят внутри карточки кота (§12.335), но кнопкой-соседом `.crew-pick`,
 // а не её ребёнком: кнопка в кнопке недопустима. Карточкой рисуется сама
-// строка `.crew-row` (стиль). Рация — только у радиста (§12.357).
-function crewRow(e, party, op) {
+// строка `.crew-row` (стиль).
+function crewRow(e, party) {
   const { x, y, node } = party;
-  const st = crewStand(e, party, op);
-  const radio = op && radioOnBase() ? radioSlotButton(x, y, e) : "";
-  const kit = (op ? "" : roleSlot(e)) + gearSlots(e);
+  const st = crewStand(e, party);
+  const kit = roleSlot(e) + gearSlots(e);
   // Галочка — вид того же клика, что по строке (§12.556): селектор у них один.
   // В правке состава на её месте «−» и «+».
   const edit = crewEdit
@@ -219,20 +195,19 @@ function crewRow(e, party, op) {
         e.id,
         `crew@${e.id}`,
         st.taken && !st.stay,
-        st.off || !!node?.busy || op || (node && squadRuled(node)),
+        st.off || !!node?.busy || (node && squadRuled(node)),
         ` data-x="${x}" data-y="${y}"`,
       );
-  return crewPick(e, party, st, op) + radio + kit + edit;
+  return crewPick(e, party, st) + kit + edit;
 }
 
 // Кнопка строки: портрет, имя с занятием и способности в поле.
-function crewPick(e, party, st, op) {
+function crewPick(e, party, st) {
   const { x, y, node, guide, led } = party;
-  const tip = crewTip(e, party, st, op);
+  const tip = crewTip(e, party, st);
   const word = crewWord(e, party, st);
   const cls = [
-    "tool crew-pick",
-    !op && "on",
+    "tool crew-pick on",
     st.taken && !st.stay && "going",
     st.idle && "idle",
     st.stay && "stay",
@@ -251,13 +226,12 @@ function crewPick(e, party, st, op) {
     // Ведущий отмечен компасом у имени (§12.328): это роль кота в отряде,
     // а не его характеристика, и в строке параметров её не ставим.
     `<span class="crew-id"><b>${esc(e.id)}</b>` +
-    (op ? "" : guideMark(e, led, node, guide)) +
+    guideMark(e, led, node, guide) +
     (word
       ? `<i class="crew-note${st.idle || st.hurt ? " bad" : ""}">${esc(word)}</i>`
       : "") +
     "</span>" +
-    // У радиста яркая «Связь», а сила и реакция приглушены (§12.330).
-    fieldLine(e, led, node, guide, op) +
+    fieldLine(e, led, node, guide) +
     "</span></button>"
   );
 }
@@ -276,12 +250,12 @@ function crewPick(e, party, st, op) {
 // Все три приезжают из ядра (`raid_force`, `guide_step`, `stat_steps`): сила
 // отряда считается одним выражением на прогноз и на уход (инвариант 14), а
 // какой параметр делает проводника — знание ядра, а не JS.
-// С §12.330 строка одна на бойца и радиста (`op`): в ней все способности кота,
+// В строке все способности кота (§12.330),
 // которые нужны в штабе, — сила, реакция, «Связь». Яркое — то, что работает
 // на нынешней роли, приглушённое — остальное: штаб отвечает на «кого на какую
 // роль», и по строке видно, кого стоит переставить. Значок есть, только если
 // способность есть (реакция со ступени, «Связь» с первого уровня).
-export function fieldLine(e, led, node, guide, op = false) {
+export function fieldLine(e, led, node, guide) {
   // Приписано, но ещё не надето (§12.293): что кот наденет, и какой станет его
   // сила, когда доберёт. «Станет» считает ядро (`raid_force_next`) тем же
   // выражением, что нынешнюю силу, — здесь только подпись. Взять негде —
@@ -297,9 +271,8 @@ export function fieldLine(e, led, node, guide, op = false) {
   // в подсказке. Значок стоит внутри узла с `data-tip`, так что подсказка
   // ловится и по нему, и по числу.
   const forceTip = forceWhy(e);
-  const force = op
-    ? `<span class="stat stat-ic" data-tip="${esc(forceTip)}">${statGlyph("force")}${now}</span>`
-    : next !== now && !e.away
+  const force =
+    next !== now && !e.away
       ? `<span class="stat-pair"><b class="stat-ic" data-tip="${esc(forceTip)}">${statGlyph("force")}${now}</b> → ` +
         `<b class="${next > now ? "cut" : "bad"}" data-tip="${esc(
           `Станет, когда наденет приписанное${pending.length ? `: ${pending.map(itemLabel).join(", ")}` : ""}`,
@@ -326,17 +299,16 @@ export function fieldLine(e, led, node, guide, op = false) {
     const head = STAT_GLYPHS[st?.id] ? statGlyph(st.id) : `${esc(name)} `;
     const val = e.stats?.[gi] ?? 0;
     parts.push(
-      `<span class="stat stat-ic${leads && !op ? " on" : ""}" data-tip="${esc(
+      `<span class="stat stat-ic${leads ? " on" : ""}" data-tip="${esc(
         reflexTip(e, st, leads),
       )}">${head}${val}</span>`,
     );
   }
-  const on = op ? "" : " on";
   for (const id of e.perks ?? []) {
     const road = (meta?.perks ?? []).find((p) => p.id === id)?.road ?? 0;
     if (road > 0) {
       parts.push(
-        `<span class="stat stat-ic${on}" data-tip="${esc(
+        `<span class="stat stat-ic on" data-tip="${esc(
           `${perkLabel(id)}: дорога отряда −${road} %`,
         )}">${statGlyph("trails")}</span>`,
       );
@@ -354,23 +326,17 @@ export function fieldLine(e, led, node, guide, op = false) {
   );
   if (toll > 0 && !idle) {
     parts.push(
-      `<span class="stat stat-ic${on}" data-tip="${esc(
+      `<span class="stat stat-ic on" data-tip="${esc(
         `Сбор образцов: отряд привезёт образцы, работа на месте +${toll} %`,
       )}">${statGlyph("sampling")}</span>`,
     );
   }
   // «Связь» — только у того, кто ей владеет (§12.330): это ответ на «кого
-  // посадить радистом», и стоит он рядом с кнопкой рации, которая есть ровно
-  // у тех же котов (`may_relay`). У остальных значок с нулём был бы шумом.
-  // У радиста она яркая, а вклад («дорога короче на 50 %») — в подсказке: в
-  // строке он повторял карточку заказа («−50 % радист»), как «−34 %» у
-  // проводника (§12.328). Процент — из ядра (`operator_boost`).
+  // назвать радистом». У остальных значок с нулём был бы шумом.
   const relay = relayLevel(e);
   if (relay.lvl > 0) {
-    const tip = op
-      ? `${relay.name}: дорога отряда ${roadCutWord(node?.operator_boost ?? 0)}`
-      : `${relay.name}: может сидеть радистом — чем выше, тем короче дорога отряда`;
-    parts.push(skillChip("relay", relay.lvl, op || e.role === "radio", !!e.role, tip));
+    const tip = `${relay.name}: может сидеть радистом — чем выше, тем короче дорога отряда`;
+    parts.push(skillChip("relay", relay.lvl, e.role === "radio", !!e.role, tip));
   }
   const lab = (meta.skills ?? []).findIndex((d) => d.id === "science");
   const sci = lab >= 0 ? (e.skills?.[lab]?.level ?? 0) : 0;
@@ -389,8 +355,6 @@ export function fieldLine(e, led, node, guide, op = false) {
         "</span>",
     );
   }
-  // Радисту остальное ни при чём: снаряжение в пути — про поле.
-  if (op) return crewField(parts, []);
   // Третьего случая в строке нет намеренно, и это не то же самое, что молчание
   // до §12.71 (§12.71). Тогда строка не говорила вообще ничего, и «нет пометки»
   // читалось как «нет данных». Теперь реакция показана всегда, и невыделенное

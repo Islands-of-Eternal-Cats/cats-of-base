@@ -7,7 +7,6 @@ import { esc, plural } from "../ui/text.js";
 import { atStudy, noRadioWhy, nodeAt, tutorWaitWord } from "../labels.js";
 import { itemGlyph, statGlyph } from "../ui/glyph.js";
 import { setHtml } from "../ui/dom.js";
-import { syncRadioPop } from "../hq/radio.js";
 import { slotHost } from "../hq/window.js";
 import { syncDossier } from "./dossier.js";
 
@@ -302,12 +301,6 @@ export function syncSlotPop(host) {
   const pop = at?.pop;
   if (!pop) return;
   const mine = slotPick?.host === host;
-  // Слот радиста (§12.357) — тот же узел и тот же жест, но список не вещей,
-  // а котов, и адрес у него — отряд, а не кот.
-  if (mine && slotPick.slot === "radio") {
-    syncRadioPop(at, pop);
-    return;
-  }
   // Слот специализации (§12.475) — тот же узел и жест, список ролей.
   if (mine && slotPick.slot === "role") {
     syncRolePop(at, pop);
@@ -489,14 +482,10 @@ function syncRolePop(at, pop) {
     return;
   }
   const squad = e.crew_x !== -1 ? nodeAt(e.crew_x, e.crew_y) : null;
-  const pinned =
-    e.post_x !== -1 && !e.post_lent ? nodeAt(e.post_x, e.post_y) : null;
   const row = (role, why, level = "") => {
     const cur = (e.role ?? "") === role;
     const cost = [];
     if (role && squad) cost.push(`уйдёт из «${squad.name}»`);
-    if (role !== "radio" && pinned)
-      cost.push(`снимется с рации «${pinned.name}»`);
     const tip = cur
       ? `Сейчас: ${ROLE_DOES[role]}`
       : why ||

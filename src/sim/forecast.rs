@@ -804,7 +804,6 @@ impl Sim {
             fit,
             unfit: self.unfit_of(x, y),
             operator: self.operator_of(x, y),
-            operator_lent: self.operator_lent_at(x, y),
             boost: self.boost_at(x, y),
             operator_boost: self.operator_boost_at(x, y),
             undressed: self.undressed_of(x, y),
@@ -962,7 +961,7 @@ impl Sim {
         for &c in cells {
             let c = self.alias(c.0, c.1);
             // Пустой отряд в вылазку не берётся: вести ему некого, а ведущим
-            // он увёл бы с собой своего радиста и стол.
+            // он увёл бы с собой стол.
             if self.is_squad(c) && !out.contains(&c) && !self.roster_of(c.0, c.1).is_empty() {
                 out.push(c);
             }
@@ -1037,8 +1036,7 @@ impl Sim {
     }
 
     /// Кто из отряда сейчас ведёт урок (§12.346), по `id`: учит класс за
-    /// кафедрой или идёт к ней. Бойцы отряда и его радист — тот уходит со
-    /// сбором за стол брифинга, то есть урок обрывается так же.
+    /// кафедрой или идёт к ней.
     ///
     /// Держит только **правило автовылазки**, как `undressed_of`: урок конечен
     /// («Учить» — один уровень, §12.269), и правило подождёт его конца, а не
@@ -1047,19 +1045,17 @@ impl Sim {
     pub(crate) fn teaching_of(&mut self, x: i32, y: i32) -> Vec<String> {
         let (x, y) = self.alias(x, y);
         let crew = self.roster_of(x, y);
-        let mut q = self.world.query::<(&UnitId, Option<&Posted>, &Study)>();
+        let mut q = self.world.query::<(&UnitId, &Study)>();
         let mut out: Vec<String> = q
             .iter(&self.world)
-            .filter(|(id, posted, study)| {
-                study.teacher && (crew.contains(&id.0) || posted.is_some_and(|p| p.spot == (x, y)))
-            })
+            .filter(|(id, study)| study.teacher && crew.contains(&id.0))
             .map(|(id, ..)| id.0.clone())
             .collect();
         out.sort_unstable();
         out
     }
 
-    /// Сроки заказов для отряда этой рации с её радистом (§12.278).
+    /// Сроки заказов для отряда с его дежурным (§12.278).
     fn node_linked_spans(&mut self, x: i32, y: i32) -> Vec<i32> {
         let boosts = self.node_order_boosts(x, y);
         let spans = self.node_spans(x, y);
@@ -1069,20 +1065,18 @@ impl Sim {
             .collect()
     }
 
-    /// Насколько радист этого узла ускорит каждый заказ; ноль — его не ведут.
+    /// Насколько дежурный ускорит этому отряду каждый заказ; ноль — его не ведут.
     fn node_order_boosts(&mut self, x: i32, y: i32) -> Vec<i32> {
         let boost = self.operator_boost_at(x, y);
-        // Вылазку без стола дежурный не ведёт (§12.468, §12.541) — и обещать ей
-        // связь нельзя; свой радист группы ведёт и её. Условие то же, каким
-        // заявка решает, что стола не нужно.
+        // Вылазку без стола дежурный не ведёт (§12.468) — и обещать ей связь
+        // нельзя. Условие то же, каким заявка решает, что стола не нужно.
         let loose: Option<Vec<String>> = ((x, y) == NEARBY_AT).then(|| self.nearby_pick.clone());
-        let lent = self.operator_lent_at(x, y);
         let rules = self.world.resource::<MissionRules>();
         (rules.0.iter())
             .map(|rule| {
                 let solo = match &loose {
                     Some(units) => rule.free_may_go(units),
-                    None => lent && !rule.needs_table(),
+                    None => !rule.needs_table(),
                 };
                 if solo { 0 } else { boost }
             })
@@ -1136,27 +1130,6 @@ impl Sim {
             })
             .map(|(id, ..)| id.0.clone())
             .collect();
-        // Радист отряда держит сбор тем же правилом (§12.278): спит, ранен или
-        // устал — отряд без него не уйдёт. Пленного не ждут (`run_missions`).
-        let mut ops = self.world.query::<(
-            &UnitId,
-            &Posted,
-            Option<&Away>,
-            Option<&Health>,
-            Option<&Rest>,
-            Option<&Energy>,
-        )>();
-        for (id, post, away, health, rest, energy) in ops.iter(&self.world) {
-            if post.spot != (x, y) || away.is_some() {
-                continue;
-            }
-            let fit = health.is_none_or(|h: &Health| h.0 > hurt)
-                && rest.is_none()
-                && energy.is_none_or(|e: &Energy| e.0 > tired);
-            if !fit {
-                out.push(id.0.clone());
-            }
-        }
         out.sort_unstable();
         out
     }

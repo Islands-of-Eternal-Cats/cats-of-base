@@ -334,7 +334,6 @@ export function renderRaidWindow() {
     // Набранное имя не теряем: правка кончилась, но имя игрок уже назвал.
     endSquadRename(true);
     setCrewEdit(null);
-    if (slotPick?.slot === "radio") setSlotPick(null);
   }
   // Поле имени живёт, пока правят его группу (§12.556). Правку кончают многие —
   // «✓», Escape, свёртка, отметка кота, — а поле закрывается здесь одно на всех.

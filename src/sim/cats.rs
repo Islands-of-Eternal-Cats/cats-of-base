@@ -81,8 +81,7 @@ impl Sim {
     }
 
     /// Специализация кота (§12.475): выбранная игроком (`Role`), а без выбора —
-    /// по умолчанию: привязанный радист и умеющий «Связь» — радисты, боец
-    /// отряда — без специализации.
+    /// по умолчанию: умеющий «Связь» — радист, боец отряда — без специализации.
     ///
     /// Умолчание действует, только когда «Связь» есть в рулсете: в синтетических
     /// схемах навыков нет, `may_operate` там правда у каждого, и умолчание
@@ -95,9 +94,6 @@ impl Sim {
         let rules = self.world.resource::<SkillRules>();
         if rules.index_of(crate::skills::SKILL_RELAY).is_none() {
             return Spec::Free;
-        }
-        if self.world.get::<Posted>(cat).is_some_and(|p| !p.lent) {
-            return Spec::Radio;
         }
         if self.world.get::<Enlisted>(cat).is_some() {
             return Spec::Free;
@@ -137,12 +133,9 @@ impl Sim {
         if self.world.get::<Squad>(cat).is_some() || self.world.get::<Away>(cat).is_some() {
             return "away";
         }
-        // Радист, взятый вылазкой (одолженный) или сидящий за рацией своего
-        // отряда в поле: смена роли сняла бы связь посреди дела (§12.479).
-        if let Some(p) = self.world.get::<Posted>(cat)
-            && !p.picked
-            && (p.lent || self.world.get::<OnDuty>(cat).is_some())
-        {
+        // Дежурный, обещанный вылазке: смена роли сняла бы связь посреди дела
+        // (§12.479). Подхвативший никому не обещан.
+        if self.world.get::<Posted>(cat).is_some_and(|p| !p.picked) {
             return "lent";
         }
         if spec == Spec::Free {
@@ -162,11 +155,8 @@ impl Sim {
     /// `radio` — радист, `science` — учёный.
     ///
     /// Состав отряда роль не трогает (§12.484): отряд — выбор игрока, и он
-    /// сильнее роли. Учёный и «без специализации» снимают
-    /// привязку радиста к столу вместе с дежурством; одолженного дежурного с
-    /// идущей вылазки не снимают — связь ей уже обещана, кот вернётся домой
-    /// обычным путём (как прежнее «снять с дежурства», §12.468). Радист
-    /// привязку сохраняет: привязанный и есть радист.
+    /// сильнее роли. Дежурного с идущей вылазки не снимают — связь ей
+    /// уже обещана (§12.479).
     ///
     /// Ворота — `role_gate`; «без специализации» ворот не имеет, как снятие
     /// правил (§12.93). Вернёт false, если кота нет, ключ чужой или ворота
@@ -182,18 +172,9 @@ impl Sim {
         if !self.role_gate(cat_e, spec).is_empty() {
             return false;
         }
-        let pinned = self.world.get::<Posted>(cat_e).is_some_and(|p| !p.lent);
-        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
         // Состав роль не трогает (§12.484): боец отряда с ролью остаётся
         // бойцом, а роль говорит, что он делает, когда его не выбрали.
-        let mut cat = self.world.entity_mut(cat_e);
-        if spec != Spec::Radio && pinned {
-            cat.remove::<Posted>();
-            if on_duty {
-                cat.remove::<(OnDuty, Path, Stride)>();
-            }
-        }
-        cat.insert(Role(spec));
+        self.world.entity_mut(cat_e).insert(Role(spec));
         true
     }
 

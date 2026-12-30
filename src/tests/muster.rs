@@ -200,21 +200,19 @@ fn a_torn_down_table_disbands_the_gathering_squad() {
     assert!(!sim.in_squad("a") && !sim.in_squad("b"));
 }
 
-/// Снесённый стол **не распускает отряд** (§12.469): состав и свой радист
-/// живут на отряде, а стол — только слот вылазки.
+/// Снесённый стол **не распускает отряд** (§12.469): состав живёт на отряде, а
+/// стол — только слот вылазки.
 #[test]
 fn a_torn_down_table_keeps_the_squad() {
     let mut sim = hall_with_radio();
     let node = sim.node_cells_of()[0];
     assert!(sim.enlist("a", node.0, node.1));
     assert!(sim.enlist("b", node.0, node.1));
-    assert!(sim.post_relay("c", node.0, node.1));
 
     sim.force_tile(3, 2, 0); // стол снесли
     sim.tick_n(1);
     assert_eq!(sim.enlisted_at("a"), Some(node), "состав цел");
     assert_eq!(sim.enlisted_at("b"), Some(node));
-    assert_eq!(sim.post_of("c"), Some(node), "и свой радист");
 }
 
 /// Брифинг (§12.280): севший отряд сидит за столом `brief` тиков и только
@@ -427,7 +425,7 @@ const RADIO_AT: (i32, i32) = (9, 3);
 /// Стул радиста: третий по `seat_order` — левая сторона стола.
 const SEAT_OP: (i32, i32) = (2, 2);
 
-/// Тот же зал, плюс рация и кот `c` — радист отряда стола.
+/// Тот же зал, плюс рация и кот `c` — единственный дежурный.
 fn hall_with_radio() -> Sim {
     let mut sim = sim_from(&[
         "###########",
@@ -447,53 +445,16 @@ fn hall_with_radio() -> Sim {
     sim.set_relay(RADIO, true);
     sim.set_comms(RADIO, 1);
     sim.force_tile(RADIO_AT.0, RADIO_AT.1, RADIO);
-    let node = sim.node_cells_of()[0];
-    assert!(sim.post_relay("c", node.0, node.1), "радист приписан");
-    sim
-}
-
-/// Радист слушает брифинг вместе с отрядом, а за рацию садится, когда отряд
-/// встал и пошёл к двери: до этого рация пуста.
-#[test]
-fn the_operator_sits_through_the_briefing_then_takes_the_radio() {
-    let mut sim = hall_with_radio();
-    let def = sim.set_mission(2, 60, &[]);
-    assert!(sim.launch(def, squad(&["a", "b"])));
-
-    let mut sat = false;
-    for _ in 0..300 {
-        sim.tick_n(1);
-        if sim.mission_exit().is_none() {
-            assert_ne!(
-                sim.duty_of("c"),
-                Some(RADIO_AT),
-                "на брифинге за рацию не садятся"
-            );
-            sat |= sim.pos_of("c") == SEAT_OP;
-        }
-        if sim.is_away("a") {
-            assert!(sat, "радист сидел за столом");
-            assert_eq!(
-                sim.duty_of("c"),
-                Some(RADIO_AT),
-                "а ушли — при радисте в эфире"
-            );
-            assert_eq!(sim.pos_of("c"), RADIO_AT);
-            return;
-        }
-    }
-    panic!("отряд так и не ушёл");
-}
-
-/// Дежурный, которого никто к отряду не приписывал, брифинга не сидит
-/// (§12.519): пока отряд собирается, он при деле, сели — идёт прямо к рации.
-#[test]
-fn an_on_call_operator_skips_the_briefing() {
-    let mut sim = hall_with_radio();
-    assert!(sim.dismiss("c"), "к отряду он не приписан");
     sim.set_role("a", "");
     sim.set_role("b", "");
     assert!(sim.set_role("c", "radio"));
+    sim
+}
+
+/// Дежурный брифинга не сидит (§12.519): пока отряд собирается, он при деле, сели — идёт прямо к рации.
+#[test]
+fn an_on_call_operator_skips_the_briefing() {
+    let mut sim = hall_with_radio();
     sim.set_brief(TABLE, 20);
     let def = sim.set_mission(2, 60, &[]);
     assert!(sim.launch(def, squad(&["a", "b"])));
@@ -522,10 +483,6 @@ fn an_on_call_operator_skips_the_briefing() {
 #[test]
 fn an_on_call_operator_works_while_the_squad_sleeps() {
     let mut sim = hall_with_radio();
-    assert!(sim.dismiss("c"), "к отряду он не приписан");
-    sim.set_role("a", "");
-    sim.set_role("b", "");
-    assert!(sim.set_role("c", "radio"));
     sim.set_needs(1000, 30, 1);
     sim.set_energy("a", 0);
     sim.tick_n(2);
@@ -540,52 +497,6 @@ fn an_on_call_operator_works_while_the_squad_sleeps() {
         assert!(sim.is_lent("c"), "обещание держится");
         assert_eq!(sim.duty_of("c"), None, "к рации рано");
     }
-}
-
-/// Спящий радист держит брифинг, как спящий боец: дверь не выбирается, пока
-/// он не сел за стол.
-#[test]
-fn a_sleeping_operator_holds_the_briefing() {
-    let mut sim = hall_with_radio();
-    sim.set_needs(1000, 30, 1);
-    sim.set_energy("c", 0);
-    let def = sim.set_mission(2, 60, &[]);
-    assert!(sim.launch(def, squad(&["a", "b"])));
-    sim.tick_n(120);
-
-    assert!(sim.is_resting("c"), "радист спит");
-    assert_eq!(sim.mission_exit(), None, "брифинг не начат без радиста");
-    assert!(!sim.is_away("a"), "отряд дома");
-}
-
-/// Состав вырос, пока радист уже сидел за столом (отозвали и тут же отправили
-/// снова, с новым бойцом): номер его стула сдвинулся, и радист обязан
-/// пересесть. Иначе он сидит на чужом стуле, брифинг не начинается никогда, и
-/// отряд стоит, пока радист не свалится без сил.
-#[test]
-fn a_grown_squad_moves_its_operator_to_the_next_chair() {
-    let mut sim = hall_with_radio();
-    let def = sim.set_mission(2, 60, &[]);
-    assert!(sim.launch(def, squad(&["a"])));
-    // Радист сел на второй стул — после единственного бойца.
-    let mut seated = false;
-    for _ in 0..300 {
-        sim.tick_n(1);
-        if sim.duty_of("c").is_some() && sim.pos_of("c") == sim.duty_of("c").unwrap() {
-            seated = true;
-            break;
-        }
-    }
-    assert!(seated, "радист сел за стол");
-    let first = sim.duty_of("c");
-    assert!(sim.cancel_mission(def));
-    assert!(sim.launch(def, squad(&["a", "b"])));
-    assert!(leaves_within(&mut sim, 600), "отряд ушёл, радист пересел");
-    assert_ne!(
-        first,
-        Some(SEAT_OP),
-        "сперва радист сидел не на третьем стуле"
-    );
 }
 
 // --- имя отряда (§12.300) ---------------------------------------------------

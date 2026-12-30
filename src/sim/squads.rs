@@ -102,12 +102,12 @@ impl Sim {
     }
 
     /// Старый сейв (до §12.469) отрядов не знает: стол, на котором что-то
-    /// висит, — состав, радист, правило или имя, — становится отрядом, и всё
+    /// висит, — состав, правило или имя, — становится отрядом, и всё
     /// это вместе с его вылазкой переезжает со стола на отряд (ушедший отряд
     /// стол помнит составом: `Enlisted` вылазку переживает). Вылазку саму по
     /// себе признаком не берём: у нового снимка без отрядов это свободные
     /// коты за столом, и отряда у неё нет. По той же причине не в счёт её
-    /// дежурный — приписка с `lent` (§12.533): старый сейв таких не знал.
+    /// дежурный (§12.533).
     /// Пустой стол отряда не приводит (§12.470): отряды заводит игрок, а пустой «Отряд 1» в штабе только
     /// загораживал свободных котов. Зовёт его одна загрузка.
     pub(super) fn adopt_tables(&mut self) {
@@ -127,11 +127,6 @@ impl Sim {
                     .query::<&Enlisted>()
                     .iter(&self.world)
                     .any(|e| e.spot == cell)
-                || self
-                    .world
-                    .query::<&Posted>()
-                    .iter(&self.world)
-                    .any(|p| !p.lent && p.spot == cell)
                 || self
                     .world
                     .resource::<AutoRaids>()
@@ -363,7 +358,7 @@ impl Sim {
             Has<Away>,
             Option<&Posted>,
         )>();
-        // Радист — свой или одолженный на вылазку (§12.468) — не свободен:
+        // Дежурный, обещанный вылазке (§12.468), не свободен:
         // он держит связь отряду и в вылазку бойцом не идёт. Подхвативший
         // отряд по дороге (§12.515) свободен: его никому не обещали.
         let cats: Vec<(Entity, String)> = q
@@ -489,20 +484,11 @@ impl Sim {
         true
     }
 
-    /// Снятый радист остаётся в отряде бойцом (§12.354): радист — роль
-    /// внутри отряда, и снятие роли не значит ухода из него. Стол снесли или
-    /// кот уже подан в заявку — остаётся свободным.
-    pub(super) fn back_to_squad(&mut self, cat_e: Entity, spot: (i32, i32)) {
-        if self.is_squad(spot) && self.world.get::<Squad>(cat_e).is_none() {
-            self.world.entity_mut(cat_e).insert(Enlisted { spot });
-        }
-    }
-
     /// Зачислить кота в отряд гаража (§12.61, §12.152).
     ///
     /// Состав хранится на клетке и **переживает вылазку**: вернувшийся отряд
     /// остаётся отрядом, и второй раз его собирать не надо. Это конфигурация, а
-    /// не задача, — как приписка связиста (§12.60): зачисленный работает как все,
+    /// не задача: зачисленный работает как все,
     /// пока не подана заявка.
     ///
     /// Кот числится **не более чем в одном отряде**: зачисление ко второму
@@ -527,9 +513,9 @@ impl Sim {
         true
     }
 
-    /// Свободный кот, которого зачислили в группу или посадили за рацию, из
-    /// отряда на автоповторе выходит (§12.525): решение игрока свежее.
-    pub(super) fn leave_rule(&mut self, cat_e: Entity) {
+    /// Свободный кот, которого зачислили в группу, из отряда на автоповторе
+    /// выходит (§12.525): решение игрока свежее.
+    fn leave_rule(&mut self, cat_e: Entity) {
         if let Some(id) = self.world.get::<UnitId>(cat_e).map(|u| u.0.clone()) {
             self.world.resource_mut::<AutoRaids>().drop_unit(&id);
         }
@@ -541,23 +527,15 @@ impl Sim {
         self.leave_rule(cat_e);
         // Специалиста зачисляют тоже (§12.484): отряд — явный выбор игрока, и
         // он сильнее роли. Роль сохраняется: вычеркнутый снова специалист.
-        // Боец не сидит у рации (§12.278): зачисление снимает приписку радиста
-        // вместе с дежурством, как это делает `unpost_relay`.
-        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
-        let mut cat = self.world.entity_mut(cat_e);
-        cat.remove::<Posted>();
-        if on_duty {
-            cat.remove::<(OnDuty, Path, Stride)>();
-        }
-        cat.insert(Enlisted { spot: key });
+        // Боец не сидит у рации (§12.278): зачисление снимает его с дежурства.
+        self.drop_post(cat_e);
+        self.world.entity_mut(cat_e).insert(Enlisted { spot: key });
     }
 
     /// Вычеркнуть кота из отряда узла (§12.61).
     ///
     /// Мир это не трогает: `Enlisted` — конфигурация, задачи за ней нет, и
-    /// вычёркивать посреди вылазки нечего (ушедшего держит `Squad`). Тем
-    /// `dismiss` и отличается от `unpost_relay`, который обязан снять ещё и
-    /// дежурство.
+    /// вычёркивать посреди вылазки нечего (ушедшего держит `Squad`).
     ///
     /// Вернёт false, если кота нет или он ни в каком отряде не числился.
     pub fn dismiss(&mut self, unit_id: &str) -> bool {
@@ -565,24 +543,15 @@ impl Sim {
         let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
-        // Радист тоже член отряда (§12.354): вычеркнутый уходит из отряда
-        // целиком — и с рации, вместе с дежурством, как в `unpost_relay`.
-        let enlisted = self.world.get::<Enlisted>(cat_e).is_some();
-        let posted = self.world.get::<Posted>(cat_e).is_some();
-        if !enlisted && !posted {
+        if self.world.get::<Enlisted>(cat_e).is_none() {
             return false;
         }
-        let on_duty = self.world.get::<OnDuty>(cat_e).is_some();
-        let mut cat = self.world.entity_mut(cat_e);
-        cat.remove::<(Enlisted, Posted)>();
-        if on_duty {
-            cat.remove::<(OnDuty, Path, Stride)>();
-        }
+        self.world.entity_mut(cat_e).remove::<Enlisted>();
         true
     }
 
-    /// **Снесённый стол распускает свой состав** — приписки `Enlisted` и
-    /// `Posted` к клетке, где места брифинга больше нет. Та же уборка, что у
+    /// **Распущенный отряд отпускает свой состав** — приписки `Enlisted` к
+    /// отряду, которого больше нет. Та же уборка, что у
     /// правила автовылазки на снесённом столе (`run_auto_raids`): иначе коты
     /// числились бы в отряде, которого нет, — ни в составе, ни среди свободных,
     /// то есть пропадали бы из штаба вовсе, а новый стол их не видел.
@@ -591,35 +560,17 @@ impl Sim {
     /// приписку снимет следующий тик после их возвращения.
     pub(super) fn drop_orphan_crews(&mut self) {
         let nodes = self.squad_keys();
-        let orphans: Vec<(Entity, bool, bool)> = {
-            let mut q = self.world.query_filtered::<
-                (Entity, Option<&Enlisted>, Option<&Posted>),
-                (Without<Squad>, Or<(With<Enlisted>, With<Posted>)>),
-            >();
+        let orphans: Vec<Entity> = {
+            let mut q = self
+                .world
+                .query_filtered::<(Entity, &Enlisted), Without<Squad>>();
             q.iter(&self.world)
-                .map(|(e, en, po)| {
-                    (
-                        e,
-                        en.is_some_and(|c| !nodes.contains(&c.spot)),
-                        po.is_some_and(|c| !c.lent && !nodes.contains(&c.spot)),
-                    )
-                })
-                .filter(|&(_, en, po)| en || po)
+                .filter(|(_, c)| !nodes.contains(&c.spot))
+                .map(|(e, _)| e)
                 .collect()
         };
-        for (e, en, po) in orphans {
-            let mut cat = self.world.entity_mut(e);
-            if en {
-                cat.remove::<Enlisted>();
-            }
-            if po {
-                // Дежурство за приписку держалось — снимаем вместе с ней, как
-                // `unpost_relay`; маршрут — только если он вёл к дежурству.
-                if cat.contains::<OnDuty>() {
-                    cat.remove::<(OnDuty, Path, Stride)>();
-                }
-                cat.remove::<Posted>();
-            }
+        for e in orphans {
+            self.world.entity_mut(e).remove::<Enlisted>();
         }
     }
 }

@@ -39,9 +39,6 @@ export function syncUnits(snap) {
   const briefing = new Set(
     (snap.missions ?? []).filter((m) => m.briefing).flatMap((m) => m.squad),
   );
-  const briefNodes = new Set(
-    (snap.missions ?? []).filter((m) => m.briefing).map((m) => `${m.x},${m.y}`),
-  );
   for (const e of snap.entities) {
     seen.add(e.id);
     const c = units.get(e.id) ?? createUnit(e);
@@ -83,12 +80,7 @@ export function syncUnits(snap) {
     // Учит только дошедший (§12.258): идущий к парте ещё не объясняет.
     // Брифинг за столом брифинга (§12.280) качается тем же `teachUnit`: со
     // стороны это тот же разговор, только слушают все разом.
-    // Радист отряда слушает тот же брифинг (§12.286) — за своим столом.
-    c.teaching =
-      (e.job === "teach" ||
-        briefing.has(e.id) ||
-        (e.job === "brief" && briefNodes.has(`${e.post_x},${e.post_y}`))) &&
-      !e.moving;
+    c.teaching = (e.job === "teach" || briefing.has(e.id)) && !e.moving;
     // Радист в эфире покачивается тоже, но едва заметно (`teachUnit`).
     c.onAir = e.job === "relay" && !e.moving;
     if (jump || e.step_span <= 0) {

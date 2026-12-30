@@ -40,13 +40,10 @@ import {
 } from "./places.js";
 import { tripFold } from "./roster.js";
 
-// Вылазка, которую кот сейчас собирает: боец — по составу, радист — по столу
-// своей приписки (§12.285).
+// Вылазка, в составе которой кот.
 function squadMissionOf(e) {
-  return (lastSnap?.missions ?? []).find(
-    (m) =>
-      (m.squad ?? []).includes(e.id) ||
-      (e.job === "brief" && m.x === e.post_x && m.y === e.post_y),
+  return (lastSnap?.missions ?? []).find((m) =>
+    (m.squad ?? []).includes(e.id),
   );
 }
 
@@ -58,11 +55,10 @@ function pickedRaidOf(e) {
   );
 }
 
-// Вылазка, которую дежурный ведёт (§12.517): с самого начала (`post_lent`) или
-// подхватив в поле. Приписанный к отряду радист сюда не входит — он стоит в
-// самом отряде.
+// Вылазка, которую дежурный ведёт (§12.517): с самого начала (`post_x/y`) или
+// подхватив в поле.
 export function ledRaidOf(e) {
-  if (e?.post_lent)
+  if (e && e.post_x !== -1)
     return (lastSnap?.missions ?? []).find(
       (m) => m.x === e.post_x && m.y === e.post_y,
     );
@@ -110,12 +106,8 @@ export function jobLabel(e) {
       return meterWord(e.refill, going ? "going" : "filling");
     // Боец отряда (§12.337): что он делает, зависит от стадии сбора, а не от
     // задачи — задача у него одна (`Squad`) от «Отправить» до шлюза. Стадию
-    // везёт вылазка (`briefing`, `march`), вид её только называет. До §12.337
-    // бойцы за столом «ждали отряд» весь брифинг, а радист рядом его слушал.
-    case "squad":
-    // Радист на брифинге своего отряда (§12.286): стул за столом, а не рация, —
-    // и слова у него те же, что у бойцов рядом: одна ветка на обоих.
-    case "brief": {
+    // везёт вылазка (`briefing`, `march`), вид её только называет.
+    case "squad": {
       const m = squadMissionOf(e);
       if (going) return m?.march ? "идёт к шлюзу" : "идёт к столу";
       return m?.briefing ? "слушает брифинг" : "ждёт отряд";

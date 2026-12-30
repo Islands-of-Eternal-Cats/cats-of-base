@@ -1,4 +1,4 @@
-//! Держит связь или сидит радистом на брифинге. Раздача — в `relay`.
+//! Держит связь с отрядом у рации. Раздача — в `relay`.
 
 use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};

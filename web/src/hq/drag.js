@@ -3,7 +3,6 @@
 import { wounded } from "../state.js";
 import { nodeAt } from "../labels.js";
 import { ROLE_LOCK, roleLabel, setSlotPick } from "../windows/slots.js";
-import { relayLevel } from "./raids.js";
 import { crewDrag, raidUi, raidWinEl, setCrewDrag } from "./state.js";
 import { hideLiveTip } from "../ui/livetip.js";
 import { portraitHtml } from "../ui/portrait.js";
@@ -16,8 +15,7 @@ export const DRAG_START = 6;
 
 // Куда можно бросить этого кота и почему нельзя — словом (§12.53).
 // Зоны: `free` — «Без отряда», `new` — кнопка «+ Группа», `spec` и `spec:роль` —
-// специалисты, `x,y` — состав отряда, `radio@x,y` — место его радиста
-// (§12.393). `null` — бросок сюда ничего не меняет.
+// специалисты, `x,y` — состав отряда. `null` — бросок сюда ничего не меняет.
 function crewDropWhy(drag, drop) {
   if (!drop) return null;
   if (drop === "new") return wounded.has(drag.id) ? "ранен" : "";
@@ -28,16 +26,12 @@ function crewDropWhy(drag, drop) {
       return null;
     return ROLE_LOCK[drag.cat.role_lock ?? ""] ?? "";
   }
-  const radio = drop.startsWith("radio@");
-  const [x, y] = drop.replace("radio@", "").split(",").map(Number);
+  const [x, y] = drop.split(",").map(Number);
   const f = drag.from;
-  if (f && f.x === x && f.y === y && f.radio === radio) return null;
+  if (f && f.x === x && f.y === y) return null;
   const n = nodeAt(x, y);
   if (!n || n.busy) return `«${n?.name ?? ""}» в деле`;
   if (wounded.has(drag.id)) return "ранен";
-  // Допуск радиста считает ядро (`may_relay`, §12.291), вид его только читает.
-  if (radio && !drag.cat.may_relay)
-    return `не умеет «${relayLevel(drag.cat).name}»`;
   return "";
 }
 
@@ -49,7 +43,7 @@ function crewDropWord(drag, drop) {
     const role = drop.slice(5) || drag.cat.role;
     return role ? roleLabel(role).toLowerCase() : "выбрать роль";
   }
-  const [x, y] = drop.replace("radio@", "").split(",").map(Number);
+  const [x, y] = drop.split(",").map(Number);
   return `в «${nodeAt(x, y)?.name ?? ""}»`;
 }
 
@@ -150,11 +144,6 @@ export function crewDragEnd(drop) {
           if (role && role !== d.cat.role)
             sendAction({ type: "setRole", id: d.id, role });
         } else setSlotPick({ host: "raid", id: d.id, slot: "role" });
-      } else if (where.startsWith("radio@")) {
-        // `post_relay` сам снимает кота из бойцов и сменяет прежнего радиста.
-        const [x, y] = where.slice(6).split(",").map(Number);
-        sendAction({ type: "postRelay", id: d.id, x, y });
-        focusOnJoin(d.id, x, y);
       } else {
         const [x, y] = where.split(",").map(Number);
         sendAction({ type: "enlist", id: d.id, x, y });

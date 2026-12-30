@@ -258,7 +258,6 @@ fn a_lent_operator_does_not_found_a_squad_on_load() {
     let cat = live.entity_of("sp3");
     live.world.entity_mut(cat).insert(Posted {
         spot: node,
-        lent: true,
         picked: false,
     });
 

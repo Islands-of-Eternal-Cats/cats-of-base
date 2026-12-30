@@ -36,6 +36,15 @@ fn off_call(sim: &mut Sim, ids: &[&str]) {
     }
 }
 
+/// Оставить дежурным одного `id`: к вылазке позовут именно его.
+fn only_on_call(sim: &mut Sim, id: &str) {
+    let rest: Vec<&str> = ["a", "b", "c", "d"]
+        .into_iter()
+        .filter(|&c| c != id)
+        .collect();
+    off_call(sim, &rest);
+}
+
 // --- кого сажают и когда ----------------------------------------------------
 
 /// Пока вылазки нет, у рации никто не сидит: дежурство — задача без
@@ -66,60 +75,11 @@ fn nobody_takes_the_radio_on_their_own() {
     }
 }
 
-/// Узел держит одного, как парта и лежанка: приписка второго снимает первую —
-/// молча, как зачисление ко второму отряду (§12.61). Отказ читался бы сломанной
-/// кнопкой: игрок не видит, кто приписан, пока не долистает список.
-#[test]
-fn one_node_holds_one_operator() {
-    let (mut sim, m) = sim_with_comms(2, 200);
-    sim.post_relay("b", 2, 1);
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(20);
-    assert_eq!(sim.duty_of("b"), Some((1, 2)), "первый сел");
-
-    assert!(sim.post_relay("c", 2, 1), "игрок сажает другого");
-    assert_eq!(sim.post_of("b"), None, "прежняя приписка снята");
-    assert_eq!(sim.duty_of("b"), None, "и рацию он оставил тем же тиком");
-    sim.tick_n(10);
-    assert_eq!(sim.duty_of("c"), Some((1, 2)), "место занял свежий связист");
-    assert_eq!(sim.duty_of("b"), None, "вдвоём у одной рации не сидят");
-}
-
-/// Отряду в деле радиста берут только из свободных: приписанный к отряду кот
-/// перешёл бы за рацию посреди вылазки — у ушедшего отряда состав заморожен.
-#[test]
-fn a_busy_squad_takes_its_operator_only_from_the_free() {
-    let (mut sim, m) = sim_with_comms(2, 200);
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(5);
-    assert!(sim.enlist("c", 2, 1), "состав дома правится");
-    assert!(
-        !sim.post_relay("c", 2, 1),
-        "кот из отряда радистом не садится"
-    );
-    assert_eq!(sim.post_of("c"), None);
-    assert!(sim.post_relay("b", 2, 1), "свободного сажают и в деле");
-}
-
-/// Ноль в `comms` значит «дежурить незачем», и раздатчик к узлу не зовёт даже
-/// приписанного. Тем же нулём механика выключена в чужих тестах.
-#[test]
-fn a_node_without_comms_calls_nobody() {
-    let (mut sim, m) = sim_with_comms(0, 60);
-    sim.post_relay("b", 2, 1);
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(20);
-
-    assert_eq!(sim.duty_of("b"), None);
-    assert_eq!(sim.duty_of("c"), None);
-}
-
 /// Появившийся чертёж дежурного **не срывает**: `OnDuty` — обычная занятость, и
 /// раздатчики видят кота таким же занятым, как строителя (инвариант 7).
 #[test]
 fn a_new_job_does_not_pull_the_operator_off() {
     let (mut sim, m) = sim_with_comms(2, 200);
-    sim.post_relay("b", 2, 1);
     sim.launch(m, squad(&["a"]));
     sim.tick_n(20);
     assert_eq!(sim.duty_of("b"), Some((1, 2)), "связист сел");
@@ -130,22 +90,6 @@ fn a_new_job_does_not_pull_the_operator_off() {
     assert!(!sim.has_assignment("b"), "и за чертёж не взялся");
 }
 
-/// Вылазка кончилась — дежурство снимается само, и кот возвращается в общий
-/// пул. Второго места для конца задачи заводить не пришлось.
-#[test]
-fn duty_ends_with_the_raid() {
-    let (mut sim, m) = sim_with_comms(2, 20);
-    sim.post_relay("b", 2, 1);
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(10);
-    assert_eq!(sim.duty_of("b"), Some((1, 2)), "пока отряд в поле — сидит");
-    sim.tick_n(30);
-
-    assert_eq!(sim.raid_left(m), None, "вылазка закрыта");
-    assert_eq!(sim.duty_of("b"), None, "и связист встал от рации");
-    assert_eq!(sim.post_of("b"), Some((2, 1)), "приписка при этом цела");
-}
-
 // --- сколько это даёт -------------------------------------------------------
 
 /// Связь копится **за каждый тик** дежурства и на возвращении делится на длину
@@ -153,7 +97,6 @@ fn duty_ends_with_the_raid() {
 #[test]
 fn full_duty_adds_the_node_power() {
     let (mut sim, m) = sim_with_comms(2, 30);
-    sim.post_relay("b", 2, 1);
     sim.launch(m, squad(&["a"]));
     sim.tick_n(15);
 
@@ -167,9 +110,6 @@ fn full_duty_adds_the_node_power() {
 fn comms_bring_the_squad_home_sooner() {
     let back_at = |power: i32| {
         let (mut sim, m) = sim_with_comms(power, 60);
-        if power > 0 {
-            sim.post_relay("b", 2, 1);
-        }
         sim.launch(m, squad(&["a"]));
         let mut t = 0;
         while sim.is_away("a") || t < 5 {
@@ -194,9 +134,6 @@ fn comms_never_cut_the_work() {
     let span_of = |power: i32| {
         let (mut sim, m) = sim_with_comms(power, 60);
         sim.set_mission_work(m, 200);
-        if power > 0 {
-            sim.post_relay("b", 2, 1);
-        }
         sim.launch(m, squad(&["a"]));
         sim.tick_n(150);
         sim.covered_of(m).unwrap_or(-1)
@@ -212,16 +149,13 @@ fn comms_never_cut_the_work() {
 #[test]
 fn a_broken_link_keeps_what_it_earned() {
     let (mut sim, m) = sim_with_comms(4, 40);
-    sim.post_relay("b", 2, 1);
     sim.launch(m, squad(&["a"]));
     sim.tick_n(20);
     let mid = sim.covered_of(m).expect("вылазка идёт");
     assert!(mid > 0, "связь набежала");
 
-    // Уводим дежурного приказом — связь обрывается, но набежавшее остаётся.
-    // Приписку приказ не снимает (§12.60), поэтому и снимаем её сами: иначе
-    // кот вернулся бы к рации сам и связь бы не оборвалась.
-    sim.unpost_relay("b");
+    // Рацию снесли — связь обрывается, но набежавшее остаётся.
+    sim.force_tile(1, 2, 0);
     sim.tick_n(5);
     let after = sim.covered_of(m).expect("вылазка ещё идёт");
     assert_eq!(after, mid, "накопленное не отнимается");
@@ -256,8 +190,7 @@ fn an_operator_leads_only_his_own_squad() {
     let (mut sim, first, second) = sim_with_two_radios(2, 2, 200);
     sim.enlist("a", 1, 2);
     sim.enlist("b", 2, 2);
-    sim.post_relay("c", 1, 2);
-    off_call(&mut sim, &["d"]);
+    only_on_call(&mut sim, "c");
     assert!(sim.launch_node(first, 1, 2, -1));
     assert!(sim.launch_node(second, 2, 2, -1));
     sim.tick_n(40);
@@ -273,14 +206,11 @@ fn a_stronger_operator_leads_faster() {
     let (mut sim, first, second) = sim_with_two_radios(1, 3, 200);
     sim.enlist("a", 1, 2);
     sim.enlist("b", 2, 2);
-    sim.post_relay("c", 1, 2);
-    sim.post_relay("d", 2, 2);
     sim.launch_node(first, 1, 2, -1);
     sim.launch_node(second, 2, 2, -1);
     sim.tick_n(60);
 
-    // Радисты выходят к рациям от столов (§12.286), и кто какую займёт, решает
-    // дорога: сильная рация (3,2) ближе к обоим столам, её берёт первый по `id`.
+    // Кто какую рацию займёт, решает дорога.
     let (strong_m, weak_m) = match sim.duty_of("c") {
         Some((3, 2)) => (first, second),
         _ => (second, first),
@@ -291,43 +221,6 @@ fn a_stronger_operator_leads_faster() {
         strong > weak,
         "сильный радист срезал больше: {strong} против {weak}"
     );
-}
-
-/// Отряд с приписанным радистом **не уходит**, пока тот не сел за рацию —
-/// и называет его в списке держащих сбор (§12.278).
-#[test]
-fn a_squad_waits_for_its_operator() {
-    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
-    // Шкала с запасом на дорогу в 200 тиков (§12.514): иначе заявку не
-    // пустила бы бодрость, а не радист.
-    sim.set_needs(1000, 30, 1);
-    sim.enlist("a", 1, 2);
-    sim.post_relay("d", 1, 2);
-    sim.set_energy("d", 0); // радист валится с ног и спит, где стоял
-    sim.tick_n(2);
-    assert!(sim.launch_node(first, 1, 2, -1), "заявка принята");
-    sim.tick_n(20);
-
-    assert!(!sim.is_away("a"), "без радиста отряд дома");
-    assert!(
-        sim.unfit_of(1, 2).contains(&"d".to_string()),
-        "и держит сбор радист"
-    );
-}
-
-/// Радист и боец — роли взаимоисключающие (§12.278): приписка к рации
-/// вычёркивает из состава, зачисление в отряд снимает с рации.
-#[test]
-fn operator_and_soldier_exclude_each_other() {
-    let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
-    sim.enlist("a", 1, 2);
-    sim.post_relay("a", 2, 2);
-    assert_eq!(sim.enlisted_at("a"), None, "радист не в отряде");
-    assert_eq!(sim.post_of("a"), Some((2, 2)));
-
-    sim.enlist("a", 1, 2);
-    assert_eq!(sim.post_of("a"), None, "боец не у рации");
-    assert_eq!(sim.enlisted_at("a"), Some((1, 2)));
 }
 
 /// Пустой эфир — законное состояние: вылазка уходит без бонуса, как уходила до
@@ -343,28 +236,14 @@ fn an_empty_ether_costs_nothing_but_the_bonus() {
     assert_eq!(sim.covered_of(m), Some(0), "связи нет, а вылазка идёт");
 }
 
-// --- приписка игроком -------------------------------------------------------
+// --- приписка переживает дело ------------------------------------------------
 
-/// Игрок сажает связиста сам, и раздатчик уважает его выбор.
-#[test]
-fn the_player_picks_the_operator() {
-    let (mut sim, m) = sim_with_comms(2, 60);
-    assert!(sim.post_relay("c", 2, 1), "приписка принята");
-    assert_eq!(sim.post_of("c"), Some((2, 1)));
-
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(20);
-    assert_eq!(sim.duty_of("c"), Some((1, 2)), "сел приписанный");
-    assert_eq!(sim.duty_of("b"), None, "а не первый попавшийся");
-}
-
-/// Приписка **переживает** голод и сон: `release_work` снимает дежурство, но не
-/// её, и раздатчик вернёт кота к рации сам. Иначе повторилась бы дыра парты —
-/// игрок посадил, кот поел и больше не вернулся.
+/// Приписка **переживает** приказ: `release_work` снимает дежурство, но не её, и
+/// раздатчик вернёт кота к рации сам.
 #[test]
 fn a_posting_outlives_the_task() {
     let (mut sim, m) = sim_with_comms(2, 200);
-    sim.post_relay("c", 2, 1);
+    only_on_call(&mut sim, "c");
     sim.launch(m, squad(&["a"]));
     sim.tick_n(20);
     assert_eq!(sim.duty_of("c"), Some((1, 2)));
@@ -376,59 +255,6 @@ fn a_posting_outlives_the_task() {
 
     sim.tick_n(30);
     assert_eq!(sim.duty_of("c"), Some((1, 2)), "и кот вернулся сам");
-}
-
-/// Отмена приписки снимает и текущее дежурство — иначе связист досидел бы до
-/// конца вылазки, и игрок решил бы, что кнопка не сработала.
-#[test]
-fn unposting_frees_the_operator_at_once() {
-    let (mut sim, m) = sim_with_comms(2, 200);
-    sim.post_relay("c", 2, 1);
-    sim.launch(m, squad(&["a"]));
-    sim.tick_n(20);
-    assert_eq!(sim.duty_of("c"), Some((1, 2)));
-
-    assert!(sim.unpost_relay("c"), "приписка снята");
-    assert_eq!(sim.post_of("c"), None);
-    assert_eq!(sim.duty_of("c"), None, "и рацию кот оставил тем же тиком");
-}
-
-/// Снятый радист остаётся в отряде бойцом (§12.354): снята роль, а не
-/// место в отряде. Так же и прежний радист, уступивший рацию новому.
-#[test]
-fn an_unposted_operator_stays_in_the_squad() {
-    let (mut sim, _) = sim_with_comms(2, 60);
-    assert!(sim.post_relay("c", 2, 1));
-    assert_eq!(sim.enlisted_at("c"), None, "радист — не боец");
-
-    assert!(sim.unpost_relay("c"));
-    assert_eq!(sim.post_of("c"), None);
-    assert_eq!(sim.enlisted_at("c"), Some((2, 1)), "остался в отряде");
-
-    // Новый радист вытесняет прежнего — тот тоже возвращается в строй.
-    assert!(sim.post_relay("c", 2, 1));
-    assert!(sim.post_relay("b", 2, 1));
-    assert_eq!(sim.post_of("c"), None);
-    assert_eq!(sim.enlisted_at("c"), Some((2, 1)), "уступивший — боец");
-}
-
-/// Вычеркнуть радиста — как бойца: он уходит из отряда совсем, и с рации
-/// тоже (§12.354).
-#[test]
-fn dismissing_the_operator_frees_him() {
-    let (mut sim, _) = sim_with_comms(2, 60);
-    assert!(sim.post_relay("c", 2, 1));
-    assert!(sim.dismiss("c"));
-    assert_eq!(sim.post_of("c"), None, "с рации снят");
-    assert_eq!(sim.enlisted_at("c"), None, "и в отряд не вернулся");
-}
-
-/// В клетку без узла приписать нельзя: это не «молча ничего», а отказ.
-#[test]
-fn a_posting_needs_a_node() {
-    let (mut sim, _) = sim_with_comms(2, 60);
-    assert!(!sim.post_relay("c", 5, 1), "в коридоре рации нет");
-    assert_eq!(sim.post_of("c"), None);
 }
 
 // --- постоянный состав отряда на гараже (§12.61, §12.152) --------------------
@@ -624,8 +450,8 @@ fn dismissing_touches_config_only() {
 /// §12.60 молча выключен.
 ///
 /// Строить её приходится прямо здесь: в стартовой застройке рации нет, отряд
-/// живёт за столом брифинга (§12.279), а радист приписан к отряду и садится за
-/// рацию, какую найдёт (§12.285).
+/// живёт за столом брифинга (§12.279), а дежурный садится за рацию, какую
+/// найдёт (§12.285).
 #[test]
 fn the_shipped_ruleset_puts_someone_on_the_radio() {
     let mut sim =
@@ -638,21 +464,13 @@ fn the_shipped_ruleset_puts_someone_on_the_radio() {
 
     let radio = (8, 12);
     sim.force_tile(radio.0, radio.1, relay);
-    let node = sim
-        .node_cells_of()
-        .first()
-        .copied()
-        .expect("стол на старте");
 
-    // Сам по себе к рации никто не садится (§12.76) — связиста назначает игрок,
-    // и только обученного «Связи» (§12.291): стартовые её не знают.
-    assert!(
-        !sim.post_relay("sp3", node.0, node.1),
-        "без «Связи» за рацию не сажают"
-    );
+    sim.dismiss("sp3");
+    // Дежурит только обученный «Связи» (§12.291): стартовые её не знают.
+    assert!(!sim.is_on_call("sp3"), "без «Связи» за рацию не сажают");
     let comms = sim.skill_index("relay").expect("навык «Связь»");
     sim.set_xp("sp3", comms, 200); // первый уровень
-    assert!(sim.post_relay("sp3", node.0, node.1), "связист назначен");
+    assert!(sim.is_on_call("sp3"), "обучился — дежурит");
     assert!(
         sim.launch(0, squad(&["excellent", "sp2"])),
         "ушли на свалку"
@@ -699,8 +517,7 @@ fn an_auto_raid_waits_for_the_whole_brigade() {
 }
 
 /// Клик по рации — обычный приказ «иди туда» (§12.285): рация отрядом не
-/// владеет, и приписать по ней нельзя — неизвестно, к какому отряду. Радиста
-/// назначают в штабе, во вкладке своего отряда.
+/// владеет, и приписать по ней нельзя.
 #[test]
 fn ordering_onto_a_radio_is_just_a_move() {
     let mut sim = sim_from(&["#######", "#a....#", "#######"]);
@@ -714,13 +531,12 @@ fn ordering_onto_a_radio_is_just_a_move() {
     assert_eq!(sim.pos_of("a"), (5, 1), "кот дошёл до рации");
 }
 
-/// Сел радист — отряд ушёл (§12.278): ждут ровно его посадки, не дольше, и
-/// уже на сборе радист сидит у рации.
+/// Сел дежурный — отряд ушёл (§12.278): ждут ровно его посадки, не дольше.
 #[test]
 fn a_squad_leaves_once_its_operator_sits() {
     let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
     sim.enlist("a", 1, 2);
-    sim.post_relay("d", 1, 2);
+    only_on_call(&mut sim, "d");
     assert!(sim.launch_node(first, 1, 2, -1));
     let mut t = 0;
     while !sim.is_away("a") {
@@ -730,19 +546,18 @@ fn a_squad_leaves_once_its_operator_sits() {
     }
     assert_eq!(
         sim.duty_of("d"),
-        Some((3, 2)),
-        "радист у ближайшей к столу рации"
+        Some((5, 2)),
+        "дежурный у ближайшей к себе рации"
     );
 }
 
-/// Радист на стройке отряд не держит (§12.286): заявка снимает его с дела,
-/// как бойца. До этого брифинг «ждал, пока освободится», а стройка шла
-/// сплошняком — и отряд стоял за столом бесконечно.
+/// Дежурный на стройке отряд не держит (§12.286, §12.519): сели за стол — его
+/// снимают с дела. Ждать, пока он освободится сам, пришлось бы бесконечно.
 #[test]
-fn a_busy_operator_is_pulled_off_work_by_the_launch() {
+fn a_busy_operator_is_pulled_off_work_by_the_briefing() {
     let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
     sim.enlist("a", 1, 2);
-    sim.post_relay("d", 1, 2);
+    only_on_call(&mut sim, "d");
     sim.add_blueprint_rect(1, 1, 7, 1, 2);
     let mut t = 0;
     while !sim.has_assignment("d") {
@@ -751,49 +566,14 @@ fn a_busy_operator_is_pulled_off_work_by_the_launch() {
         assert!(t < 50, "радист так и не взялся за стройку");
     }
     assert!(sim.launch_node(first, 1, 2, -1));
-    assert!(!sim.has_assignment("d"), "заявка сняла радиста со стройки");
+    assert!(sim.has_assignment("d"), "пока отряд собирается — работает");
     let mut t = 0;
     while !sim.is_away("a") {
         sim.tick_n(1);
         t += 1;
         assert!(t < 100, "отряд так и не ушёл");
     }
-}
-
-/// Радиста, приписанного уже во время сбора, сбор тоже снимает с дела
-/// (§12.286): заявка его не застала, и снимать его некому, кроме самого сбора.
-#[test]
-fn an_operator_posted_mid_gathering_is_pulled_off_work() {
-    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
-    sim.enlist("a", 1, 2);
-    sim.add_blueprint_rect(1, 1, 7, 1, 2);
-    let mut t = 0;
-    while !sim.has_assignment("d") {
-        sim.tick_n(1);
-        t += 1;
-        assert!(t < 50, "кот так и не взялся за стройку");
-    }
-    assert!(sim.launch_node(first, 1, 2, -1));
-    sim.post_relay("d", 1, 2);
-    let mut t = 0;
-    while !sim.is_away("a") {
-        sim.tick_n(1);
-        t += 1;
-        assert!(t < 100, "отряд так и не ушёл");
-    }
-}
-
-/// Допуск к рации (§12.291): радист — только тот, кто умеет «Связь». Отказ не
-/// снимает прежнего радиста: решение игрока не стоит отряду связи.
-#[test]
-fn only_a_cat_who_knows_relay_takes_the_radio() {
-    let (mut sim, _) = sim_with_comms(2, 40);
-    let comms = sim.set_skill("relay", &[20, 100]);
-    assert!(!sim.post_relay("b", 2, 1), "не умеет — не радист");
-    sim.set_xp("a", comms, 20);
-    assert!(sim.post_relay("a", 2, 1), "умеет — радист");
-    assert!(!sim.post_relay("b", 2, 1), "отказ");
-    assert_eq!(sim.post_of("a"), Some((2, 1)), "и прежний на месте");
+    assert!(sim.duty_of("d").is_some(), "ушли при дежурном в эфире");
 }
 
 /// Радист, ушедший за приписанной вещью, сбор не держит вечно (§12.296): сбор
@@ -807,7 +587,7 @@ fn an_operator_going_for_his_gear_is_not_pulled_back() {
     sim.set_force(SUIT, 1);
     sim.put_item(1, 2, SUIT, 4);
     sim.enlist("a", 1, 2);
-    sim.post_relay("d", 1, 2);
+    only_on_call(&mut sim, "d");
     sim.outfit_all(&[SUIT]);
     sim.tick_n(1);
     assert!(sim.is_equipping("d"), "радист пошёл за комбинезоном");
@@ -821,7 +601,7 @@ fn an_operator_going_for_his_gear_is_not_pulled_back() {
     assert_eq!(
         sim.gear_of("d"),
         vec![SUIT],
-        "радист оделся перед брифингом"
+        "дежурный оделся перед уходом отряда"
     );
 }
 
@@ -837,21 +617,20 @@ fn an_operator_going_to_eat_is_not_pulled_back() {
     sim.set_food(100, 40, 2);
     sim.put_item(4, 1, RATION, 1);
     sim.enlist("a", 1, 2);
+    only_on_call(&mut sim, "d");
     assert!(sim.launch_node(first, 1, 2, -1));
     sim.tick_n(1);
-    // Радиста приписали посреди сбора, когда он уже шёл к пайку: сбор зовёт
-    // его за стол, голод — к еде.
+    // Сбор зовёт дежурного к рации, голод — к еде.
     sim.set_fed("d", 10);
     sim.tick_n(1);
     assert!(sim.is_eating("d"), "радист пошёл есть");
-    sim.post_relay("d", 1, 2);
     let mut t = 0;
     while !sim.is_away("a") {
         sim.tick_n(1);
         t += 1;
         assert!(t < 150, "отряд так и не ушёл: радист {:?}", sim.pos_of("d"));
     }
-    assert!(sim.fed_of("d") > 40, "радист поел перед брифингом");
+    assert!(sim.fed_of("d") > 40, "дежурный поел перед уходом отряда");
 }
 
 /// Радист, которого посреди сбора отправили учиться, сбор не держит вечно
@@ -867,10 +646,10 @@ fn an_enrolled_operator_is_not_pulled_back_to_the_desk() {
     sim.set_teaches(5, science);
     sim.force_tile(7, 2, 5);
     sim.enlist("a", 1, 2);
-    sim.post_relay("d", 1, 2);
+    only_on_call(&mut sim, "d");
     assert!(sim.launch_node(first, 1, 2, -1));
     sim.tick_n(1);
-    // Учить велели посреди сбора: приписка к парте снимает радиста со стула.
+    // Учить велели посреди сбора.
     assert!(sim.teach("d", "science"));
     let mut t = 0;
     while !sim.is_away("a") {
@@ -883,11 +662,11 @@ fn an_enrolled_operator_is_not_pulled_back_to_the_desk() {
 
 // --- дежурный связист (§12.468) --------------------------------------------
 
-/// Отряд без своего радиста зовёт дежурного: тот садится за рацию на эту
+/// Отряд зовёт дежурного: тот садится за рацию на эту
 /// вылазку, а когда отряд вернулся, временная приписка снимается, и кот снова
 /// в пуле.
 #[test]
-fn an_on_call_operator_leads_a_squad_without_its_own() {
+fn an_on_call_operator_leads_the_squad() {
     let (mut sim, m) = sim_with_comms(2, 30);
     assert!(sim.set_role("b", "radio"), "отметка встала");
     sim.launch(m, squad(&["a"]));
@@ -902,21 +681,6 @@ fn an_on_call_operator_leads_a_squad_without_its_own() {
     assert_eq!(sim.post_of("b"), None, "временная приписка снята");
     assert_eq!(sim.duty_of("b"), None, "и от рации он встал");
     assert!(sim.is_on_call("b"), "а в пуле дежурных остался");
-}
-
-/// Привязанный радист — бронь своего отряда: соседний отряд без радиста его
-/// не берёт, даже пока свой отряд дома.
-#[test]
-fn a_pinned_operator_is_not_borrowed() {
-    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
-    sim.post_relay("d", 1, 2);
-    sim.enlist("a", 2, 2);
-    assert!(sim.launch_node(first, 2, 2, -1), "заявка принята");
-    sim.tick_n(20);
-
-    assert!(sim.is_away("a"), "отряд ушёл без связи");
-    assert_eq!(sim.post_of("d"), Some((1, 2)), "привязка цела");
-    assert_eq!(sim.duty_of("d"), None, "к чужому отряду он не сел");
 }
 
 /// Дежурный один, а отрядов два: связь получает тот, кто раньше подал
@@ -960,26 +724,35 @@ fn a_sleeping_on_call_holds_nobody() {
     assert!(!sim.unfit_of(1, 2).contains(&"d".to_string()));
 }
 
-/// Дежурный и привязанный — роли взаимоисключающие: привязка выводит из
-/// пула; «без специализации» снимает привязку, а боец отряда не дежурит.
+/// Боец отряда не дежурит, даже названный радистом (§12.484), а дежурного,
+/// зачисленного в отряд, снимают с рации (§12.278).
 #[test]
-fn on_call_and_pinning_exclude_each_other() {
-    let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
-    sim.set_role("d", "radio");
-    assert!(sim.post_relay("d", 1, 2));
-    assert!(!sim.is_on_call("d"), "привязка вывела из пула");
-
-    assert!(sim.set_role("d", ""));
-    assert_eq!(sim.post_of("d"), None, "без специализации — без привязки");
-    assert!(!sim.is_on_call("d"), "и не дежурит");
-
+fn a_soldier_is_not_on_call() {
+    let (mut sim, first, _) = sim_with_two_radios(2, 2, 200);
     sim.enlist("c", 1, 2);
     assert!(sim.set_role("c", "radio"));
-    assert!(!sim.is_on_call("c"), "радист в отряде не дежурит (§12.484)");
+    assert!(!sim.is_on_call("c"));
+
+    only_on_call(&mut sim, "d");
+    assert!(sim.launch_node(first, 1, 2, -1));
+    sim.tick_n(20);
+    assert!(sim.duty_of("d").is_some(), "дежурный у рации");
+    assert!(sim.enlist("d", 2, 2));
+    assert_eq!(sim.duty_of("d"), None, "зачислен — встал");
+    assert_eq!(sim.post_of("d"), None);
 }
 
-/// Прогноз связи у отряда без радиста — тот дежурный, кого позовёт сбор, и
-/// связь названа не своей.
+/// Допуск к рации (§12.291): дежурит только тот, кто умеет «Связь».
+#[test]
+fn only_a_cat_who_knows_relay_is_on_call() {
+    let (mut sim, _) = sim_with_comms(2, 40);
+    let comms = sim.set_skill("relay", &[20, 100]);
+    assert!(!sim.is_on_call("b"), "не умеет — не радист");
+    sim.set_xp("b", comms, 20);
+    assert!(sim.is_on_call("b"), "умеет — радист");
+}
+
+/// Прогноз связи — тот дежурный, кого позовёт сбор.
 #[test]
 fn the_forecast_names_the_on_call_it_would_get() {
     let (mut sim, ..) = sim_with_two_radios(2, 2, 200);
@@ -990,12 +763,11 @@ fn the_forecast_names_the_on_call_it_would_get() {
 
     sim.set_role("d", "radio");
     assert_eq!(sim.operator_of(1, 2), "d");
-    assert!(sim.operator_lent_at(1, 2));
     assert!(sim.operator_boost_at(1, 2) > 0, "дорога обещана короче");
 }
 
-/// Дежурный — по умолчанию каждый, кто умеет «Связь» и не привязан: отряд без
-/// радиста получает связь без единого клика игрока, первым по `id`.
+/// Дежурный — по умолчанию каждый, кто умеет «Связь»: отряд
+/// получает связь без единого клика игрока, первым по `id`.
 #[test]
 fn every_free_operator_is_on_call_by_default() {
     let (mut sim, m) = sim_with_comms(2, 60);
@@ -1285,31 +1057,6 @@ fn a_tired_operator_is_relieved() {
     assert!(relieved, "уснувшего сменили");
 }
 
-/// Радиста, привязанного игроком, лишь подменяют: выспался — сел сам, а
-/// сменщик уступил.
-#[test]
-fn a_pinned_operator_comes_back_to_his_squad() {
-    let (mut sim, first, _) = sim_with_two_radios(2, 2, 6000);
-    sim.set_needs(20_000, 300, 10);
-    for id in ["a", "b", "c", "d"] {
-        sim.set_energy(id, 20_000);
-    }
-    off_call(&mut sim, &["a", "b"]);
-    sim.enlist("a", 1, 2);
-    assert!(sim.post_relay("c", 1, 2));
-    assert!(sim.launch_node(first, 1, 2, -1));
-    sim.tick_n(25);
-    sim.set_energy("c", 0);
-    sim.tick_n(15);
-    assert_eq!(sim.post_of("c"), Some((1, 2)), "привязка цела");
-    assert!(sim.is_picked("d"), "его подменили");
-
-    sim.set_energy("c", 19_990);
-    sim.tick_n(20);
-    assert!(sim.duty_of("c").is_some(), "свой радист вернулся к рации");
-    assert_eq!(sim.post_of("d"), None, "сменщик уступил");
-}
-
 /// Подхвативший остаётся в распоряжении игрока: его берут бойцом и меняют ему
 /// специализацию, а одолженного с начала вылазки — нет.
 #[test]
@@ -1354,7 +1101,6 @@ fn a_pickup_survives_the_save() {
     let cat = sim.entity_of("excellent");
     sim.world.entity_mut(cat).insert(Posted {
         spot: (3, 4),
-        lent: true,
         picked: true,
     });
     let json = sim.save().expect("снимок");
@@ -1478,8 +1224,7 @@ fn a_critical_operator_leaves_the_radio_for_a_bed() {
     sim.force_tile(5, 2, 4);
     sim.set_needs(1000, 300, 1);
     sim.set_critical(50);
-    off_call(&mut sim, &["b", "c"]);
-    assert!(sim.post_relay("b", 2, 1));
+    only_on_call(&mut sim, "b");
     sim.launch(m, squad(&["a"]));
     sim.tick_n(20);
     assert!(sim.duty_of("b").is_some(), "сидит у рации");
@@ -1488,5 +1233,5 @@ fn a_critical_operator_leaves_the_radio_for_a_bed() {
     sim.tick_n(2);
     assert_eq!(sim.duty_of("b"), None, "встал");
     assert_eq!(sim.rest_spot_of("b"), Some((5, 2)), "и занял лежанку");
-    assert_eq!(sim.post_of("b"), Some((2, 1)), "приписка цела");
+    assert_eq!(sim.post_of("b"), None, "и от отряда свободен: его сменят");
 }

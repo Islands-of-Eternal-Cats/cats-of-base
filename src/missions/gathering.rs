@@ -56,16 +56,6 @@ pub(crate) fn gather_squad(
         // на весь срок, а отряд его подождёт.
         (Upright, NoErrand),
     >,
-    // Радисты (§12.286): за стол брифинга садится и приписанный к отряду
-    // радист. Одолженный дежурный (`lent`) — нет (§12.519): он не член отряда,
-    // идёт сразу к рации (`assign_relay`), и брифинг его не ждёт. Все, кто на базе, — по ним считается «сели ли все».
-    operators: Query<(&Posted, &UnitId), Without<Away>>,
-    // Уже сидящие (или идущие) на своём стуле — их стул держит `OnDuty`.
-    seated_ops: Query<(Entity, &Posted, &UnitId, &Position, &OnDuty, Option<&Path>)>,
-    // Свободные — те же фильтры, что у `assign_relay`. С дела радиста снимает
-    // сама заявка (`launch_at`), как бойца: ждать, пока он освободится сам,
-    // значило ждать вечно — стройка и подвоз идут сплошняком.
-    free_ops: Query<(Entity, &Posted, &UnitId, &Position), Free>,
 ) {
     if missions.is_empty() {
         return;
@@ -131,9 +121,6 @@ pub(crate) fn gather_squad(
         // §12.279). Правило то же, по которому снесённый станок уносит свой
         // заказ (§12.96): вылазка живёт в объекте, а объекта больше нет.
         let node = mission.node;
-        // Радист вылазки приписан к её ключу (§12.469): к ведущему отряду, а у
-        // вылазки без отрядов — к столу.
-        let key = mission.key();
         let seats = seat_order(seats_at(map, &tiles, &owners, node, TileRules::is_muster));
         if !tiles.is_muster(map.tile_at(node.0, node.1)) || seats.is_empty() {
             for &(cat_e, ..) in &squad {
@@ -153,70 +140,14 @@ pub(crate) fn gather_squad(
 
         // Все сели — брифинг, а за ним дверь (§12.280). «Все» — это весь
         // состав: спящий в `squad` не попал, и пока он спит, `ids` длиннее.
-        // Встал кто-то посреди брифинга — счёт с нуля.
-        // Радисты отряда садятся **после** бойцов (§12.286): их номера за
-        // столом продолжают состав, по `id`.
-        let mut ops: Vec<&str> = operators
-            .iter()
-            .filter(|(p, _)| p.spot == key && !p.lent)
-            .map(|(_, id)| id.0.as_str())
-            .collect();
-        ops.sort_unstable();
-        let op_seat = |id: &str| {
-            let j = ops.iter().position(|&o| o == id).unwrap_or(0);
-            seat_of(&seats, ids.len() + j)
-        };
-
+        // Встал кто-то посреди брифинга — счёт с нуля. Дежурный за столом не сидит
+        // (§12.519): он идёт прямо к рации (`assign_relay`).
         if mission.exit.is_none() {
             let seated = squad
                 .iter()
                 .filter(|&&(_, rank, at, walking)| !walking && seat_of(&seats, rank) == Some(at))
                 .count();
-            let ops_seated = seated_ops
-                .iter()
-                .filter(|(_, p, id, at, duty, path)| {
-                    p.spot == key
-                        && !p.lent
-                        && Some(duty.spot) == op_seat(id.0.as_str())
-                        && (at.x, at.y) == duty.spot
-                        && path.is_none_or(|p| p.steps.is_empty())
-                })
-                .count();
-            // Радиста, пришедшего к столу, сажаем на его стул: `OnDuty` на
-            // стуле — та же занятость, что у рации, и раздатчики его не тронут.
-            for (cat_e, p, id, at) in &free_ops {
-                if p.spot != key || p.lent {
-                    continue;
-                }
-                let Some(seat) = op_seat(id.0.as_str()) else {
-                    continue;
-                };
-                let steps = find_path(map, &tiles, (at.x, at.y), seat).unwrap_or_default();
-                commands
-                    .entity(cat_e)
-                    .insert((OnDuty { spot: seat }, Path { steps }));
-            }
-            // Сидящего не на своём стуле — пересаживаем. Номер стула радиста
-            // продолжает состав, и состав, выросший при сидящем радисте
-            // (отозвали и тут же отправили снова, с новым бойцом), сдвигает
-            // его стул: `OnDuty` держит прежний, `free_ops` его не видит, и
-            // брифинг ждал бы, пока радист не свалится без сил.
-            for (cat_e, p, id, at, duty, _) in &seated_ops {
-                if p.spot != key || p.lent {
-                    continue;
-                }
-                let Some(seat) = op_seat(id.0.as_str()) else {
-                    continue;
-                };
-                if duty.spot == seat {
-                    continue;
-                }
-                let steps = find_path(map, &tiles, (at.x, at.y), seat).unwrap_or_default();
-                commands
-                    .entity(cat_e)
-                    .insert((OnDuty { spot: seat }, Path { steps }));
-            }
-            if seated == ids.len() && ops_seated == ops.len() && seated > 0 {
+            if seated == ids.len() && seated > 0 {
                 if mission.brief >= tiles.brief_of(map.tile_at(node.0, node.1)) {
                     mission.exit = nearest_exit(map, &tiles, node);
                 } else {
@@ -291,9 +222,8 @@ pub(super) fn muster(
     // Минимум вилки здесь больше не спрашивается (§12.113): недокомплект
     // разрешён и уже оплачен — долей добычи и сроком. Ждать некого, если
     // все, кого взяли, дошли.
-    // Приписанный к отряду радист (§12.278, §12.285) держит сбор, пока не
-    // сел: отряд без связи, которую игрок назначил, не уходит. Пленного не
-    // ждём — его не дождаться, — и не ждём, когда рации нет свободной.
+    // Обещанный дежурный (§12.278, §12.468) держит уход, пока не сел: связь
+    // отряду обещали. Не ждём, когда свободной рации нет.
 
     // Дорога зачистки — до выбранного гекса (§12.508): срок замёрзнет по ней.
     let order = rule_of.map(|rule| aimed(rule, site_rules, field_rules, mission.spot));

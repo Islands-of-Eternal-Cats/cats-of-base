@@ -84,10 +84,9 @@ fn automation_leaves_specialists_home() {
     assert!(sim.is_away("b"), "ушёл следующий");
 }
 
-/// Состав роль не трогает (§12.484); учёный и «без специализации» снимают
-/// привязку радиста к столу вместе с дежурством.
+/// Состав роль не трогает (§12.484).
 #[test]
-fn a_role_releases_what_it_excludes() {
+fn a_role_keeps_the_squad() {
     let (mut sim, _) = sim_with_radio();
     assert!(sim.enlist("a", 2, 1));
     assert!(sim.set_role("a", "science"));
@@ -96,22 +95,6 @@ fn a_role_releases_what_it_excludes() {
         Some((2, 1)),
         "учёный остался в отряде"
     );
-
-    assert!(sim.post_relay("c", 2, 1));
-    assert!(sim.set_role("c", "radio"));
-    assert_eq!(sim.post_of("c"), Some((2, 1)), "радист привязку держит");
-    assert!(sim.set_role("c", "science"));
-    assert_eq!(sim.post_of("c"), None, "учёный — нет");
-}
-
-/// Посадить за рацию — то же, что назвать радистом: выбранная игроком другая
-/// специализация уступает приписке.
-#[test]
-fn posting_a_cat_makes_it_a_radio() {
-    let (mut sim, _) = sim_with_radio();
-    assert!(sim.set_role("c", "science"));
-    assert!(sim.post_relay("c", 2, 1));
-    assert_eq!(sim.role_key("c"), "radio");
 }
 
 /// Специализация требует своего домена; «без специализации» ворот не имеет.

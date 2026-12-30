@@ -110,7 +110,7 @@ pub(super) fn settle_work(
     hit_target(raid_rules, books, mission, (rule, out));
     // В плену остался единственный кот отряда: домой идти некому, и
     // вылазка кончилась здесь. Иначе она без состава не завершилась бы
-    // никогда — держала бы стол и своего радиста (§12.515).
+    // никогда — держала бы стол и дежурного (§12.515).
     if captive.is_some() && party == 1 {
         commands.entity(mission_e).despawn();
         return;

@@ -100,9 +100,6 @@ impl Sim {
         // подбирался перебором. Считается здесь, потому что это свойство
         // кота, а не узла: то же число объясняет карточку кота на карте.
         let raid = ctx.skills.index_of(SKILL_RAID);
-        // Рации базы — на вклад кандидата в радисты (§12.357): по лучшей,
-        // как `operator_boost_at` у ещё не севшего.
-        let radios: Vec<(i32, i32)> = crate::relay::relay_cells(map, tiles).collect();
         let mut entities = Vec::new();
         for (cat, id, r, p, tasks) in q.iter(&self.world) {
             let cat_e = cat.id();
@@ -140,7 +137,6 @@ impl Sim {
                 order,
                 assignment,
                 study,
-                duty,
                 away,
                 ..
             } = tasks;
@@ -164,7 +160,6 @@ impl Sim {
                 order_y: order.map_or(-1, |o| o.y),
                 post_x: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.0),
                 post_y: post.filter(|p| !p.picked).map_or(-1, |p| p.spot.1),
-                post_lent: post.is_some_and(|p| p.lent && !p.picked),
                 pick_x: post.filter(|p| p.picked).map_or(-1, |p| p.spot.0),
                 pick_y: post.filter(|p| p.picked).map_or(-1, |p| p.spot.1),
                 // Дежурный связист (§12.468) — тем же выражением, что и зов.
@@ -195,7 +190,7 @@ impl Sim {
                 health_hurt: hurts.hurt,
                 meters: cat.get::<Meters>().map(|m| m.0.clone()).unwrap_or_default(),
                 refill: cat.get::<Refilling>().map(|r| r.meter),
-                job: job_of(cat_e, busy, assignment, duty, &facts, &ctx),
+                job: job_of(cat_e, busy, assignment, &facts),
                 // Клетка, над которой кот работает прямо сейчас: только
                 // дошедший, идущий ещё не стучит.
                 work_x: work.0,
@@ -307,14 +302,6 @@ impl Sim {
                 // искать `reflex` по имени в JS — второй экземпляр правила.
                 guide_step,
                 guide_cut: guide_cut(guide_step),
-                may_relay: crate::relay::may_operate(ctx.skills, skills),
-                relay_boost: crate::relay::road_boost(
-                    radios
-                        .iter()
-                        .map(|&r| crate::relay::duty_gain(tiles, map, ctx.skills, skills, r))
-                        .max()
-                        .unwrap_or(0),
-                ),
             });
         }
         entities
@@ -446,21 +433,12 @@ fn job_of(
     cat: Entity,
     busy: Busy,
     assignment: Option<&Assignment>,
-    duty: Option<&OnDuty>,
     facts: &CatFacts,
-    ctx: &CatRules,
 ) -> &'static str {
-    // Радист за столом брифинга (§12.286): `OnDuty` на стуле, а не у рации, —
-    // он слушает, а не держит связь.
-    let briefed = |d: &OnDuty| {
-        let tile = ctx.map.tile_at(d.spot.0, d.spot.1);
-        !ctx.tiles.is_relay_node(tile)
-    };
     let razed = |a: &Assignment| facts.sites.get(&a.0).is_some_and(|s| s.2);
     match busy.job {
         "study" if !busy.moving && facts.waiting.contains(&cat) => "wait_teacher",
         "teach" if !busy.moving && facts.lonely.contains(&cat) => "wait_pupil",
-        "relay" if duty.is_some_and(briefed) => "brief",
         "build" if assignment.is_some_and(razed) => "demolish",
         job => job,
     }

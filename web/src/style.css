@@ -981,59 +981,6 @@ body.crew-dragging * {
   border-top: 1px solid var(--line);
   color: var(--accent);
 }
-/* Слот радиста (§12.357): одно место на отряд вместо кнопки рации у каждого
-   кота. У назначенного — слот в его строке, пустой — строка во всю ширину
-   со словом, что он значит. */
-.crew-slot.crew-radio .stat-g {
-  width: 18px;
-  height: 18px;
-}
-.crew-slot.crew-radio.wide {
-  flex: 1 1 auto;
-  width: auto;
-  height: auto;
-  min-height: 40px;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 6px 12px;
-  line-height: normal;
-  font-size: 12px;
-  opacity: 0.85;
-}
-.crew-slot.crew-radio.wide:hover {
-  opacity: 1;
-  border-color: var(--accent);
-}
-.radio-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-}
-/* Группы в списке кандидатов: даром · ценой бойца · отняв у соседа. */
-.slot-group {
-  color: var(--muted);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-top: 4px;
-}
-.radio-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-/* Значки в списке радиста — те же, что в строке кота: глиф прижат к числу,
-   вклад в связь ярким, сила бойца приглушённой (§12.357). */
-.radio-meta .stat-ic {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.radio-meta .stat.on {
-  color: var(--text);
-  font-weight: 600;
-}
 .slot-meta .stat-g {
   width: 12px;
   height: 12px;

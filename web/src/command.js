@@ -40,8 +40,6 @@ const KEEPS_CELL = new Set([
   "fieldOrder",
   "fieldHome",
   "move",
-  "postRelay",
-  "unpostRelay",
   "setRole",
   "newSquad",
   "deleteSquad",
