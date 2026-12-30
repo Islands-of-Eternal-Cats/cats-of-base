@@ -1,9 +1,11 @@
 // Камера карты штаба и миникарта. Сам жест — в `sitecam.js`.
 
+import {
+  sites,
+} from "../state.js";
 import { siteCam } from "../sitecam.js";
 import { terrainTexture } from "../terrain.js";
 import { topWindow } from "../windows/manager.js";
-import { veins } from "../state.js";
 import {
   camEdges,
   camLeads,
@@ -23,8 +25,12 @@ import {
   workDrag,
 } from "./state.js";
 import { wheelKind } from "../wheel.js";
-import { LAIR_TINT, SITE_LAND, veinTint } from "./map.js";
-import { placeAt, shownLairs } from "./places.js";
+import { SITE_LAND, placeTint } from "./map.js";
+import {
+  blightTint,
+  placeAt,
+  shownPlaces,
+} from "./places.js";
 import { atHome } from "./raids.js";
 import { onPanelClick } from "../ui/dom.js";
 import { hideLiveTip } from "../ui/livetip.js";
@@ -143,14 +149,13 @@ function drawSiteMini(ctx, world) {
       is("on")
         ? "#e2c46a"
         : is("hot")
-          ? "#f07c70"
+          ? blightTint(sites[i]?.blight)
           : is("fog") || is("idle")
             ? "#6d7688"
             : "#f0a45d",
     );
   });
-  for (const l of shownLairs()) dot(siteHexPx(l.at), LAIR_TINT);
-  for (const v of veins) dot(siteHexPx(v.at), veinTint(v));
+  for (const p of shownPlaces()) dot(siteHexPx(p.at), placeTint(p));
   if (siteHome) dot(siteHome, atHome() ? "#e2c46a" : "#8fd6de");
 }
 

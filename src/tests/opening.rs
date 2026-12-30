@@ -259,7 +259,7 @@ fn the_shipped_ruleset_sends_free_cats_only_near_home() {
     let sim = start();
     let rules = sim.world.resource::<MissionRules>();
     for (i, r) in rules.0.iter().enumerate() {
-        if !r.nearby && r.alone.is_none() {
+        if !r.nearby() && r.alone.is_none() {
             assert!(
                 !r.free_may_go(&["excellent".into()]),
                 "дальний заказ {i} пускает свободного кота"
@@ -274,7 +274,7 @@ fn the_shipped_ruleset_sends_free_cats_only_near_home() {
 fn the_shipped_ruleset_keeps_the_first_raids_harmless() {
     let sim = start();
     let rules = sim.world.resource::<MissionRules>();
-    let first: Vec<&MissionRule> = rules.0.iter().filter(|r| r.nearby && r.once).collect();
+    let first: Vec<&MissionRule> = rules.0.iter().filter(|r| r.nearby() && r.once).collect();
     assert!(!first.is_empty(), "разовых вылазок рядом нет");
     for r in first {
         assert_eq!(r.danger, 0, "разовая вылазка проваливается");
@@ -1211,7 +1211,7 @@ fn the_shipped_ruleset_sends_out_only_harmless_one_off_outings() {
     );
     for r in rules.iter().filter(|r| r.auto) {
         assert!(r.once, "сам уходит только однократный заказ");
-        assert!(r.nearby, "сам уходит только заказ у шлюза");
+        assert!(r.nearby(), "сам уходит только заказ у шлюза");
         assert!(r.alone.is_none(), "без названного кота");
         assert_eq!(r.danger, 0, "не проваливается");
         assert_eq!(r.harm, 0, "не ранит");

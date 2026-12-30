@@ -18,6 +18,7 @@
 //! это единственная дыра, оставленная сознательно: `include_str!` требует
 //! статичных путей, а каталог из теста не читается.
 
+use crate::ruleset::TargetDef;
 use std::collections::BTreeSet;
 
 use crate::ruleset::Ruleset;
@@ -437,7 +438,11 @@ fn open_at_start(rs: &Ruleset, key: &str) -> bool {
             .iter()
             .any(|r| r.id == id && r.requires.is_empty()),
         "raid" => rs.missions.iter().any(|m| {
-            m.id == id && m.requires == 0 && m.tech.is_empty() && m.needs.is_empty() && !m.rescue
+            m.id == id
+                && m.requires == 0
+                && m.tech.is_empty()
+                && m.needs.is_empty()
+                && m.target != TargetDef::Captive
         }),
         "recruit" => rs
             .recruits

@@ -9,7 +9,7 @@ import {
   structOfTile,
 } from "../labels.js";
 import { esc } from "../ui/text.js";
-import { huntDef, lairCamp, lairLabel, shownLairs } from "../hq/places.js";
+import { placeLabel, placeOfNews, placeOrder } from "../hq/places.js";
 import { play } from "../sound.js";
 import {
   liveNews,
@@ -132,28 +132,35 @@ function newsText(n) {
         : ["появилось непонятное", `${label}(?)`]
       : ["ресурс пропал", label];
   }
-  // Рейдеры сели на стоянку (§12.552). Где именно и кто — покажет карта: имени
-  // у стоянки нет, а ступень игроку ещё не известна.
-  if (n.kind === "lair") return ["на карте штаба", "видели рейдеров"];
-  if (n.kind === "lair_found") return lairFoundText(n.def);
-  // Жила (§12.620): место и порода уже на карте.
-  if (n.kind === "vein") return ["на карте штаба", name(meta?.veins?.kinds, n.def)];
+  if (n.kind === "place") return placeText(placeOfNews(n.def));
+  if (n.kind === "place_found") return placeFoundText(placeOfNews(n.def));
   const label = name(meta?.research, n.def);
   return n.opened
     ? ["лаборатория готова к теме", label]
     : ["тема закрылась", label];
 }
 
-// Логово раскрыто (§12.554): кто нашёл — из ядра (`LairSnap::by`), что нашли —
-// его ступень: за ней и ходили.
-function lairFoundText(camp) {
-  const l = shownLairs().find((o) => lairCamp(o) === camp);
-  const what = esc(l ? lairLabel(l) : "Логово");
-  if (l?.by === "grown") return ["рейдеры разбили", what];
-  const patron = meta?.missions?.[huntDef()]?.patron;
-  return l?.by === "patron" && patron
-    ? [`${esc(factionName(patron))} называет логово рейдеров`, what]
-    : ["обнаружено логово рейдеров", what];
+const placeLook = (p) => meta?.places?.[p.kind]?.look ?? {};
+
+// На карте появилось место (§12.631). Где именно — покажет карта; что именно, у
+// прячущегося вида игроку ещё не известно.
+function placeText(p) {
+  if (!p) return ["на карте штаба", "новое место"];
+  const what = meta?.places?.[p.kind]?.hidden ? placeLook(p).seen : placeLabel(p);
+  return ["на карте штаба", esc(what || "новое место")];
+}
+
+// Место раскрыто (§12.554): кто нашёл — из ядра (`PlaceSnap::by`), что нашли — его
+// ступень: за ней и ходили.
+function placeFoundText(p) {
+  if (!p) return ["обнаружено", "новое место"];
+  const look = placeLook(p);
+  const what = esc(placeLabel(p));
+  if (p.by === "grown") return [esc(look.grown || "теперь не скрыть"), what];
+  const patron = meta?.missions?.[placeOrder(p.kind)]?.patron;
+  return p.by === "patron" && patron
+    ? [`${esc(factionName(patron))} ${esc(look.tipped || "называет место")}`, what]
+    : [esc(look.found || "обнаружено"), what];
 }
 
 // ⚠️ Стопка **строится узлами и только на изменение** (§12.118): она живёт под
@@ -170,11 +177,10 @@ export function renderNews(snap) {
     // группа «Только что открылись» в штабе.
     if (n.kind === "raid") return false;
     // «Видели рейдеров» про логово, которое уже раскрыли, — вчерашнее (§12.554).
-    if (
-      n.kind === "lair" &&
-      shownLairs().some((l) => l.known && lairCamp(l) === n.def)
-    )
-      return false;
+    if (n.kind === "place") {
+      const p = placeOfNews(n.def);
+      if (p?.known && meta?.places?.[p.kind]?.hidden) return false;
+    }
     // Ту же новость уже сказала выжимка справочника (§12.444).
     if (newsToldByWiki(n)) return false;
     // Ноль в рулсете значит «сами не гаснут» — тем же нулём, каким `day`

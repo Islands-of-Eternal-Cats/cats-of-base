@@ -70,9 +70,8 @@ pub(super) fn state_dto(world: &World) -> StateDto {
             .iter()
             .map(|(&at, &w)| (at, w))
             .collect(),
-        lairs: world.resource::<Lairs>().clone(),
         seed: world.resource::<Seed>().0,
-        veins: world.resource::<Veins>().clone(),
+        places: world.resource::<MapPlaces>().clone(),
         selling: world
             .resource::<Selling>()
             .0
@@ -198,9 +197,8 @@ fn restore_outer(world: &mut World, s: &StateDto) {
             .collect();
         blights.wards = s.wards.iter().copied().collect();
     }
-    *world.resource_mut::<Lairs>() = s.lairs.clone();
     *world.resource_mut::<Seed>() = Seed(s.seed);
-    *world.resource_mut::<Veins>() = s.veins.clone();
+    *world.resource_mut::<MapPlaces>() = s.places.clone();
 }
 
 /// Шкалы: деньги, известность, технологии и всё, что открылось навсегда.

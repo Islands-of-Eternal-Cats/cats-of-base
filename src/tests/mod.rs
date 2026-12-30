@@ -7,6 +7,7 @@
 //! YAML; общие хелперы — в этом файле, сами тесты разложены по механикам.
 
 mod bins;
+mod blights;
 mod captivity;
 mod combined;
 mod crafting;
@@ -36,6 +37,7 @@ mod orders;
 mod pack;
 mod panel;
 mod paths;
+mod places;
 mod prologue;
 mod record;
 mod refusals;
@@ -53,6 +55,7 @@ mod skills;
 mod stats;
 mod structures;
 mod study;
+mod targets;
 mod tasks;
 mod teams;
 mod tech_tree;
@@ -214,12 +217,9 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(FieldRules::default());
     world.insert_resource(BlightRules::default());
     world.insert_resource(Blights::default());
-    // Логов тоже нет (§12.552) — их заводит `set_lairs`.
-    world.insert_resource(LairRules::default());
-    world.insert_resource(Lairs::default());
-    // И жил (§12.620); сид у схемы нулевой.
-    world.insert_resource(VeinRules::default());
-    world.insert_resource(Veins::default());
+    // Мест тоже нет (§12.631); сид у схемы нулевой.
+    world.insert_resource(PlaceRules::default());
+    world.insert_resource(MapPlaces::default());
     world.insert_resource(Seed::default());
     world.insert_resource(Fame::default());
     // Фракций в схеме нет, как нет вылазок, навыков и голода: репутация — это
@@ -325,8 +325,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         // Карты у схемы нет (§12.292): ни базы на ней, ни масштаба.
         outskirts: Default::default(),
         blights: Vec::new(),
-        lairs: Default::default(),
-        veins: Default::default(),
+        places: Vec::new(),
         recruits: Vec::new(),
         research: Vec::new(),
         recipes: Vec::new(),
@@ -2781,6 +2780,9 @@ impl Sim {
             stages,
             spreads,
             danger,
+            // Как у «Биозаражения»: земля отдыхает круг роста, неполная доля сбивает ступень.
+            ward: grows,
+            partial: crate::ruleset::PartialEnd::Rank,
         });
         rules.0.len() - 1
     }
@@ -2818,7 +2820,7 @@ impl Sim {
     /// закрывает.
     fn set_mission_site(&mut self, def: usize, site: usize) {
         if let Some(rule) = self.world.resource_mut::<MissionRules>().0.get_mut(def) {
-            rule.site = Some(site);
+            rule.target = Target::Site(site);
         }
     }
 
@@ -2826,14 +2828,15 @@ impl Sim {
     /// сложность растёт со ступенью.
     fn set_mission_cleanses(&mut self, def: usize, kind: usize) {
         if let Some(rule) = self.world.resource_mut::<MissionRules>().0.get_mut(def) {
-            rule.cleanses = Some(kind);
+            rule.target = Target::Blight(Some(kind));
+            rule.effects = vec![Effect::Clear];
         }
     }
 
     /// Сделать зачистку зачисткой **входа** (§12.497): цель — только гекс базы.
     fn set_mission_home(&mut self, def: usize) {
         if let Some(rule) = self.world.resource_mut::<MissionRules>().0.get_mut(def) {
-            rule.home = true;
+            rule.target = Target::Entrance;
         }
     }
 
@@ -2892,8 +2895,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             None,
         )
@@ -2906,8 +2908,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             None,
         )
@@ -2948,6 +2949,8 @@ impl Sim {
             danger,
             toll,
             loot: loot.to_vec(),
+            // Провал оставляет пленного, как у заказов на участке (§12.40).
+            effects: vec![Effect::Capture],
             ..MissionRule::default()
         });
         rules.0.len() - 1
@@ -3064,9 +3067,11 @@ impl Sim {
         self.world.resource::<RaidTally>().of(mission)
     }
 
-    /// Заказ без отряда (§12.349): пометить заказ `nearby`.
+    /// Заказ без отряда (§12.349): цель — сама база.
     fn set_nearby(&mut self, mission: usize) {
-        self.world.resource_mut::<MissionRules>().0[mission].nearby = true;
+        let rule = &mut self.world.resource_mut::<MissionRules>().0[mission];
+        rule.target = Target::Base;
+        rule.effects.clear();
     }
 
     /// Сюжетный «приходи один» (§12.367): пойти может только этот кот.
@@ -3116,7 +3121,8 @@ impl Sim {
     fn set_rescue_mission(&mut self, squad: usize, ticks: i32, danger: i32) -> usize {
         let m = self.set_risky_mission(squad, ticks, danger, 0, &[]);
         let mut rules = self.world.resource_mut::<MissionRules>();
-        rules.0[m].rescue = true;
+        rules.0[m].target = Target::Captive;
+        rules.0[m].effects = vec![Effect::Free];
         m
     }
 
@@ -3147,7 +3153,7 @@ impl Sim {
             .0
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.rescue)
+            .filter(|(_, r)| r.for_captive())
             .map(|(i, r)| (i, r.squad, r.danger, r.requires))
             .collect()
     }
@@ -3498,7 +3504,7 @@ impl Sim {
                     r.against,
                     r.standing,
                     r.needs.clone(),
-                    r.rescue,
+                    r.for_captive(),
                     r.requires,
                 )
             })

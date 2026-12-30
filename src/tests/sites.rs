@@ -10,6 +10,13 @@
 
 use super::*;
 use crate::ground::PLAIN_STEP;
+use crate::ruleset::TargetDef;
+
+/// Гексы области очагов, без пород.
+fn area_of(sim: &Sim) -> Vec<Hex> {
+    let area = crate::sites::blight_area(sim.world.resource::<Blights>());
+    area.into_iter().map(|(at, _)| at).collect()
+}
 
 /// Мир со шлюзом и заказом; карту тесты добавляют сами.
 fn sim_with_gate(rows: &[&str], gate: (i32, i32), squad: usize, ticks: i32) -> (Sim, usize) {
@@ -189,7 +196,7 @@ fn the_area_reaches_the_base_hex() {
     sim.set_site("Теплицы", (-2, 0));
     sim.seed_blight(a, kind);
     sim.tick_n(200);
-    let area = crate::sites::blight_area(sim.world.resource::<Blights>());
+    let area = area_of(&sim);
     assert!(area.contains(&[1, 0]), "до порога дошла");
     assert!(area.contains(&[0, 0]), "и вход зарос");
 }
@@ -746,20 +753,7 @@ fn the_shipped_ruleset_names_only_sites_that_exist() {
             site.blight,
         );
     }
-    for m in &rs.missions {
-        assert!(
-            m.site.is_empty() || sites.contains(&m.site.as_str()),
-            "заказ «{}» стоит на несуществующем участке «{}»",
-            m.id,
-            m.site,
-        );
-        assert!(
-            m.cleanses.is_empty() || kinds.contains(&m.cleanses.as_str()),
-            "заказ «{}» чистит неизвестную породу «{}»",
-            m.id,
-            m.cleanses,
-        );
-    }
+    rs.check_orders().expect("цели заказов");
     for e in &rs.timeline {
         for (site, kind) in &e.seeds {
             assert!(
@@ -789,7 +783,10 @@ fn the_shipped_ruleset_can_answer_its_own_blight() {
         let cure = rs
             .missions
             .iter()
-            .find(|m| m.cleanses == kind.id)
+            .find(|m| match &m.target {
+                TargetDef::Blight(id) => id.as_ref().is_none_or(|id| *id == kind.id),
+                _ => false,
+            })
             .unwrap_or_else(|| panic!("породу «{}» нечем зачистить", kind.id));
         assert_eq!(
             cure.requires, 0,
@@ -800,12 +797,6 @@ fn the_shipped_ruleset_can_answer_its_own_blight() {
             cure.needs.is_empty(),
             "зачистка «{}» закрыта репутацией — рассорившаяся база теряла бы \
              территорию навсегда",
-            kind.id,
-        );
-        assert!(
-            cure.site.is_empty(),
-            "у зачистки «{}» есть своё место: она обязана ходить по очагам, \
-             а не стоять в точке",
             kind.id,
         );
     }
@@ -842,7 +833,7 @@ fn the_shipped_ruleset_lets_a_blight_threaten_something() {
         let near = rs.sites.iter().any(|s| {
             s.id != *site
                 && crate::hex::hex_distance(rs.sites[from].at, s.at) <= 2
-                && rs.missions.iter().any(|m| m.site == s.id)
+                && rs.missions.iter().any(|m| m.target.site() == s.id)
         });
         assert!(
             near,
@@ -922,12 +913,12 @@ fn the_shipped_ruleset_lets_the_first_squad_answer_a_fresh_blight() {
     let purge = rs
         .missions
         .iter()
-        .position(|m| !m.cleanses.is_empty())
+        .position(|m| matches!(m.target, TargetDef::Blight(_)))
         .expect("заказ на зачистку");
     let site = rs
         .sites
         .iter()
-        .position(|s| rs.missions.iter().any(|m| m.site == s.id))
+        .position(|s| rs.missions.iter().any(|m| m.target.site() == s.id))
         .expect("участок с заказом");
 
     // Стартовый отряд целиком — тот, что у базы есть в первый день.
@@ -966,12 +957,12 @@ fn the_shipped_ruleset_lets_the_first_squad_answer_a_fresh_blight() {
 fn the_shipped_ruleset_walks_roads_by_hex() {
     let mut rs: crate::ruleset::Ruleset =
         serde_yaml::from_str(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет");
-    for m in rs.missions.iter().filter(|m| !m.site.is_empty()) {
+    for m in rs.missions.iter().filter(|m| !m.target.site().is_empty()) {
         assert!(
-            rs.sites.iter().any(|s| s.id == m.site),
+            rs.sites.iter().any(|s| s.id == m.target.site()),
             "у «{}» участок «{}», которого нет",
             m.label,
-            m.site
+            m.target.site()
         );
         assert_eq!(
             m.travel, 0,
@@ -1058,7 +1049,7 @@ fn the_shipped_ruleset_takes_mission_roads_from_sites() {
     let sim = opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
     let rules = sim.world.resource::<MissionRules>();
     for (i, m) in sim.missions.iter().enumerate() {
-        if let Some(site) = sim.sites.iter().find(|s| s.id == m.site) {
+        if let Some(site) = sim.sites.iter().find(|s| s.id == m.target.site()) {
             assert_eq!(m.travel, site.travel, "палитра: «{}»", m.label);
             assert_eq!(rules.0[i].travel, site.travel, "правила: «{}»", m.label);
             assert_eq!(rules.0[i].legs, Some(site.legs), "половины: «{}»", m.label);
@@ -1268,7 +1259,7 @@ fn scorched_ground_is_a_hole_in_the_area() {
     sim.seed_blight(a, kind);
     let cell = sim.site_hex(b);
     sim.world.resource_mut::<Blights>().scorch(cell, 15);
-    let area = |sim: &Sim| crate::sites::blight_area(sim.world.resource::<Blights>());
+    let area = area_of;
 
     sim.tick_n(10);
     assert!(area(&sim).contains(&[1, 0]), "первый сосед закрашен");
@@ -1289,7 +1280,7 @@ fn a_cleared_blight_takes_its_area_along() {
     sim.set_site("Дорога", (4, 0));
     sim.seed_blight(a, kind);
     sim.tick_n(180);
-    let area = |sim: &Sim| crate::sites::blight_area(sim.world.resource::<Blights>());
+    let area = area_of;
     assert_eq!(area(&sim).len(), 19, "круг радиуса 2 вместе с гексом базы");
     sim.clear_blight(a);
     assert!(area(&sim).is_empty(), "очага нет — и области нет");
@@ -1342,7 +1333,8 @@ fn grown_blight() -> (Sim, usize, usize, usize) {
     sim.set_mission_cleanses(m, kind);
     sim.seed_blight(root, kind);
     sim.tick_n(60);
-    sim.world.resource_mut::<BlightRules>().0[kind].grows = 100_000;
+    let rule = &mut sim.world.resource_mut::<BlightRules>().0[kind];
+    (rule.grows, rule.ward) = (100_000, 100_000);
     (sim, m, kind, root)
 }
 
@@ -1674,10 +1666,9 @@ fn the_shipped_ruleset_lets_one_cat_clear_the_entrance() {
     let m = rs
         .missions
         .iter()
-        .find(|m| m.home)
+        .find(|m| matches!(m.target, TargetDef::Entrance))
         .expect("заказ на заросший вход есть");
-    assert!(!m.cleanses.is_empty(), "это зачистка");
-    assert!(m.nearby, "идут свободные коты, без стола");
+    assert_eq!(m.effects, [Effect::Clear], "это зачистка");
     assert_eq!(m.danger, 0, "сложности нет");
     assert_eq!(m.harm, 0, "ран нет");
     assert!(

@@ -6,8 +6,8 @@
 use serde::Serialize;
 
 use crate::ruleset::{
-    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, LairsDef, MissionDef, OutskirtsDef,
-    PerkDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef, VeinsDef,
+    AbilityDef, BlightDef, FactionDef, GoalDef, ItemDef, MissionDef, OutskirtsDef, PerkDef,
+    PlaceDef, RecipeDef, RecruitDef, ResearchDef, SiteDef, SkillDef, StatDef, TileDef,
 };
 
 #[derive(Serialize)]
@@ -37,10 +37,8 @@ pub(crate) struct MapMeta {
     /// Гексы карты штаба (`hex::board`, §12.597): поле рисуют по ним.
     pub(crate) board: Vec<[i32; 2]>,
     pub(crate) blights: Vec<BlightDef>,
-    /// Логова (§12.552): имена ступеней и сроки — подача для карты.
-    pub(crate) lairs: LairsDef,
-    /// Породы жил (§12.620): имена и добыча для карты и справочника.
-    pub(crate) veins: VeinsDef,
+    /// Виды мест (§12.631): имена, сроки и подача для карты и справочника.
+    pub(crate) places: Vec<PlaceDef>,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
     /// (`lacks` у узла, `abilities` у кота), слово — отсюда.
     pub(crate) abilities: Vec<AbilityDef>,
@@ -239,15 +237,13 @@ pub(crate) struct Snapshot {
     pub(crate) sites: Vec<SiteSnap>,
     /// Гексы области всех очагов (§12.494), без гекса базы: считает
     /// `sites::blight_area`, вид только рисует.
-    pub(crate) blight_area: Vec<[i32; 2]>,
+    pub(crate) blight_area: Vec<([i32; 2], usize)>,
     /// Заражённые гексы подробно (§12.495): ступень, корень, ключ цели.
     pub(crate) blight_cells: Vec<CellSnap>,
-    /// Логова рейдеров на карте (§12.552), раскрытые и нет.
-    pub(crate) lairs: Vec<LairSnap>,
-    /// Сколько тиков затишья осталось: рейдеры никого не высылают.
-    pub(crate) lair_lull: u64,
-    /// Жилы на карте (§12.620).
-    pub(crate) veins: Vec<VeinSnap>,
+    /// Места на карте (§12.631), раскрытые и нет.
+    pub(crate) places: Vec<PlaceSnap>,
+    /// Сколько тиков затишья осталось, по видам мест.
+    pub(crate) place_lulls: Vec<u64>,
     /// Известность базы: копится от вылазок, открывает вылазки и кандидатов.
     pub(crate) fame: i32,
     /// Репутация по фракциям, в порядке палитры из `map_meta` (§12.43). В
@@ -941,41 +937,31 @@ pub(crate) struct SiteSnap {
     pub(crate) ward: u64,
 }
 
-/// Логово рейдеров на карте (§12.552). Нераскрытое — метка «видели рейдеров»:
-/// ступени и срока у неё нет намеренно, иначе вид рассказал бы то, что игроку
-/// ещё предстоит разведать.
+/// Место на карте (§12.631). О нераскрытом — только гекс, вид и как давно видели:
+/// ступени и срока у него нет намеренно, иначе вид рассказал бы то, что игроку ещё
+/// предстоит разведать.
 #[derive(Serialize)]
-pub(crate) struct LairSnap {
+pub(crate) struct PlaceSnap {
     pub(crate) at: [i32; 2],
     /// Ключ гекса-цели (`hex::spot_code`).
     pub(crate) code: i32,
+    /// Вид — индекс палитры `places`.
+    pub(crate) kind: usize,
+    /// Номер в ленте новостей (`PlaceRules::slot_of`); −1 — о месте она молчит.
+    pub(crate) slot: i32,
     pub(crate) known: bool,
     /// Кто раскрыл (§12.554): `squad` · `patron` · `grown`; пусто — никто.
     pub(crate) by: &'static str,
     /// Ступень от 1; ноль — неизвестна.
     pub(crate) rank: i32,
-    /// Сколько тиков назад рейдеры сели.
+    /// Сколько тиков назад место появилось.
     pub(crate) seen: u64,
-    /// Логово накрыл очаг: не растёт и не берётся.
+    /// Место накрыл очаг: не растёт и не берётся.
     pub(crate) held: bool,
-    /// Следующий шаг: `grow` — вырастет, `send` — вышлет дозор; пусто — часы
+    /// Следующий шаг: `grow` — вырастет, `send` — вышлет новое; пусто — часы
     /// стоят или неизвестно.
     pub(crate) step: &'static str,
     pub(crate) step_in: u64,
-    /// Путь от базы по гексам — тот же, каким пойдёт отряд (`Ground::route`).
-    pub(crate) route: Vec<[i32; 2]>,
-}
-
-/// Жила на карте (§12.620).
-#[derive(Serialize)]
-pub(crate) struct VeinSnap {
-    pub(crate) at: [i32; 2],
-    /// Ключ гекса-цели (`hex::spot_code`).
-    pub(crate) code: i32,
-    /// Порода — индекс `veins.kinds` палитры.
-    pub(crate) kind: usize,
-    /// Жилу накрыл очаг: взять её нельзя.
-    pub(crate) held: bool,
 }
 
 /// Заражённый гекс карты штаба (§12.495): всё красное на карте — цель

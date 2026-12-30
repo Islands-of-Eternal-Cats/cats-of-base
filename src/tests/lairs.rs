@@ -1,14 +1,14 @@
 //! Логова рейдеров на карте штаба (§12.552).
 //!
-//! Гоняем полную цепочку: растит, рассаживает и раскрывает логова `grow_lairs`,
-//! берёт — `run_missions`, а заявку и прогноз считает фасад. Карта заводится
-//! явно (`set_lairs`): у схемы `sim_from` её нет.
+//! Гоняем полную цепочку: растит, рассаживает и раскрывает логова `grow_places`,
+//! берёт — `run_missions`, а заявку и прогноз считает фасад. Вид места
+//! заводит `lair_world`: у схемы `sim_from` мест нет.
 
 use super::*;
 use crate::hex::{hex_distance, spot_code};
-use crate::lairs::{lair_step_in, next_camp, open_lairs};
 use crate::missions::Outcome;
-use crate::ruleset::Ruleset;
+use crate::places::{next_place, open_places, place_step_in};
+use crate::ruleset::{PartialEnd, PlaceDef, Ruleset};
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 const GATE: (i32, i32) = (3, 1);
@@ -16,6 +16,8 @@ const CAMPS: [Hex; 4] = [[3, 0], [-3, 0], [0, 3], [0, -3]];
 /// Срок ступени и высылки, затишье.
 const GROWS: u64 = 100;
 const LULL: u64 = 250;
+/// Логова в палитре мест — первые, и у схемы, и в боевом рулсете.
+const LAIR: usize = 0;
 
 fn cats(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
@@ -33,24 +35,30 @@ fn lair_world() -> (Sim, usize) {
     sim.set_squad_range(m, 1, 3);
     sim.set_mission_work(m, 30);
     if let Some(rule) = sim.world.resource_mut::<MissionRules>().0.get_mut(m) {
-        rule.hunts = true;
+        rule.target = Target::Place(LAIR);
+        rule.effects = vec![Effect::Clear, Effect::Capture];
     }
-    let rank = |danger, n, fame, standing| LairRank {
+    let rank = |danger, n, fame, standing| PlaceRank {
         danger,
         fame,
         standing,
         loot: vec![(0, n)],
+        ..Default::default()
     };
-    sim.world.insert_resource(LairRules {
-        order: m,
+    sim.world.insert_resource(PlaceRules(vec![PlaceKind {
+        order: Some(m),
         ranks: vec![rank(1, 2, 5, 5), rank(2, 6, 10, 10), rank(8, 9, 20, 20)],
-        camps: CAMPS.to_vec(),
+        spots: CAMPS.to_vec(),
+        keeps: 1,
         max: 3,
         grows: GROWS,
         sends: GROWS,
         lull: LULL,
-        tips: 0,
-    });
+        hidden: true,
+        guarded: true,
+        partial: PartialEnd::Rank,
+        ..Default::default()
+    }]));
     (sim, m)
 }
 
@@ -58,25 +66,32 @@ impl Sim {
     /// Посадить логово руками.
     fn put_lair(&mut self, at: Hex, rank: i32, known: bool) {
         self.world
-            .resource_mut::<Lairs>()
-            .settle(at, rank, 0, known);
+            .resource_mut::<MapPlaces>()
+            .settle(LAIR, at, rank, 0, known);
     }
 
-    fn lair(&self, at: Hex) -> Option<Lair> {
-        self.world.resource::<Lairs>().at(at).cloned()
+    fn lair(&self, at: Hex) -> Option<MapPlace> {
+        self.world.resource::<MapPlaces>().at(at).cloned()
     }
 
     fn lairs_now(&self) -> Vec<(Hex, i32)> {
-        let lairs = self.world.resource::<Lairs>();
-        lairs.cells.iter().map(|l| (l.at, l.rank)).collect()
+        let places = self.world.resource::<MapPlaces>();
+        places.of(LAIR).map(|l| (l.at, l.rank)).collect()
     }
 
-    fn lair_rules(&mut self) -> Mut<'_, LairRules> {
-        self.world.resource_mut::<LairRules>()
+    fn lair_rules(&mut self) -> Mut<'_, PlaceKind> {
+        let rules = self.world.resource_mut::<PlaceRules>();
+        rules.map_unchanged(|r| &mut r.0[LAIR])
+    }
+
+    fn lair_clock(&mut self) -> Mut<'_, PlaceClock> {
+        let places = self.world.resource_mut::<MapPlaces>();
+        places.map_unchanged(|p| p.clock_mut(LAIR))
     }
 
     fn lull(&self) -> u64 {
-        self.world.resource::<Lairs>().lull
+        let clock = self.world.resource::<MapPlaces>().clock(LAIR);
+        clock.map_or(0, |c| c.lull)
     }
 
     /// Тикать, пока отряд не отработает, — вернуть замороженный исход.
@@ -158,14 +173,17 @@ fn a_new_lair_picks_the_camp_left_alone_the_longest() {
     let (mut sim, _) = lair_world();
     sim.put_lair(CAMPS[0], 3, true);
     // Отряд постоял у второй и третьей стоянок — четвёртой не видел никто.
-    sim.world.resource_mut::<Lairs>().visits = vec![0, 40, 30, 0];
+    sim.lair_clock().visits = vec![0, 40, 30, 0];
     assert_eq!(
-        next_camp(
-            sim.world.resource::<LairRules>(),
-            sim.world.resource::<Lairs>(),
+        next_place(
+            Seed(0),
+            sim.world.resource::<PlaceRules>(),
+            LAIR,
+            sim.world.resource::<MapPlaces>(),
+            sim.world.resource::<SiteRules>(),
             sim.world.resource::<Blights>(),
         ),
-        Some(CAMPS[3])
+        Some((CAMPS[3], 1))
     );
     sim.tick_n(GROWS as usize);
     assert!(sim.lair(CAMPS[3]).is_some(), "сел у забытой");
@@ -327,7 +345,7 @@ fn a_found_lair_is_news_once() {
     let feed = |sim: &Sim| -> Vec<(NewsKind, usize)> {
         let news = sim.news();
         news.iter()
-            .filter(|n| matches!(n.0, NewsKind::Lair | NewsKind::LairFound))
+            .filter(|n| matches!(n.0, NewsKind::Place | NewsKind::PlaceFound))
             .map(|n| (n.0, n.1))
             .collect()
     };
@@ -344,13 +362,13 @@ fn a_found_lair_is_news_once() {
     sim.tick();
     sim.put_lair(CAMPS[2], 3, false);
     sim.tick();
-    let mut want = vec![(NewsKind::Lair, 1), (NewsKind::LairFound, 2)];
+    let mut want = vec![(NewsKind::Place, 1), (NewsKind::PlaceFound, 2)];
     assert_eq!(feed(&sim), want, "лагерь виден сразу");
     assert_eq!(sim.lair(CAMPS[2]).and_then(|l| l.by), Some(Found::Grown));
 
     sim.set_standing(police, 30);
     sim.tick_n(5);
-    want.push((NewsKind::LairFound, 1));
+    want.push((NewsKind::PlaceFound, 1));
     assert_eq!(feed(&sim), want);
     assert_eq!(sim.lair(CAMPS[1]).and_then(|l| l.by), Some(Found::Patron));
 }
@@ -393,7 +411,7 @@ fn a_settled_lair_is_news_and_a_beaten_one_is_not() {
     let lairs = |sim: &Sim| -> Vec<(usize, bool)> {
         let news = sim.news();
         news.iter()
-            .filter(|n| n.0 == NewsKind::Lair)
+            .filter(|n| n.0 == NewsKind::Place)
             .map(|n| (n.1, n.2))
             .collect()
     };
@@ -594,7 +612,7 @@ fn a_beaten_camp_buys_quiet() {
     sim.lair_rules().grows = 0;
     sim.put_lair(CAMPS[0], 3, true);
     sim.put_lair(CAMPS[1], 3, true);
-    sim.world.resource_mut::<Lairs>().lull = LULL;
+    sim.lair_clock().lull = LULL;
     assert!(sim.launch_spot(m, cats(&["a"]), CAMPS[0]));
     sim.tick_to_verdict();
     assert!(sim.lull() + 1 >= LULL, "счёт пошёл заново: {}", sim.lull());
@@ -634,25 +652,25 @@ fn lairs_survive_a_save() {
     live.without_timeline();
     live.set_fame(60);
     {
-        let mut lairs = live.world.resource_mut::<Lairs>();
-        lairs.settle([-4, 2], 3, 0, true);
-        lairs.at_mut([-4, 2]).expect("сел").age = 7100;
-        lairs.visits = vec![5, 0, 9, 0, 0, 0, 0];
+        let mut places = live.world.resource_mut::<MapPlaces>();
+        places.settle(LAIR, [-4, 2], 3, 0, true);
+        places.at_mut([-4, 2]).expect("сел").age = 7100;
+        places.clock_mut(LAIR).visits = vec![5, 0, 9, 0, 0, 0, 0];
     }
     live.tick_n(20);
     let json = live.save().expect("снимок");
     let mut loaded = Sim::load_from(CORE, &json).expect("загрузка");
     loaded.open_rules();
     assert_eq!(
-        loaded.world.resource::<Lairs>(),
-        live.world.resource::<Lairs>()
+        loaded.world.resource::<MapPlaces>(),
+        live.world.resource::<MapPlaces>()
     );
     live.tick_n(150);
     loaded.tick_n(150);
     assert_eq!(live.lairs_now().len(), 3, "дозор уже выслан");
     assert_eq!(
-        loaded.world.resource::<Lairs>(),
-        live.world.resource::<Lairs>()
+        loaded.world.resource::<MapPlaces>(),
+        live.world.resource::<MapPlaces>()
     );
 }
 
@@ -660,35 +678,40 @@ fn lairs_survive_a_save() {
 #[test]
 fn the_shipped_ruleset_starts_with_one_known_lair() {
     let mut sim = opened(Sim::new(CORE).expect("рулсет"));
-    let hunt = sim.world.resource::<LairRules>().order;
+    let hunt = sim.lair_rules().order.expect("заказ");
     assert_eq!(sim.missions[hunt].id, "lair");
     assert_eq!(sim.lairs_now(), [([4, -2], 2)]);
     sim.tick_n(5);
     assert!(!sim.raid_gates(hunt).unlocked);
-    assert!(!sim.world.resource::<Lairs>().awake);
+    assert!(!sim.lair_clock().awake);
     sim.set_fame(60);
     sim.tick();
     assert!(sim.raid_is_open(hunt));
-    assert!(sim.world.resource::<Lairs>().awake);
-    let (rules, lairs) = (
-        sim.world.resource::<LairRules>(),
-        sim.world.resource::<Lairs>(),
+    assert!(sim.lair_clock().awake);
+    let (rules, places) = (
+        sim.world.resource::<PlaceRules>(),
+        sim.world.resource::<MapPlaces>(),
     );
     let blights = sim.world.resource::<Blights>();
     assert_eq!(
-        lair_step_in(rules, lairs, blights, &lairs.cells[0]),
-        Some(rules.grows - 1)
+        place_step_in(rules, places, blights, &places.cells[0]),
+        Some(rules.0[LAIR].grows - 1)
     );
-    assert_eq!(open_lairs(lairs, blights), [[4, -2]]);
+    assert_eq!(open_places(places, blights, LAIR), [[4, -2]]);
+}
+
+fn lairs_of(rs: &Ruleset) -> &PlaceDef {
+    assert_eq!(rs.places[LAIR].id, "lair");
+    &rs.places[LAIR]
 }
 
 /// Стоянки не ложатся на участки, дорогу и базу, а первое логово — стоянка.
 #[test]
 fn the_shipped_ruleset_keeps_camps_off_the_sites() {
     let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
-    let camps = &rs.lairs.camps;
+    let camps = &lairs_of(&rs).spots;
     assert!((6..=8).contains(&camps.len()));
-    let first = rs.lairs.first.as_ref().expect("первое логово");
+    let first = lairs_of(&rs).first.as_ref().expect("первое логово");
     assert!(camps.contains(&first.at));
     for (i, &camp) in camps.iter().enumerate() {
         assert!(!camps[..i].contains(&camp), "{camp:?} дважды");
@@ -713,7 +736,7 @@ fn the_shipped_ruleset_keeps_camps_off_the_sites() {
 #[test]
 fn the_shipped_ruleset_pays_more_for_a_fatter_lair() {
     let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
-    let ranks = &rs.lairs.ranks;
+    let ranks = &lairs_of(&rs).ranks;
     assert_eq!(ranks.len(), 3);
     for pair in ranks.windows(2) {
         let (low, high) = (&pair[0], &pair[1]);
@@ -731,8 +754,12 @@ fn the_shipped_ruleset_pays_more_for_a_fatter_lair() {
             .all(|id| ids.contains(&id.as_str())),
         "добыча называет предметы, которые есть"
     );
-    let hunt = rs.missions.iter().find(|m| m.hunts).expect("заказ");
-    let first = rs.lairs.first.as_ref().expect("первое логово").rank as usize - 1;
+    let hunt = rs
+        .missions
+        .iter()
+        .find(|m| m.target.place() == "lair")
+        .expect("заказ");
+    let first = lairs_of(&rs).first.as_ref().expect("первое логово").rank as usize - 1;
     let rank = &ranks[first];
     assert_eq!(
         (hunt.danger, hunt.fame, hunt.standing, &hunt.loot),

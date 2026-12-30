@@ -73,10 +73,7 @@ pub(crate) struct RaidRules<'w> {
     /// Породы очагов: по ним считается надбавка за ступень (§12.198). Здесь же
     /// и по той же причине — система и без них у предела параметров.
     pub(crate) blights: Res<'w, BlightRules>,
-    /// Ступени логов (§12.552): по ним заказ берёт сложность и добычу.
-    pub(crate) lairs: Res<'w, LairRules>,
-    /// Когда ждать следующую жилу (§12.620).
-    pub(crate) veins: Res<'w, VeinRules>,
+    pub(crate) places: Res<'w, PlaceRules>,
     /// Какой вылазкой база осваивает возможность отряда (§12.261).
     pub(crate) abilities: Res<'w, AbilityRules>,
     /// Карта штаба: гекс базы, на котором заросший вход надбавки не даёт
@@ -114,9 +111,8 @@ pub(crate) struct RaidBooks<'w> {
     pub(super) reserves: ResMut<'w, Reserves>,
     /// Обе угрозы карты и то, что на ней растёт.
     pub(super) blights: ResMut<'w, Blights>,
-    pub(super) lairs: ResMut<'w, Lairs>,
-    /// Жилы (§12.620).
-    pub(super) veins: ResMut<'w, Veins>,
+    /// Места (§12.631): сняли — с карты ушло.
+    pub(super) places: ResMut<'w, MapPlaces>,
 }
 
 /// Отправляет собравшийся отряд, крутит таймер и возвращает котов с добычей.
@@ -125,7 +121,7 @@ pub(crate) struct RaidBooks<'w> {
 /// сразу, — и до `settle_stacks`, чтобы добыча, вывалившаяся в свежую яму,
 /// съехала на пол тем же тиком (§12.15).
 ///
-/// **Провал может оставить кота в плену** (§12.40), а вылазка с `rescue` —
+/// **Провал может оставить кота в плену** (§12.40), а вылазка с `free` —
 /// привести пленных обратно. И то, и другое — работа с составом отряда, а не с
 /// добычей, поэтому живёт здесь же: другого места, где известно, чем кончилась
 /// вылазка, нет.
@@ -149,7 +145,7 @@ pub(crate) fn run_missions(
     // Весь личный состав — и для счёта котов, и для приписки радиста (§12.278):
     // отряд ждёт своего радиста, если тот приписан и сейчас на базе.
     roster: Query<(Option<&Posted>, Has<Away>), With<UnitId>>,
-    // Пленные — те, за кем идёт вылазка с `rescue`. Только сущности: позицию
+    // Пленные — те, за кем идёт вылазка с `free`. Только сущности: позицию
     // им ставит `Commands`, иначе этот запрос конфликтовал бы с `crew` за
     // `Position` и bevy уронил бы систему на старте.
     captives: Query<Entity, With<Captive>>,
@@ -167,7 +163,7 @@ pub(crate) fn run_missions(
     let RaidRules {
         missions: rules,
         skills: skill_rules,
-        lairs: lair_rules,
+        places: place_rules,
         ..
     } = &raid_rules;
     let air = Air::of(&duty, &map, &tiles, skill_rules);
@@ -187,18 +183,14 @@ pub(crate) fn run_missions(
             continue;
         };
         // Логово растёт, пока отряд идёт (§12.552): заказ берём по ступени.
-        mission.rank = crate::lairs::mission_rank(
-            &mission,
-            rules.0.get(mission.def),
-            &books.lairs,
-            &books.veins,
-        );
+        mission.rank =
+            crate::places::mission_rank(&mission, rules.0.get(mission.def), &books.places);
         // У полевого отряда заказа может не быть вовсе (§12.498): он стоит,
         // идёт к гексу или домой. Обычной вылазке без заказа делать нечего.
         let ranked = rules
             .0
             .get(mission.def)
-            .map(|r| crate::lairs::ranked(r, lair_rules, Some(mission.rank)));
+            .map(|r| crate::places::ranked(r, place_rules, Some(mission.rank)));
         let rule_of = ranked.as_deref();
         if rule_of.is_none() && mission.def != NO_ORDER {
             continue;
@@ -559,8 +551,7 @@ fn step_outside(
             items: &raid_rules.items,
             perks: &raid_rules.perks,
             blights: &books.blights,
-            lairs: &books.lairs,
-            veins: &books.veins,
+            places: &books.places,
             portion,
             sites: &raid_rules.sites,
             boost,
@@ -615,12 +606,9 @@ fn homecoming(
         commands.entity(cat_e).remove::<(Away, Squad)>();
     }
     // Вход зарос, пока отряд был в поле (§12.497): домой они прорубаются —
-    // вход выжжен на круг роста, как после «Расчистить вход». Исход вылазки
+    // вход выжжен, как после «Расчистить вход». Исход вылазки
     // тут ни при чём: не пробиться домой значило бы бросить отряд снаружи.
-    if let Some(b) = blights.at(site_rules.1) {
-        let ward = blight_rules.0.get(b.def).map_or(0, |r| r.grows);
-        blights.scorch(site_rules.1, ward);
-    }
+    blight_rules.strike(blights, site_rules.1, 100);
     // Добыча ложится кучей на шлюз; развозит её обычная уборка (§12.16).
     for &(item, got) in loot {
         if got > 0 {

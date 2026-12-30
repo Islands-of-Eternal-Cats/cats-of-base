@@ -3156,26 +3156,26 @@ body.rail-wide #screenbar .door-label {
 }
 .map-spread-arrow {
   fill: none;
-  stroke: var(--bad);
+  stroke: var(--blight);
   stroke-width: 2.5;
   stroke-dasharray: 7 5;
   stroke-linecap: round;
   animation: map-spread-crawl 1.2s linear infinite;
 }
 .map-spread-head {
-  fill: var(--bad);
+  fill: var(--blight);
 }
 .map-spread-ghost {
-  fill: var(--bad);
+  fill: var(--blight);
   fill-opacity: 0.07;
-  stroke: var(--bad);
+  stroke: var(--blight);
   stroke-width: 1.5;
   stroke-dasharray: 4 4;
   stroke-opacity: 0.8;
   animation: map-spread-pulse 1.6s ease-in-out infinite;
 }
 .map-spread-in {
-  fill: var(--bad);
+  fill: var(--blight);
   font-size: 12px;
   font-weight: 600;
   text-anchor: middle;
@@ -3201,7 +3201,7 @@ body.rail-wide #screenbar .door-label {
   }
 }
 .map-hatch-line {
-  stroke: var(--bad);
+  stroke: var(--blight);
   stroke-width: 2.5;
   stroke-opacity: 0.5;
 }
@@ -3222,47 +3222,47 @@ body.rail-wide #screenbar .door-label {
    приглушённая: она называет соседство, а не путь. */
 /* Область очагов (§12.494): гексы без обводки, чтобы внутренние рёбра не
    рисовали сетку поверх сетки, — край читается по смене заливки. */
-.map-area {
-  fill: rgba(224, 92, 92, 0.16);
+.map-area path {
+  fill: color-mix(in srgb, var(--blight) 16%, transparent);
   stroke: none;
   pointer-events: none;
 }
 /* Красный гекс — цель зачистки (§12.495): заливки почти нет (её даёт область),
    а кликается он целиком. Отрезанный просекой — пунктиром: не растёт. */
 .map-cell {
-  fill: rgba(224, 92, 92, 0.08);
-  stroke: rgba(224, 92, 92, 0.35);
+  fill: color-mix(in srgb, var(--blight) 8%, transparent);
+  stroke: color-mix(in srgb, var(--blight) 35%, transparent);
   stroke-width: 1;
   cursor: pointer;
 }
 .map-cell:hover {
-  fill: rgba(224, 92, 92, 0.22);
+  fill: color-mix(in srgb, var(--blight) 22%, transparent);
 }
 .map-cell.cut {
   stroke-dasharray: 3 3;
-  fill: rgba(224, 92, 92, 0.04);
+  fill: color-mix(in srgb, var(--blight) 4%, transparent);
 }
 .map-cell.on {
-  fill: rgba(224, 92, 92, 0.3);
+  fill: color-mix(in srgb, var(--blight) 30%, transparent);
   stroke: #eef6f6;
   stroke-width: 2;
 }
-/* Логова рейдеров (§12.552): фигура та же, что у участка, нераскрытое — «?». */
-.map-lair {
+/* Места (§12.631): фигура та же, что у участка, нераскрытое — «?». */
+.map-place {
   cursor: pointer;
 }
-.map-lair.unknown .map-hex {
+.map-place.unknown .map-hex {
   stroke: var(--tint);
   stroke-dasharray: 3 3;
 }
-.map-lair-mark {
+.map-place-mark {
   fill: var(--tint);
   font-size: 20px;
   font-weight: 700;
   text-anchor: middle;
   pointer-events: none;
 }
-.map-lair.held {
+.map-place.held {
   opacity: 0.55;
 }
 /* Куда дойдёт отряд снаружи (§12.498): клик — «иди сюда». С §12.510 гексы

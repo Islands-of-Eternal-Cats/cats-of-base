@@ -54,7 +54,7 @@ fn a_specialist_can_join_a_squad_and_keeps_its_role() {
 #[test]
 fn a_specialist_goes_when_picked_and_keeps_its_role() {
     let (mut sim, m) = sim_with_radio();
-    sim.world.resource_mut::<MissionRules>().0[m].nearby = true;
+    sim.set_nearby(m);
     assert!(sim.set_role("a", "science"));
     assert!(sim.free_cats().contains(&"a".to_string()), "в списке есть");
     assert!(
@@ -74,8 +74,8 @@ fn a_specialist_goes_when_picked_and_keeps_its_role() {
 fn automation_leaves_specialists_home() {
     let (mut sim, m) = sim_with_radio();
     {
+        sim.set_nearby(m);
         let mut rules = sim.world.resource_mut::<MissionRules>();
-        rules.0[m].nearby = true;
         rules.0[m].auto = true;
     }
     assert!(sim.set_role("a", "science"));

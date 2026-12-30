@@ -30,6 +30,8 @@ impl Sim {
         // Дорогу участка считают гексы (§12.491), а заказ на участке берёт её
         // у участка (§12.292): прокладываем до того, как заказ прочтут правила
         // и палитра `meta`, — иначе вид и ядро увидели бы разные числа.
+        rs.check_orders()
+            .map_err(|e| JsValue::from_str(&format!("ruleset missions: {e}")))?;
         rs.lay_roads()
             .map_err(|e| JsValue::from_str(&format!("ruleset roads: {e}")))?;
 
@@ -79,8 +81,7 @@ impl Sim {
             sites: rs.sites,
             outskirts: rs.outskirts,
             blights: rs.blights,
-            lairs: rs.lairs,
-            veins: rs.veins,
+            places: rs.places,
             recruits: rs.recruits,
             research: rs.research,
             recipes: rs.recipes,
@@ -152,8 +153,7 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     world.insert_resource(rules::prologue_rules(ids));
     world.insert_resource(rules::faction_rules(ids));
     world.insert_resource(rules::blight_rules(ids));
-    world.insert_resource(rules::lair_rules(ids));
-    world.insert_resource(rules::vein_rules(ids));
+    world.insert_resource(rules::place_rules(ids));
     world.insert_resource(rules::mission_rules(ids));
     world.insert_resource(rules::recruit_rules(ids));
     world.insert_resource(rules::item_rules(ids));
@@ -302,7 +302,7 @@ fn place_structures(world: &mut World, rs: &Ruleset) {
     }
 }
 
-/// Карта штаба на старте: посев очагов и первое логово.
+/// Карта штаба на старте: посев очагов и первые места.
 fn seed_outer(world: &mut World, ids: &Ids) {
     let rs = ids.rs;
     // Стартовый посев (§12.198): мир не обязан начинаться чистым, ровно как
@@ -315,14 +315,15 @@ fn seed_outer(world: &mut World, ids: &Ids) {
         }
     }
     world.insert_resource(blights);
-    let mut lairs = Lairs::default();
-    if let Some(first) = &rs.lairs.first {
-        lairs.settle(first.at, first.rank, 0, true);
+    // Остальные места лягут по ходу партии (§12.631).
+    let mut places = MapPlaces::default();
+    for (kind, def) in rs.places.iter().enumerate() {
+        if let Some(first) = &def.first {
+            places.settle(kind, first.at, first.rank, 0, true);
+        }
     }
-    world.insert_resource(lairs);
-    // Жилы лягут по ходу партии, от её сида (§12.619).
+    world.insert_resource(places);
     world.insert_resource(Seed::default());
-    world.insert_resource(Veins::default());
 }
 
 /// Стартовый запас. Стартовая застройка (`build`) при этом бесплатна —

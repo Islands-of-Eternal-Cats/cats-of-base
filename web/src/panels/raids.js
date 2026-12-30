@@ -1,5 +1,8 @@
 // Панели «Вылазки» и «В плену».
 
+import {
+  forCaptive,
+} from "../hq/places.js";
 import { onPanelClick } from "../ui/dom.js";
 import { NEARBY_X } from "../hq/state.js";
 import { openRaidWindow } from "../hq/window.js";
@@ -268,7 +271,7 @@ function squadTip(node) {
 /// тут бывают, а не расписание. На дороге домой ноша уже в лапах.
 function missionGainsText(def, m) {
   if (!def || m.share <= 0) return "";
-  if (def.rescue) return "выносят пленного";
+  if (forCaptive(def)) return "выносят пленного";
   const veiled = raids[m.def]?.circle?.length && m.phase !== "back";
   const parts = (veiled ? [] : tripGains(m)).map(
     ([i, n]) => `${itemName(i)} \u00d7${n}`,

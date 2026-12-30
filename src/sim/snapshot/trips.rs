@@ -98,9 +98,8 @@ impl Sim {
         let rules = self.world.resource::<MissionRules>();
         let sites = self.world.resource::<SiteRules>();
         let field_rules = self.world.resource::<FieldRules>();
-        let lair_rules = self.world.resource::<LairRules>();
-        let lairs = self.world.resource::<Lairs>();
-        let veins = self.world.resource::<Veins>();
+        let place_rules = self.world.resource::<PlaceRules>();
+        let places = self.world.resource::<MapPlaces>();
         let mut missions = Vec::new();
         for (e, m) in q.iter(&self.world) {
             let (field, link) = (fields.iter())
@@ -108,8 +107,8 @@ impl Sim {
                 .map_or((None, 0), |(_, f, link)| (f.clone(), *link));
             // Ступень цели — та же, по какой посчитает `run_missions`.
             let ranked = rules.0.get(m.def).map(|r| {
-                let rank = crate::lairs::mission_rank(m, Some(r), lairs, veins);
-                crate::lairs::ranked(r, lair_rules, Some(rank))
+                let rank = crate::places::mission_rank(m, Some(r), places);
+                crate::places::ranked(r, place_rules, Some(rank))
             });
             // Дорога зачистки — до её гекса (§12.508), как на уходе.
             let aimed_rule = ranked
@@ -185,7 +184,7 @@ impl Sim {
                 // Вылазка за своим возвращает не добычу, а кота, и панель
                 // обязана говорить об этом иначе: «добыча 50 %» под именем
                 // спасательной вылазки читается как «половина кота» (§12.40).
-                rescue: rule.is_some_and(|r| r.rescue),
+                rescue: rule.is_some_and(|r| r.for_captive()),
                 solo: m.solo && m.crew.is_none(),
                 joined: m.joined.clone(),
                 part: m.part.map(|((x, y), n)| (x, y, n)),

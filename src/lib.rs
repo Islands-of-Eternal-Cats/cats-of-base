@@ -65,12 +65,12 @@ mod hauling;
 mod health;
 mod hex;
 mod jobs;
-mod lairs;
 mod map;
 mod missions;
 mod movement;
 mod needs;
 mod path;
+mod places;
 mod prologue;
 mod relay;
 mod research;
@@ -88,7 +88,6 @@ mod study;
 mod things;
 mod timeline;
 mod trade;
-mod veins;
 mod watch;
 
 #[cfg(test)]

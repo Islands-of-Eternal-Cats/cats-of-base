@@ -2,11 +2,11 @@
 
 use crate::components::*;
 use crate::hex::{Hex, spot_code};
-use crate::lairs::lair_step_in;
 use crate::missions::faction_is_met;
+use crate::places::place_step_in;
 use crate::sim::Sim;
 use crate::sites::{Step, site_step};
-use crate::snapshot::{CellSnap, LairSnap, SiteSnap, VeinSnap};
+use crate::snapshot::{CellSnap, PlaceSnap, SiteSnap};
 
 impl Sim {
     /// Карта внешнего мира (§12.198). Прогноз считает ядро — тем же
@@ -80,57 +80,43 @@ impl Sim {
             .collect()
     }
 
-    /// Логова (§12.552): о нераскрытом — только место и как давно видели.
-    pub(super) fn lair_snaps(&self, tick: u64) -> (Vec<LairSnap>, u64) {
-        let rules = self.world.resource::<LairRules>();
-        let lairs = self.world.resource::<Lairs>();
+    /// Места (§12.631) и затишье по видам.
+    pub(super) fn place_snaps(&self, tick: u64) -> (Vec<PlaceSnap>, Vec<u64>) {
+        let rules = self.world.resource::<PlaceRules>();
+        let places = self.world.resource::<MapPlaces>();
         let blights = self.world.resource::<Blights>();
-        let snaps: Vec<LairSnap> = lairs
-            .cells
-            .iter()
-            .map(|l| {
-                let step = lair_step_in(rules, lairs, blights, l).filter(|_| l.known);
-                LairSnap {
-                    at: l.at,
-                    code: spot_code(l.at),
-                    known: l.known,
-                    by: match l.by {
+        let snaps = (places.cells.iter())
+            .map(|p| {
+                let step = place_step_in(rules, places, blights, p).filter(|_| p.known);
+                let top = rules.0.get(p.kind).map_or(1, PlaceKind::top);
+                PlaceSnap {
+                    at: p.at,
+                    code: spot_code(p.at),
+                    kind: p.kind,
+                    slot: rules.slot_of(p).map_or(-1, |s| s as i32),
+                    known: p.known,
+                    by: match p.by {
                         None => "",
                         Some(Found::Squad) => "squad",
                         Some(Found::Patron) => "patron",
                         Some(Found::Grown) => "grown",
                     },
-                    rank: if l.known { l.rank } else { 0 },
-                    seen: tick.saturating_sub(l.since),
-                    held: blights.at(l.at).is_some(),
+                    rank: if p.known { p.rank } else { 0 },
+                    seen: tick.saturating_sub(p.since),
+                    held: blights.at(p.at).is_some(),
                     step: match step {
                         None => "",
-                        Some(_) if l.rank < rules.top() => "grow",
+                        Some(_) if p.rank < top => "grow",
                         Some(_) => "send",
                     },
                     step_in: step.unwrap_or(0),
-                    route: {
-                        let sites = self.world.resource::<SiteRules>();
-                        sites.2.route(sites.1, l.at)
-                    },
                 }
             })
             .collect();
-        (snaps, lairs.lull)
-    }
-
-    /// Жилы (§12.620).
-    pub(super) fn vein_snaps(&self) -> Vec<VeinSnap> {
-        let blights = self.world.resource::<Blights>();
-        let veins = self.world.resource::<Veins>();
-        (veins.cells.iter())
-            .map(|v| VeinSnap {
-                at: v.at,
-                code: spot_code(v.at),
-                kind: v.kind,
-                held: blights.at(v.at).is_some(),
-            })
-            .collect()
+        let lulls = (0..rules.0.len())
+            .map(|kind| places.clock(kind).map_or(0, |c| c.lull))
+            .collect();
+        (snaps, lulls)
     }
 
     /// Знакомство с фракцией (§12.214) — **из журнала вылазок**, а не из

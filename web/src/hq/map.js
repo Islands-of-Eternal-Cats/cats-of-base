@@ -8,7 +8,6 @@ import {
   missionsOut,
   sites,
   speed,
-  veins,
 } from "../state.js";
 import {
   homeReport,
@@ -32,20 +31,21 @@ import { costChips } from "../ui/glyph.js";
 import { esc, plural } from "../ui/text.js";
 import { HEX_R, SITE_R, SITE_STEP, hexXY, setSitePxHex, sitePxHex } from "./hex.js";
 import {
+  blightTint,
   goAim,
   hasTasks,
   hexOfCode,
   homeHex,
-  huntDef,
-  lairCamp,
-  lairLabel,
+  placeLabel,
+  placeOrder,
+  placeRankLine,
   placeTip,
   raidHere,
   sameHex,
-  shownLairs,
-  veinLabel,
+  shownPlaces,
   siteIndexOf,
   siteLine,
+  targetId,
 } from "./places.js";
 import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
@@ -98,24 +98,27 @@ function syncArea() {
   const layer = raidUi?.mapCol?.querySelector(".map-area");
   if (!layer || !siteHexPx) return;
   syncCells();
-  syncLairs();
-  syncVeins();
-  const key = blightArea.map((c) => c.join(",")).join(";");
+  syncMapPlaces();
+  const key = blightArea.map(([at, kind]) => `${at}:${kind}`).join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
-  const r = HEX_R;
-  layer.setAttribute(
-    "d",
-    blightArea
-      .map((c) => {
-        const [x, y] = siteHexPx(c);
-        return siteHex(r).replace(
-          /(-?[\d.]+) (-?[\d.]+)/g,
-          (_, a, b) => `${(x + +a).toFixed(1)} ${(y + +b).toFixed(1)}`,
-        );
-      })
-      .join(""),
-  );
+  // Контур на породу: цвет у каждой свой (§12.633).
+  const kinds = [...new Set(blightArea.map(([, kind]) => kind))];
+  layer.innerHTML = kinds
+    .map((kind) => {
+      const d = blightArea
+        .filter(([, k]) => k === kind)
+        .map(([at]) => {
+          const [x, y] = siteHexPx(at);
+          return siteHex(HEX_R).replace(
+            /(-?[\d.]+) (-?[\d.]+)/g,
+            (_, a, b) => `${(x + +a).toFixed(1)} ${(y + +b).toFixed(1)}`,
+          );
+        })
+        .join("");
+      return `<path style="--blight:${blightTint(kind)}" d="${d}"/>`;
+    })
+    .join("");
 }
 
 // Красные гексы — цели (§12.495): по узлу на заражённый гекс без участка
@@ -133,7 +136,7 @@ function syncCells() {
   );
   const key =
     list
-      .map((c) => `${c.code}:${c.root ? "r" : ""}${c.cut ? "x" : ""}`)
+      .map((c) => `${c.code}:${c.blight}${c.root ? "r" : ""}${c.cut ? "x" : ""}`)
       .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
@@ -148,91 +151,61 @@ function syncCells() {
       ].join(" ");
       return (
         `<path class="${cls}" data-hex="${c.at}" ` +
+        `style="--blight:${blightTint(c.blight)};--hatch:url(#map-hatch-${c.blight})" ` +
         `transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
       );
     })
     .join("");
 }
 
-// Логова рейдеров на карте (§12.552): раскрытое — шестигранник с черепом,
-// ступенью числом и именем, нераскрытое — оранжевый «?». Клик выбирает, а не
-// отправляет. Пересобирается по ключу, как красные гексы: стоят логова сутками,
-// а сроки живут в подписи под картой.
-function syncLairs() {
-  const layer = raidUi?.mapCol?.querySelector(".map-lairs");
+// Цвет места: у вида свой или цвет первого предмета его добычи; нераскрытое —
+// всегда оранжевое.
+export function placeTint(p) {
+  if (!p.known) return UNKNOWN_TINT;
+  const kind = meta?.places?.[p.kind];
+  if (kind?.look?.tint) return kind.look.tint;
+  const loot = kind?.ranks?.[p.rank - 1]?.loot;
+  const [id] = loot instanceof Map ? loot.keys() : Object.keys(loot ?? {});
+  return (meta?.items ?? []).find((i) => i.id === id)?.color ?? UNKNOWN_TINT;
+}
+
+// Места на карте (§12.631): раскрытое — шестигранник с глифом и именем, нераскрытое —
+// «?». Клик выбирает, а не отправляет. Пересобирается по ключу, как красные гексы:
+// стоят места сутками, а сроки живут в подписи под картой.
+function syncMapPlaces() {
+  const layer = raidUi?.mapCol?.querySelector(".map-places");
   if (!layer || !siteHexPx) return;
-  const fresh = new Set([...newlyOpen("lair"), ...newlyOpen("lair_found")]);
-  const open = newlyOpen("raid").has(huntDef());
-  const list = shownLairs().map((l) => ({
-    ...l,
-    fresh: fresh.has(lairCamp(l)) || (l.known && open),
+  const news = new Set([...newlyOpen("place"), ...newlyOpen("place_found")]);
+  const orders = newlyOpen("raid");
+  const list = shownPlaces().map((p) => ({
+    ...p,
+    fresh: news.has(p.slot) || (p.known && orders.has(placeOrder(p.kind))),
   }));
   const key = list
-    .map((l) => [l.code, l.known, l.rank, l.held, l.fresh].join(":"))
+    .map((p) => [p.code, p.kind, p.known, p.rank, p.held, p.fresh].join(":"))
     .join(";");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   siteView?.mini();
   layer.innerHTML = list
-    .map((l) => {
-      const [x, y] = siteHexPx(l.at);
+    .map((p) => {
+      const [x, y] = siteHexPx(p.at);
       const cls = [
-        "map-lair",
-        l.known ? "" : "unknown",
-        l.held ? "held" : "",
-        l.fresh ? "fresh" : "",
+        "map-place",
+        p.known ? "" : "unknown",
+        p.held ? "held" : "",
+        p.fresh ? "fresh" : "",
       ].join(" ");
+      const glyph = meta?.places?.[p.kind]?.look?.glyph;
       return (
-        `<g class="${cls}" data-hex="${l.at}" style="--tint:${l.known ? LAIR_RED : LAIR_TINT}"` +
+        `<g class="${cls}" data-hex="${p.at}" style="--tint:${placeTint(p)}"` +
         ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})">` +
         `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
-        (l.known
+        (p.known
           ? `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
-            siteGlyph("lair", SITE_R * 0.7) +
-            siteName(lairLabel(l), SITE_R + 18, `ступень ${l.rank}`)
-          : `<text class="map-lair-mark" y="7">?</text>`) +
-        CLAIM +
-        "</g>"
-      );
-    })
-    .join("");
-}
-
-// Цвет жилы — цвет её металла в палитре предметов.
-export function veinTint(v) {
-  const [id] = lootIds(meta?.veins?.kinds?.[v.kind]?.loot);
-  return (meta?.items ?? []).find((i) => i.id === id)?.color ?? LAIR_TINT;
-}
-
-const lootIds = (loot) => (loot instanceof Map ? [...loot.keys()] : Object.keys(loot ?? {}));
-
-// Жилы (§12.620): шестигранник с самородком в цвет металла и именем. Как и логова,
-// пересобираются по ключу.
-function syncVeins() {
-  const layer = raidUi?.mapCol?.querySelector(".map-veins");
-  if (!layer || !siteHexPx) return;
-  const fresh = newlyOpen("vein");
-  const key = veins
-    .map((v) => [v.code, v.kind, v.held, fresh.has(v.kind)].join(":"))
-    .join(";");
-  if (layer.dataset.key === key) return;
-  layer.dataset.key = key;
-  siteView?.mini();
-  layer.innerHTML = veins
-    .map((v) => {
-      const [x, y] = siteHexPx(v.at);
-      const cls = [
-        "map-lair",
-        v.held ? "held" : "",
-        fresh.has(v.kind) ? "fresh" : "",
-      ].join(" ");
-      return (
-        `<g class="${cls}" data-hex="${v.at}" style="--tint:${veinTint(v)}"` +
-        ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})">` +
-        `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
-        `<path class="map-ring" d="${siteHex(SITE_R)}"/>` +
-        siteGlyph("vein", SITE_R * 0.7) +
-        siteName(veinLabel(v), SITE_R + 18) +
+            siteGlyph(SITE_GLYPHS[glyph] ? glyph : "place", SITE_R * 0.7) +
+            siteName(placeLabel(p), SITE_R + 18, placeRankLine(p))
+          : `<text class="map-place-mark" y="7">?</text>`) +
         CLAIM +
         "</g>"
       );
@@ -257,7 +230,7 @@ function syncSpreads() {
         st.step_path?.length === 2,
     );
   const key = list
-    .map(({ st }) => st.step_path.map((c) => c.join(",")).join(">"))
+    .map(({ st }) => `${st.blight}:${st.step_path.map((c) => c.join(",")).join(">")}`)
     .join(";");
   if (layer.dataset.key !== key) {
     layer.dataset.key = key;
@@ -282,9 +255,9 @@ function syncSpreads() {
         const lx = bx - uy * 14;
         const ly = by + ux * 14;
         return (
-          `<g class="map-spread">` +
+          `<g class="map-spread" style="--blight:${blightTint(st.blight)}">` +
           `<path class="map-spread-ghost" transform="translate(${bx.toFixed(1)},${by.toFixed(1)})" d="${siteHex(r)}"/>` +
-          `<path class="map-spread-arrow" d="M${x0.toFixed(1)} ${y0.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" marker-end="url(#map-spread-head)"/>` +
+          `<path class="map-spread-arrow" d="M${x0.toFixed(1)} ${y0.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" marker-end="url(#map-spread-head-${st.blight})"/>` +
           `<text class="map-spread-in" x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}"></text>` +
           `</g>`
         );
@@ -434,7 +407,7 @@ export function syncRaidMap() {
   // ей выбирают при отправке (§12.199), — и на карте не метится.
   const ruled = new Map();
   for (const r of rulesOf()) {
-    const site = siteIndexOf(meta.missions[r.def]?.site);
+    const site = siteIndexOf(targetId(meta.missions[r.def], "site"));
     if (site == null || site < 0) continue;
     if (!ruled.has(site)) ruled.set(site, []);
     ruled.get(site).push({ def: r.def, name: ruleName(r) });
@@ -460,6 +433,7 @@ export function syncRaidMap() {
         ?.style.setProperty("display", fog ? "none" : "");
     }
     g.classList.toggle("hot", lit);
+    if (lit) g.style.setProperty("--blight", blightTint(st.blight));
     g.classList.toggle("mine", busy);
     // Правило автовылазки — полой плашкой в другом углу (§12.294): «назначен»
     // — разовое решение и залито, правило — повторяющееся и контуром. На паузе
@@ -528,10 +502,9 @@ export function syncRaidMap() {
 
 // Цвет места и цвет отряда (§12.310). Только подача: ядро о них не знает, и
 // запись в рулсете сменила бы отпечаток партии. Место без записи — нейтральное.
-const LAIR_RED = "#f07c70";
 
 // Метка «видели рейдеров» (§12.552): вопрос, а не угроза, — оранжевым.
-export const LAIR_TINT = "#f0a13c";
+const UNKNOWN_TINT = "#f0a13c";
 
 // Плашки у цели (§12.543): по одной на отряд, глиф кота и сколько их. Глиф
 // обязателен: рядом стоит счёт заказов, и голое число читалось бы вторым таким.
@@ -616,8 +589,8 @@ export function buildSiteGraph(holder) {
   const pts = [
     home,
     ...all.flatMap((s) => [at(s), ...(s.road ?? []).map(hexXY)]),
-    // Стоянки рейдеров (§12.552) — тоже места: логово не должно сесть за краем.
-    ...(meta?.lairs?.camps ?? []).map(hexXY),
+    // Стоянки мест (§12.631): место не должно сесть за краем.
+    ...(meta?.places ?? []).flatMap((k) => k.spots ?? []).map(hexXY),
   ];
   const minX = Math.min(...pts.map((p) => p[0]));
   const minY = Math.min(...pts.map((p) => p[1]));
@@ -708,11 +681,20 @@ export function buildSiteGraph(holder) {
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">` +
     field +
-    `<defs><pattern id="map-hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-    `<line class="map-hatch-line" x1="0" y1="0" x2="0" y2="9"/></pattern></defs>` +
+    // Штриховка и наконечник стрелки — на породу очага: цвет у каждой свой, а от того,
+    // кто на них ссылается, узор его не наследует (§12.633).
+    `<defs>${(meta.blights ?? [])
+      .map(
+        (_, k) =>
+          `<pattern id="map-hatch-${k}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+          `<line class="map-hatch-line" style="--blight:${blightTint(k)}" x1="0" y1="0" x2="0" y2="9"/></pattern>` +
+          `<marker id="map-spread-head-${k}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
+          `<path class="map-spread-head" style="--blight:${blightTint(k)}" d="M0 0 L10 5 L0 10 Z"/></marker>`,
+      )
+      .join("")}</defs>` +
     // Область очагов (§12.494) — гексами под пятнами: пятно говорит, где
     // источник и какой он ступени, область — докуда он дотянулся.
-    `<path class="map-area" d=""/>` +
+    `<g class="map-area"></g>` +
     // Куда дойдёт выбранный отряд снаружи (§12.498): клик — «иди сюда».
     `<g class="map-reach"></g>` +
     // Красные гексы — цели зачистки (§12.495): над областью, под кружками.
@@ -723,8 +705,7 @@ export function buildSiteGraph(holder) {
     `<g class="map-plan"><polyline class="map-plan-path"/></g>` +
     roads +
     // Логова рейдеров (§12.552): над дорогами, под Базой и участками.
-    `<g class="map-lairs"></g>` +
-    `<g class="map-veins"></g>` +
+    `<g class="map-places"></g>` +
     `<g class="map-home" data-hex="${homeHex()}" transform="translate(${hx},${hy})">` +
     `<path class="map-hex" d="${siteHex(SITE_R)}"/>` +
     siteGlyph("home", SITE_R * 0.7) +
@@ -751,8 +732,6 @@ export function buildSiteGraph(holder) {
       .join("") +
     // Куда расползётся очаг (§12.437): над местами — они занимают клетку
     // целиком и закрыли бы стрелку к соседу (§12.615).
-    `<defs><marker id="map-spread-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
-    `<path class="map-spread-head" d="M0 0 L10 5 L0 10 Z"/></marker></defs>` +
     `<g class="map-spreads"></g>` +
     `<g class="map-held"></g>` +
     `<g class="map-orbits"></g>` +

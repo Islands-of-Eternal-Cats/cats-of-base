@@ -170,9 +170,8 @@ export function closeRaidWindow() {
   // Автовылазка тоже видна целиком: тумблер «↻» появился в каждой карточке
   // заказа (§12.202). Правила «Склада» здесь не гасим — их игрок не видел.
   readNews("rule", ruleDefsAt("raid"));
-  readNews("lair");
-  readNews("lair_found");
-  readNews("vein");
+  readNews("place");
+  readNews("place_found");
   setRaidWinOpen(false);
   syncGoAim(null);
   setLead(null);

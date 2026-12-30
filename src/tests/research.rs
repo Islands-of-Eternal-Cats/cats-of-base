@@ -656,7 +656,7 @@ fn the_shipped_ruleset_never_locks_its_way_back() {
         "и фракциями тоже"
     );
     assert!(
-        rule.site.is_none(),
+        rule.site().is_none(),
         "у «Пошарить» есть участок — очаг сядет на него и закроет дорогу назад",
     );
     assert!(

@@ -388,8 +388,7 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
-                self.world.resource::<Lairs>(),
-                self.world.resource::<Veins>(),
+                self.world.resource::<MapPlaces>(),
                 def,
                 None,
             )
@@ -447,8 +446,7 @@ impl Sim {
         let paws = cats.len();
         let orders = self.orders_now();
         let rules = self.world.resource::<MissionRules>();
-        let lairs = self.world.resource::<Lairs>();
-        let veins = self.world.resource::<Veins>();
+        let places = self.world.resource::<MapPlaces>();
         let sites = self.world.resource::<SiteRules>();
         let blights = self.world.resource::<Blights>();
         let brules = self.world.resource::<BlightRules>();
@@ -460,8 +458,8 @@ impl Sim {
             .iter()
             .enumerate()
             .map(|(def, r)| {
-                let spot = aim_of(rules, sites, blights, lairs, veins, def, None)
-                    .and_then(|(_, spot)| spot);
+                let spot =
+                    aim_of(rules, sites, blights, places, def, None).and_then(|(_, spot)| spot);
                 crew_danger(
                     r,
                     spot_danger(brules, sites, blights, spot),
@@ -555,8 +553,7 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
-                self.world.resource::<Lairs>(),
-                self.world.resource::<Veins>(),
+                self.world.resource::<MapPlaces>(),
                 def,
             );
             for spot in targets {
@@ -815,7 +812,7 @@ impl Sim {
         let rules = self.world.resource::<MissionRules>().0.clone();
         let free = self.free_cats();
         let mut out = Vec::new();
-        for (def, rule) in rules.iter().enumerate().filter(|(_, r)| r.nearby) {
+        for (def, rule) in rules.iter().enumerate().filter(|(_, r)| r.nearby()) {
             if !rule.unlocked(
                 self.world.resource::<Fame>().0,
                 self.world.resource::<Techs>(),

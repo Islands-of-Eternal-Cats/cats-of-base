@@ -2,6 +2,7 @@
 //! индексами, состояния здесь нет.
 
 use crate::components::*;
+use crate::ruleset::TargetDef;
 use crate::ruleset::{Ruleset, SLOT};
 use std::collections::BTreeMap;
 
@@ -37,6 +38,25 @@ impl Ids<'_> {
 
     pub(super) fn blight(&self, id: &str) -> Option<usize> {
         self.rs.blights.iter().position(|x| x.id == id)
+    }
+
+    pub(super) fn place(&self, id: &str) -> Option<usize> {
+        self.rs.places.iter().position(|x| x.id == id)
+    }
+
+    /// Цель заказа (§12.632). Что `id` на месте, уже проверил `Ruleset::check_orders`.
+    fn target(&self, def: &TargetDef) -> Target {
+        let found = match def {
+            TargetDef::None => None,
+            TargetDef::Site(id) => self.site(id).map(Target::Site),
+            TargetDef::Place(id) => self.place(id).map(Target::Place),
+            TargetDef::Blight(None) => Some(Target::Blight(None)),
+            TargetDef::Blight(Some(id)) => self.blight(id).map(|i| Target::Blight(Some(i))),
+            TargetDef::Entrance => Some(Target::Entrance),
+            TargetDef::Captive => Some(Target::Captive),
+            TargetDef::Base => Some(Target::Base),
+        };
+        found.unwrap_or_default()
     }
 
     pub(super) fn faction(&self, id: &str) -> Option<usize> {
@@ -475,61 +495,45 @@ pub(super) fn blight_rules(ids: &Ids) -> BlightRules {
                 stages: b.stages,
                 spreads: b.spreads,
                 danger: b.danger,
+                ward: b.ward,
+                partial: b.partial,
             })
             .collect(),
     )
 }
 
-/// Логова (§12.552): ступени и стоянки — правила, первое логово — состояние.
-pub(super) fn lair_rules(ids: &Ids) -> LairRules {
+/// Виды мест (§12.631): ступени и стоянки — правила, первое место — состояние.
+pub(super) fn place_rules(ids: &Ids) -> PlaceRules {
     let rs = ids.rs;
-    LairRules {
-        order: rs.missions.iter().position(|m| m.hunts).unwrap_or(0),
-        ranks: rs
-            .lairs
-            .ranks
+    PlaceRules(
+        rs.places
             .iter()
-            .map(|r| LairRank {
-                danger: r.danger,
-                fame: r.fame,
-                standing: r.standing,
-                loot: ids.counts(&r.loot),
+            .map(|p| PlaceKind {
+                id: p.id.clone(),
+                order: rs.missions.iter().position(|m| m.target.place() == p.id),
+                ranks: (p.ranks.iter())
+                    .map(|r| PlaceRank {
+                        danger: r.danger,
+                        fame: r.fame,
+                        standing: r.standing,
+                        loot: ids.counts(&r.loot),
+                        ring: r.ring,
+                        weight: r.weight,
+                    })
+                    .collect(),
+                spots: p.spots.clone(),
+                keeps: p.keeps,
+                max: p.max,
+                grows: p.grows,
+                sends: p.sends,
+                lull: p.lull,
+                tips: p.tips,
+                hidden: p.hidden,
+                guarded: p.guarded,
+                partial: p.partial,
             })
             .collect(),
-        camps: rs.lairs.camps.clone(),
-        max: rs.lairs.max,
-        grows: rs.lairs.grows,
-        sends: rs.lairs.sends,
-        lull: rs.lairs.lull,
-        tips: rs.lairs.tips,
-    }
-}
-
-/// Жилы (§12.620): где и как часто; чем порода отличает заказ — `vein_ranks`.
-pub(super) fn vein_rules(ids: &Ids) -> VeinRules {
-    let rs = ids.rs;
-    VeinRules {
-        order: rs.missions.iter().position(|m| m.digs).unwrap_or(0),
-        kinds: (rs.veins.kinds.iter())
-            .map(|k| VeinKind {
-                ring: k.ring,
-                weight: k.weight,
-            })
-            .collect(),
-        max: rs.veins.max,
-        lull: rs.veins.lull,
-    }
-}
-
-/// Породы жил глазами заказа. Известности и доверия за жилу не дают.
-fn vein_ranks(ids: &Ids) -> Vec<LairRank> {
-    (ids.rs.veins.kinds.iter())
-        .map(|k| LairRank {
-            danger: k.danger,
-            loot: ids.counts(&k.loot),
-            ..Default::default()
-        })
-        .collect()
+    )
 }
 
 /// Заказы вылазок.
@@ -539,6 +543,8 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
         rs.missions
             .iter()
             .map(|m| MissionRule {
+                target: ids.target(&m.target),
+                effects: m.effects.clone(),
                 squad: m.squad.bounds().0,
                 squad_max: m.squad.bounds().1,
                 stealth: m.stealth,
@@ -551,7 +557,6 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 loot: ids.counts(&m.loot),
                 fame: m.fame,
                 requires: m.requires,
-                rescue: m.rescue,
                 patron: ids.faction(&m.patron),
                 against: ids.faction(&m.against),
                 standing: m.standing,
@@ -560,11 +565,6 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                     .iter()
                     .filter_map(|(id, &n)| ids.faction(id).map(|f| (f, n)))
                     .collect(),
-                site: ids.site(&m.site),
-                cleanses: ids.blight(&m.cleanses),
-                home: m.home,
-                hunts: m.hunts,
-                veins: if m.digs { vein_ranks(ids) } else { Vec::new() },
                 tech: (!m.tech.is_empty()).then(|| m.tech.clone()),
                 once: m.once,
                 auto: m.auto,
@@ -575,7 +575,6 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 partial: m.partial,
                 reserve: m.reserve,
                 regrows: m.regrows,
-                nearby: m.nearby,
                 after: (!m.after.is_empty())
                     .then(|| ids.tile(&m.after))
                     .flatten()

@@ -9,7 +9,6 @@ import {
   meta,
   posts,
   setExitSeen,
-  veins,
 } from "../state.js";
 import { autoKind, doorTileClosed, structOfTile } from "../labels.js";
 import {
@@ -41,7 +40,7 @@ import {
   stockWinOpen,
 } from "../windows/stock.js";
 import { aimRaid } from "../hq/aim.js";
-import { lairCamp, shownLairs } from "../hq/places.js";
+import { placeOfNews } from "../hq/places.js";
 import { openRaidWindow } from "../hq/window.js";
 import {
   buildDoor,
@@ -87,12 +86,9 @@ export function openNewsTarget(kind, def) {
     // Колонка штаба режется участком (§12.243): новость ведёт на участок
     // заказа, иначе карточка, за которой пришли, спрятана.
     openRaidWindow(null, null, null, () => aimRaid(def));
-  } else if (kind === "lair" || kind === "lair_found") {
-    const l = shownLairs().find((o) => lairCamp(o) === def);
-    openRaidWindow(null, null, null, () => l && setPickedHex(l.at));
-  } else if (kind === "vein") {
-    const v = veins.find((o) => o.kind === def);
-    openRaidWindow(null, null, null, () => v && setPickedHex(v.at));
+  } else if (kind === "place" || kind === "place_found") {
+    const p = placeOfNews(def);
+    openRaidWindow(null, null, null, () => p && setPickedHex(p.at));
   }
   else if (kind === "recruit") openHireWindow();
   // И рецепт, и новый ресурс ведут в «Склад»: там строка предмета, там же его
@@ -444,9 +440,8 @@ export function syncNewsMarks() {
   raidDoor?.classList.toggle(
     "fresh",
     newsPending("raid").filter((n) => n.opened).length +
-      newsPending("lair").length +
-      newsPending("lair_found").length +
-      newsPending("vein").length +
+      newsPending("place").length +
+      newsPending("place_found").length +
       newsPending("rule", ruleDefsAt("raid")).length >
       0,
   );

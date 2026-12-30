@@ -390,7 +390,7 @@ pub(super) fn muster(
     // спящего.
     let ready = exit.is_some()
         && mission.rest.is_empty()
-        && (order.is_some_and(|rule| rule.home)
+        && (order.is_some_and(|rule| rule.entrance())
             || !crate::sites::home_overgrown(site_rules, blights))
         && !operator_waits
         && !squad.is_empty()

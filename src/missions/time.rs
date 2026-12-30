@@ -28,7 +28,7 @@ pub(crate) fn order_time(
 /// Сколько тиков ведут караван вдоль дороги участка (§12.601) обычным шагом `len`
 /// (`hex_len`); ноль — заказ делают в одной точке.
 pub(crate) fn led_time(rule: &MissionRule, sites: &SiteRules, len: i32) -> i32 {
-    walk_ticks(order_road(sites, rule.site, None).len() as i32 * len)
+    walk_ticks(order_road(sites, rule.site(), None).len() as i32 * len)
 }
 
 /// Дорога отряда в тиках (§12.256): «Знание троп» срезает свой процент. Это

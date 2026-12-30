@@ -277,7 +277,7 @@
   --tint: #f0a45d;
 }
 .hq .map-site.hot {
-  --tint: #f07c70;
+  --tint: var(--blight);
 }
 .hq .map-site.idle,
 .hq .map-site.fog {
@@ -309,15 +309,15 @@
 }
 .hq .map-site.on .map-ring,
 .hq .map-home.on .map-hex,
-.hq .map-lair.on :is(.map-ring, .map-hex) {
+.hq .map-place.on :is(.map-ring, .map-hex) {
   stroke: var(--gold);
   stroke-width: 3;
 }
-.hq :is(.map-site, .map-home, .map-lair).on .map-name {
+.hq :is(.map-site, .map-home, .map-place).on .map-name {
   fill: var(--gold);
 }
 /* Место занимает клетку целиком и под курсором не растёт, а светлеет (§12.615). */
-.hq :is(.map-site, .map-lair, .map-home):hover .map-hex {
+.hq :is(.map-site, .map-place, .map-home):hover .map-hex {
   fill: #222b37;
 }
 .hq .map-gridline {
@@ -345,23 +345,23 @@
 .hq .map-trip-end.outer {
   fill: none;
 }
-/* Очаг: заштрихованные гексы с красной кромкой. */
+/* Очаг: заштрихованные гексы с кромкой цвета породы. */
 .hq .map-hatch-line {
-  stroke: #f07c70;
+  stroke: var(--blight);
   stroke-width: 1.5;
   stroke-opacity: 0.4;
 }
-.hq .map-area {
-  fill: rgba(240, 124, 112, 0.13);
+.hq .map-area path {
+  fill: color-mix(in srgb, var(--blight) 13%, transparent);
 }
 .hq .map-cell {
-  fill: url(#map-hatch);
-  stroke: rgba(240, 124, 112, 0.65);
+  fill: var(--hatch);
+  stroke: color-mix(in srgb, var(--blight) 65%, transparent);
   stroke-width: 1.5;
 }
 .hq .map-cell:hover,
 .hq .map-cell.on {
-  fill: rgba(240, 124, 112, 0.3);
+  fill: color-mix(in srgb, var(--blight) 30%, transparent);
 }
 .hq .map-cell.on {
   stroke: var(--gold);

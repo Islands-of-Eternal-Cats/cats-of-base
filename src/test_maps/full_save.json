@@ -13,13 +13,14 @@
         "teams": [[1, "Первые", [5, 6]]], "teams_issued": 9,
         "bins": [[1, 0, [2, 3]]],
         "blights": [[[1, 2], 1, 2, 33, [3, 4]]], "wards": [[[5, 6], 44]],
-        "lairs": {
+        "seed": 66,
+        "places": {
             "cells": [{
-                "at": [7, 8], "rank": 2, "age": 3, "since": 4, "known": true, "by": "Patron"
+                "at": [7, 8], "kind": 1, "rank": 2, "age": 3, "since": 4, "known": true,
+                "by": "Patron"
             }],
-            "lull": 55, "visits": [1, 2], "awake": true
+            "clocks": [{ "lull": 55, "born": 6, "visits": [1, 2], "awake": true }]
         },
-        "seed": 66, "veins": { "cells": [{ "at": [9, 1], "kind": 1 }], "born": 2, "lull": 77 },
         "selling": [[1, 2, 10], [3, null, 20]], "favorites": [2], "hidden": [4],
         "tickers": [[0, 1]], "fame": 12, "money": 13, "standing": [1, -2, 3],
         "techs": ["проба"], "seen": [], "raids_met": [false, true],

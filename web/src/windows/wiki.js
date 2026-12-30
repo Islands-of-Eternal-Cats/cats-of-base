@@ -28,6 +28,7 @@ import {
 import { esc, plural, spanText } from "../ui/text.js";
 import { costChips, itemGlyph, tileGlyphHtml } from "../ui/glyph.js";
 import { opensOf } from "./science.js";
+import { placeKindOf } from "../hq/places.js";
 import { portraitHtml } from "../ui/portrait.js";
 import { craftItem } from "../recipes.js";
 import {
@@ -276,13 +277,9 @@ function wikiFacts(key) {
     add("Что выходит", costChips(entry.gives));
   }
   if (kind === "raid" && entry) {
-    // У логова (§12.552) сложность и добыча свои у каждой ступени, у жилы
-    // (§12.620) — у каждой породы.
-    const ranks = entry.hunts
-      ? (meta?.lairs?.ranks ?? [])
-      : entry.digs
-        ? (meta?.veins?.kinds ?? [])
-        : [];
+    // У места (§12.631) сложность и добыча свои у каждой ступени.
+    const place = placeKindOf(entry);
+    const ranks = place?.ranks ?? [];
     add(
       "Сложность",
       !ranks.length && entry.danger > 0 ? String(entry.danger) : "",
@@ -293,11 +290,11 @@ function wikiFacts(key) {
     if (!ranks.length) add("Добыча", costChips(entry.loot, true));
     for (const r of ranks)
       add(
-        r.label,
-        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, !entry.digs)}</span>`,
+        r.label || place.label,
+        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, !place.look?.named)}</span>`,
       );
-    if (entry.hunts && ranks.length) {
-      const { grows, tips } = meta.lairs;
+    if (place) {
+      const { grows, tips } = place;
       add("Растёт", grows > 0 ? `ступень за ${spanText(grows)}` : "");
       add(
         "Подсказка",

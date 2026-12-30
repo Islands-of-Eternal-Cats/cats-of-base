@@ -146,7 +146,7 @@ fn an_order_without_a_squad_counts_only_its_own_time() {
     let convoy = sim.mission_index("convoy").expect("караван");
     let road = {
         let sites = sim.world.resource::<SiteRules>();
-        sites.0[rules[convoy].site.expect("участок")].road.len() as i32
+        sites.0[rules[convoy].site().expect("участок")].road.len() as i32
     };
     assert_eq!(rules[convoy].work, 0);
     assert_eq!(sim.raid_gates(convoy).work_slow, road * sim.field_pace());
@@ -177,7 +177,7 @@ fn the_time_left_on_a_task_ignores_the_road() {
     let sim = opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
     let len = hex_len(sim.field_pace(), 0);
     let def = sim.mission_index("convoy").expect("караван");
-    let site = sim.world.resource::<MissionRules>().0[def].site;
+    let site = sim.world.resource::<MissionRules>().0[def].site();
     let sites = sim.world.resource::<SiteRules>().clone();
     let field = Field {
         at: sites.1,
@@ -226,11 +226,11 @@ fn a_convoy_walks_the_road_at_plain_pace() {
     let pace = sim.field_pace();
     let sites = sim.world.resource::<SiteRules>().clone();
     let rule = sim.world.resource::<MissionRules>().0[def].clone();
-    let road = &sites.0[rule.site.expect("участок")].road;
+    let road = &sites.0[rule.site().expect("участок")].road;
     let end = *road.last().expect("дорога");
     let (there, back) = rule.legs.expect("проложена");
     let ground = &sites.2;
-    let start = sites.0[rule.site.unwrap()].at;
+    let start = sites.0[rule.site().unwrap()].at;
     assert_eq!(
         there - pace * ground.dist(sites.1, start),
         pace * PLAIN_STEP * road.len() as i32,

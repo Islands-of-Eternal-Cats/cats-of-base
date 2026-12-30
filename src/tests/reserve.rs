@@ -429,7 +429,7 @@ fn the_shipped_ruleset_outlives_its_junkyard() {
             rules.iter().any(|r| !ends(r)
                 && r.requires <= fame
                 && r.needs.is_empty()
-                && r.cleanses.is_none()
+                && !r.on_blight()
                 && r.loot.iter().any(|l| l.0 == item)),
             "предмет {item} после Свалки взять негде"
         );

@@ -220,7 +220,7 @@ pub(crate) fn field_way(
 ///
 /// Одно выражение на уход (`run_missions`), прогноз по цели (`node_aims`) и
 /// снимок идущей вылазки (инвариант 14). Без масштаба карты (`pace: 0`,
-/// синтетические схемы) и у «Расчистить вход» (`home`) остаётся число заказа.
+/// синтетические схемы) и у «Расчистить вход» (`entrance`) остаётся число заказа.
 pub(crate) fn aimed<'a>(
     rule: &'a MissionRule,
     sites: &SiteRules,
@@ -228,7 +228,7 @@ pub(crate) fn aimed<'a>(
     spot: Option<Hex>,
 ) -> std::borrow::Cow<'a, MissionRule> {
     match spot {
-        Some(spot) if rule.targeted() && !rule.home && field.pace > 0 => {
+        Some(spot) if rule.targeted() && !rule.entrance() && field.pace > 0 => {
             let mut aimed = rule.clone();
             let leg = field.step() * sites.2.dist(sites.1, spot);
             aimed.legs = Some((leg, leg));

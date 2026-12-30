@@ -32,7 +32,7 @@ fn rescue_is_possible(rules: &MissionRules, fame: i32, on_base: usize) -> bool {
     rules
         .0
         .iter()
-        .any(|r| r.rescue && r.requires <= fame && r.squad <= on_base)
+        .any(|r| r.for_captive() && r.requires <= fame && r.squad <= on_base)
 }
 
 /// Сколько котов числит база и сколько из них потеряно **в этом же тике**.
@@ -128,16 +128,11 @@ pub(super) fn settle_work(
 /// за детерминизмом (§11): порядок сущностей в ECS зависит от
 /// истории вставок, а «кого оставили» игрок увидит и запомнит.
 ///
-/// Своя же вылазка за пленным пленных не оставляет никогда, иначе
-/// неудачное спасение плодит второго пленника и база уходит в
-/// спираль. И некому идти — тоже не оставляет: см. `rescue_is_possible`.
-///
-/// **Зачистка очага — второе такое исключение** (§12.198): очаг это
-/// биологическая угроза от природы, у неё нет ни воли, ни лагеря, и
-/// брать в плен там некому. Провал зачистки стоит добычи и здоровья,
-/// но кот возвращается всегда. Отдельного поля у правила нет и не
-/// нужно: `cleanses` уже говорит, с чем отряд имел дело. Третье —
-/// «Пошарить рядом» (§12.349): у порога брать в плен некому.
+/// Бывает ли плен вообще, говорит заказ — последствие `capture` (§12.632). Нет его у
+/// вылазки за своим (иначе неудачное спасение плодит второго пленника, и база уходит в
+/// спираль), у зачистки — у очага нет ни воли, ни лагеря (§12.198), — и у порога базы
+/// (§12.349). Некому потом идти за пленным — тоже не оставляет: см.
+/// `rescue_is_possible`.
 ///
 /// Считается это **личным составом за вычетом пленных и минус один
 /// за нового** (§12.59), а не «кто сейчас дома»: иначе число зависело
@@ -153,20 +148,16 @@ fn pick_captive(
     hands: &[Entity],
 ) -> Option<Entity> {
     let on_base = base.cats.saturating_sub(base.lost + 1);
-    let captive = if out.failed
-        && !rule.rescue
-        && rule.cleanses.is_none()
-        && !rule.nearby
-        && rescue_is_possible(rules, fame, on_base)
-    {
-        crew.iter()
-            .filter(|(e, ..)| hands.contains(e))
-            .map(|(e, _, id, ..)| (id.0.as_str(), e))
-            .min()
-            .map(|(_, e)| e)
-    } else {
-        None
-    };
+    let captive =
+        if out.failed && rule.does(Effect::Capture) && rescue_is_possible(rules, fame, on_base) {
+            crew.iter()
+                .filter(|(e, ..)| hands.contains(e))
+                .map(|(e, _, id, ..)| (id.0.as_str(), e))
+                .min()
+                .map(|(_, e)| e)
+        } else {
+            None
+        };
     if captive.is_some() {
         base.lost += 1;
     }
@@ -313,7 +304,7 @@ fn credit(
     sway(standing, factions, rule, out.share);
 }
 
-/// Что стало с целью на карте: очаг, логово или жила.
+/// Что стало с целью на карте: очаг или место.
 fn hit_target(
     raid_rules: &RaidRules,
     books: &mut RaidBooks,
@@ -322,18 +313,17 @@ fn hit_target(
 ) {
     let RaidRules {
         blights: blight_rules,
-        lairs: lair_rules,
-        veins: vein_rules,
+        places: place_rules,
         ..
     } = raid_rules;
     let RaidBooks {
-        blights,
-        lairs,
-        veins,
-        ..
+        blights, places, ..
     } = books;
-    // Зачистка снимает очаг **целиком на полном успехе, а на неполном
-    // сбивает ступень** (§12.206). Провал не двигает ничего.
+    if !rule.does(Effect::Clear) || out.failed {
+        return;
+    }
+    // Зачистка снимает гекс **целиком на полном успехе, а на неполном — по
+    // `partial` породы**: обычно сбивает ступень (§12.206). Провал не двигает ничего.
     //
     // Новой арифметики здесь нет: читается та же `out.share`, которой
     // меряются добыча, известность, раны и репутация (инвариант 14), —
@@ -349,32 +339,16 @@ fn hit_target(
     // с соседнего гаража, а на освободившийся участок могло сесть
     // что-то другое. Снять чужой очаг «за компанию» значило бы отдать
     // игроку работу, которой он не делал.
-    if let (Some(kind), Some(spot)) = (rule.cleanses, mission.spot)
-        && !out.failed
-        && blights.at(spot).is_some_and(|b| b.def == kind)
-    {
-        if out.share >= 100 {
-            // Земля выжжена на круг роста этой породы (§12.323); корень
-            // уносит весь очаг, край — только свой гекс (§12.495).
-            let ward = blight_rules.0.get(kind).map_or(0, |b| b.grows);
-            blights.scorch(spot, ward);
-        } else {
-            blights.knock(spot);
-        }
-    }
-    // Логово (§12.552) — тем же чтением доли, что и очаг.
     if let Some(spot) = mission.spot
-        && rule.hunts
-        && !out.failed
+        && blights.at(spot).is_some_and(|b| rule.burns(b.def))
     {
-        crate::lairs::strike(lair_rules, lairs, spot, out.share);
+        blight_rules.strike(blights, spot, out.share);
     }
-    // Жила (§12.620) вырабатывается за один раз: чего отряд не вынес, осыпалось.
-    if let Some(spot) = mission.spot
-        && rule.digs()
-        && !out.failed
+    // Место (§12.631) — тем же чтением доли, что и очаг. Вид сверяем по доводу породы.
+    if let (Some(kind), Some(spot)) = (rule.place(), mission.spot)
+        && places.at(spot).is_some_and(|p| p.kind == kind)
     {
-        crate::veins::dig_out(vein_rules, veins, spot);
+        crate::places::strike(place_rules, places, spot, out.share);
     }
 }
 
@@ -407,7 +381,7 @@ fn move_on(
     for (item, n) in got {
         field.carry(item, n);
     }
-    field.rescued |= rule.rescue && !out.failed;
+    field.rescued |= rule.does(Effect::Free) && !out.failed;
     if field.back {
         let len = hex_len(field_rules.step(), mission.cut);
         field = field_way(&site_rules.2, len, &field, site_rules.1, 0).0;

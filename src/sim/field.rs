@@ -354,18 +354,17 @@ impl Sim {
         };
         // Ещё дома (§12.596) — открыто всё, что берут с базы.
         let at_home = self.at_home(mission_e);
-        if rule.home && !at_home || rule.auto || rule.alone.is_some() {
+        if rule.entrance() && !at_home || rule.auto || rule.alone.is_some() {
             return Err("story");
         }
-        if rule.nearby && !at_home {
+        if rule.nearby() && !at_home {
             return Err("base");
         }
         let Some((site, spot)) = aim_of(
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             asked,
         ) else {
@@ -384,7 +383,7 @@ impl Sim {
         let clear = if at_home {
             crate::sites::order_is_clear(sites, blights, &rule)
         } else {
-            rule.targeted() || crate::sites::site_is_clear(sites, blights, rule.site)
+            rule.targeted() || crate::sites::site_is_clear(sites, blights, rule.site())
         };
         let open = clear
             && rule.unlocked(
@@ -395,7 +394,7 @@ impl Sim {
             )
             && !self.raid_is_idle(def, &rule)
             && self.world.resource::<Standing>().covers(&rule.needs)
-            && !(rule.rescue && !self.has_captive());
+            && !(rule.for_captive() && !self.has_captive());
         if !open {
             return Err("closed");
         }
@@ -423,7 +422,7 @@ impl Sim {
         let pace = self.hex_pace(&cats);
         let (there, back) = self.order_legs(&rule, &cats, &field, site, spot, pace);
         let workers = self.workers_of(&cats, def, Some(there + back));
-        if rule.rescue && workers.len() < rule.squad {
+        if rule.for_captive() && workers.len() < rule.squad {
             return Err("few");
         }
         let traits = self.order_traits(&cats, &workers);
@@ -463,8 +462,8 @@ impl Sim {
     /// `from` пуст — идут от базы. Одно выражение на оба приказа, подсветку
     /// досягаемого и карточку «Дойти сюда» (инвариант 14).
     fn go_stop(&self, from: Option<(&Field, i32)>, to: Hex) -> Hex {
-        let lairs = self.world.resource::<Lairs>();
-        if lairs.at(to).is_none() {
+        let places = self.world.resource::<MapPlaces>();
+        if places.at(to).is_none() {
             return to;
         }
         let sites = self.world.resource::<SiteRules>();
@@ -475,7 +474,7 @@ impl Sim {
             }
             None => sites.2.route(sites.1, to),
         };
-        crate::lairs::stand_off(lairs, &way, to)
+        crate::places::stand_off(self.world.resource::<PlaceRules>(), places, &way, to)
     }
 
     /// Приказ отряду: идти на гекс и стоять (§12.498). Ещё не вышел — сборы
@@ -541,8 +540,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             asked,
         ) else {
@@ -1023,8 +1021,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             asked,
         )?;
@@ -1092,8 +1089,7 @@ impl Sim {
                     rules,
                     self.world.resource::<SiteRules>(),
                     self.world.resource::<Blights>(),
-                    self.world.resource::<Lairs>(),
-                    self.world.resource::<Veins>(),
+                    self.world.resource::<MapPlaces>(),
                     def,
                 )
                 .into_iter()

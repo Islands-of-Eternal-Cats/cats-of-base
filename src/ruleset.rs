@@ -60,12 +60,9 @@ pub(crate) struct Ruleset {
     /// (§12.198). Пусто = мир сам ничего не порождает.
     #[serde(default)]
     pub(crate) blights: Vec<BlightDef>,
-    /// Логова рейдеров (§12.552): ступени, стоянки и сроки. Пусто = логов нет.
+    /// Виды мест на карте штаба (§12.631): логова, жилы. Пусто = мест нет.
     #[serde(default)]
-    pub(crate) lairs: LairsDef,
-    /// Жилы металла (§12.620): породы, предел и паузы. Пусто = жил нет.
-    #[serde(default)]
-    pub(crate) veins: VeinsDef,
+    pub(crate) places: Vec<PlaceDef>,
     #[serde(default)]
     pub(crate) recruits: Vec<RecruitDef>,
     #[serde(default)]
@@ -714,11 +711,71 @@ impl SquadSize {
     }
 }
 
+/// Цель заказа (§12.632) — ровно одна, поэтому перечисление, а не набор флагов: заказ
+/// «и на участке, и на очаге» записать нельзя. В YAML — `{ kind: site, id: junkyard }`;
+/// в той же форме едет в палитру вида.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub(crate) enum TargetDef {
+    /// Места нет.
+    #[default]
+    None,
+    /// Участок карты (`sites:`): дорогу пишет он, а заражённый свои заказы закрывает
+    /// (§12.198).
+    Site(String),
+    /// Место вида (`places:`, §12.631); опасность, добыча, известность и доверие — по
+    /// его ступени.
+    Place(String),
+    /// Любой заражённый гекс (§12.495); сложность растёт со ступенью. С `id` — только
+    /// этой породы (`blights:`), без него — любой.
+    Blight(Option<String>),
+    /// Заросший вход базы, чем бы он ни зарос (§12.497): идут как к `Base`, ступень не в
+    /// счёт.
+    Entrance,
+    /// Пленный кот (§12.40): заказ есть, пока есть кого спасать, и ничем не закрыт.
+    Captive,
+    /// Окрестности базы (§12.349): без стола, места делят все вылазки.
+    Base,
+}
+
+impl TargetDef {
+    /// Участок, на котором стоит заказ; пусто — не на участке.
+    pub(crate) fn site(&self) -> &str {
+        match self {
+            TargetDef::Site(id) => id,
+            _ => "",
+        }
+    }
+
+    /// Вид места, за которым ходят; пусто — не за местом.
+    pub(crate) fn place(&self) -> &str {
+        match self {
+            TargetDef::Place(id) => id,
+            _ => "",
+        }
+    }
+}
+
+/// Последствие заказа (§12.632). Когда случается, решает оно само.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Effect {
+    /// Удача бьёт по цели: очаг выжжен или сбит на ступень, место снято или отброшено
+    /// (`settle::hit_target`). Без него цель остаётся стоять.
+    Clear,
+    /// Удача возвращает пленных домой (§12.40).
+    Free,
+    /// Провал оставляет одного кота в плену — если есть кому за ним сходить
+    /// (`settle::pick_captive`).
+    Capture,
+}
+
 /// Миссия — вылазка за пределы базы. Порядок записей `missions:` — индекс,
 /// который уходит в интерфейс и приходит обратно в команде запуска.
 ///
 /// Кого послать, рулсет не описывает — это выбор игрока (§12.23).
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MissionDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -734,6 +791,13 @@ pub(crate) struct MissionDef {
     /// хватает на минимум. Меньший состав платит за это сроком и долей — но
     /// платит, а не ждёт.
     pub(crate) squad: SquadSize,
+    /// Куда идут (§12.632). Не написана — заказ без места: такой ничем не закрывается.
+    #[serde(default)]
+    pub(crate) target: TargetDef,
+    /// Что будет с миром в конце работы (§12.632), сверх добычи, известности и
+    /// доверия. Пусто — ничего.
+    #[serde(default)]
+    pub(crate) effects: Vec<Effect>,
     /// Дорога до места и обратно, в тиках. **От состава не зависит** (§12.70):
     /// дорога — свойство места, а не отряда, и она же не даёт сроку схлопнуться
     /// в ноль на большой бригаде.
@@ -809,19 +873,8 @@ pub(crate) struct MissionDef {
     /// добычи, — порядок обхода детерминирован (§12.21).
     #[serde(default)]
     pub(crate) needs: BTreeMap<String, i32>,
-    /// Вылазка за своим (§12.40): идут не за добычей, а за котом, оставшимся в
-    /// плену после провала. Тот же переключатель, что `gate` у тайла и `force`
-    /// у предмета, и меняет он ровно два правила: заявку принимают, только пока
-    /// есть кого спасать, а успех **возвращает пленных** — вместо добычи или
-    /// вместе с ней, если рулсет её всё-таки задал.
-    ///
-    /// Своих пленных такая вылазка не оставляет никогда, даже провалившись:
-    /// иначе неудачное спасение плодило бы второго пленника, и база уходила бы
-    /// в спираль — тот же довод, по которому известность не убывает (§12.24).
-    #[serde(default)]
-    pub(crate) rescue: bool,
     /// Разведка (§12.113): заказ, на котором лишний кот — помеха. Тот же
-    /// переключатель-свойство, что `rescue` здесь и `gate` у тайла, и меняет он
+    /// переключатель-свойство, что `once` здесь и `gate` у тайла, и меняет он
     /// ровно две вещи в уже существующих выражениях: сила отряда считается по
     /// **лучшему**, а не суммой, а опасность **умножается на число лап**.
     ///
@@ -835,36 +888,6 @@ pub(crate) struct MissionDef {
     /// схлопнул бы механику.
     #[serde(default)]
     pub(crate) stealth: bool,
-    /// Участок, на котором стоит заказ (§12.198) — `id` записи `sites:`. Пусто =
-    /// заказ без места: так живёт вылазка за своим (идут за котом, а не в
-    /// точку) и так живут все синтетические схемы, у которых карты нет вовсе.
-    ///
-    /// Место — не украшение: заражённый участок **закрывает свои заказы**, и
-    /// это вся цена бездействия (§12.198). Заказ без места не закрывается
-    /// никогда.
-    #[serde(default)]
-    pub(crate) site: String,
-    /// Заказ на зачистку: какую породу очага он снимает (`id` записи
-    /// `blights:`). Пусто = обычный заказ.
-    ///
-    /// Такой заказ **не стоит на месте, а ходит по очагам**: он открыт на
-    /// каждом заражённом этой породой участке, и сложность его растёт со
-    /// ступенью. Поэтому `site` у него пуст, а куда идти — говорит игрок в
-    /// момент заявки: в этом и весь триаж (§12.198).
-    #[serde(default)]
-    pub(crate) cleanses: String,
-    /// Зачистка входа (§12.497): цель — только гекс базы, когда он зарос.
-    #[serde(default)]
-    pub(crate) home: bool,
-    /// Охота на логова (§12.552): идут на раскрытое логово из `lairs:`, а
-    /// опасность, добыча, известность и доверие — по его ступени. Свои числа у
-    /// заказа — для справочника, и они те же, что у первого логова.
-    #[serde(default)]
-    pub(crate) hunts: bool,
-    /// Разработка жил (§12.620): идут на жилу из `veins:`, а опасность и добыча — по
-    /// её породе. Свои числа у заказа — для справочника, те же, что у первой.
-    #[serde(default)]
-    pub(crate) digs: bool,
     /// Технология, без которой заказа нет (§12.260): `id` темы. Пусто — ворот
     /// нет. Игроку показывается `label` темы, а не этот ключ.
     #[serde(default)]
@@ -903,11 +926,6 @@ pub(crate) struct MissionDef {
     /// Ноль — не набирается: пустое место исчезает вместе с заказом.
     #[serde(default)]
     pub(crate) regrows: u32,
-    /// Заказ **у самой базы** (§12.349): участка у него нет, на карте штаба его
-    /// место — значок базы. Ходят на него как на любой заказ — одиночка или
-    /// отряд.
-    #[serde(default)]
-    pub(crate) nearby: bool,
     /// Заказ открывается постройкой (§12.349): `id` тайла, который обязан
     /// **когда-либо стоять** на базе (`BaseMap::ever`, монотонно, как у ворот
     /// тайла §12.220). Пусто — ворот нет. Свалка ждёт стол брифинга.
@@ -978,11 +996,66 @@ impl Ruleset {
             s.route = route;
         }
         for m in &mut self.missions {
-            if let Some(site) = self.sites.iter().find(|s| s.id == m.site)
+            if let Some(site) = self.sites.iter().find(|s| s.id == m.target.site())
                 && site.travel > 0
             {
                 m.travel = site.travel;
                 m.legs = Some(site.legs);
+            }
+        }
+        Ok(())
+    }
+
+    /// Заказы собраны без противоречий (§12.632): цель существует, а последствие ей
+    /// подходит. Ошибка контента обязана быть слышна: молча пропавшая цель сделала бы
+    /// заказ вечно открытым.
+    pub(crate) fn check_orders(&self) -> Result<(), String> {
+        for m in &self.missions {
+            let fail = |why: String| Err(format!("заказ «{}»: {why}", m.id));
+            let (known, id) = match &m.target {
+                TargetDef::Site(id) => (self.sites.iter().any(|x| x.id == *id), id.as_str()),
+                TargetDef::Place(id) => (self.places.iter().any(|x| x.id == *id), id.as_str()),
+                TargetDef::Blight(Some(id)) => {
+                    (self.blights.iter().any(|x| x.id == *id), id.as_str())
+                }
+                TargetDef::None
+                | TargetDef::Blight(None)
+                | TargetDef::Entrance
+                | TargetDef::Captive
+                | TargetDef::Base => (true, ""),
+            };
+            if !known {
+                return fail(format!("цели «{id}» нет"));
+            }
+            let does = |e| m.effects.contains(&e);
+            let clearable = matches!(
+                m.target,
+                TargetDef::Place(_) | TargetDef::Blight(_) | TargetDef::Entrance
+            );
+            if does(Effect::Clear) && !clearable {
+                return fail("`clear` снимать нечего".into());
+            }
+            // Плен обратим всегда (§12.40): за своим ходят, чтобы вернуть, и второго
+            // пленного там не оставляют.
+            if m.target == TargetDef::Captive && (!does(Effect::Free) || does(Effect::Capture)) {
+                return fail("за своим идут с `free` и без `capture`".into());
+            }
+        }
+        // Очаг умеет только расти (§12.633): порода, которую нечем снять, отнимала бы
+        // карту навсегда, а доползшая до базы — ещё и выход наружу.
+        let clears = |aim: &dyn Fn(&TargetDef) -> bool| {
+            (self.missions.iter()).any(|m| aim(&m.target) && m.effects.contains(&Effect::Clear))
+        };
+        for b in &self.blights {
+            let cure = |t: &TargetDef| match t {
+                TargetDef::Blight(id) => id.as_ref().is_none_or(|id| *id == b.id),
+                _ => false,
+            };
+            if !clears(&cure) {
+                return Err(format!("очаг «{}» нечем выжечь", b.id));
+            }
+            if b.spreads && !clears(&|t| *t == TargetDef::Entrance) {
+                return Err(format!("очаг «{}» зарастит вход, а расчистить нечем", b.id));
             }
         }
         Ok(())
@@ -1080,7 +1153,10 @@ pub(crate) struct SiteDef {
 /// Это **второй источник событий без инициатора** после таймлайна (§12.28), и
 /// разница между ними ровно одна: у события есть дата, а у очага — соседи.
 /// Расписание называет, **когда**, очаг — **куда**.
+///
+/// Чего в записи нет, того порода не умеет; опечатка в имени поля — ошибка разбора.
 #[derive(Debug, Deserialize, Clone, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct BlightDef {
     pub(crate) id: String,
     #[serde(default)]
@@ -1095,7 +1171,7 @@ pub(crate) struct BlightDef {
     #[serde(default)]
     pub(crate) stages: i32,
     /// Расползается ли с предельной ступени к соседям (§12.198). Тот же
-    /// переключатель-свойство, что `rescue` у заказа: `false` — угроза растёт,
+    /// переключатель-свойство, что `once` у заказа: `false` — угроза растёт,
     /// но остаётся дома, и картой её мерить незачем.
     #[serde(default)]
     pub(crate) spreads: bool,
@@ -1104,40 +1180,106 @@ pub(crate) struct BlightDef {
     /// Отсюда весь выбор игрока — ходить рано дёшево, поздно дорого.
     #[serde(default)]
     pub(crate) danger: i32,
+    /// Сколько тиков выжженный гекс не принимает заражение (§12.323). Ноль — очаг
+    /// вправе вернуться сразу.
+    #[serde(default)]
+    pub(crate) ward: u64,
+    /// Что с гексом делает неполная доля — тем же словом, что у места (§12.631).
+    #[serde(default)]
+    pub(crate) partial: PartialEnd,
+    /// Как очаг выглядит и каким словом зовётся — только для вида.
+    #[serde(default)]
+    pub(crate) look: BlightLookDef,
 }
 
-/// Логова рейдеров на карте штаба (§12.552).
+/// Подача породы очага (§12.633): ядро её не читает. Пустое слово вид заменяет общим.
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
-pub(crate) struct LairsDef {
-    /// Ступени снизу вверх; дозоры высылает только последняя.
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct BlightLookDef {
+    /// Цвет гексов, стрелки и участка под очагом.
+    pub(crate) tint: String,
+    /// Гекс-корень; живой край; край, отрезанный от корня.
+    pub(crate) root: String,
+    pub(crate) edge: String,
+    pub(crate) cut: String,
+    /// «через 240 …» — шагнёт на пустой гекс; на вход базы; на участок (за словом — имя).
+    pub(crate) creeps: String,
+    pub(crate) reaches: String,
+    pub(crate) spreads: String,
+    /// Почему закрыт заказ: очаг на входе; на участке (за словом — имя).
+    pub(crate) entrance: String,
+    pub(crate) closes: String,
+    /// Почему не взять заказ на эту породу: её нигде нет.
+    pub(crate) none: String,
+}
+
+/// Вид места на карте штаба (§12.631): логово, жила. Чего в записи нет, того вид не
+/// умеет; опечатка в имени поля — ошибка разбора, а не молчание.
+#[derive(Debug, Deserialize, Clone, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlaceDef {
+    pub(crate) id: String,
+    /// Имя места, у ступени которого своего нет.
+    pub(crate) label: String,
+    /// Ступени снизу вверх. Высылает новые только последняя, а места от сида
+    /// начинаются с первой.
+    pub(crate) ranks: Vec<PlaceRankDef>,
+    /// Стоянки, гексы: новое место садится туда, где отрядов дольше не было, при
+    /// равенстве — по порядку списка. Пусто — место выбирает сид по `ring` ступени.
     #[serde(default)]
-    pub(crate) ranks: Vec<LairRankDef>,
-    /// Возможные стоянки, гексы. Порядок решает ничью «где дольше не были».
+    pub(crate) spots: Vec<Hex>,
+    /// Место, с которым начинается партия: гекс и ступень. Раскрыто сразу.
     #[serde(default)]
-    pub(crate) camps: Vec<Hex>,
-    /// Логово, с которым начинается партия: гекс и ступень. Раскрыто сразу.
+    pub(crate) first: Option<PlaceSeedDef>,
+    /// Сколько мест появляется само, по одному за `lull`.
     #[serde(default)]
-    pub(crate) first: Option<LairSeedDef>,
-    /// Сколько логов стоит на карте разом.
-    #[serde(default)]
+    pub(crate) keeps: usize,
+    /// Сколько мест стоит на карте разом.
     pub(crate) max: usize,
     /// Тиков на ступень.
     #[serde(default)]
     pub(crate) grows: u64,
-    /// Тиков между дозорами предельной ступени.
+    /// Тиков между высылками предельной ступени. Нужны `spots`.
     #[serde(default)]
     pub(crate) sends: u64,
-    /// Тиков затишья после разгрома предельной ступени или последнего логова.
+    /// Тиков затишья: после снятого места (предельной ступени или когда на карте
+    /// меньше `keeps`) и между появившимися самими.
     #[serde(default)]
     pub(crate) lull: u64,
-    /// Доверие заказчика, с которого он раскрывает логова сам.
+    /// Доверие заказчика, с которого он раскрывает места сам.
     #[serde(default)]
     pub(crate) tips: i32,
+    /// Новое место — метка «?»: раскрывают отряд рядом, заказчик и последняя ступень.
+    #[serde(default)]
+    pub(crate) hidden: bool,
+    /// Просто дойти на гекс нельзя: отряд встаёт рядом (§12.554).
+    #[serde(default)]
+    pub(crate) guarded: bool,
+    /// Что с местом делает неполная доля.
+    #[serde(default)]
+    pub(crate) partial: PartialEnd,
+    /// Как место выглядит и каким словом зовётся — только для вида.
+    #[serde(default)]
+    pub(crate) look: PlaceLookDef,
 }
 
-/// Ступень логова (§12.552).
+/// Чем для места или гекса очага кончается неполная доля (§12.631). Провал не трогает их
+/// никогда.
+#[derive(Debug, Deserialize, Clone, Copy, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PartialEnd {
+    /// Снято, как и полной долей: чего отряд не вынес, пропало.
+    #[default]
+    Gone,
+    /// Сбита ступень, но не ниже первой.
+    Rank,
+}
+
+/// Ступень вида мест (§12.631).
 #[derive(Debug, Deserialize, Clone, Serialize)]
-pub(crate) struct LairRankDef {
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlaceRankDef {
+    #[serde(default)]
     pub(crate) label: String,
     pub(crate) danger: i32,
     #[serde(default)]
@@ -1146,39 +1288,50 @@ pub(crate) struct LairRankDef {
     pub(crate) fame: i32,
     #[serde(default)]
     pub(crate) standing: i32,
+    /// Кольцо вокруг базы, `[ближний, дальний]` край в гексах; нужно виду без `spots`.
+    #[serde(default)]
+    pub(crate) ring: [i32; 2],
+    /// Доля в жребии: чем меньше, тем реже.
+    #[serde(default)]
+    pub(crate) weight: u64,
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
-pub(crate) struct LairSeedDef {
+pub(crate) struct PlaceSeedDef {
     pub(crate) at: Hex,
     pub(crate) rank: i32,
 }
 
-/// Жилы на карте штаба (§12.620).
+/// Подача вида мест (§12.631): ядро её не читает. Пустое слово вид заменяет общим.
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
-pub(crate) struct VeinsDef {
-    /// Породы от безопасной к опасной; первая ложится первой.
-    #[serde(default)]
-    pub(crate) kinds: Vec<VeinKindDef>,
-    /// Сколько жил лежит на карте разом.
-    #[serde(default)]
-    pub(crate) max: usize,
-    /// Тиков от находки или выработки до следующей жилы.
-    #[serde(default)]
-    pub(crate) lull: u64,
-}
-
-/// Порода жилы (§12.620).
-#[derive(Debug, Deserialize, Clone, Serialize)]
-pub(crate) struct VeinKindDef {
-    pub(crate) label: String,
-    pub(crate) danger: i32,
-    #[serde(default)]
-    pub(crate) loot: BTreeMap<String, i32>,
-    /// Кольцо вокруг базы, `[ближний, дальний]` край в гексах.
-    pub(crate) ring: [i32; 2],
-    /// Доля в жребии: чем меньше, тем реже.
-    pub(crate) weight: u64,
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct PlaceLookDef {
+    /// Глиф из `SITE_GLYPHS`; пусто — общий.
+    pub(crate) glyph: String,
+    /// Цвет; пусто — цвет первого предмета добычи.
+    pub(crate) tint: String,
+    /// Добычу называем сразу: имя места её уже выдало, и «??» нечего прятать.
+    pub(crate) named: bool,
+    /// Метка нераскрытого места.
+    pub(crate) unknown: String,
+    /// Новость: место появилось; раскрыто отрядом; названо заказчиком («Полиция …»);
+    /// доросло до последней ступени.
+    pub(crate) seen: String,
+    pub(crate) found: String,
+    pub(crate) tipped: String,
+    pub(crate) grown: String,
+    /// Гекс зарос; отряд на месте.
+    pub(crate) held: String,
+    pub(crate) busy: String,
+    /// «через 2 дня …» — вышлет новое.
+    pub(crate) sends: String,
+    /// Не высылает: мест уже предел (за словом — сколько); садиться негде.
+    pub(crate) full: String,
+    pub(crate) cramped: String,
+    /// Карта пуста, идёт затишье (за словом — срок).
+    pub(crate) lull: String,
+    /// Почему заказ не взять: мест нет.
+    pub(crate) none: String,
 }
 
 /// Кандидат на найм. Коты уникальны (§4.2), поэтому это не «юнит такого-то

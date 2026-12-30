@@ -275,7 +275,7 @@ fn named_types(body: &[String], is_enum: bool) -> BTreeSet<String> {
 /// Сторож состава (`every_component_is_either_saved_or_skipped`) не видит
 /// переименованного поля, а разбор снимка такое поле прощает. Здесь от
 /// `SaveFile` обходятся **все типы, до которых он дотягивается**, вместе с
-/// `Lairs` и `AutoSquad` из компонентов: они едут в файл как есть. Отпечаток
+/// `MapPlaces` и `AutoSquad` из компонентов: они едут в файл как есть. Отпечаток
 /// берётся с имён и типов полей и с атрибутов serde; комментарии его не двигают.
 ///
 /// Незнакомый тип роняет тест, а не пропускается: иначе новый DTO в другом
@@ -304,7 +304,7 @@ fn the_save_shape_matches_its_format() {
         shape.insert(name, body.concat());
     }
     // Обход дошёл и до вложенных записей, и до типов из чужих модулей.
-    for name in ["EntityDto", "FieldDto", "Lair", "AutoSquad", "Hex"] {
+    for name in ["EntityDto", "FieldDto", "MapPlace", "AutoSquad", "Hex"] {
         assert!(shape.contains_key(name), "сторож не дошёл до `{name}`");
     }
 

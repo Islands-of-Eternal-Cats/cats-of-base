@@ -31,8 +31,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
         );
         RaidGates {
@@ -55,7 +54,7 @@ impl Sim {
             //
             // Третий такой заказ — однократный (§12.260): урок, пройденный
             // успехом (журнал `Raids`), больше не существует.
-            possible: (!rule.rescue || self.has_captive())
+            possible: (!rule.for_captive() || self.has_captive())
                 && (!rule.targeted() || !targets.is_empty())
                 && !self.raid_is_idle(def, &rule),
             // Место заказа не заражено (§12.198). Только про заказ **со своим

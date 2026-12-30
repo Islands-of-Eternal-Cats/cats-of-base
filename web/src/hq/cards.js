@@ -52,18 +52,26 @@ import {
 } from "./raids.js";
 import { isSpare } from "./pick.js";
 import {
+  blightIndexOf,
+  blightWord,
   cellOf,
   entranceLabel,
   entranceOvergrown,
+  entranceWord,
+  forCaptive,
   goAim,
+  nearBase,
+  onBlight,
   openOrders,
   pickedPlace,
   pickedTarget,
   placeAt,
+  placeKindOf,
   raidHere,
   rankedDef,
   sameHex,
   siteWhy,
+  targetId,
   targetLabel,
 } from "./places.js";
 import {
@@ -116,24 +124,22 @@ const RAID_WHY = {
   trust: ({ def }) => trustGap(def.needs) ?? "заказчик вам не доверяет",
   // Заросший вход закрывает все уходы (§12.497): чинит его «Расчистить вход».
   blight: ({ def }) =>
-    entranceOvergrown() || !def.site
-      ? `вход зарос — сначала «${esc(entranceLabel())}»`
-      : `участок заражён: ${esc(siteWhy(def.site))}`,
+    entranceOvergrown() || !targetId(def, "site")
+      ? `${esc(entranceWord())} — сначала «${esc(entranceLabel())}»`
+      : esc(siteWhy(targetId(def, "site"))),
   // Тег один на известность и технологию: ворота у них общие (§12.260).
   fame: ({ def }) =>
     fame < (def.requires ?? 0)
       ? `нужна известность ${def.requires}, у базы ${fame}`
       : "заказ ещё не открыт",
   none: ({ def }) =>
-    def.cleanses
-      ? "нигде не горит — тушить нечего"
-      : def.hunts
-        ? "логов на карте не видно"
-        : def.digs
-          ? "жил на карте нет"
-          : def.rescue
-            ? "все дома — спасать некого"
-            : "сейчас там брать нечего",
+    onBlight(def)
+      ? blightWord(blightIndexOf(def), "none")
+      : targetId(def, "place")
+        ? placeKindOf(def)?.look?.none || "на карте таких мест нет"
+        : forCaptive(def)
+          ? "все дома — спасать некого"
+          : "сейчас там брать нечего",
   busy: ({ i, node }) => {
     const m = missionsOut.find((m) => missionHolds(m, node.x, node.y));
     if (!m) return "отряд занят";
@@ -345,10 +351,10 @@ function goCrewHtml(go, node) {
   });
 }
 
-// Зачем идти на гекс (§12.565): к следу рейдеров и на «?» — на разведку.
+// Зачем идти на гекс (§12.565): к нераскрытому месту и на «?» — на разведку.
 function goTitle(aim) {
-  const { lair, site } = placeAt(aim);
-  if (lair && !lair.known) return "Подойти и разведать";
+  const { place, site } = placeAt(aim);
+  if (place && !place.known) return "Подойти и разведать";
   return sites[site]?.met === false ? "Дойти и разведать" : "Дойти сюда";
 }
 
@@ -717,8 +723,11 @@ export function syncRaidCards(chosen, node) {
 function missionLoot({ i, def, take, sent = false, ...t }) {
   const share = t.lootShare ?? t.share;
   const counts = take?.loot;
-  if (def.rescue) {
-    return { loot: captives.map(esc).join(", "), gather: "" };
+  // Кого вернут (§12.632, `free`), стоит в добыче — перед вещами, если есть и они.
+  if (def.effects?.includes("free")) {
+    const rest = missionLoot({ ...t, i, def: { ...def, effects: [] }, take, sent });
+    const freed = captives.map(esc).join(", ");
+    return { ...rest, loot: [freed, rest.loot].filter(Boolean).join(" ") };
   }
   // Круг пола словами (§12.406): дошёл заказ до круга — не «▤ 1», а «обычно
   // ▤ 1 иногда ⚙ 1». Какая порция следующая, не говорим намеренно: игроку
@@ -754,9 +763,9 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   const depleting = (def.yields ?? []).length || (def.floor ?? []).length;
   const reserve = raids[i]?.reserve;
   const named = reserve && !sent ? reserve.portion : counts;
-  // Логово идущей вылазки (§12.552) — по его ступени, её знает ядро.
+  // Место идущей вылазки (§12.631) — по его ступени, её знает ядро.
   const all =
-    depleting || reserve || ((def.hunts || def.digs) && sent)
+    depleting || reserve || (targetId(def, "place") && sent)
       ? (named ?? [])
           .filter(([, n]) => !reserve || n > 0)
           .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
@@ -783,8 +792,8 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   };
   const plain = all.filter(([id]) => !collected(id));
   const gathered = all.filter(([id]) => collected(id));
-  // Металл жилы назван её именем (§12.620): прятать его за «??» нечего.
-  const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), !def.digs);
+  // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
+  const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), !placeKindOf(def)?.look?.named);
   // Образцы — своей строкой (§12.264): ради них заказы и ходят в поле с
   // прибором, и в общей добыче фишка терялась среди лома. Недобор — долей
   // сбора при числе (§12.267; считает ядро, `gather`).
@@ -865,7 +874,7 @@ function taskCard(t, rest) {
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, def.rescue && !t.failed ? 100 : t.share)
+        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : t.share)
         : "",
     facts: [
       def && strengthFact(t),
@@ -893,8 +902,9 @@ function taskCard(t, rest) {
 
 // Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).
 function orderTitle({ def, spot }) {
-  // Имя жилы (§12.620) уже стоит над названием, и оно длиннее самого слова «жила».
-  const target = def.hunts ? targetLabel(spot) : "";
+  // Имя места уже стоит над названием; здесь его повторяет только ступень, которая
+  // меняется, — «Логово рейдеров: схрон».
+  const target = placeKindOf(def)?.grows > 0 ? targetLabel(spot) : "";
   const name =
     esc(def.label || def.id || "Вылазка") +
     (target ? `: ${esc(target.toLowerCase())}` : "");
@@ -917,8 +927,8 @@ function strengthFact({ def, spot, blank, force, danger, base, guide, forceTip }
     ? [`${statGlyph("force")}Сила`, `нужно ${danger}`]
     : forceFact(force, danger, base, guide);
   // У очага сложность — от ступени гекса (§12.495).
-  const cell = def.hunts || def.digs ? null : cellOf(spot);
-  if (cell) row[2] = `${cell.root ? "корень" : "край"} очага, ступень ${cell.stage}`;
+  const cell = targetId(def, "place") ? null : cellOf(spot);
+  if (cell) row[2] = `${blightWord(cell.blight, cell.root ? "root" : "edge")}, ступень ${cell.stage}`;
   if (forceTip) row[3] = forceTip;
   return row;
 }
@@ -961,7 +971,7 @@ function raidCard(i, node) {
     : cast.work;
   const roadSpan = blank ? 0 : cast.road;
   const linked = !blank && cast.boost > 0;
-  const link = live || blank || def.nearby || linked ? "" : linkSourceOf(node);
+  const link = live || blank || nearBase(def) || linked ? "" : linkSourceOf(node);
   // Надбавку приборов меряют в очках, а не в тиках.
   const extra = terms ? o.points - (def.work ?? 0) : 0;
   const workNotes = [
@@ -1016,7 +1026,7 @@ function raidCard(i, node) {
       ? ""
       : `<button class="tool raid-icon raid-auto"` +
         ` data-key="auto${i}@${ax},${ay}" data-def="${i}" data-x="${ax}" data-y="${ay}"` +
-        ` data-tip="Повторять этим отрядом: ходят сами, как только все готовы${def.nearby ? "" : ", и стол держат за собой"}">↻</button>`;
+        ` data-tip="Повторять этим отрядом: ходят сами, как только все готовы${nearBase(def) ? "" : ", и стол держат за собой"}">↻</button>`;
   return taskCard(
     {
       i,
@@ -1027,7 +1037,7 @@ function raidCard(i, node) {
       failed,
       force,
       danger,
-      base: def.hunts || def.digs || !hit ? (def.danger ?? 0) : danger,
+      base: targetId(def, "place") || !hit ? (def.danger ?? 0) : danger,
       guide: live ? fm.guide : g.guide,
       forceTip:
         !blank && !live && !hit && next !== force

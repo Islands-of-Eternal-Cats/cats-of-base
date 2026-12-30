@@ -294,7 +294,7 @@ fn the_shipped_ruleset_lets_one_cat_come_for_its_own() {
     let sim = opened(Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет"));
     let rules = sim.world.resource::<MissionRules>();
     assert!(
-        rules.0.iter().any(|r| r.rescue && r.squad <= 1),
+        rules.0.iter().any(|r| r.for_captive() && r.squad <= 1),
         "за своим не может пойти один — без стола плен необратим",
     );
 }

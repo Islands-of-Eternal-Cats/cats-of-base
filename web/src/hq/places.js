@@ -1,16 +1,15 @@
-// Место на карте штаба: участок, заражённый гекс, логово, База — и что там есть.
+// Место на карте штаба: участок, заражённый гекс, место из `places:`, База — и что там есть.
 
 import {
   blightArea,
   blightCells,
-  lairLull,
-  lairs,
   lastSnap,
+  mapPlaces,
   meta,
   missionsOut,
+  placeLulls,
   raids,
   sites,
-  veins,
 } from "../state.js";
 import { cardNode, pickedHex, raidDone, raidShared } from "./state.js";
 import {
@@ -33,8 +32,26 @@ import { missionLabel } from "../labels.js";
 // экземпляр этой арифметики в JS однажды покажет стрелку не туда, куда сядет
 // очаг, — тот же довод, что у `MissionSnap::phase` (§12.168).
 
-// Индекс участка по имени из рулсета. Имена ходят только в палитре: у заказа в
-// `meta.missions[i].site` лежит строка, а всё остальное считается индексом.
+// Цель заказа из палитры (§12.632): `target: { kind, id }`. Здесь — `id` цели нужного
+// вида или пусто.
+export const targetId = (def, kind) =>
+  def?.target?.kind === kind ? (def.target.id ?? "") : "";
+
+// Идут ли на очаг (§12.633); на какой, решает ядро (`RaidSnap::targets`).
+export const onBlight = (def) =>
+  ["blight", "entrance"].includes(def?.target?.kind);
+
+const onEntrance = (def) => def?.target?.kind === "entrance";
+
+// Идут за пленным (§12.40).
+export const forCaptive = (def) => def?.target?.kind === "captive";
+
+// Заказ у самой базы. Зеркало `MissionRule::nearby`.
+export const nearBase = (def) =>
+  ["base", "entrance"].includes(def?.target?.kind);
+
+// Индекс участка по имени из рулсета. Имена ходят только в палитре: у цели заказа
+// лежит строка, а всё остальное считается индексом.
 export function siteIndexOf(id) {
   if (!id) return -1;
   return (meta?.sites ?? []).findIndex((s) => s.id === id);
@@ -50,6 +67,31 @@ function blightLabel(i) {
   return b ? b.label || b.id : "";
 }
 
+// Слова очага (§12.633): у породы свои (`look` в палитре), пустое — общее отсюда.
+// Ветки по имени породы здесь не заводить.
+const BLIGHT_WORDS = {
+  root: "корень очага",
+  edge: "край очага",
+  cut: "край без корня — угасает",
+  creeps: "очаг расползётся на соседний гекс",
+  reaches: "очаг зарастит вход базы",
+  spreads: "расползётся на",
+  entrance: "вход зарос",
+  closes: "участок заражён:",
+  none: "нигде не горит — тушить нечего",
+};
+export const blightWord = (kind, word) =>
+  meta?.blights?.[kind]?.look?.[word] || BLIGHT_WORDS[word];
+
+export const blightTint = (kind) =>
+  meta?.blights?.[kind]?.look?.tint || "#f07c70";
+
+// Порода, за которой ходит заказ; `-1` — любая.
+export const blightIndexOf = (def) =>
+  (meta?.blights ?? []).findIndex((b) => b.id === targetId(def, "blight"));
+
+const upFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
 // Что на участке — одной строкой: порода и ступень. Ступень называется всегда,
 // в том числе первая: «Биозаражение» без числа не отвечает на «насколько
 // поздно», а это и есть цена промедления (§12.198).
@@ -63,7 +105,7 @@ function blightWords(i) {
 export function siteWhy(id) {
   const i = siteIndexOf(id);
   const what = blightWords(i);
-  return `${siteLabel(i)}${what ? ` — ${what}` : ""}`;
+  return `${blightWord(sites[i]?.blight, "closes")} ${siteLabel(i)}${what ? ` — ${what}` : ""}`;
 }
 
 // Прогноз участка словом. Тег считает ядро, здесь только называем: «grow» —
@@ -76,14 +118,14 @@ function stepWords(i) {
   if (st.step === "held") return "дальше некуда — расти и ползти некуда";
   if (st.step === "spread") {
     const names = (st.step_to ?? []).map((j) => `«${siteLabel(j)}»`).join(", ");
-    return `через ${st.step_in} расползётся на ${names}`;
+    return `через ${st.step_in} ${blightWord(st.blight, "spreads")} ${names}`;
   }
   if (st.step === "creep") {
     // Следующий гекс — сама база (§12.497): это не «соседний гекс», а вход.
     const to = st.step_path?.[1];
     if (sameHex(to, homeHex()))
-      return `через ${st.step_in} очаг зарастит вход базы`;
-    return `через ${st.step_in} очаг расползётся на соседний гекс`;
+      return `через ${st.step_in} ${blightWord(st.blight, "reaches")}`;
+    return `через ${st.step_in} ${blightWord(st.blight, "creeps")}`;
   }
   return `через ${st.step_in} станет ступенью ${st.stage + 1}`;
 }
@@ -92,33 +134,29 @@ export const homeHex = () => meta?.outskirts?.home ?? [0, 0];
 
 export const sameHex = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
 
-// Что стоит на гексе. **Место на карте — это гекс** (§12.583): участок, логово,
+// Что стоит на гексе. **Место на карте — это гекс** (§12.583): участок, логово, жила,
 // очаг, База и пустой гекс отличаются только тем, что здесь нашлось. Выбор,
 // подсказка, заказы и занятость спрашивают место отсюда, а не по его виду.
-// `code` — ключ цели для зачистки и логова; у «?» его нет: цели там ещё нет.
+// `code` — ключ цели для зачистки и места (`place`, §12.631); у «?» его нет: цели там ещё нет.
 export function placeAt(hex) {
   if (!hex) return null;
   const at = (o) => sameHex(o.at, hex);
   const home = sameHex(hex, homeHex());
   const site = home ? -1 : (meta?.sites ?? []).findIndex(at);
   const cell = home ? null : (blightCells.find(at) ?? null);
-  const lair = home ? null : (shownLairs().find(at) ?? null);
-  const vein = home ? null : (veins.find(at) ?? null);
+  const place = home ? null : (shownPlaces().find(at) ?? null);
   const code =
     sites[site]?.code ??
     cell?.code ??
-    vein?.code ??
-    (lair?.known ? lair.code : -1);
-  return { hex, home, site, cell, lair, vein, code };
+    (place?.known ? place.code : -1);
+  return { hex, home, site, cell, place, code };
 }
 
 // Гекс по ключу цели; `null` — цели на карте уже нет.
 export function hexOfCode(code) {
   if (!(code >= 0)) return null;
   const site = sites.findIndex((st) => st.code === code);
-  return (
-    (lairAt(code) ?? veinAt(code) ?? cellOf(code))?.at ?? meta?.sites?.[site]?.at ?? null
-  );
+  return (mapPlaceAt(code) ?? cellOf(code))?.at ?? meta?.sites?.[site]?.at ?? null;
 }
 
 // Выбранный гекс, на котором дела нет: туда можно только дойти (§12.565) —
@@ -134,8 +172,9 @@ export function goAim() {
 export function hexOfRaid(i) {
   const m = meta?.missions?.[i];
   if (!m) return null;
-  if (m.nearby || m.home) return homeHex();
-  if (m.site) return meta?.sites?.[siteIndexOf(m.site)]?.at ?? null;
+  if (nearBase(m)) return homeHex();
+  const site = targetId(m, "site");
+  if (site) return meta?.sites?.[siteIndexOf(site)]?.at ?? null;
   return aimedRaid(i) ? hexOfCode(raids[i]?.targets?.[0] ?? -1) : null;
 }
 
@@ -145,9 +184,9 @@ export function raidHere(i, hex, trip = null) {
   const m = meta?.missions?.[i];
   const p = placeAt(hex);
   if (!m || !p) return false;
-  if (m.nearby) return p.home && !(trip?.field && trip.away);
-  if (m.home) return p.home;
-  if (m.site) return p.site >= 0 && siteIndexOf(m.site) === p.site;
+  if (nearBase(m)) return p.home && !(trip?.field && trip.away);
+  const site = targetId(m, "site");
+  if (site) return p.site >= 0 && siteIndexOf(site) === p.site;
   // Цели считает **ядро** (`RaidSnap::targets`, инвариант 14).
   if (aimedRaid(i))
     return p.code >= 0 && (raids[i]?.targets ?? []).includes(p.code);
@@ -170,7 +209,7 @@ export function tripAt(m, hex) {
   // Отработали и ушли: на месте их нет, а заказ свободен (§12.563).
   if (raidDone(m)) return false;
   const def = meta?.missions?.[m.def];
-  if (p.home) return !!(def?.nearby || def?.home);
+  if (p.home) return nearBase(def);
   if (p.site >= 0) return m.site === p.site;
   return p.code >= 0 && m.spot === p.code;
 }
@@ -204,7 +243,7 @@ export function openOrders(hex, node, trip) {
 // сделает Shift, пока есть кому идти (§12.560).
 export function placeTip(hex) {
   const p = placeAt(hex);
-  const words = p.site < 0 && !p.lair && !p.vein ? cellWords(p.cell) : "";
+  const words = p.site < 0 && !p.place ? cellWords(p.cell) : "";
   return [words, rushTip(p)].filter(Boolean).join(" · ");
 }
 
@@ -235,12 +274,18 @@ export function siteBusy(i) {
 
 // Зарос ли вход (§12.497): гекс базы в области очагов, которую считает ядро.
 export function entranceOvergrown() {
-  return blightArea.some((c) => sameHex(c, homeHex()));
+  return blightArea.some(([at]) => sameHex(at, homeHex()));
+}
+
+// Чем он зарос — словом породы.
+export function entranceWord() {
+  const kind = blightArea.find(([at]) => sameHex(at, homeHex()))?.[1];
+  return blightWord(kind, "entrance");
 }
 
 // Имя заказа на заросший вход (§12.497) — из палитры, а не строкой в коде.
 export function entranceLabel() {
-  return (meta?.missions ?? []).find((m) => m.home)?.label ?? "Расчистить вход";
+  return (meta?.missions ?? []).find(onEntrance)?.label ?? "Расчистить вход";
 }
 
 // Цель зачистки, выбранная игроком на карте (§12.199): выбранный участок, если
@@ -258,94 +303,113 @@ function targetAt(def, hex) {
   const targets = raids[def]?.targets ?? [];
   // Зачистка входа (§12.497): цель у неё одна — гекс базы, и выбирать её на
   // карте незачем: заказ стоит у самой базы.
-  if (meta?.missions?.[def]?.home) return targets[0] ?? null;
+  if (onEntrance(meta?.missions?.[def])) return targets[0] ?? null;
   const at = placeAt(hex)?.code ?? -1;
   return targets.includes(at) ? at : null;
 }
 
-// Заказ на логова — из палитры; `-1` — в рулсете его нет.
-export function huntDef() {
-  return (meta?.missions ?? []).findIndex((m) => m.hunts);
+// --- места из `places:` (§12.631) ---------------------------------------------
+//
+// Чем вид отличается, говорит палитра (`meta.places`), слова — её `look`; пустое слово
+// заменяет общее. Ветки по имени вида здесь не заводить.
+
+const lookOf = (p) => meta?.places?.[p.kind]?.look ?? {};
+
+// Вид места, за которым ходит заказ; `null` — заказ не про места.
+export function placeKindOf(def) {
+  const id = targetId(def, "place");
+  return (id && meta?.places?.find((k) => k.id === id)) || null;
 }
 
-// Логова, которые уже показываем: до открытия заказа известностью карта о
-// рейдерах молчит — брать их ещё не с кем.
-export function shownLairs() {
-  return raids[huntDef()]?.unlocked ? lairs : [];
+// Заказ, которым берут места вида; `-1` — такого нет.
+export function placeOrder(kind) {
+  const id = meta?.places?.[kind]?.id;
+  return (meta?.missions ?? []).findIndex((m) => id && targetId(m, "place") === id);
 }
 
-export function lairAt(code) {
-  return shownLairs().find((l) => l.code === code) ?? null;
+// Места, которые уже показываем: до открытия заказа карта о них молчит — брать их ещё
+// не с кем.
+export function shownPlaces() {
+  return mapPlaces.filter((p) => raids[placeOrder(p.kind)]?.unlocked);
 }
 
-function lairRank(rank) {
-  return meta?.lairs?.ranks?.[rank - 1] ?? null;
+// Место по ключу цели; `null` — его здесь нет.
+function mapPlaceAt(code) {
+  return shownPlaces().find((p) => p.code === code) ?? null;
 }
 
-export function lairLabel(l) {
-  return l.known ? (lairRank(l.rank)?.label ?? "Логово") : "Видели рейдеров";
+// Место, о котором говорит новость (`PlaceSnap::slot`).
+export function placeOfNews(slot) {
+  return shownPlaces().find((p) => p.slot === slot) ?? null;
 }
 
-// Жила по ключу цели (§12.620); `null` — её здесь нет.
-export function veinAt(code) {
-  return veins.find((v) => v.code === code) ?? null;
+export function placeLabel(p) {
+  const kind = meta?.places?.[p.kind];
+  if (!p.known) return kind?.look?.unknown || "Неизвестно что";
+  return kind?.ranks?.[p.rank - 1]?.label || kind?.label || "Место";
 }
 
-export function veinLabel(v) {
-  return meta?.veins?.kinds?.[v.kind]?.label ?? "Жила";
-}
-
-// Имя того, на что идёт заказ с целью на гексе: логово или жила; пусто — ни то,
-// ни другое.
+// Имя места, на которое идёт заказ; пусто — места там нет.
 export function targetLabel(code) {
-  const l = lairAt(code);
-  const v = veinAt(code);
-  return l ? lairLabel(l) : v ? veinLabel(v) : "";
+  const p = mapPlaceAt(code);
+  return p ? placeLabel(p) : "";
 }
 
-// Стоянка логова в палитре: по ней помечена новость «видели рейдеров».
-export function lairCamp(l) {
-  return (meta?.lairs?.camps ?? []).findIndex((c) => sameHex(c, l.at));
-}
+// Имя на карте называет ступень, только если она меняется.
+export const placeRankLine = (p) =>
+  meta?.places?.[p.kind]?.grows > 0 ? `ступень ${p.rank}` : "";
 
-// Что логово сделает дальше — словом; шаг и срок считает ядро
-// (`LairSnap::step`, `step_in`).
-function lairStepWords(l) {
-  if (l.held) return "гекс зарос: логово замерло, пока его не выжгут";
+// Что место сделает дальше — словом; шаг и срок считает ядро (`PlaceSnap::step`,
+// `step_in`).
+function placeStepWords(p) {
+  const kind = meta?.places?.[p.kind] ?? {};
+  const look = lookOf(p);
+  if (p.held) return look.held || "гекс зарос: сперва его надо выжечь";
+  if (!(kind.grows > 0) && !(kind.sends > 0)) return "";
   if (
     missionsOut.some(
-      (m) => m.def === huntDef() && m.spot === l.code && m.phase === "work",
+      (m) => m.def === placeOrder(p.kind) && m.spot === p.code && m.phase === "work",
     )
   )
-    return "отряд уже на месте — логово не растёт";
-  if (l.step === "grow") {
-    const next = lairRank(l.rank + 1)?.label;
-    return `через ${spanText(l.step_in)} ${next ? `станет: ${next}` : "вырастет"}`;
+    return look.busy || "отряд уже на месте";
+  if (p.step === "grow") {
+    const next = kind.ranks?.[p.rank]?.label;
+    return `через ${spanText(p.step_in)} ${next ? `станет: ${next}` : "вырастет"}`;
   }
-  if (l.step === "send") return `через ${spanText(l.step_in)} вышлет новый дозор`;
-  // Часы стоят по одной из двух причин, и обе чинит разгром (§12.53).
-  return lairs.length >= (meta?.lairs?.max ?? 0)
-    ? `новых дозоров не высылает: логов на карте уже ${lairs.length}`
-    : "новых дозоров не высылает: садиться им негде";
+  if (p.step === "send")
+    return `через ${spanText(p.step_in)} ${look.sends || "появится ещё одно"}`;
+  if (!(kind.sends > 0)) return "";
+  // Часы стоят по одной из двух причин, и обе чинит взятое место (§12.53).
+  const n = mapPlaces.filter((o) => o.kind === p.kind).length;
+  return n >= (kind.max ?? 0)
+    ? `${look.full || "новых не будет: на карте уже"} ${n}`
+    : look.cramped || "новых не будет: места на карте нет";
 }
 
-// Затишье (§12.552): пустая от рейдеров карта иначе читалась бы как «больше их
-// не будет». Пока логова стоят, срок уже назван у лагеря.
+// Затишье (§12.552): пустая карта иначе читалась бы как «больше их не будет». Пока
+// места стоят, срок уже назван у них. Вид без слова `lull` молчит.
 function lullLine() {
-  return !shownLairs().length && lairLull > 0 && raids[huntDef()]?.unlocked
-    ? `рейдеров не видно: затишье ещё ${spanText(lairLull)}`
-    : "";
+  const shown = shownPlaces();
+  return (meta?.places ?? [])
+    .map((kind, i) =>
+      kind.look?.lull &&
+      placeLulls[i] > 0 &&
+      raids[placeOrder(i)]?.unlocked &&
+      !shown.some((p) => p.kind === i)
+        ? `${kind.look.lull} ${spanText(placeLulls[i])}`
+        : "",
+    )
+    .filter(Boolean)
+    .join(" · ");
 }
 
-// Заказ глазами цели: у логова сложность, добыча и награда — по ступени, у жилы
-// сложность и добыча — по породе, как в `lairs::ranked`; исход и сроки по-прежнему считает ядро.
+// Заказ глазами цели: сложность, добыча и награда места — по его ступени, как в
+// `places::ranked`; исход и сроки по-прежнему считает ядро.
 export function rankedDef(i, spot) {
   const def = (meta.missions ?? [])[i] ?? {};
-  const v = def.digs && spot != null ? veinAt(spot) : null;
-  const kind = v && meta?.veins?.kinds?.[v.kind];
-  if (kind) return { ...def, danger: kind.danger, loot: kind.loot };
-  const l = def.hunts && spot != null ? lairAt(spot) : null;
-  const rank = l?.known ? lairRank(l.rank) : null;
+  const kind = placeKindOf(def);
+  const p = kind && spot != null ? mapPlaceAt(spot) : null;
+  const rank = p?.known ? kind.ranks?.[p.rank - 1] : null;
   if (!rank) return def;
   const { danger, loot, fame, standing } = rank;
   return { ...def, danger, loot, fame, standing };
@@ -359,11 +423,7 @@ export function cellOf(code) {
 // Гекс очага словом (§12.495): корень или край, ступень, отрезан ли.
 export function cellWords(c) {
   if (!c) return "";
-  const kind = c.root
-    ? "корень очага"
-    : c.cut
-      ? "край без корня — угасает"
-      : "край очага";
+  const kind = blightWord(c.blight, c.root ? "root" : c.cut ? "cut" : "edge");
   return `${blightLabel(c.blight)} · ${kind} · ступень ${c.stage}`;
 }
 
@@ -406,28 +466,23 @@ export function siteLine(i) {
 export function pickedPlace() {
   const p = placeAt(pickedHex);
   if (!p) return null;
-  const { site, lair, vein, cell } = p;
+  const { site, place, cell } = p;
   if (p.home)
     return {
       name: "База",
-      about: entranceOvergrown() ? `вход зарос — «${entranceLabel()}»` : "",
+      about: entranceOvergrown() ? `${entranceWord()} — «${entranceLabel()}»` : "",
       tip: lullLine(),
     };
   if (site >= 0)
     return sites[site]?.met === false
       ? { name: "Неизвестное место", about: "" }
       : { name: siteLabel(site), about: siteAbout(site) };
-  if (lair)
+  if (place)
     return {
-      name: lairLabel(lair),
-      about: lair.known ? lairStepWords(lair) : `${hoursText(lair.seen)} назад`,
-    };
-  if (vein)
-    return {
-      name: veinLabel(vein),
-      about: vein.held ? "гекс зарос: жилу не взять, пока его не выжгут" : "",
+      name: placeLabel(place),
+      about: place.known ? placeStepWords(place) : `${hoursText(place.seen)} назад`,
     };
   if (cell)
-    return { name: cell.root ? "Корень очага" : "Гекс очага", about: cellWords(cell) };
+    return { name: upFirst(blightWord(cell.blight, cell.root ? "root" : "edge")), about: cellWords(cell) };
   return { name: "Гекс", about: "" };
 }

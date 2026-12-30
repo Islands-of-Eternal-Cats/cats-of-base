@@ -1,7 +1,8 @@
-//! Карта штаба: участки, очаги и логова рейдеров.
+//! Карта штаба: участки, очаги и места (§12.631).
 
 use crate::ground::Ground;
 use crate::hex::Hex;
+use crate::ruleset::PartialEnd;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -58,62 +59,114 @@ pub(crate) struct SiteRule {
     pub(crate) road: Vec<Hex>,
 }
 
-/// Логова рейдеров: правила из `lairs:` рулсета (§12.552). Пустой ресурс =
-/// логов в мире нет.
+/// Виды мест на карте штаба: правила из `places:` рулсета (§12.631). Пусто = мест в
+/// мире нет.
 #[derive(Resource, Default, Clone)]
-pub(crate) struct LairRules {
-    /// Индекс заказа (`hunts`), которым логово берут.
-    pub(crate) order: usize,
-    /// Ступени снизу вверх: дозор, схрон, лагерь.
-    pub(crate) ranks: Vec<LairRank>,
-    /// Возможные стоянки, по порядку рулсета.
-    pub(crate) camps: Vec<Hex>,
-    /// Сколько логов стоит на карте разом.
-    pub(crate) max: usize,
-    /// Тиков на ступень. Ноль = не растёт (общее правило нулей).
-    pub(crate) grows: u64,
-    /// Тиков между дозорами, которые высылает предельная ступень.
-    pub(crate) sends: u64,
-    /// Затишье после разгрома предельной ступени или последнего логова.
-    pub(crate) lull: u64,
-    /// Доверие заказчика, с которого он сам раскрывает логова. Ноль — никогда.
-    pub(crate) tips: i32,
+pub(crate) struct PlaceRules(pub(crate) Vec<PlaceKind>);
+
+impl PlaceRules {
+    /// Под каким номером о месте говорит лента (`NewsKind::Place`): у вида со
+    /// стоянками — стоянка, у прочих — ступень, сквозным счётом по видам. Двух мест с
+    /// одним номером разом не бывает. `None` — место стоит мимо стоянок.
+    pub(crate) fn slot_of(&self, place: &MapPlace) -> Option<usize> {
+        let base: usize = self.0.iter().take(place.kind).map(PlaceKind::slots).sum();
+        let kind = self.0.get(place.kind)?;
+        let own = match kind.spots.is_empty() {
+            true => usize::try_from(place.rank - 1).ok()?,
+            false => kind.spots.iter().position(|&s| s == place.at)?,
+        };
+        Some(base + own)
+    }
+
+    /// Сколько всего номеров у ленты.
+    pub(crate) fn slots(&self) -> usize {
+        self.0.iter().map(PlaceKind::slots).sum()
+    }
 }
 
-impl LairRules {
+/// Вид места (§12.631). Ноль и пусто в любом поле — «этого вид не умеет».
+#[derive(Default, Clone)]
+pub(crate) struct PlaceKind {
+    /// Имя записи: от него считаются броски сида, на экран оно не выходит.
+    pub(crate) id: String,
+    /// Индекс заказа, которым место берут (`place` у заказа). Без него вид спит.
+    pub(crate) order: Option<usize>,
+    /// Ступени снизу вверх.
+    pub(crate) ranks: Vec<PlaceRank>,
+    /// Возможные стоянки, по порядку рулсета. Пусто — место выбирает сид.
+    pub(crate) spots: Vec<Hex>,
+    /// Сколько мест появляется само, без высылки.
+    pub(crate) keeps: usize,
+    /// Сколько мест вида стоит на карте разом.
+    pub(crate) max: usize,
+    /// Тиков на ступень.
+    pub(crate) grows: u64,
+    /// Тиков между местами, которые высылает предельная ступень.
+    pub(crate) sends: u64,
+    /// Тиков затишья: после снятого места и между появившимися самими.
+    pub(crate) lull: u64,
+    /// Доверие заказчика, с которого он сам раскрывает места.
+    pub(crate) tips: i32,
+    /// Новое место не раскрыто: заказа на него ещё нет.
+    pub(crate) hidden: bool,
+    /// Просто дойти на гекс нельзя: отряд встаёт рядом.
+    pub(crate) guarded: bool,
+    /// Что с местом делает неполная доля.
+    pub(crate) partial: PartialEnd,
+}
+
+impl PlaceKind {
     /// Предельная ступень.
     pub(crate) fn top(&self) -> i32 {
         self.ranks.len().max(1) as i32
     }
+
+    /// Сколько мест карта держит сама.
+    pub(crate) fn floor(&self) -> usize {
+        self.keeps.min(self.max)
+    }
+
+    fn slots(&self) -> usize {
+        match self.spots.is_empty() {
+            true => self.ranks.len(),
+            false => self.spots.len(),
+        }
+    }
 }
 
-/// Ступень логова: чем она отличает заказ.
+/// Ступень места: чем она отличает заказ и, без стоянок, где ложится.
 #[derive(Default, Clone)]
-pub(crate) struct LairRank {
+pub(crate) struct PlaceRank {
     pub(crate) danger: i32,
     pub(crate) fame: i32,
     pub(crate) standing: i32,
     pub(crate) loot: Vec<(usize, i32)>,
+    /// Ближний и дальний край кольца вокруг базы, в гексах.
+    pub(crate) ring: [i32; 2],
+    /// Доля ступени в жребии.
+    pub(crate) weight: u64,
 }
 
-/// Логово на гексе карты штаба (§12.552).
+/// Место на гексе карты штаба (§12.631).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Lair {
+pub(crate) struct MapPlace {
     pub(crate) at: Hex,
+    /// Вид — индекс `places:`.
+    pub(crate) kind: usize,
     /// Ступень, от 1.
     pub(crate) rank: i32,
-    /// Тиков на нынешней ступени; у предельной — с последнего дозора.
+    /// Тиков на нынешней ступени; у предельной — с последней высылки.
     pub(crate) age: u64,
-    /// Тик, когда логово село: «видели рейдеров, 1 день назад».
+    /// Тик, когда место появилось: «видели рейдеров, 1 день назад».
     pub(crate) since: u64,
     /// Раскрыто ли: только на раскрытое есть заказ. Монотонно.
     pub(crate) known: bool,
     /// Кто раскрыл (§12.554): новость называет источник словом. Пусто — ещё
-    /// никто или стояло раскрытым с начала партии.
+    /// никто или стояло раскрытым с самого начала.
     pub(crate) by: Option<Found>,
 }
 
-/// Как нашлось логово (§12.554).
+/// Как нашлось место (§12.554).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Found {
     /// Отряд подошёл на соседний гекс.
@@ -124,48 +177,70 @@ pub(crate) enum Found {
     Grown,
 }
 
-/// Логова на карте — состояние партии (§12.552). Не сущности, по доводу
+/// Места на карте — состояние партии (§12.631). Не сущности, по доводу
 /// `Blights`: ни клетки базы, ни владельца у них нет.
 #[derive(Resource, Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Lairs {
-    /// По порядку гексов: он доходит до роста и списка целей (§11).
-    pub(crate) cells: Vec<Lair>,
+pub(crate) struct MapPlaces {
+    /// По порядку гексов: он доходит до роста и списка целей (§11). На гексе — не
+    /// больше одного места, какого бы вида оно ни было.
+    pub(crate) cells: Vec<MapPlace>,
+    /// Часы видов, по индексу `places:`; короче палитры — остальные не заводились.
+    pub(crate) clocks: Vec<PlaceClock>,
+}
+
+/// Часы одного вида мест.
+#[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PlaceClock {
     /// Сколько тиков затишья осталось.
     pub(crate) lull: u64,
+    /// Сколько мест появилось за партию: номер следующего броска.
+    pub(crate) born: u64,
     /// Тик последнего прохода отряда рядом, по индексу стоянки.
     pub(crate) visits: Vec<u64>,
     /// Пошли ли часы: заказ хоть раз открывался.
     pub(crate) awake: bool,
 }
 
-impl Lairs {
-    pub(crate) fn at(&self, at: Hex) -> Option<&Lair> {
-        self.cells.iter().find(|l| l.at == at)
+impl MapPlaces {
+    pub(crate) fn at(&self, at: Hex) -> Option<&MapPlace> {
+        self.cells.iter().find(|p| p.at == at)
     }
 
-    pub(crate) fn at_mut(&mut self, at: Hex) -> Option<&mut Lair> {
-        self.cells.iter_mut().find(|l| l.at == at)
+    pub(crate) fn at_mut(&mut self, at: Hex) -> Option<&mut MapPlace> {
+        self.cells.iter_mut().find(|p| p.at == at)
     }
 
-    /// Ступень логова на гексе-цели.
-    pub(crate) fn rank_at(&self, spot: Option<Hex>) -> Option<i32> {
-        Some(self.at(spot?)?.rank)
+    /// Места одного вида.
+    pub(crate) fn of(&self, kind: usize) -> impl Iterator<Item = &MapPlace> {
+        self.cells.iter().filter(move |p| p.kind == kind)
     }
 
-    /// Посадить логово на свободный гекс.
-    pub(crate) fn settle(&mut self, at: Hex, rank: i32, since: u64, known: bool) {
+    pub(crate) fn clock(&self, kind: usize) -> Option<&PlaceClock> {
+        self.clocks.get(kind)
+    }
+
+    pub(crate) fn clock_mut(&mut self, kind: usize) -> &mut PlaceClock {
+        if self.clocks.len() <= kind {
+            self.clocks.resize_with(kind + 1, PlaceClock::default);
+        }
+        &mut self.clocks[kind]
+    }
+
+    /// Поставить место на свободный гекс.
+    pub(crate) fn settle(&mut self, kind: usize, at: Hex, rank: i32, since: u64, known: bool) {
         if self.at(at).is_some() {
             return;
         }
-        self.cells.push(Lair {
+        self.cells.push(MapPlace {
             at,
+            kind,
             rank,
             age: 0,
             since,
             known,
             by: None,
         });
-        self.cells.sort_by_key(|l| l.at);
+        self.cells.sort_by_key(|p| p.at);
     }
 }
 
@@ -173,58 +248,6 @@ impl Lairs {
 /// (`chance::roll`). Даёт его вид, один раз; дальше оно не меняется.
 #[derive(Resource, Default, Clone, Copy)]
 pub(crate) struct Seed(pub(crate) u64);
-
-/// Жилы: правила из `veins:` рулсета (§12.620). Пустой ресурс = жил в мире нет.
-/// Опасность и добыча породы — у заказа (`MissionRule::veins`).
-#[derive(Resource, Default, Clone)]
-pub(crate) struct VeinRules {
-    /// Индекс заказа (`digs`), которым жилу берут.
-    pub(crate) order: usize,
-    /// Породы по порядку рулсета: где ложится и насколько часто.
-    pub(crate) kinds: Vec<VeinKind>,
-    /// Сколько жил лежит на карте разом.
-    pub(crate) max: usize,
-    /// Тиков от одной находки или выработки до следующей.
-    pub(crate) lull: u64,
-}
-
-#[derive(Default, Clone)]
-pub(crate) struct VeinKind {
-    /// Ближний и дальний край кольца вокруг базы, в гексах.
-    pub(crate) ring: [i32; 2],
-    /// Доля породы в жребии.
-    pub(crate) weight: u64,
-}
-
-/// Жила на гексе карты штаба (§12.620).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Vein {
-    pub(crate) at: Hex,
-    /// Порода — индекс `veins.kinds`.
-    pub(crate) kind: usize,
-}
-
-/// Жилы на карте — состояние партии (§12.620).
-#[derive(Resource, Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Veins {
-    /// По порядку гексов (§11). Двух жил одной породы разом не бывает.
-    pub(crate) cells: Vec<Vein>,
-    /// Сколько жил легло за партию: номер следующего броска.
-    pub(crate) born: u64,
-    /// Через сколько тиков ляжет следующая, если место есть.
-    pub(crate) lull: u64,
-}
-
-impl Veins {
-    pub(crate) fn at(&self, at: Hex) -> Option<&Vein> {
-        self.cells.iter().find(|v| v.at == at)
-    }
-
-    /// Порода жилы на гексе-цели, от единицы — тем же счётом, что ступени логова.
-    pub(crate) fn rank_at(&self, spot: Option<Hex>) -> Option<i32> {
-        Some(self.at(spot?)?.kind as i32 + 1)
-    }
-}
 
 /// Породы очагов по индексу записи `blights:` (§12.198).
 #[derive(Resource, Default)]
@@ -240,6 +263,10 @@ pub(crate) struct BlightRule {
     pub(crate) spreads: bool,
     /// Насколько ступень тяжелее для зачистки.
     pub(crate) danger: i32,
+    /// Сколько тиков выжженный гекс не принимает заражение (§12.323).
+    pub(crate) ward: u64,
+    /// Что с гексом делает неполная доля.
+    pub(crate) partial: PartialEnd,
 }
 
 impl BlightRules {
@@ -258,6 +285,20 @@ impl BlightRules {
     /// поставить край выше корня.
     pub(crate) fn edge_stage(&self, def: usize) -> i32 {
         (self.top_stage(def) - 1).max(1)
+    }
+
+    /// Ударить по заражённому гексу удачей с этой долей (§12.633): полная выжигает его и
+    /// бережёт землю `ward` тиков, неполная — по `partial` породы. Одно выражение на
+    /// `clear` заказа и на отряд, что прорубается домой.
+    pub(crate) fn strike(&self, blights: &mut Blights, at: Hex, share: i32) {
+        let Some(rule) = blights.at(at).and_then(|b| self.0.get(b.def)) else {
+            return;
+        };
+        if share < 100 && rule.partial == PartialEnd::Rank {
+            blights.knock(at);
+        } else {
+            blights.scorch(at, rule.ward);
+        }
     }
 }
 

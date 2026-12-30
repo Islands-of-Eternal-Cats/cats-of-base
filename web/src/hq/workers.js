@@ -1,5 +1,8 @@
 // Кто работает на заказе: два ряда портретов в карточке.
 
+import {
+  nearBase,
+} from "./places.js";
 import { lastSnap, meta, raids } from "../state.js";
 import { fieldPlan, raidGate } from "./cards.js";
 import { fieldOfNode } from "./raids.js";
@@ -43,7 +46,7 @@ function workCrew(i, node, g) {
     ? (fm.workers ?? [])
     : ((cast ?? node.orders?.[i]?.cast)?.workers ?? []);
   const def = (meta.missions ?? [])[i] ?? {};
-  const room = def.nearby ? (raids[i]?.room ?? 0) : g.most;
+  const room = nearBase(def) ? (raids[i]?.room ?? 0) : g.most;
   return {
     crew,
     works: crew.filter((id) => works.includes(id)),

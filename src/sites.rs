@@ -37,8 +37,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 use crate::hex::{HEX_DIRS, Hex, hex_distance};
-use crate::lairs::open_lairs;
-use crate::veins::open_veins;
+use crate::places::open_places;
 
 /// Что случится с очагом на следующем шаге счётчика (§12.198, §12.495).
 ///
@@ -146,11 +145,11 @@ fn edge_ripens_in(rules: &BlightRules, blight: Blight) -> u64 {
     (short * rule.grows).saturating_sub(blight.age)
 }
 
-/// Гексы области всех очагов (§12.494, §12.495): едут в снимок, и вид только
+/// Гексы области всех очагов с породой каждого (§12.494, §12.495): едут в снимок, и вид только
 /// рисует их. Выжженная земля в область не входит — она чиста. С §12.497 в неё
 /// входит и гекс базы — вход зарос.
-pub(crate) fn blight_area(blights: &Blights) -> Vec<Hex> {
-    blights.cells.keys().copied().collect()
+pub(crate) fn blight_area(blights: &Blights) -> Vec<(Hex, usize)> {
+    blights.cells.iter().map(|(&at, b)| (at, b.def)).collect()
 }
 
 /// Зарос ли вход (§12.497): на гексе базы сидит очаг.
@@ -358,13 +357,13 @@ pub(crate) fn site_is_clear(sites: &SiteRules, blights: &Blights, site: Option<u
 /// участком закрывает заражённый участок; зачистка и вылазка за своим местом
 /// не закрываются — у зачистки цель, а не место.
 pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &MissionRule) -> bool {
-    if rule.home {
+    if rule.entrance() {
         return true;
     }
     if home_overgrown(sites, blights) {
         return false;
     }
-    rule.targeted() || site_is_clear(sites, blights, rule.site)
+    rule.targeted() || site_is_clear(sites, blights, rule.site())
 }
 
 /// Гексы, куда можно пойти этим заказом на зачистку (§12.495), — от самого
@@ -375,35 +374,27 @@ pub(crate) fn order_is_clear(sites: &SiteRules, blights: &Blights, rule: &Missio
 /// (§12.198). Считается **одним выражением** на правило и снимок, иначе правило
 /// ушло бы не туда, куда показала карта (инвариант 14).
 ///
-/// У охоты на логова (§12.552) и у жил (§12.620) цели свои и порядок обратный —
-/// `open_lairs`, `open_veins`.
+/// У заказа на места (§12.631) цели свои и порядок обратный — `open_places`.
 ///
-/// Гекс базы (§12.497) — цель только заказа с `home` («Расчистить вход»), и
+/// Гекс базы (§12.497) — цель только заказа с целью `entrance` («Расчистить вход»), и
 /// только он: вход разгребает один кот, а не выжигает отряд.
 pub(crate) fn targets_of(
     rules: &MissionRules,
     sites: &SiteRules,
     blights: &Blights,
-    lairs: &Lairs,
-    veins: &Veins,
+    places: &MapPlaces,
     def: usize,
 ) -> Vec<Hex> {
     let Some(rule) = rules.0.get(def) else {
         return Vec::new();
     };
-    if rule.hunts {
-        return open_lairs(lairs, blights);
+    if let Some(kind) = rule.place() {
+        return open_places(places, blights, kind);
     }
-    if rule.digs() {
-        return open_veins(veins, blights);
-    }
-    let Some(cleanses) = rule.cleanses else {
-        return Vec::new();
-    };
     let mut found: Vec<(i32, bool, Hex)> = blights
         .cells
         .iter()
-        .filter(|(at, b)| b.def == cleanses && (**at == sites.1) == rule.home)
+        .filter(|(at, b)| rule.burns(b.def) && (**at == sites.1) == rule.entrance())
         .map(|(at, b)| (-b.stage, !b.is_root(*at), *at))
         .collect();
     found.sort_unstable();
@@ -423,16 +414,15 @@ pub(crate) fn aim_of(
     rules: &MissionRules,
     sites: &SiteRules,
     blights: &Blights,
-    lairs: &Lairs,
-    veins: &Veins,
+    places: &MapPlaces,
     def: usize,
     asked: Option<Hex>,
 ) -> Option<(Option<usize>, Option<Hex>)> {
     let rule = rules.0.get(def)?;
     if !rule.targeted() {
-        return Some((rule.site, None));
+        return Some((rule.site(), None));
     }
-    let targets = targets_of(rules, sites, blights, lairs, veins, def);
+    let targets = targets_of(rules, sites, blights, places, def);
     let spot = match asked {
         Some(cell) if targets.contains(&cell) => cell,
         Some(_) => return None,

@@ -85,15 +85,12 @@ pub(crate) struct StateDto {
     /// заражение. `default` безопасен: пусто — ничего не выжжено.
     #[serde(default)]
     pub(crate) wards: Vec<(Hex, u64)>,
-    /// Логова рейдеров, затишье и память о проходах (§12.552, `FORMAT` 70);
-    /// кто раскрыл — `Lair::by` (§12.554, `FORMAT` 71).
-    #[serde(default)]
-    pub(crate) lairs: Lairs,
-    /// Сид партии (§12.619) и жилы (§12.620). `FORMAT` 73.
+    /// Сид партии (§12.619).
     #[serde(default)]
     pub(crate) seed: u64,
+    /// Места на карте и часы их видов (§12.631). `FORMAT` 74.
     #[serde(default)]
-    pub(crate) veins: Veins,
+    pub(crate) places: MapPlaces,
     /// Правило излишка: предмет, **куда** его девать и сколько штук база
     /// придерживает (§12.87, §12.88, §12.115).
     ///

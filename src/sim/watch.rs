@@ -40,9 +40,8 @@ impl Sim {
             // `automation:` — три записи, и число живёт рядом с воротами
             // (§12.202).
             AutoRules::COUNT,
-            self.world.resource::<LairRules>().camps.len(),
-            self.world.resource::<LairRules>().camps.len(),
-            self.world.resource::<VeinRules>().kinds.len(),
+            self.world.resource::<PlaceRules>().slots(),
+            self.world.resource::<PlaceRules>().slots(),
         ];
         // Базовая линия снимается молча: партия начинается с открытой первой
         // ступени, и объявлять её новостью не о чем. У загруженной партии линия
@@ -102,16 +101,9 @@ impl Sim {
                     // на карту ничего, и без ленты её появление невидимо
                     // целиком — довод §12.126 и §12.136 в третий раз.
                     NewsKind::Rule => self.rule_is_open(def),
-                    // Рейдеры сели на стоянку (§12.552), раскрыты они или нет.
-                    NewsKind::Lair => {
-                        let camp = self.world.resource::<LairRules>().camps[def];
-                        self.world.resource::<Lairs>().at(camp).is_some()
-                    }
-                    NewsKind::LairFound => self.lair_is_found(def),
-                    // Двух жил одной породы разом не бывает (§12.620).
-                    NewsKind::Vein => {
-                        (self.world.resource::<Veins>().cells.iter()).any(|v| v.kind == def)
-                    }
+                    // Место появилось (§12.631), раскрыто оно или нет.
+                    NewsKind::Place => self.place_in(def).is_some(),
+                    NewsKind::PlaceFound => self.place_is_found(def),
                 };
                 let was = self.world.resource::<News>().was_open(kind, def);
                 // **Открывшийся рецепт объявляет себя сам** (§12.145): он
@@ -128,14 +120,12 @@ impl Sim {
                 // намеренно, читал бы «не откликается» упрёком. Потерю он
                 // видит до решения — в карточке заказа (`RaidSnap::drops`), —
                 // а после — строкой причины в «Найме».
-                // Уход рейдеров молчит: логово игрок снял сам (§12.552).
-                // Севшее и тут же раскрытое (его назвал заказчик) объявляет одна
-                // строка — о находке (§12.554).
+                // Ушедшее место молчит: игрок снял его сам (§12.552). Появившееся и тут
+                // же раскрытое (его назвал заказчик) объявляет одна строка — о
+                // находке (§12.554).
                 let mut quiet = match kind {
-                    NewsKind::Lair => !open || self.lair_is_found(def),
-                    NewsKind::LairFound => !open,
-                    // Выработали её сами — объявлять нечего.
-                    NewsKind::Vein => !open,
+                    NewsKind::Place => !open || self.place_is_found(def),
+                    NewsKind::PlaceFound => !open,
                     _ => false,
                 };
                 if kind == NewsKind::Recruit {
@@ -156,13 +146,17 @@ impl Sim {
         self.note_sites();
     }
 
-    /// Стоит ли на этой стоянке раскрытое логово (§12.554).
-    fn lair_is_found(&self, camp: usize) -> bool {
-        let at = self.world.resource::<LairRules>().camps[camp];
-        self.world
-            .resource::<Lairs>()
-            .at(at)
-            .is_some_and(|l| l.known)
+    /// Место с этим номером ленты (`PlaceRules::slot_of`).
+    fn place_in(&self, slot: usize) -> Option<&MapPlace> {
+        let rules = self.world.resource::<PlaceRules>();
+        (self.world.resource::<MapPlaces>().cells.iter()).find(|p| rules.slot_of(p) == Some(slot))
+    }
+
+    /// Раскрыли ли место с этим номером. Вид, который не прячется, находить нечего.
+    fn place_is_found(&self, slot: usize) -> bool {
+        let rules = self.world.resource::<PlaceRules>();
+        (self.place_in(slot))
+            .is_some_and(|p| p.known && rules.0.get(p.kind).is_some_and(|k| k.hidden))
     }
 
     /// Отметить разведанные участки (§12.320) — часть того же наблюдателя,
@@ -177,7 +171,7 @@ impl Sim {
         let missions = self.world.resource::<MissionRules>().0.len();
         let mut found: Vec<usize> = Vec::new();
         for def in 0..missions {
-            let site = self.world.resource::<MissionRules>().0[def].site;
+            let site = self.world.resource::<MissionRules>().0[def].site();
             if let Some(site) = site
                 && self.raid_is_open(def)
             {

@@ -1,7 +1,8 @@
 //! Вылазки: заказы, отряды, группы, связь и журналы.
 
-use super::{ItemRules, LairRank, Techs};
+use super::{ItemRules, Techs};
 use crate::hex::Hex;
+pub(crate) use crate::ruleset::Effect;
 use bevy_ecs::prelude::{Component, Entity, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -55,7 +56,7 @@ pub(crate) struct Mission {
     /// замороженной: отряд встретит то, что там выросло, пока он шёл, — в этом
     /// и цена промедления (§12.198, §12.244).
     pub(crate) site: Option<usize>,
-    /// Гекс-цель зачистки (§12.495): у заказа с `cleanses` идут не на
+    /// Гекс-цель зачистки (§12.495): у заказа с целью `blight` идут не на
     /// участок, а на заражённый гекс — край или корень. Заморожен в заявке, как
     /// и `site`; `site` у такой вылазки — участок на этом гексе, если он там
     /// есть (подача: портрет у кружка). У прочих заказов `None`.
@@ -564,8 +565,26 @@ impl AutoRaids {
 #[derive(Resource, Default)]
 pub(crate) struct MissionRules(pub(crate) Vec<MissionRule>);
 
+/// Цель заказа индексами палитр (§12.632); смысл видов — у `TargetDef`.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    #[default]
+    None,
+    Site(usize),
+    Place(usize),
+    /// Порода; `None` — любая.
+    Blight(Option<usize>),
+    Entrance,
+    Captive,
+    Base,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct MissionRule {
+    /// Куда идут (§12.632).
+    pub(crate) target: Target,
+    /// Что будет с миром в конце работы (§12.632).
+    pub(crate) effects: Vec<Effect>,
     /// Сколько котов нужно, чтобы вылазка состоялась (§12.23, §12.70).
     pub(crate) squad: usize,
     /// Сколько котов бригада может увести с собой. Равен `squad` — вилки нет,
@@ -598,10 +617,6 @@ pub(crate) struct MissionRule {
     /// Добыча набором `(предмет, сколько)`, упорядоченным по имени предмета —
     /// как цена тайла, и по той же причине: порядок детерминирован (§12.21).
     pub(crate) loot: Vec<(usize, i32)>,
-    /// Вылазка за своим: заявка принимается, только пока есть пленные, а успех
-    /// возвращает их домой. Пленных сама не оставляет — даже провалившись
-    /// (§12.40).
-    pub(crate) rescue: bool,
     /// Чей заказ и кому он поперёк — индексы палитры фракций; `None` = ничей
     /// (нейтральная вылазка, §4.4). Два поля вместо набора `(фракция, сколько)`
     /// намеренно: набором можно было бы написать заказ, который нравится всем, —
@@ -615,25 +630,6 @@ pub(crate) struct MissionRule {
     /// Известность решает, дорос ли ты вообще; это — станут ли с тобой говорить
     /// именно эти (§12.43).
     pub(crate) needs: Vec<(usize, i32)>,
-    /// Участок, на котором стоит заказ (§12.198). `None` = заказ без места:
-    /// вылазка за своим и все синтетические схемы. Заражённый участок свои
-    /// заказы закрывает — в этом вся цена бездействия; заказ без места не
-    /// закрывается никогда.
-    pub(crate) site: Option<usize>,
-    /// Заказ на зачистку: какую породу очага он снимает (§12.198). `None` =
-    /// обычный заказ. Такой заказ открыт **на каждом заражённом этой породой
-    /// участке**, а куда идти, говорит игрок в момент заявки.
-    pub(crate) cleanses: Option<usize>,
-    /// Зачистка **входа** (§12.497): цель у такого заказа одна — гекс базы, и
-    /// только у него; обычная зачистка гекс базы не берёт. Надбавки за
-    /// ступень там нет (`spot_danger`): вход разгребают, а не берут боем.
-    pub(crate) home: bool,
-    /// Охота на логова (§12.552): цель — раскрытое логово (`Lairs`), а сложность,
-    /// добыча и доверие у заказа — по его ступени (`lairs::ranked`).
-    pub(crate) hunts: bool,
-    /// Породы жил, если заказ их разрабатывает (§12.620): цель — жила (`Veins`), а
-    /// опасность и добыча — по её породе. Пусто — заказ не про жилы.
-    pub(crate) veins: Vec<LairRank>,
     /// Технология, без которой заказа нет (§12.260); `None` — ворот нет.
     /// Входит в `unlocked` вместе с известностью: «дорос ли ты» у заказа один
     /// вопрос, и отвечают на него обе шкалы.
@@ -654,9 +650,6 @@ pub(crate) struct MissionRule {
     pub(crate) reserve: i32,
     /// Тиков на возвращение одной ходки в запас (§12.546); ноль — никогда.
     pub(crate) regrows: u32,
-    /// Заказ без отряда (§12.349): ходят только свободные коты, без стола и
-    /// слота; отряду и правилу автовылазки он не назначается.
-    pub(crate) nearby: bool,
     /// Тайл, который обязан когда-либо стоять на базе (§12.349); `None` —
     /// ворот нет. Монотонно (`BaseMap::ever`): снос стола заказ не закрывает.
     pub(crate) after: Option<i16>,
@@ -670,15 +663,60 @@ pub(crate) struct MissionRule {
 }
 
 impl MissionRule {
-    /// Идёт ли заказ на **выбранный гекс**, а не к своему участку: зачистка
-    /// (§12.495), охота на логова (§12.552) или жила (§12.620).
-    pub(crate) fn targeted(&self) -> bool {
-        self.cleanses.is_some() || self.hunts || self.digs()
+    /// Участок, на котором стоит заказ (§12.198); заражённый его закрывает.
+    pub(crate) fn site(&self) -> Option<usize> {
+        match self.target {
+            Target::Site(i) => Some(i),
+            _ => None,
+        }
     }
 
-    /// Разрабатывает ли заказ жилы (§12.620).
-    pub(crate) fn digs(&self) -> bool {
-        !self.veins.is_empty()
+    /// Вид места, за которым идут (§12.631).
+    pub(crate) fn place(&self) -> Option<usize> {
+        match self.target {
+            Target::Place(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Идут ли на очаг — хоть на карте, хоть на входе (§12.198).
+    pub(crate) fn on_blight(&self) -> bool {
+        matches!(self.target, Target::Blight(_) | Target::Entrance)
+    }
+
+    /// Берёт ли заказ очаг этой породы (§12.633).
+    pub(crate) fn burns(&self, blight: usize) -> bool {
+        match self.target {
+            Target::Blight(kind) => kind.is_none_or(|k| k == blight),
+            Target::Entrance => true,
+            _ => false,
+        }
+    }
+
+    /// Идут разгребать заросший вход (§12.497).
+    pub(crate) fn entrance(&self) -> bool {
+        self.target == Target::Entrance
+    }
+
+    /// Идут за пленным (§12.40).
+    pub(crate) fn for_captive(&self) -> bool {
+        self.target == Target::Captive
+    }
+
+    /// Заказ у самой базы (§12.349): без стола и слота, свободными котами.
+    pub(crate) fn nearby(&self) -> bool {
+        matches!(self.target, Target::Base | Target::Entrance)
+    }
+
+    /// Идёт ли заказ на **гекс**, а не к своему участку: очаг (§12.495) или место
+    /// (§12.631).
+    pub(crate) fn targeted(&self) -> bool {
+        self.on_blight() || self.place().is_some()
+    }
+
+    /// Влечёт ли заказ это последствие (§12.632).
+    pub(crate) fn does(&self, effect: Effect) -> bool {
+        self.effects.contains(&effect)
     }
 
     /// Добыча выполнения под номером `n` (с нуля) при полной доле (§12.349).
@@ -764,7 +802,7 @@ impl MissionRule {
     pub(crate) fn free_may_go(&self, units: &[String]) -> bool {
         match &self.alone {
             Some(who) => units.len() == 1 && units[0] == *who,
-            None => self.nearby,
+            None => self.nearby(),
         }
     }
 
@@ -773,7 +811,7 @@ impl MissionRule {
     /// сюда не входит: группу на него не пускают вовсе. Одно выражение на
     /// заявку, правило и снимок.
     pub(crate) fn needs_table(&self) -> bool {
-        !self.nearby || self.alone.is_some()
+        !self.nearby() || self.alone.is_some()
     }
 }
 

@@ -1428,7 +1428,7 @@ fn the_shipped_ruleset_keeps_every_place_on_the_board() {
         .sites
         .iter()
         .flat_map(|s| std::iter::once(s.at).chain(s.road.iter().copied()))
-        .chain(rs.lairs.camps.iter().copied());
+        .chain(rs.places.iter().flat_map(|p| p.spots.iter().copied()));
     for at in places {
         assert!(crate::hex::on_board(home, at), "{at:?} за краем");
     }

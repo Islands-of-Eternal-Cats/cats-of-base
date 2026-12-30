@@ -1353,7 +1353,7 @@ fn the_shipped_ruleset_affords_a_pickup() {
 fn a_loose_nearby_raid_is_promised_no_link() {
     let (mut sim, _) = sim_with_comms(2, 100);
     let near = sim.set_mission(1, 100, &[]);
-    sim.world.resource_mut::<MissionRules>().0[near].nearby = true;
+    sim.set_nearby(near);
     off_call(&mut sim, &["a", "b"]);
     sim.set_nearby_pick(vec!["a".to_string()]);
 

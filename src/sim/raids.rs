@@ -117,13 +117,8 @@ impl Sim {
     /// и числа — по его ступени (§12.552).
     pub(crate) fn rule_at(&self, def: usize, spot: Option<Hex>) -> Option<MissionRule> {
         let rule = self.world.resource::<MissionRules>().0.get(def)?;
-        let rank = crate::lairs::rank_of(
-            rule,
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
-            spot,
-        );
-        let ranked = crate::lairs::ranked(rule, self.world.resource::<LairRules>(), rank);
+        let rank = crate::places::rank_of(rule, self.world.resource::<MapPlaces>(), spot);
+        let ranked = crate::places::ranked(rule, self.world.resource::<PlaceRules>(), rank);
         let (sites, field) = (
             self.world.resource::<SiteRules>(),
             self.world.resource::<FieldRules>(),
@@ -137,8 +132,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             None,
         );
@@ -284,7 +278,7 @@ impl Sim {
     /// у прочих заказов `None` — там вылазка одна на заказ (§12.59).
     pub(crate) fn nearby_room(&mut self, def: usize) -> Option<usize> {
         let rule = self.world.resource::<MissionRules>().0.get(def)?;
-        if !rule.nearby {
+        if !rule.nearby() {
             return None;
         }
         let most = rule.squad_max;
@@ -659,8 +653,7 @@ impl Sim {
             self.world.resource::<MissionRules>(),
             self.world.resource::<SiteRules>(),
             self.world.resource::<Blights>(),
-            self.world.resource::<Lairs>(),
-            self.world.resource::<Veins>(),
+            self.world.resource::<MapPlaces>(),
             def,
             asked,
         );
@@ -674,8 +667,7 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
-                self.world.resource::<Lairs>(),
-                self.world.resource::<Veins>(),
+                self.world.resource::<MapPlaces>(),
                 def,
             )
             .into_iter()
@@ -726,12 +718,11 @@ impl Sim {
                 self.world.resource::<MissionRules>(),
                 self.world.resource::<SiteRules>(),
                 self.world.resource::<Blights>(),
-                self.world.resource::<Lairs>(),
-                self.world.resource::<Veins>(),
+                self.world.resource::<MapPlaces>(),
                 def,
             )
             .is_empty();
-        if aimless || self.raid_is_idle(def, rule) || rule.rescue && !self.has_captive() {
+        if aimless || self.raid_is_idle(def, rule) || rule.for_captive() && !self.has_captive() {
             return Err("none");
         }
         Ok(())
@@ -836,7 +827,7 @@ impl Sim {
         // Исключение одно: **вылазка за своим**. Её минимумом меряется
         // обратимость плена (`rescue_is_possible`), и отпустить туда кого
         // угодно значило бы обещать возврат, не проверив его.
-        let need = if rule.rescue { rule.squad } else { 1 };
+        let need = if rule.for_captive() { rule.squad } else { 1 };
         let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
         let workers = self.workers_of(&cats, def, None);
         if workers.len() < need {

@@ -1,18 +1,21 @@
 //! Жилы на карте штаба (§12.620) и случайность от сида (§12.619).
 //!
-//! Гоняем цепочку: кладёт жилы `grow_veins`, берёт — `run_missions`, заявку и прогноз
+//! Гоняем цепочку: кладёт жилы `grow_places`, берёт — `run_missions`, заявку и прогноз
 //! считает фасад. У схемы `sim_from` жил нет — их заводит `vein_world`.
 
 use super::*;
 use crate::chance::roll;
 use crate::hex::{hex_distance, on_board, spot_code};
-use crate::ruleset::Ruleset;
-use crate::veins::next_vein;
+use crate::places::next_place;
+use crate::ruleset::{PlaceDef, Ruleset};
 use std::collections::BTreeSet;
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 const GATE: (i32, i32) = (3, 1);
 const LULL: u64 = 50;
+/// Жилы в палитре мест: у схемы — единственные, в боевом рулсете — после логов.
+const VEIN: usize = 0;
+const SHIPPED: usize = 1;
 const NEAR: Hex = [2, 0];
 const FAR: Hex = [4, 0];
 
@@ -30,32 +33,46 @@ fn vein_world() -> (Sim, usize) {
     let m = sim.set_mission(1, 10, &[(0, 6)]);
     sim.set_squad_range(m, 1, 3);
     sim.set_mission_work(m, 30);
-    let kind = |danger, n| LairRank {
+    if let Some(rule) = sim.world.resource_mut::<MissionRules>().0.get_mut(m) {
+        rule.target = Target::Place(VEIN);
+        rule.effects = vec![Effect::Clear, Effect::Capture];
+    }
+    let rank = |danger, n, ring, weight| PlaceRank {
         danger,
         loot: vec![(0, n)],
+        ring,
+        weight,
         ..Default::default()
     };
-    sim.world.resource_mut::<MissionRules>().0[m].veins = vec![kind(1, 4), kind(8, 9)];
-    let ring = |ring, weight| VeinKind { ring, weight };
-    sim.world.insert_resource(VeinRules {
-        order: m,
-        kinds: vec![ring([2, 3], 3), ring([4, 5], 1)],
+    sim.world.insert_resource(PlaceRules(vec![PlaceKind {
+        order: Some(m),
+        ranks: vec![rank(1, 4, [2, 3], 3), rank(8, 9, [4, 5], 1)],
+        keeps: 2,
         max: 2,
         lull: LULL,
-    });
+        ..Default::default()
+    }]));
     (sim, m)
 }
 
 impl Sim {
-    fn veins_now(&self) -> Vec<Vein> {
-        self.world.resource::<Veins>().cells.clone()
+    /// Жилы на карте: гекс и ступень.
+    fn veins_now(&self) -> Vec<(Hex, i32)> {
+        let rules = self.world.resource::<PlaceRules>();
+        let places = self.world.resource::<MapPlaces>();
+        places
+            .of(rules.0.len() - 1)
+            .map(|p| (p.at, p.rank))
+            .collect()
     }
 
     /// Положить жилы руками; сами они больше не ложатся.
-    fn put_veins(&mut self, veins: &[(Hex, usize)]) {
-        self.world.resource_mut::<VeinRules>().max = 0;
-        self.world.resource_mut::<Veins>().cells =
-            veins.iter().map(|&(at, kind)| Vein { at, kind }).collect();
+    fn put_veins(&mut self, veins: &[(Hex, i32)]) {
+        self.world.resource_mut::<PlaceRules>().0[VEIN].max = 0;
+        for &(at, rank) in veins {
+            let mut places = self.world.resource_mut::<MapPlaces>();
+            places.settle(VEIN, at, rank, 0, true);
+        }
     }
 
     fn set_seed(&mut self, seed: u64) {
@@ -85,12 +102,12 @@ fn veins_come_one_by_one_and_never_two_of_a_kind() {
     let (mut sim, _) = vein_world();
     sim.tick();
     let first = sim.veins_now();
-    assert_eq!(first.iter().map(|v| v.kind).collect::<Vec<_>>(), [0]);
+    assert_eq!(first.iter().map(|v| v.1).collect::<Vec<_>>(), [1]);
     sim.tick_n(LULL as usize);
     assert_eq!(sim.veins_now(), first, "затишье");
     sim.tick();
-    let kinds: BTreeSet<usize> = sim.veins_now().iter().map(|v| v.kind).collect();
-    assert_eq!(kinds, BTreeSet::from([0, 1]));
+    let kinds: BTreeSet<i32> = sim.veins_now().iter().map(|v| v.1).collect();
+    assert_eq!(kinds, BTreeSet::from([1, 2]));
     sim.tick_n(LULL as usize * 4);
     assert_eq!(sim.veins_now().len(), 2, "предел");
 }
@@ -118,7 +135,7 @@ fn the_seed_decides_where_veins_lie() {
     };
     assert_eq!(map(1), map(1));
     let places: BTreeSet<Vec<Hex>> = (0..20)
-        .map(|s| map(s).iter().map(|v| v.at).collect())
+        .map(|s| map(s).iter().map(|v| v.0).collect())
         .collect();
     assert!(places.len() > 10, "разных карт всего {}", places.len());
 }
@@ -129,7 +146,7 @@ fn the_seed_decides_where_veins_lie() {
 #[test]
 fn every_vein_has_its_own_forecast() {
     let (mut sim, m) = vein_world();
-    sim.put_veins(&[(NEAR, 0), (FAR, 1)]);
+    sim.put_veins(&[(NEAR, 1), (FAR, 2)]);
     assert!(sim.enlist("a", GATE.0, GATE.1));
     assert_eq!(sim.raid_spot(m), Some(NEAR));
     let aims = sim.node_aims(GATE.0, GATE.1);
@@ -146,10 +163,10 @@ fn every_vein_has_its_own_forecast() {
 #[test]
 fn a_worked_vein_pays_and_leaves_the_map() {
     let (mut sim, m) = vein_world();
-    sim.put_veins(&[(NEAR, 0), (FAR, 1)]);
+    sim.put_veins(&[(NEAR, 1), (FAR, 2)]);
     assert!(sim.launch_spot(m, cats(&["a"]), NEAR));
     sim.tick_n(200);
-    assert_eq!(sim.veins_now(), [Vein { at: FAR, kind: 1 }]);
+    assert_eq!(sim.veins_now(), [(FAR, 2)]);
     assert_eq!(sim.item_total(0), 4, "добыча породы, а не заказа");
 }
 
@@ -159,8 +176,8 @@ fn a_worked_vein_pays_and_leaves_the_map() {
 fn a_partial_haul_ends_the_vein_and_a_failure_does_not() {
     for (danger, left) in [(3, 0), (20, 1)] {
         let (mut sim, m) = vein_world();
-        sim.world.resource_mut::<MissionRules>().0[m].veins[0].danger = danger;
-        sim.put_veins(&[(NEAR, 0)]);
+        sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[0].danger = danger;
+        sim.put_veins(&[(NEAR, 1)]);
         assert!(sim.launch_spot(m, cats(&["a", "b"]), NEAR));
         sim.tick_n(200);
         assert_eq!(sim.veins_now().len(), left, "сложность {danger}");
@@ -172,7 +189,7 @@ fn a_partial_haul_ends_the_vein_and_a_failure_does_not() {
 #[test]
 fn two_squads_take_two_veins_but_never_one() {
     let (mut sim, m) = vein_world();
-    sim.put_veins(&[(NEAR, 0), (FAR, 1)]);
+    sim.put_veins(&[(NEAR, 1), (FAR, 2)]);
     assert!(sim.launch_spot(m, cats(&["a"]), NEAR));
     assert!(!sim.launch_spot(m, cats(&["b"]), NEAR));
     assert!(sim.launch_spot(m, cats(&["b"]), FAR));
@@ -182,8 +199,8 @@ fn two_squads_take_two_veins_but_never_one() {
 #[test]
 fn a_blight_covers_a_vein() {
     let (mut sim, m) = vein_world();
-    sim.put_veins(&[(NEAR, 0)]);
-    sim.world.resource_mut::<Blights>().seed(NEAR, 0);
+    sim.put_veins(&[(NEAR, 1)]);
+    sim.world.resource_mut::<Blights>().seed(NEAR, 1);
     assert!(!sim.raid_gates(m).possible);
     assert!(!sim.launch_spot(m, cats(&["a"]), NEAR));
 }
@@ -199,7 +216,7 @@ fn shipped(seed: u32) -> Sim {
         .resource_mut::<MissionRules>()
         .0
         .iter()
-        .for_each(|r| assert!(!r.digs() || r.after == Some(post)));
+        .for_each(|r| assert!(r.place() != Some(SHIPPED) || r.after == Some(post)));
     let map = &mut sim.world.resource_mut::<BaseMap>();
     if map.ever.len() <= post as usize {
         map.ever.resize(post as usize + 1, false);
@@ -219,7 +236,8 @@ fn veins_and_the_seed_survive_a_save() {
     loaded.open_rules();
     assert_eq!(loaded.world.resource::<Seed>().0, 77);
     for sim in [&mut live, &mut loaded] {
-        sim.world.resource_mut::<Veins>().lull = 5;
+        let mut places = sim.world.resource_mut::<MapPlaces>();
+        places.clock_mut(SHIPPED).lull = 5;
         sim.tick_n(10);
     }
     assert_eq!(live.veins_now().len(), 2);
@@ -231,30 +249,32 @@ fn veins_and_the_seed_survive_a_save() {
 #[test]
 fn the_shipped_veins_always_find_a_free_place() {
     let sim = shipped(0);
-    let (rules, sites, camps) = (
-        sim.world.resource::<VeinRules>(),
+    let (rules, sites) = (
+        sim.world.resource::<PlaceRules>(),
         sim.world.resource::<SiteRules>(),
-        &sim.world.resource::<LairRules>().camps,
     );
-    let mut seen = vec![0; rules.kinds.len()];
+    let camps = &rules.0[0].spots;
+    let ranks = &rules.0[SHIPPED].ranks;
+    let mut seen = vec![0; ranks.len()];
     for seed in 0..200 {
-        let mut veins = Veins::default();
+        let mut places = MapPlaces::default();
         for n in 0..4 {
-            veins.born = n;
+            places.clock_mut(SHIPPED).born = n;
             let blights = Blights::default();
-            let v = next_vein(Seed(seed), rules, &veins, sites, camps, &blights)
+            let (at, rank) = next_place(Seed(seed), rules, SHIPPED, &places, sites, &blights)
                 .expect("место есть всегда");
-            let [near, far] = rules.kinds[v.kind].ring;
-            assert!((near..=far).contains(&hex_distance(sites.1, v.at)));
-            assert!(on_board(sites.1, v.at));
-            assert!(camps.iter().all(|&c| hex_distance(c, v.at) > 1));
+            let kind = rank as usize - 1;
+            let [near, far] = ranks[kind].ring;
+            assert!((near..=far).contains(&hex_distance(sites.1, at)));
+            assert!(on_board(sites.1, at));
+            assert!(!camps.is_empty() && camps.iter().all(|&c| hex_distance(c, at) > 1));
             for s in &sites.0 {
-                assert!(hex_distance(s.at, v.at) > 1 && !s.road.contains(&v.at));
+                assert!(hex_distance(s.at, at) > 1 && !s.road.contains(&at));
             }
             if n == 0 {
-                assert_eq!(v.kind, 0, "первая — серебро");
+                assert_eq!(kind, 0, "первая — серебро");
             } else {
-                seen[v.kind] += 1;
+                seen[kind] += 1;
             }
         }
     }
@@ -262,6 +282,11 @@ fn the_shipped_veins_always_find_a_free_place() {
         seen[0] > seen[1] && seen[1] > seen[2] && seen[2] > 0,
         "{seen:?}"
     );
+}
+
+fn veins_of(rs: &Ruleset) -> &PlaceDef {
+    assert_eq!(rs.places[SHIPPED].id, "vein");
+    &rs.places[SHIPPED]
 }
 
 /// Самое большее, что дают за набор в среднем по фазам.
@@ -290,7 +315,7 @@ fn the_shipped_veins_never_beat_the_convoy() {
     // Работа делится на лапы, дорогу проходит каждый.
     let work = f64::from(dig.work) * dig.squad.bounds().0 as f64;
     let mut last = 0.0;
-    for k in &rs.veins.kinds {
+    for k in &veins_of(&rs).ranks {
         let road = f64::from(2 * k.ring[0] * rs.outskirts.pace);
         let whole = worth(&rs, &k.loot);
         let rate = whole / (work + crew * road);
@@ -304,7 +329,7 @@ fn the_shipped_veins_never_beat_the_convoy() {
 #[test]
 fn the_shipped_metals_are_only_for_sale() {
     let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
-    for id in rs.veins.kinds.iter().flat_map(|k| k.loot.keys()) {
+    for id in veins_of(&rs).ranks.iter().flat_map(|k| k.loot.keys()) {
         let item = rs.items.iter().find(|i| i.id == *id).expect("предмет");
         assert!(item.unique, "{id} можно купить");
         assert!(rs.factions.iter().any(|f| f.prices.contains_key(id)));

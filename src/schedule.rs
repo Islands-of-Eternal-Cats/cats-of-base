@@ -13,10 +13,10 @@ use crate::goals::check_goals;
 use crate::hauling::{assign_hauls, assign_tidy, mark_loose_scrap, settle_stacks, work_hauls};
 use crate::health::{assign_heal, assign_treat, heal};
 use crate::jobs::{assign_jobs, prune_structures, work_jobs};
-use crate::lairs::grow_lairs;
 use crate::missions::{gather_squad, regrow_reserves, run_missions};
 use crate::movement::{escape_voids, move_units, note_clutter, retry_orders, spread_units};
 use crate::needs::{assign_nap, assign_rest, collapse_exhausted, doze, sleep, tire};
+use crate::places::grow_places;
 use crate::relay::assign_relay;
 use crate::research::{assign_research, work_research};
 use crate::seen::{note_reached, note_seen};
@@ -26,7 +26,6 @@ use crate::study::{assign_self_study, assign_study, assign_tutor, study};
 use crate::things::reconcile_things;
 use crate::timeline::run_timeline;
 use crate::trade::run_trade;
-use crate::veins::grow_veins;
 
 fn advance_time(mut time: ResMut<SimTime>) {
     time.tick += 1;
@@ -222,9 +221,9 @@ pub(crate) fn build_schedule() -> Schedule {
         study,
         run_missions,
         run_timeline,
-        // Карта штаба — одним кортежем: внешний упёрся в предел арности. Жилы
-        // последними: на севший в этот тик очаг они не лягут.
-        (grow_blights, grow_lairs, grow_veins).chain(),
+        // Карта штаба — одним кортежем: внешний упёрся в предел арности. Места
+        // вторыми: на севший в этот тик очаг они не лягут.
+        (grow_blights, grow_places).chain(),
         regrow_reserves,
         run_trade,
     )

@@ -27,7 +27,16 @@ import {
   pickedHex,
   raidShared,
 } from "./state.js";
-import { homeHex, sameHex, siteLabel, targetLabel } from "./places.js";
+import {
+  homeHex,
+  nearBase,
+  onBlight,
+  placeKindOf,
+  sameHex,
+  siteLabel,
+  targetId,
+  targetLabel,
+} from "./places.js";
 import { tripFold } from "./roster.js";
 
 // Вылазка, которую кот сейчас собирает: боец — по составу, радист — по столу
@@ -171,11 +180,11 @@ export function raidKey(def, site) {
   return aimedRaid(def) ? `${def}@${site}` : `${def}`;
 }
 
-// Заказ, чью цель — гекс — выбирают на карте: зачистка очага (§12.495) или
-// логово рейдеров (§12.552), жила (§12.620). Зеркало `MissionRule::targeted`.
+// Заказ, чью цель — гекс — выбирают на карте: зачистка очага (§12.495) или место
+// (§12.631). Зеркало `MissionRule::targeted`.
 export function aimedRaid(def) {
   const m = meta?.missions?.[def];
-  return !!(m?.cleanses || m?.hunts || m?.digs);
+  return onBlight(m) || !!targetId(m, "place");
 }
 
 /// Сюжетный выход (`auto` у заказа, §12.435) — **сцена, а не вылазка**
@@ -444,7 +453,7 @@ export function tablesBusyWhy() {
 //
 // Заказ, которого сейчас нет вовсе (§12.40, §12.199): известность не дошла
 // или у заказа нет цели — за своим без пленных, зачистка без очагов. Признак
-// `rescue` тут не нужен: вопрос один, считает его ядро (`RaidSnap::possible`).
+// Цель тут не нужна: вопрос один, считает его ядро (`RaidSnap::possible`).
 //
 // Это «заказа не существует», а не «пока нельзя»: по нему заказ пропадает и
 // из колонки штаба, и из подписи участка на карте.
@@ -573,12 +582,12 @@ function tripPlace(m) {
   if (m.site >= 0) return siteLabel(m.site);
   if (m.spot >= 0) {
     const def = meta?.missions?.[m.def];
-    // Жилу выработали — с карты её нет (§12.620), а отряд ещё там.
-    return targetLabel(m.spot) || (def?.digs ? "Жила" : "Гекс очага");
+    // Место взяли — с карты его нет, а отряд ещё там.
+    return targetLabel(m.spot) || placeKindOf(def)?.label || "Гекс очага";
   }
   const def = meta?.missions?.[m.def];
   if (!def) return "";
-  return def.nearby ? "База" : missionLabel(m.def);
+  return nearBase(def) ? "База" : missionLabel(m.def);
 }
 
 // Где отряд и что делает — строкой его плашки и карточки (§12.556).

@@ -1,6 +1,9 @@
 // Клики и жесты штаба.
 
 import {
+  nearBase,
+} from "./places.js";
+import {
   crewDrag,
   crewEdit,
   crewStay,
@@ -407,7 +410,7 @@ function initLaunch() {
     const site = b.dataset.site == null ? -1 : Number(b.dataset.site);
     // Дальний заказ свободные коты берут со столом (§12.469): та же вылазка, что
     // у отряда, только без отрядов. «Пошарить рядом» — как раньше, без стола.
-    if (!(meta.missions ?? [])[def]?.nearby)
+    if (!nearBase((meta.missions ?? [])[def]))
       sendAction({ type: "launchNodes", mission: def, cells: [], units, site });
     else sendAction({ type: "scavenge", mission: def, units, site });
     dropPicks();

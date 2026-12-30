@@ -104,12 +104,10 @@ export let blightArea = [];
 // Заражённые гексы подробно (§12.495, `blight_cells`): ступень, корень, ключ
 // цели. Всё красное на карте — цель «Выжечь очаг».
 export let blightCells = [];
-// Логова рейдеров на карте штаба (§12.552) — раскрытые и метки «?» — и сколько
-// тиков затишья осталось. Всё из ядра.
-export let lairs = [];
-export let lairLull = 0;
-// Жилы на карте штаба (§12.620).
-export let veins = [];
+// Места на карте штаба (§12.631) — раскрытые и метки «?» — и сколько тиков затишья
+// осталось, по видам мест. Всё из ядра.
+export let mapPlaces = [];
+export let placeLulls = [];
 // Идущие вылазки целиком: строке отряда надо сказать, чем занят **его** узел, а
 // не только «занят». Тот же список читает и панель миссий.
 export let missionsOut = [];
@@ -260,8 +258,7 @@ export function takeRaids(snap) {
   sites = snap.sites ?? [];
   blightArea = snap.blight_area ?? [];
   blightCells = snap.blight_cells ?? [];
-  lairs = snap.lairs ?? [];
-  lairLull = snap.lair_lull ?? 0;
-  veins = snap.veins ?? [];
+  mapPlaces = snap.places ?? [];
+  placeLulls = snap.place_lulls ?? [];
   missionsOut = snap.missions ?? [];
 }
