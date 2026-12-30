@@ -579,7 +579,8 @@ function wallFace(g, x, y, w, h, cx, cy, tint, d) {
 
 /// Мебель одной клетки в 3/4. Наружу — ради завала под порталом (§12.403).
 export function prop(g, id, x, y, tint, n, d) {
-  id = LOOKS_LIKE[id] ?? id;
+  const draw = PROPS.get(LOOKS_LIKE[id] ?? id);
+  if (!draw) return;
   const { T, shade, tileDefAt } = d;
   const px = x * T;
   const py = y * T;
@@ -598,394 +599,414 @@ export function prop(g, id, x, y, tint, n, d) {
     g.rect(x0, y0 - hh, w, 1).fill({ color: 0xffffff, alpha: 0.18 });
     return { x: x0, y: y0 - hh, w, d: dd };
   };
-  switch (id) {
-    case "rubble": {
-      // Завал (§12.367): груда камней коробками разной высоты — ниже стены,
-      // выше мебели; раскладка своя у каждой клетки (`n`).
-      let seed = Math.floor(n * 9973) + 1;
-      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      const stones = [0x6b6052, 0x7d7262, 0x5a5145, 0x8a7f6c];
-      for (let i = 0; i < 5; i++) {
-        const w = 0.28 + rnd() * 0.22;
-        const rx = rnd() * (1 - w);
-        const ry = 0.1 + rnd() * (0.8 - w);
-        box(rx, ry, w, w, 0.12 + rnd() * 0.28, stones[i % 4]);
-      }
-      break;
-    }
-    case "broken_bed": {
-      // Сломанная лежанка (§12.423): та же рама, но подстилка сорвана —
-      // голые доски и клок тряпья в углу.
-      const frame = 0x5a4030;
-      box(0.12, 0.08, 0.76, 0.08, 0.3, shade(frame, 0.05));
-      const t = box(0.14, 0.14, 0.72, 0.74, 0.12, frame);
-      for (let i = 1; i < 4; i++) {
-        g.rect(t.x + 1, t.y + (t.d * i) / 4, t.w - 2, 1).fill(shade(frame, -0.4));
-      }
-      g.moveTo(t.x + t.w * 0.5, t.y + t.d * 0.6)
-        .lineTo(t.x + t.w - 2, t.y + t.d * 0.55)
-        .lineTo(t.x + t.w - 3, t.y + t.d - 2)
-        .lineTo(t.x + t.w * 0.62, t.y + t.d - 3)
-        .closePath()
-        .fill(shade(tint, 0.1));
-      break;
-    }
-    case "bed":
-    case "ward": {
-      const white = id === "ward";
-      const frame = white ? 0xa8b0b8 : 0x6a4a30;
-      // Изголовье у северного края — выше рамы.
-      box(0.12, 0.08, 0.76, 0.08, 0.36, shade(frame, 0.1));
-      const t = box(0.14, 0.14, 0.72, 0.74, 0.16, frame);
-      g.roundRect(t.x + 1, t.y + 1, t.w - 2, t.d - 2, 3).fill(
-        white ? 0xdcdad2 : 0x8f8a7c,
-      );
-      g.roundRect(t.x + 3, t.y + 3, t.w - 6, t.d * 0.26, 2).fill(
-        white ? 0xf4f2ea : 0xe9e4d4,
-      );
-      g.roundRect(t.x + 1, t.y + t.d * 0.42, t.w - 2, t.d * 0.56, 3).fill(
-        white ? 0xb8c4cc : shade(tint, 0.25),
-      );
-      g.rect(t.x + 1, t.y + t.d * 0.42, t.w - 2, 2).fill(
-        white ? 0xdde4ea : shade(tint, 0.5),
-      );
-      if (white) {
-        const cx = px + T / 2;
-        // Середина передней грани изголовья.
-        const cy = py + T * (0.16 - 0.18);
-        g.rect(cx - 1.5, cy - 4, 3, 8).fill(0xd64a5a);
-        g.rect(cx - 4, cy - 1.5, 8, 3).fill(0xd64a5a);
-      }
-      break;
-    }
-    case "nest": {
-      const cx = px + T / 2;
-      const cy = py + T / 2;
-      const r = T * 0.36;
-      const h = T * 0.16;
-      g.ellipse(cx + 2, cy + 3, r, r * 0.8).fill({ color: 0, alpha: 0.35 });
-      g.ellipse(cx, cy, r, r * 0.8).fill(0x4a3620);
-      g.rect(cx - r, cy - h, r * 2, h).fill(0x4a3620);
-      g.ellipse(cx, cy - h, r, r * 0.8).fill(0x7a5a3a);
-      g.ellipse(cx, cy - h, r * 0.72, r * 0.56).fill(shade(tint, 0.3));
-      break;
-    }
-    case "storage": {
-      // Паллета: низкая, пустая (содержимое рисует `drawScrap`).
-      const t = box(
-        0.12,
-        0.14,
-        0.76,
-        0.74,
-        SURFACE.storage,
-        0x6a5638,
-        0x3a2e1e,
-      );
-      for (let i = 1; i < 3; i++) {
-        g.rect(t.x, t.y + i * (t.d / 3), t.w, 1.5).fill(0x3a2e1e);
-      }
-      g.rect(px + T * 0.06, py + T * 0.06, T * 0.88, T * 0.88).stroke({
-        color: 0xd9b64a,
-        width: 1,
-        alpha: 0.3,
-      });
-      break;
-    }
-    case "small_bin": {
-      // Малый ящик (§12.402): открытый деревянный ящик — стенки из досок,
-      // тёмное нутро. Крышки нет намеренно: что в нём лежит, рисует
-      // `drawScrap`, и куча поднята на `SURFACE.small_bin` — она лежит
-      // **в** ящике, над передней стенкой, а не на полу за ней.
-      const wood = 0x8a6a42;
-      const H = 0.34;
-      const t = box(0.14, 0.32, 0.72, 0.48, H, wood, 0x6e5232);
-      const fy = t.y + t.d; // верх передней стенки
-      const fh = T * H;
-      // Три доски передней стенки и стойки по углам.
-      for (const k of [1 / 3, 2 / 3]) {
-        g.rect(t.x, fy + fh * k, t.w, 1).fill(0x3e2c18);
-      }
-      g.rect(t.x, fy, 3, fh).fill(0x4a3520);
-      g.rect(t.x + t.w - 3, fy, 3, fh).fill(0x4a3520);
-      g.rect(t.x, fy + fh - 1, t.w, 1).fill({ color: 0, alpha: 0.4 });
-      // Нутро: тёмная впадина внутри кромки.
-      g.rect(t.x + 3, t.y + 3, t.w - 6, t.d - 5).fill(0x2a1f14);
-      g.rect(t.x + 3, t.y + 3, t.w - 6, 2).fill({ color: 0, alpha: 0.35 });
-      g.rect(t.x, t.y, t.w, t.d).stroke({ color: 0x3e2c18, width: 1 });
-      break;
-    }
-    case "bin": {
-      const t = box(0.18, 0.24, 0.64, 0.56, 0.34, shade(tint, 0.15));
-      g.rect(t.x, t.y, t.w, t.d * 0.3).fill(shade(tint, 0.4));
-      g.rect(t.x, t.y, t.w, t.d).stroke({ color: dark, width: 1 });
-      break;
-    }
-    case "rack": {
-      // Стеллаж — низкий стальной стол с полкой под ним. Высокий шкаф
-      // закрывал своим верхом клетку позади (у северной стены — саму стену) и
-      // читался серой плитой, а кучи лежали на его передней грани. Здесь верх
-      // ниже середины клетки: куча, которую вид кладёт в центр клетки, ложится
-      // **на столешницу**. Соседние стеллажи сливаются в один стеллаж по обеим
-      // осям: стойки и кромки — только по краю ряда.
-      //
-      // Материал — нейтральная сталь, темнее любой стены: стена склада
-      // покрашена в цвет комнаты, и столешница в тон сливалась с ней в одну
-      // полосу. Паллета рядом — дерево, так два вида хранения не путаются.
-      const h = T * SURFACE.rack;
-      const steel = 0x50555d;
-      const frame = 0x3a3e45;
-      const isRack = (dx, dy) => tileDefAt(x + dx, y + dy)?.id === "rack";
-      const l = isRack(-1, 0);
-      const r = isRack(1, 0);
-      const u = isRack(0, -1);
-      // Передняя грань: тень под столешницей и полка внизу. Стеллаж ряда ниже
-      // закроет её своим верхом сам.
-      g.rect(px, py + T - h, T, h).fill(0x1b1e23);
-      g.rect(px, py + T - h * 0.42, T, h * 0.18).fill(shade(steel, -0.15));
-      g.rect(px, py + T - h * 0.24, T, h * 0.24).fill({
-        color: 0,
-        alpha: 0.35,
-      });
-      // Щель за стеллажом: тёмная полоса по заднему краю отделяет его от
-      // стены и от того, что стоит позади.
-      if (!u) g.rect(px, py - h - 2, T, 2).fill({ color: 0, alpha: 0.55 });
-      // Столешница: стальной настил с поперечными рёбрами.
-      g.rect(px, py - h, T, T).fill(steel);
-      for (let i = 1; i < 4; i++) {
-        g.rect(px, py - h + (i * T) / 4, T, 1).fill({ color: 0, alpha: 0.22 });
-      }
-      if (!u) g.rect(px, py - h, T, 1.5).fill(shade(steel, 0.35));
-      g.rect(px, py + T - h - 2, T, 2).fill(shade(steel, 0.18));
-      // Стойки — по краю ряда; между соседями шов, а не две стойки подряд.
-      if (!l) g.rect(px, py - h, 3, T + h).fill(frame);
-      if (!r) g.rect(px + T - 3, py - h, 3, T + h).fill(frame);
-      if (l) g.rect(px, py - h, 1, T).fill({ color: 0, alpha: 0.18 });
-      break;
-    }
-    case "broken_gate":
-    case "gate_ruin": {
-      // Сломанный шлюз (§12.376): плита с провалом и обломками кромки.
-      // Обследованный (§12.379) выглядит так же — разница в глифе.
-      g.moveTo(px + T * 0.36, py + T * 0.34)
-        .lineTo(px + T * 0.6, py + T * 0.4)
-        .lineTo(px + T * 0.66, py + T * 0.62)
-        .lineTo(px + T * 0.44, py + T * 0.7)
-        .lineTo(px + T * 0.3, py + T * 0.54)
-        .closePath()
-        .fill(0x0e0d0b);
-      for (const i of [0, 2]) {
-        g.moveTo(px + i * T * 0.25, py + T)
-          .lineTo(px + i * T * 0.25 + T * 0.12, py + T - T * 0.14)
-          .lineTo(px + i * T * 0.25 + T * 0.22, py + T - T * 0.14)
-          .lineTo(px + i * T * 0.25 + T * 0.1, py + T)
-          .closePath()
-          .fill(0x8a7434);
-      }
-      break;
-    }
-    case "garage": {
-      // Шлюз плоский: по нему ходят. Полосатая кромка и стрелка выезда.
-      for (let i = 0; i < 4; i++) {
-        g.moveTo(px + i * T * 0.25, py + T)
-          .lineTo(px + i * T * 0.25 + T * 0.12, py + T - T * 0.14)
-          .lineTo(px + i * T * 0.25 + T * 0.22, py + T - T * 0.14)
-          .lineTo(px + i * T * 0.25 + T * 0.1, py + T)
-          .closePath()
-          .fill(0xd9b64a);
-      }
-      g.moveTo(px + T * 0.5, py + T * 0.16)
-        .lineTo(px + T * 0.7, py + T * 0.42)
-        .lineTo(px + T * 0.3, py + T * 0.42)
-        .closePath()
-        .fill({ color: 0xd9b64a, alpha: 0.6 });
-      break;
-    }
-    case "desk": {
-      box(0.32, 0.36, 0.36, 0.32, 0.2, shade(tint, 0.2));
-      break;
-    }
-    case "desk_table": {
-      const t = box(0.08, 0.2, 0.84, 0.6, 0.3, 0x8a6a44);
-      g.rect(t.x + t.w * 0.3, t.y + t.d * 0.2, t.w * 0.4, t.d * 0.6).fill(
-        0xe6e1d2,
-      );
-      break;
-    }
-    case "lectern": {
-      const [dx, dy] = [
-        [-1, 0],
-        [1, 0],
-        [0, -1],
-        [0, 1],
-      ].find(([ox, oy]) => tileDefAt(x + ox, y + oy)?.id === "desk_table") ?? [
-        0, 1,
-      ];
-      // Спинка со стороны, дальней от стола; северную рисуем до сиденья, южную после.
-      const back = shade(tint, 0.35);
-      if (dy > 0) box(0.3, 0.26, 0.4, 0.08, 0.5, back);
-      box(0.3, 0.32, 0.4, 0.38, 0.2, shade(tint, 0.2));
-      if (dx > 0) box(0.22, 0.32, 0.08, 0.38, 0.5, back);
-      if (dx < 0) box(0.7, 0.32, 0.08, 0.38, 0.5, back);
-      if (dy < 0) box(0.3, 0.7, 0.4, 0.08, 0.5, back);
-      break;
-    }
-    // Пыльный стол (§12.418): та же столешница без карты, в пыли.
-    case "dusty_table": {
-      const cx = px + T / 2;
-      const cy = py + T / 2;
-      const r = T * 0.44;
-      const h = T * 0.3;
-      g.ellipse(cx + 2, cy + 3, r, r * 0.86).fill({ color: 0, alpha: 0.35 });
-      g.rect(cx - T * 0.06, cy - h, T * 0.12, h).fill(0x3e3020);
-      g.ellipse(cx, cy - h + 3, r, r * 0.86).fill(0x4a3c2a);
-      g.ellipse(cx, cy - h, r, r * 0.86).fill(0x6e5a40);
-      g.ellipse(cx, cy - h, r * 0.78, r * 0.78 * 0.86).fill({
-        color: 0xb8b0a0,
-        alpha: 0.28,
-      });
-      break;
-    }
-    case "briefing_table":
-    case "muster_table": {
-      const cx = px + T / 2;
-      const cy = py + T / 2;
-      const r = T * 0.44;
-      const h = T * 0.3;
-      g.ellipse(cx + 2, cy + 3, r, r * 0.86).fill({ color: 0, alpha: 0.35 });
-      g.rect(cx - T * 0.06, cy - h, T * 0.12, h).fill(0x4a3a26);
-      g.ellipse(cx, cy - h + 3, r, r * 0.86).fill(0x5a4630);
-      g.ellipse(cx, cy - h, r, r * 0.86).fill(0x8a6a44);
-      // Карта похода — та же, что в плоском виде (`main.js`), только лист
-      // сплющен по вертикали вместе со столешницей: сгиб, река, роща, база,
-      // пунктир маршрута и крестик цели.
-      const mw = T * 0.6;
-      const mh = T * 0.52 * 0.86;
-      const mx = cx - mw / 2;
-      const my = cy - h - mh / 2;
-      g.rect(mx + 1, my + 1, mw, mh).fill({ color: 0x000000, alpha: 0.25 });
-      g.rect(mx, my, mw, mh).fill(0xe2d6b0);
-      g.rect(mx + mw / 2, my, mw / 2, mh).fill({
-        color: 0x000000,
-        alpha: 0.06,
-      });
-      g.moveTo(mx + mw / 2, my)
-        .lineTo(mx + mw / 2, my + mh)
-        .stroke({ color: 0xb8a97e, width: 0.6 });
-      g.moveTo(mx + mw * 0.62, my)
-        .quadraticCurveTo(mx + mw * 0.5, my + mh * 0.5, mx + mw * 0.9, my + mh)
-        .stroke({ color: 0x5a86b0, width: 1.2 });
-      g.ellipse(
-        mx + mw * 0.22,
-        my + mh * 0.28,
-        mw * 0.08,
-        mw * 0.08 * 0.86,
-      ).fill(0x6f8f4a);
-      g.ellipse(
-        mx + mw * 0.34,
-        my + mh * 0.22,
-        mw * 0.06,
-        mw * 0.06 * 0.86,
-      ).fill(0x6f8f4a);
-      g.rect(mx + mw * 0.1, my + mh * 0.7, mw * 0.12, mh * 0.14).fill(0x4a4438);
-      const route = [
-        [0.22, 0.74],
-        [0.38, 0.62],
-        [0.5, 0.66],
-        [0.62, 0.48],
-        [0.76, 0.36],
-      ];
-      for (let i = 0; i < route.length - 1; i++) {
-        const [ax, ay] = route[i];
-        const [bx, by] = route[i + 1];
-        g.moveTo(mx + mw * ax, my + mh * ay)
-          .lineTo(
-            mx + mw * (ax + (bx - ax) * 0.6),
-            my + mh * (ay + (by - ay) * 0.6),
-          )
-          .stroke({ color: 0xb04a3a, width: 1 });
-      }
-      const [qx, qy] = [mx + mw * 0.82, my + mh * 0.3];
-      const k = mw * 0.07;
-      g.moveTo(qx - k, qy - k * 0.86)
-        .lineTo(qx + k, qy + k * 0.86)
-        .moveTo(qx + k, qy - k * 0.86)
-        .lineTo(qx - k, qy + k * 0.86)
-        .stroke({ color: 0xb04a3a, width: 1.3 });
-      break;
-    }
-    case "lab": {
-      const t = box(0.08, 0.4, 0.84, 0.46, 0.32, 0x7a808c);
-      const fl = [0x7fd6a0, 0xb08fde, 0x6ee0e8];
-      for (let i = 0; i < 3; i++) {
-        const fx = t.x + t.w * (0.18 + i * 0.32);
-        const fy = t.y + t.d * 0.5;
-        g.rect(fx - 1.5, fy - T * 0.2, 3, T * 0.12).fill(0xc8d0dc);
-        g.circle(fx, fy - T * 0.06, T * 0.09).fill(fl[i]);
-        g.circle(fx - T * 0.03, fy - T * 0.09, T * 0.025).fill({
-          color: 0xffffff,
-          alpha: 0.7,
-        });
-      }
-      break;
-    }
-    case "bench": {
-      const t = box(0, 0.06, 1, 0.94, SURFACE.bench, 0x6c6580);
-      g.rect(t.x + 3, t.y + t.d * 0.25, t.w * 0.35, t.d * 0.4).fill(0x1a2a30);
-      g.rect(t.x + 4, t.y + t.d * 0.28, t.w * 0.35 - 2, 2).fill(0x6ee0e8);
-      g.circle(t.x + t.w * 0.7, t.y + t.d * 0.45, 2.5).fill(0xb08fde);
-      g.circle(t.x + t.w * 0.84, t.y + t.d * 0.45, 2.5).fill(0x6cf0a0);
-      break;
-    }
-    case "shop": {
-      const t = box(0.06, 0.36, 0.88, 0.5, 0.32, 0x8a6a3c);
-      // Тиски и шестерня на столешнице.
-      g.rect(t.x + t.w * 0.62, t.y - 4, t.w * 0.24, t.d * 0.5 + 4).fill(
-        0x8a8f9c,
-      );
-      g.rect(t.x + t.w * 0.62, t.y - 4, t.w * 0.24, 2).fill(0xc0c4cc);
-      const gx = t.x + t.w * 0.28;
-      const gy = t.y + t.d * 0.4;
-      g.circle(gx, gy, T * 0.12).fill(0x8a8f9c);
-      g.circle(gx, gy, T * 0.05).fill(0x3a3d46);
-      break;
-    }
-    case "post": {
-      // Прилавок и навес на двух стойках.
-      g.rect(px + T * 0.12, py + T * 0.2 - T * 0.72, 2, T * 0.72).fill(
-        0x5a4630,
-      );
-      g.rect(px + T * 0.86, py + T * 0.2 - T * 0.72, 2, T * 0.72).fill(
-        0x5a4630,
-      );
-      const t = box(0.08, 0.5, 0.84, 0.36, 0.38, 0x8a6a40);
-      g.rect(t.x + t.w * 0.6, t.y + 2, t.w * 0.25, t.d * 0.5).fill(0xb8bcc4);
-      for (let i = 0; i < 5; i++) {
-        g.rect(
-          px + T * (0.08 + i * 0.168),
-          py + T * 0.2 - T * 0.8,
-          T * 0.168,
-          T * 0.16,
-        ).fill(i % 2 ? 0xd9b64a : 0xe6e1d2);
-      }
-      break;
-    }
-    case "relay": {
-      const t = box(0.15, 0.5, 0.7, 0.36, 0.3, 0x4a5058);
-      g.circle(t.x + t.w * 0.25, t.y + t.d * 0.5, 2).fill(0x6cf0a0);
-      g.circle(t.x + t.w * 0.45, t.y + t.d * 0.5, 2).fill(0xff9a3c);
-      const mx = px + T * 0.72;
-      const top = py + T * 0.5 - T * 1.05;
-      g.rect(mx - 1, top, 2, T * 1.05 - T * 0.3).fill(0x9aa0ae);
-      g.moveTo(mx - T * 0.2, top)
-        .lineTo(mx, top + T * 0.14)
-        .lineTo(mx + T * 0.2, top)
-        .stroke({ color: 0x9aa0ae, width: 1.5 });
-      break;
-    }
-    default:
-      break;
+  draw({ g, x, y, px, py, T, tint, n, dark, box, shade, tileDefAt });
+}
+
+function propRubble({ n, box }) {
+  // Завал (§12.367): груда камней коробками разной высоты — ниже стены,
+  // выше мебели; раскладка своя у каждой клетки (`n`).
+  let seed = Math.floor(n * 9973) + 1;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const stones = [0x6b6052, 0x7d7262, 0x5a5145, 0x8a7f6c];
+  for (let i = 0; i < 5; i++) {
+    const w = 0.28 + rnd() * 0.22;
+    const rx = rnd() * (1 - w);
+    const ry = 0.1 + rnd() * (0.8 - w);
+    box(rx, ry, w, w, 0.12 + rnd() * 0.28, stones[i % 4]);
   }
 }
+
+function propBrokenBed({ g, tint, box, shade }) {
+  // Сломанная лежанка (§12.423): та же рама, но подстилка сорвана —
+  // голые доски и клок тряпья в углу.
+  const frame = 0x5a4030;
+  box(0.12, 0.08, 0.76, 0.08, 0.3, shade(frame, 0.05));
+  const t = box(0.14, 0.14, 0.72, 0.74, 0.12, frame);
+  for (let i = 1; i < 4; i++) {
+    g.rect(t.x + 1, t.y + (t.d * i) / 4, t.w - 2, 1).fill(shade(frame, -0.4));
+  }
+  g.moveTo(t.x + t.w * 0.5, t.y + t.d * 0.6)
+    .lineTo(t.x + t.w - 2, t.y + t.d * 0.55)
+    .lineTo(t.x + t.w - 3, t.y + t.d - 2)
+    .lineTo(t.x + t.w * 0.62, t.y + t.d - 3)
+    .closePath()
+    .fill(shade(tint, 0.1));
+}
+
+function propCot({ g, px, py, T, tint, box, shade }, white) {
+  const frame = white ? 0xa8b0b8 : 0x6a4a30;
+  // Изголовье у северного края — выше рамы.
+  box(0.12, 0.08, 0.76, 0.08, 0.36, shade(frame, 0.1));
+  const t = box(0.14, 0.14, 0.72, 0.74, 0.16, frame);
+  g.roundRect(t.x + 1, t.y + 1, t.w - 2, t.d - 2, 3).fill(
+    white ? 0xdcdad2 : 0x8f8a7c,
+  );
+  g.roundRect(t.x + 3, t.y + 3, t.w - 6, t.d * 0.26, 2).fill(
+    white ? 0xf4f2ea : 0xe9e4d4,
+  );
+  g.roundRect(t.x + 1, t.y + t.d * 0.42, t.w - 2, t.d * 0.56, 3).fill(
+    white ? 0xb8c4cc : shade(tint, 0.25),
+  );
+  g.rect(t.x + 1, t.y + t.d * 0.42, t.w - 2, 2).fill(
+    white ? 0xdde4ea : shade(tint, 0.5),
+  );
+  if (white) {
+    const cx = px + T / 2;
+    // Середина передней грани изголовья.
+    const cy = py + T * (0.16 - 0.18);
+    g.rect(cx - 1.5, cy - 4, 3, 8).fill(0xd64a5a);
+    g.rect(cx - 4, cy - 1.5, 8, 3).fill(0xd64a5a);
+  }
+}
+
+function propNest({ g, px, py, T, tint, shade }) {
+  const cx = px + T / 2;
+  const cy = py + T / 2;
+  const r = T * 0.36;
+  const h = T * 0.16;
+  g.ellipse(cx + 2, cy + 3, r, r * 0.8).fill({ color: 0, alpha: 0.35 });
+  g.ellipse(cx, cy, r, r * 0.8).fill(0x4a3620);
+  g.rect(cx - r, cy - h, r * 2, h).fill(0x4a3620);
+  g.ellipse(cx, cy - h, r, r * 0.8).fill(0x7a5a3a);
+  g.ellipse(cx, cy - h, r * 0.72, r * 0.56).fill(shade(tint, 0.3));
+}
+
+function propStorage({ g, px, py, T, box }) {
+  // Паллета: низкая, пустая (содержимое рисует `drawScrap`).
+  const t = box(
+    0.12,
+    0.14,
+    0.76,
+    0.74,
+    SURFACE.storage,
+    0x6a5638,
+    0x3a2e1e,
+  );
+  for (let i = 1; i < 3; i++) {
+    g.rect(t.x, t.y + i * (t.d / 3), t.w, 1.5).fill(0x3a2e1e);
+  }
+  g.rect(px + T * 0.06, py + T * 0.06, T * 0.88, T * 0.88).stroke({
+    color: 0xd9b64a,
+    width: 1,
+    alpha: 0.3,
+  });
+}
+
+function propSmallBin({ g, T, box }) {
+  // Малый ящик (§12.402): открытый деревянный ящик — стенки из досок,
+  // тёмное нутро. Крышки нет намеренно: что в нём лежит, рисует
+  // `drawScrap`, и куча поднята на `SURFACE.small_bin` — она лежит
+  // **в** ящике, над передней стенкой, а не на полу за ней.
+  const wood = 0x8a6a42;
+  const H = 0.34;
+  const t = box(0.14, 0.32, 0.72, 0.48, H, wood, 0x6e5232);
+  const fy = t.y + t.d; // верх передней стенки
+  const fh = T * H;
+  // Три доски передней стенки и стойки по углам.
+  for (const k of [1 / 3, 2 / 3]) {
+    g.rect(t.x, fy + fh * k, t.w, 1).fill(0x3e2c18);
+  }
+  g.rect(t.x, fy, 3, fh).fill(0x4a3520);
+  g.rect(t.x + t.w - 3, fy, 3, fh).fill(0x4a3520);
+  g.rect(t.x, fy + fh - 1, t.w, 1).fill({ color: 0, alpha: 0.4 });
+  // Нутро: тёмная впадина внутри кромки.
+  g.rect(t.x + 3, t.y + 3, t.w - 6, t.d - 5).fill(0x2a1f14);
+  g.rect(t.x + 3, t.y + 3, t.w - 6, 2).fill({ color: 0, alpha: 0.35 });
+  g.rect(t.x, t.y, t.w, t.d).stroke({ color: 0x3e2c18, width: 1 });
+}
+
+function propBin({ g, tint, dark, box, shade }) {
+  const t = box(0.18, 0.24, 0.64, 0.56, 0.34, shade(tint, 0.15));
+  g.rect(t.x, t.y, t.w, t.d * 0.3).fill(shade(tint, 0.4));
+  g.rect(t.x, t.y, t.w, t.d).stroke({ color: dark, width: 1 });
+}
+
+function propRack({ g, x, y, px, py, T, shade, tileDefAt }) {
+  // Стеллаж — низкий стальной стол с полкой под ним. Высокий шкаф
+  // закрывал своим верхом клетку позади (у северной стены — саму стену) и
+  // читался серой плитой, а кучи лежали на его передней грани. Здесь верх
+  // ниже середины клетки: куча, которую вид кладёт в центр клетки, ложится
+  // **на столешницу**. Соседние стеллажи сливаются в один стеллаж по обеим
+  // осям: стойки и кромки — только по краю ряда.
+  //
+  // Материал — нейтральная сталь, темнее любой стены: стена склада
+  // покрашена в цвет комнаты, и столешница в тон сливалась с ней в одну
+  // полосу. Паллета рядом — дерево, так два вида хранения не путаются.
+  const h = T * SURFACE.rack;
+  const steel = 0x50555d;
+  const frame = 0x3a3e45;
+  const isRack = (dx, dy) => tileDefAt(x + dx, y + dy)?.id === "rack";
+  const l = isRack(-1, 0);
+  const r = isRack(1, 0);
+  const u = isRack(0, -1);
+  // Передняя грань: тень под столешницей и полка внизу. Стеллаж ряда ниже
+  // закроет её своим верхом сам.
+  g.rect(px, py + T - h, T, h).fill(0x1b1e23);
+  g.rect(px, py + T - h * 0.42, T, h * 0.18).fill(shade(steel, -0.15));
+  g.rect(px, py + T - h * 0.24, T, h * 0.24).fill({
+    color: 0,
+    alpha: 0.35,
+  });
+  // Щель за стеллажом: тёмная полоса по заднему краю отделяет его от
+  // стены и от того, что стоит позади.
+  if (!u) g.rect(px, py - h - 2, T, 2).fill({ color: 0, alpha: 0.55 });
+  // Столешница: стальной настил с поперечными рёбрами.
+  g.rect(px, py - h, T, T).fill(steel);
+  for (let i = 1; i < 4; i++) {
+    g.rect(px, py - h + (i * T) / 4, T, 1).fill({ color: 0, alpha: 0.22 });
+  }
+  if (!u) g.rect(px, py - h, T, 1.5).fill(shade(steel, 0.35));
+  g.rect(px, py + T - h - 2, T, 2).fill(shade(steel, 0.18));
+  // Стойки — по краю ряда; между соседями шов, а не две стойки подряд.
+  if (!l) g.rect(px, py - h, 3, T + h).fill(frame);
+  if (!r) g.rect(px + T - 3, py - h, 3, T + h).fill(frame);
+  if (l) g.rect(px, py - h, 1, T).fill({ color: 0, alpha: 0.18 });
+}
+
+function propGateRuin({ g, px, py, T }) {
+  // Сломанный шлюз (§12.376): плита с провалом и обломками кромки.
+  // Обследованный (§12.379) выглядит так же — разница в глифе.
+  g.moveTo(px + T * 0.36, py + T * 0.34)
+    .lineTo(px + T * 0.6, py + T * 0.4)
+    .lineTo(px + T * 0.66, py + T * 0.62)
+    .lineTo(px + T * 0.44, py + T * 0.7)
+    .lineTo(px + T * 0.3, py + T * 0.54)
+    .closePath()
+    .fill(0x0e0d0b);
+  for (const i of [0, 2]) {
+    g.moveTo(px + i * T * 0.25, py + T)
+      .lineTo(px + i * T * 0.25 + T * 0.12, py + T - T * 0.14)
+      .lineTo(px + i * T * 0.25 + T * 0.22, py + T - T * 0.14)
+      .lineTo(px + i * T * 0.25 + T * 0.1, py + T)
+      .closePath()
+      .fill(0x8a7434);
+  }
+}
+
+function propGarage({ g, px, py, T }) {
+  // Шлюз плоский: по нему ходят. Полосатая кромка и стрелка выезда.
+  for (let i = 0; i < 4; i++) {
+    g.moveTo(px + i * T * 0.25, py + T)
+      .lineTo(px + i * T * 0.25 + T * 0.12, py + T - T * 0.14)
+      .lineTo(px + i * T * 0.25 + T * 0.22, py + T - T * 0.14)
+      .lineTo(px + i * T * 0.25 + T * 0.1, py + T)
+      .closePath()
+      .fill(0xd9b64a);
+  }
+  g.moveTo(px + T * 0.5, py + T * 0.16)
+    .lineTo(px + T * 0.7, py + T * 0.42)
+    .lineTo(px + T * 0.3, py + T * 0.42)
+    .closePath()
+    .fill({ color: 0xd9b64a, alpha: 0.6 });
+}
+
+function propDesk({ tint, box, shade }) {
+  box(0.32, 0.36, 0.36, 0.32, 0.2, shade(tint, 0.2));
+}
+
+function propDeskTable({ g, box }) {
+  const t = box(0.08, 0.2, 0.84, 0.6, 0.3, 0x8a6a44);
+  g.rect(t.x + t.w * 0.3, t.y + t.d * 0.2, t.w * 0.4, t.d * 0.6).fill(
+    0xe6e1d2,
+  );
+}
+
+function propLectern({ x, y, tint, box, shade, tileDefAt }) {
+  const [dx, dy] = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ].find(([ox, oy]) => tileDefAt(x + ox, y + oy)?.id === "desk_table") ?? [
+    0, 1,
+  ];
+  // Спинка со стороны, дальней от стола; северную рисуем до сиденья, южную после.
+  const back = shade(tint, 0.35);
+  if (dy > 0) box(0.3, 0.26, 0.4, 0.08, 0.5, back);
+  box(0.3, 0.32, 0.4, 0.38, 0.2, shade(tint, 0.2));
+  if (dx > 0) box(0.22, 0.32, 0.08, 0.38, 0.5, back);
+  if (dx < 0) box(0.7, 0.32, 0.08, 0.38, 0.5, back);
+  if (dy < 0) box(0.3, 0.7, 0.4, 0.08, 0.5, back);
+}
+
+// Пыльный стол (§12.418): та же столешница без карты, в пыли.
+function propDustyTable({ g, px, py, T }) {
+  const cx = px + T / 2;
+  const cy = py + T / 2;
+  const r = T * 0.44;
+  const h = T * 0.3;
+  g.ellipse(cx + 2, cy + 3, r, r * 0.86).fill({ color: 0, alpha: 0.35 });
+  g.rect(cx - T * 0.06, cy - h, T * 0.12, h).fill(0x3e3020);
+  g.ellipse(cx, cy - h + 3, r, r * 0.86).fill(0x4a3c2a);
+  g.ellipse(cx, cy - h, r, r * 0.86).fill(0x6e5a40);
+  g.ellipse(cx, cy - h, r * 0.78, r * 0.78 * 0.86).fill({
+    color: 0xb8b0a0,
+    alpha: 0.28,
+  });
+}
+
+function propMusterTable({ g, px, py, T }) {
+  const cx = px + T / 2;
+  const cy = py + T / 2;
+  const r = T * 0.44;
+  const h = T * 0.3;
+  g.ellipse(cx + 2, cy + 3, r, r * 0.86).fill({ color: 0, alpha: 0.35 });
+  g.rect(cx - T * 0.06, cy - h, T * 0.12, h).fill(0x4a3a26);
+  g.ellipse(cx, cy - h + 3, r, r * 0.86).fill(0x5a4630);
+  g.ellipse(cx, cy - h, r, r * 0.86).fill(0x8a6a44);
+  // Карта похода — та же, что в плоском виде (`main.js`), только лист
+  // сплющен по вертикали вместе со столешницей: сгиб, река, роща, база,
+  // пунктир маршрута и крестик цели.
+  const mw = T * 0.6;
+  const mh = T * 0.52 * 0.86;
+  const mx = cx - mw / 2;
+  const my = cy - h - mh / 2;
+  g.rect(mx + 1, my + 1, mw, mh).fill({ color: 0x000000, alpha: 0.25 });
+  g.rect(mx, my, mw, mh).fill(0xe2d6b0);
+  g.rect(mx + mw / 2, my, mw / 2, mh).fill({
+    color: 0x000000,
+    alpha: 0.06,
+  });
+  g.moveTo(mx + mw / 2, my)
+    .lineTo(mx + mw / 2, my + mh)
+    .stroke({ color: 0xb8a97e, width: 0.6 });
+  g.moveTo(mx + mw * 0.62, my)
+    .quadraticCurveTo(mx + mw * 0.5, my + mh * 0.5, mx + mw * 0.9, my + mh)
+    .stroke({ color: 0x5a86b0, width: 1.2 });
+  g.ellipse(
+    mx + mw * 0.22,
+    my + mh * 0.28,
+    mw * 0.08,
+    mw * 0.08 * 0.86,
+  ).fill(0x6f8f4a);
+  g.ellipse(
+    mx + mw * 0.34,
+    my + mh * 0.22,
+    mw * 0.06,
+    mw * 0.06 * 0.86,
+  ).fill(0x6f8f4a);
+  g.rect(mx + mw * 0.1, my + mh * 0.7, mw * 0.12, mh * 0.14).fill(0x4a4438);
+  const route = [
+    [0.22, 0.74],
+    [0.38, 0.62],
+    [0.5, 0.66],
+    [0.62, 0.48],
+    [0.76, 0.36],
+  ];
+  for (let i = 0; i < route.length - 1; i++) {
+    const [ax, ay] = route[i];
+    const [bx, by] = route[i + 1];
+    g.moveTo(mx + mw * ax, my + mh * ay)
+      .lineTo(
+        mx + mw * (ax + (bx - ax) * 0.6),
+        my + mh * (ay + (by - ay) * 0.6),
+      )
+      .stroke({ color: 0xb04a3a, width: 1 });
+  }
+  const [qx, qy] = [mx + mw * 0.82, my + mh * 0.3];
+  const k = mw * 0.07;
+  g.moveTo(qx - k, qy - k * 0.86)
+    .lineTo(qx + k, qy + k * 0.86)
+    .moveTo(qx + k, qy - k * 0.86)
+    .lineTo(qx - k, qy + k * 0.86)
+    .stroke({ color: 0xb04a3a, width: 1.3 });
+}
+
+function propLab({ g, T, box }) {
+  const t = box(0.08, 0.4, 0.84, 0.46, 0.32, 0x7a808c);
+  const fl = [0x7fd6a0, 0xb08fde, 0x6ee0e8];
+  for (let i = 0; i < 3; i++) {
+    const fx = t.x + t.w * (0.18 + i * 0.32);
+    const fy = t.y + t.d * 0.5;
+    g.rect(fx - 1.5, fy - T * 0.2, 3, T * 0.12).fill(0xc8d0dc);
+    g.circle(fx, fy - T * 0.06, T * 0.09).fill(fl[i]);
+    g.circle(fx - T * 0.03, fy - T * 0.09, T * 0.025).fill({
+      color: 0xffffff,
+      alpha: 0.7,
+    });
+  }
+}
+
+function propBench({ g, box }) {
+  const t = box(0, 0.06, 1, 0.94, SURFACE.bench, 0x6c6580);
+  g.rect(t.x + 3, t.y + t.d * 0.25, t.w * 0.35, t.d * 0.4).fill(0x1a2a30);
+  g.rect(t.x + 4, t.y + t.d * 0.28, t.w * 0.35 - 2, 2).fill(0x6ee0e8);
+  g.circle(t.x + t.w * 0.7, t.y + t.d * 0.45, 2.5).fill(0xb08fde);
+  g.circle(t.x + t.w * 0.84, t.y + t.d * 0.45, 2.5).fill(0x6cf0a0);
+}
+
+function propShop({ g, T, box }) {
+  const t = box(0.06, 0.36, 0.88, 0.5, 0.32, 0x8a6a3c);
+  // Тиски и шестерня на столешнице.
+  g.rect(t.x + t.w * 0.62, t.y - 4, t.w * 0.24, t.d * 0.5 + 4).fill(
+    0x8a8f9c,
+  );
+  g.rect(t.x + t.w * 0.62, t.y - 4, t.w * 0.24, 2).fill(0xc0c4cc);
+  const gx = t.x + t.w * 0.28;
+  const gy = t.y + t.d * 0.4;
+  g.circle(gx, gy, T * 0.12).fill(0x8a8f9c);
+  g.circle(gx, gy, T * 0.05).fill(0x3a3d46);
+}
+
+function propPost({ g, px, py, T, box }) {
+  // Прилавок и навес на двух стойках.
+  g.rect(px + T * 0.12, py + T * 0.2 - T * 0.72, 2, T * 0.72).fill(
+    0x5a4630,
+  );
+  g.rect(px + T * 0.86, py + T * 0.2 - T * 0.72, 2, T * 0.72).fill(
+    0x5a4630,
+  );
+  const t = box(0.08, 0.5, 0.84, 0.36, 0.38, 0x8a6a40);
+  g.rect(t.x + t.w * 0.6, t.y + 2, t.w * 0.25, t.d * 0.5).fill(0xb8bcc4);
+  for (let i = 0; i < 5; i++) {
+    g.rect(
+      px + T * (0.08 + i * 0.168),
+      py + T * 0.2 - T * 0.8,
+      T * 0.168,
+      T * 0.16,
+    ).fill(i % 2 ? 0xd9b64a : 0xe6e1d2);
+  }
+}
+
+function propRelay({ g, px, py, T, box }) {
+  const t = box(0.15, 0.5, 0.7, 0.36, 0.3, 0x4a5058);
+  g.circle(t.x + t.w * 0.25, t.y + t.d * 0.5, 2).fill(0x6cf0a0);
+  g.circle(t.x + t.w * 0.45, t.y + t.d * 0.5, 2).fill(0xff9a3c);
+  const mx = px + T * 0.72;
+  const top = py + T * 0.5 - T * 1.05;
+  g.rect(mx - 1, top, 2, T * 1.05 - T * 0.3).fill(0x9aa0ae);
+  g.moveTo(mx - T * 0.2, top)
+    .lineTo(mx, top + T * 0.14)
+    .lineTo(mx + T * 0.2, top)
+    .stroke({ color: 0x9aa0ae, width: 1.5 });
+}
+
+// Тайл → чем он обставлен в 3/4. Новому тайлу — функция и строка здесь.
+const PROPS = new Map(Object.entries({
+  rubble: propRubble,
+  broken_bed: propBrokenBed,
+  bed: (p) => propCot(p, false),
+  ward: (p) => propCot(p, true),
+  nest: propNest,
+  storage: propStorage,
+  small_bin: propSmallBin,
+  bin: propBin,
+  rack: propRack,
+  broken_gate: propGateRuin,
+  gate_ruin: propGateRuin,
+  garage: propGarage,
+  desk: propDesk,
+  desk_table: propDeskTable,
+  lectern: propLectern,
+  dusty_table: propDustyTable,
+  briefing_table: propMusterTable,
+  muster_table: propMusterTable,
+  lab: propLab,
+  bench: propBench,
+  shop: propShop,
+  post: propPost,
+  relay: propRelay,
+}));
 
 /// Высота северной стены в клетках — свету: луч, вошедший в неё снизу, обязан
 /// осветить всё лицо, а не кромку. У опущенной стены лицо лежит на полу.
