@@ -2,10 +2,6 @@
 
 use bevy_ecs::prelude::{Component, Entity, Resource};
 
-/// Кот назначен на джоб постройки (ссылка на сущность-чертёж).
-#[derive(Component)]
-pub(crate) struct Assignment(pub(crate) Entity);
-
 /// Чертёж — запланированная постройка тайла.
 #[derive(Component)]
 pub(crate) struct Blueprint {

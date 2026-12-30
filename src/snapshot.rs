@@ -37,6 +37,8 @@ pub(crate) struct MapMeta {
     /// Гексы карты штаба (`hex::board`, §12.597): поле рисуют по ним.
     pub(crate) board: Vec<[i32; 2]>,
     pub(crate) blights: Vec<BlightDef>,
+    /// Фразы занятий (§12.636) по слову `job`; чего тут нет, то собирает `jobLabel`.
+    pub(crate) jobs: Vec<crate::tasks::TaskLabel>,
     /// Свои шкалы кота (§12.634): в снимке у кота только уровни (`EntitySnap::meters`).
     pub(crate) meters: Vec<MeterDef>,
     /// Виды мест (§12.631): имена, сроки и подача для карты и справочника.

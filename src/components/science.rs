@@ -44,10 +44,6 @@ pub(crate) struct Research {
     pub(crate) delivered: Vec<(usize, i32)>,
 }
 
-/// Кот занят темой (ссылка на сущность-тему) — **седьмая задача общего слоя**.
-#[derive(Component)]
-pub(crate) struct Researching(pub(crate) Entity);
-
 /// Ворота автоматики: какая технология открывает какое правило игрока (§12.93).
 /// Пустая строка — правило доступно с первого тика.
 ///

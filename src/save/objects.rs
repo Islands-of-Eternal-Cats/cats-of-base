@@ -9,38 +9,6 @@ use crate::components::*;
 
 use super::file::*;
 
-pub(super) fn haul_dto(h: &Haul, at: impl Fn(Entity) -> Option<u32> + Copy) -> HaulDto {
-    match h.to {
-        HaulTo::Site(t) => HaulDto::Site(at(t).unwrap_or(u32::MAX)),
-        HaulTo::Sale(t) => HaulDto::Sale(at(t).unwrap_or(u32::MAX)),
-        HaulTo::Shop(t) => HaulDto::Shop(at(t).unwrap_or(u32::MAX)),
-        HaulTo::Lab(t) => HaulDto::Lab(at(t).unwrap_or(u32::MAX)),
-        HaulTo::Store(t) => HaulDto::Store(t.and_then(at)),
-        HaulTo::Hand(t, wait) => HaulDto::Hand(t.and_then(at), wait),
-        HaulTo::Put(x, y) => HaulDto::Put(x, y),
-    }
-}
-
-/// Ходка: к кому и за какой кучей. Адресата в снимке нет — нет и ходки.
-pub(super) fn haul_of(dto: &EntityDto, at: impl Fn(u32) -> Option<Entity> + Copy) -> Option<Haul> {
-    let to = match *dto.haul.as_ref()? {
-        HaulDto::Site(n) => at(n).map(HaulTo::Site),
-        HaulDto::Sale(n) => at(n).map(HaulTo::Sale),
-        HaulDto::Shop(n) => at(n).map(HaulTo::Shop),
-        HaulDto::Lab(n) => at(n).map(HaulTo::Lab),
-        HaulDto::Store(n) => Some(HaulTo::Store(n.and_then(at))),
-        HaulDto::Hand(n, wait) => Some(HaulTo::Hand(n.and_then(at), wait)),
-        HaulDto::Put(x, y) => Some(HaulTo::Put(x, y)),
-    }?;
-    // Наводка без кучи — не беда: кот дойдёт и возьмёт что под ногами,
-    // а раздатчик пересчитает обещания (§12.49).
-    let aim = dto
-        .aim
-        .as_ref()
-        .and_then(|a| at(a.pile).map(|pile| Aim { pile, item: a.item }));
-    Some(Haul { to, aim })
-}
-
 pub(super) fn blueprint_dto(
     b: &Blueprint,
     at: impl Fn(Entity) -> Option<u32> + Copy,

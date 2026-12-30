@@ -36,19 +36,15 @@
         {
             "pos": [1, 0], "sprite": "s", "unit": "a", "path": [[1, 1], [0, 1]],
             "stride": [[0, 1], 2, 6], "carry": 4, "energy": 5, "fed": 6, "health": 7,
-            "meters": [12, 13], "refilling": [1, [5, 4]],
+            "meters": [12, 13],
             "skills": [8, 9], "stats": [10, 11], "trained": [1, 99],
             "record": {
                 "joined": 1, "raids": [[2, 3]], "wounds": 4, "captures": 5, "schooled": [6]
             },
             "perks": ["p"], "gear": [1], "outfit": [2], "kit": [[3, 1]], "pack": [[4, 2]],
             "carrying": [5, 3],
-            "order": [1, 1, 12], "assignment": 1, "haul": { "Site": 2 },
-            "aim": { "pile": 3, "item": 4 }, "rest": { "spot": [0, 1] },
-            "study": { "skill": 1, "spot": [2, 3], "teacher": true, "auto": true },
-            "researching": 1, "crafting": 2, "equipping": [6, 3], "equipping_pack": 2,
-            "eating": [7, 1], "healing": { "spot": [4, 5], "medic": 1, "kit": 8 },
-            "treating": 2, "squad": 3, "on_duty": [6, 7], "posted": [8, 9], "lent": true,
+            "order": [1, 1, 12],
+            "posted": [8, 9], "lent": true,
             "picked": true, "role": "radio", "enlisted": [-7, 1], "enrolled": 1,
             "self_study": [0, 2], "away": true, "captive": true, "held_at": 3,
             "blueprint": {
@@ -82,13 +78,13 @@
             },
             "thing": { "item": 1, "place": { "Held": 2 }, "wear": 3, "charges": 4 }
         },
-        { "haul": { "Sale": 0 }, "role": "science" },
-        { "haul": { "Shop": 1 }, "role": "" },
-        { "haul": { "Lab": 2 }, "thing": { "item": 1, "place": { "Floor": [1, 0] } } },
-        { "haul": { "Store": 3 }, "thing": { "item": 1, "place": { "Paws": 0 } } },
-        { "haul": { "Store": null }, "thing": { "item": 1, "place": { "Worn": 0 } } },
-        { "haul": { "Hand": [4, 9] }, "thing": { "item": 1, "place": { "Packed": 0 } } },
-        { "haul": { "Put": [1, 0] } }
+        { "tasks": [{ "Haul": { "to": { "Sale": 0 }, "aim": null } }], "role": "science" },
+        { "tasks": [{ "Haul": { "to": { "Shop": 1 }, "aim": null } }], "role": "" },
+        { "tasks": [{ "Haul": { "to": { "Lab": 2 }, "aim": null } }], "thing": { "item": 1, "place": { "Floor": [1, 0] } } },
+        { "tasks": [{ "Haul": { "to": { "Store": 3 }, "aim": null } }], "thing": { "item": 1, "place": { "Paws": 0 } } },
+        { "tasks": [{ "Haul": { "to": { "Store": null }, "aim": null } }], "thing": { "item": 1, "place": { "Worn": 0 } } },
+        { "tasks": [{ "Haul": { "to": { "Hand": [4, 9] }, "aim": null } }], "thing": { "item": 1, "place": { "Packed": 0 } } },
+        { "tasks": [{ "Haul": { "to": { "Put": [1, 0] }, "aim": null } }] }
     ],
     "trace": [{ "tick": 1, "cmd": "проба" }]
 }

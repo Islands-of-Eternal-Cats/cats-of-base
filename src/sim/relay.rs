@@ -645,13 +645,9 @@ impl Sim {
                 .any(|m| m.key() == node && m.calls_on_air())
         };
         let ops: Vec<String> = {
-            let mut q = self.world.query_filtered::<(&Posted, &UnitId), (
-                Without<OnDuty>,
-                Without<Away>,
-                Without<Equipping>,
-                Without<Eating>,
-                Without<Refilling>,
-            )>();
+            let mut q = self
+                .world
+                .query_filtered::<(&Posted, &UnitId), (NoErrand, Without<OnDuty>, Without<Away>)>();
             q.iter(&self.world)
                 .filter(|(p, _)| p.spot == node && (on_air || !p.lent))
                 .map(|(_, id)| id.0.clone())

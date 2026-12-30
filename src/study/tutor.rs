@@ -1,6 +1,7 @@
 //! Учитель: кто кого может научить и почему не придёт (§12.258, §12.344).
 
 use bevy_ecs::prelude::*;
+use bevy_ecs::query::QueryData;
 
 use crate::components::*;
 use crate::map::BaseMap;
@@ -25,21 +26,19 @@ pub(crate) fn may_tutor(rules: &SkillRules, skill: usize, teacher_xp: i32, pupil
     rules.level(skill, teacher_xp) >= floor && tutor_cap(rules, skill, teacher_xp) > pupil_xp
 }
 
-/// Признаки занятости кандидата в учителя (§12.344, §12.345) — одним
-/// кортежем на все запросы, чтобы `Gone::of` читал везде одно и то же:
-/// поле, отряд, рация, сон, лечение и короткие дела (еда, своя шкала, сборы за
-/// снаряжением, лечение раненого).
-pub(crate) type TutorFlags = (
-    Has<Away>,
-    Has<Squad>,
-    Has<OnDuty>,
-    Has<Rest>,
-    Has<Healing>,
-    Has<Eating>,
-    Has<Refilling>,
-    Has<Equipping>,
-    Has<Treating>,
-);
+/// Признаки занятости кандидата в учителя (§12.344, §12.345) — одним запросом на всех,
+/// чтобы `Gone::of` читал везде одно и то же. `Study` здесь нет: `study` держит его на
+/// запись, и кафедру учителя передают отдельно.
+#[derive(QueryData)]
+pub(crate) struct TutorFlags {
+    away: Has<Away>,
+    squad: Has<Squad>,
+    duty: Has<OnDuty>,
+    heal: Has<Healing>,
+    rest: Has<Rest>,
+    treat: Has<Treating>,
+    errand: Errand,
+}
 
 /// Почему подходящий учитель не придёт к парте сейчас (§12.344, §12.345).
 /// Порядок вариантов — от самого долгого к самому короткому; из занятых
@@ -88,36 +87,26 @@ impl Gone {
     /// Чем занят кот — по его компонентам; `None` — свободен для урока.
     /// `teaching` — кафедра, за которой он сейчас учит (или идёт учить).
     pub(crate) fn of(
-        (away, squad, duty, rest, heal, eat, refill, equip, treat): (
-            bool,
-            bool,
-            bool,
-            bool,
-            bool,
-            bool,
-            bool,
-            bool,
-            bool,
-        ),
+        flags: TutorFlagsItem,
         teaching: Option<(i32, i32)>,
         learning: bool,
         lectern: Option<(i32, i32)>,
     ) -> Option<Gone> {
-        if away {
+        if flags.away {
             Some(Gone::Field)
-        } else if squad {
+        } else if flags.squad {
             Some(Gone::Squad)
-        } else if duty {
+        } else if flags.duty {
             Some(Gone::Radio)
-        } else if heal {
+        } else if flags.heal {
             Some(Gone::Heal)
-        } else if rest {
+        } else if flags.rest {
             Some(Gone::Sleep)
         } else if teaching.is_some_and(|t| Some(t) != lectern) {
             Some(Gone::Class)
         } else if learning {
             Some(Gone::Lesson)
-        } else if eat || refill || equip || treat {
+        } else if flags.errand.any() || flags.treat {
             Some(Gone::Busy)
         } else {
             None

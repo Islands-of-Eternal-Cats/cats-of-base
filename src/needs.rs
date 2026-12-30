@@ -167,31 +167,8 @@ pub(crate) fn collapse_exhausted(
 /// Приписки (`Posted`, `Enrolled`) не трогаются — это конфигурация, и раздатчик
 /// вернёт кота сам (§12.60, §12.84).
 pub(crate) fn release_work(world: &mut World, cat: Entity) {
-    if let Some(bp_e) = world.get::<Assignment>(cat).map(|a| a.0)
-        && let Some(mut bp) = world.get_mut::<Blueprint>(bp_e)
-    {
-        bp.assignee = None;
-    }
-    // Подвоз освобождать нечего: носильщики записаны у себя, а не у адресата
-    // (§12.48). Пациента — тоже: пропажу `Treating` заметит `assign_treat`
-    // (§12.37).
-    //
-    // У темы гасим **только своего исполнителя**: ячейка лаборатории принадлежит
-    // теме (§12.132), а места заняты другими учёными (§12.163).
-    if let Some(topic_e) = world.get::<Researching>(cat).map(|r| r.0)
-        && let Some(mut topic) = world.get_mut::<Research>(topic_e)
-    {
-        topic.assignees.retain(|&e| e != cat);
-    }
-    // У заказа — **только исполнителя**: ячейка станка принадлежит самому
-    // заказу (§12.96). Снятая здесь, она стоила бы ему станка и оплаченной
-    // штуки (§12.30).
-    if let Some(order_e) = world.get::<Crafting>(cat).map(|c| c.0)
-        && let Some(mut order) = world.get_mut::<Craft>(order_e)
-    {
-        order.assignee = None;
-    }
-    world.entity_mut(cat).remove::<(Work, Path, Stride)>();
+    quit_tasks(world, cat);
+    world.entity_mut(cat).remove::<(Path, Stride)>();
 }
 
 /// Отправляет уставших котов к ближайшей лежанке — тремя проходами по одному
@@ -235,11 +212,10 @@ pub(crate) fn assign_rest(
         (Entity, &Position, &Energy),
         (
             With<UnitId>,
-            Without<Rest>,
-            Without<Away>,
-            // Раненого сюда не пускаем: он уже лежит, и увести его на лежанку
+            // Раненого сюда тоже не пускаем: он уже лежит, и увести его на лежанку
             // значит отменить лечение ради сна (§12.37).
-            Without<Healing>,
+            Upright,
+            Without<Away>,
             Or<(Tasked, With<Path>)>,
         ),
     >,
@@ -250,17 +226,7 @@ pub(crate) fn assign_rest(
     // Отряд на сборе (§12.514): кому сперва выспаться, решил `run_missions`
     // (`Mission::rest`). Кто ест, одевается или лежит раненым — ляжет потом.
     missions: Query<&Mission>,
-    gathering: Query<
-        (Entity, &Position),
-        (
-            With<Squad>,
-            Without<Rest>,
-            Without<Away>,
-            Without<Healing>,
-            Without<Eating>,
-            Without<Equipping>,
-        ),
-    >,
+    gathering: Query<(Entity, &Position), (With<Squad>, Upright, NoErrand, Without<Away>)>,
 ) {
     // Занято и то, к чему идут, и то, на чём лежат: кот, свалившийся прямо на
     // лежанку, места в `Rest` не держит, но занимает его собой.

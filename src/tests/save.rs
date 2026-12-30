@@ -182,6 +182,7 @@ fn every_component_is_either_saved_or_skipped() {
     let listed: BTreeSet<String> = SAVED
         .iter()
         .copied()
+        .chain(TASKS.iter().map(|t| t.name))
         .chain(SKIPPED.iter().map(|(name, _)| *name))
         .map(String::from)
         .collect();
@@ -285,11 +286,20 @@ fn the_save_shape_matches_its_format() {
     const STD: &[&str] = &["Option", "Vec", "String", "BTreeMap"];
     let mut defs = type_defs(include_str!("../save/file.rs"));
     defs.extend(type_defs(include_str!("../hex.rs")));
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/components");
-    for file in std::fs::read_dir(dir).expect("папка компонентов") {
-        let src = std::fs::read_to_string(file.expect("файл").path()).expect("исходник");
-        defs.extend(type_defs(&src));
+    for dir in ["components", "tasks"] {
+        let dir = format!("{}/src/{dir}", env!("CARGO_MANIFEST_DIR"));
+        for file in std::fs::read_dir(dir).expect("папка типов") {
+            let src = std::fs::read_to_string(file.expect("файл").path()).expect("исходник");
+            defs.extend(type_defs(&src));
+        }
     }
+
+    // `TaskDto` собирает макрос, и в исходнике его нет: варианты называет таблица.
+    let tasks = TASKS.iter().map(|t| {
+        let dto = (t.dto)().rsplit("::").next().unwrap();
+        format!("{} {dto}", t.name)
+    });
+    defs.insert("TaskDto".to_string(), (tasks.collect(), true));
 
     let mut shape: BTreeMap<String, String> = BTreeMap::new();
     let mut queue = vec!["SaveFile".to_string()];
@@ -304,7 +314,14 @@ fn the_save_shape_matches_its_format() {
         shape.insert(name, body.concat());
     }
     // Обход дошёл и до вложенных записей, и до типов из чужих модулей.
-    for name in ["EntityDto", "FieldDto", "MapPlace", "AutoSquad", "Hex"] {
+    for name in [
+        "EntityDto",
+        "HaulToDto",
+        "FieldDto",
+        "MapPlace",
+        "AutoSquad",
+        "Hex",
+    ] {
         assert!(shape.contains_key(name), "сторож не дошёл до `{name}`");
     }
 
@@ -1115,6 +1132,14 @@ fn full_save() -> serde_json::Value {
     let mut file: serde_json::Value = serde_json::from_str(text).expect("JSON");
     file["version"] = FORMAT.into();
     file["build"] = crate::save::BUILD.into();
+    // Занятия — образцами из их файлов (§12.636); все ссылки ведут на первую соседку.
+    let mut world = bevy_ecs::world::World::new();
+    let cat = world.spawn_empty().id();
+    for task in TASKS {
+        (task.give)(&mut world, cat);
+    }
+    let tasks = tasks_dto(&world.entity(cat), &|_| Some(1));
+    file["entities"][0]["tasks"] = serde_json::to_value(tasks).expect("JSON");
     file
 }
 
@@ -1157,8 +1182,6 @@ fn every_field_survives_the_round_trip() {
         ("StateDto", &full["state"]),
         ("EntityDto", cat),
         ("RecordDto", &cat["record"]),
-        ("StudyDto", &cat["study"]),
-        ("HealingDto", &cat["healing"]),
         ("StructureDto", &cat["structure"]),
         ("BlueprintDto", &cat["blueprint"]),
         ("ResearchDto", &cat["research"]),
@@ -1176,5 +1199,10 @@ fn every_field_survives_the_round_trip() {
             .filter(|&f| f != "off_call" && sample.get(f).is_none())
             .collect();
         assert!(missed.is_empty(), "{name}: в образце нет полей {missed:?}");
+    }
+    let tasks = cat["tasks"].as_array().expect("занятия");
+    assert_eq!(tasks.len(), TASKS.len(), "занятия образца");
+    for task in tasks {
+        assert!(!task.to_string().contains("null"), "пустое поле: {task}");
     }
 }

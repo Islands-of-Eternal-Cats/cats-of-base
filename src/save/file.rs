@@ -226,11 +226,9 @@ pub(crate) struct EntityDto {
     pub(crate) fed: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) health: Option<i32>,
-    /// Уровни своих шкал (§12.634) и какую кот восполняет: шкала и клетка.
+    /// Уровни своих шкал (§12.634).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) meters: Option<Vec<i32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) refilling: Option<(usize, (i32, i32))>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) skills: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,41 +256,13 @@ pub(crate) struct EntityDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) carrying: Option<(usize, i32)>,
 
-    // Приказ игрока и одиннадцать задач общего слоя.
+    // Приказ игрока и занятия.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) order: Option<(i32, i32, Option<u64>)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) assignment: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) haul: Option<HaulDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) aim: Option<AimDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) rest: Option<RestDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) study: Option<StudyDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) researching: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) crafting: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) equipping: Option<(usize, u32)>,
-    /// Сколько кладёт в рюкзак идущий за вещью (§12.499); ноль — надевает.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub(crate) equipping_pack: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) eating: Option<(usize, u32)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) healing: Option<HealingDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) treating: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) squad: Option<u32>,
-    /// Дежурство на узле связи и приписка к нему (§12.60). Обе — клетки, а не
-    /// ссылки на сущности: узел это тайл карты, и раскладывать вторым проходом
-    /// тут нечего.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) on_duty: Option<(i32, i32)>,
+    /// Чем кот занят (§12.635), по порядку `task_table!`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tasks: Vec<TaskDto>,
+    /// Приписка к узлу связи (§12.60) — клетка, а не ссылка: узел это тайл карты.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) posted: Option<(i32, i32)>,
     /// Приписка временная — дежурный одолжен отряду на вылазку (§12.468).
@@ -381,31 +351,6 @@ pub(crate) enum PlaceDto {
     Packed(u32),
 }
 
-/// Куда кот несёт груз. Ссылки — номера сущностей в списке снимка.
-#[derive(Serialize, Deserialize)]
-pub(crate) enum HaulDto {
-    Site(u32),
-    Sale(u32),
-    Shop(u32),
-    Lab(u32),
-    Store(Option<u32>),
-    Hand(Option<u32>, u16),
-    Put(i32, i32),
-}
-
-/// Наводка носильщика: за какой кучей и за каким типом он пошёл (§12.49).
-/// Куча — номер сущности, как и все ссылки снимка.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct AimDto {
-    pub(crate) pile: u32,
-    pub(crate) item: usize,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct RestDto {
-    pub(crate) spot: Option<(i32, i32)>,
-}
-
 /// Личное дело кота (§12.N) — целиком, поле в поле: ссылок на сущности внутри
 /// нет, поэтому второй проход разбора его не касается.
 #[derive(Serialize, Deserialize)]
@@ -415,25 +360,6 @@ pub(crate) struct RecordDto {
     pub(crate) wounds: i32,
     pub(crate) captures: i32,
     pub(crate) schooled: Vec<usize>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct StudyDto {
-    pub(crate) skill: usize,
-    pub(crate) spot: (i32, i32),
-    /// Учитель, а не ученик (§12.258).
-    #[serde(default)]
-    pub(crate) teacher: bool,
-    /// Сел по правилу «учёба в простое» (§12.314).
-    #[serde(default)]
-    pub(crate) auto: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct HealingDto {
-    pub(crate) spot: Option<(i32, i32)>,
-    pub(crate) medic: Option<u32>,
-    pub(crate) kit: i32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -647,9 +573,4 @@ pub(crate) struct FieldDto {
     /// Привал (§12.499).
     #[serde(default)]
     pub(crate) camp: bool,
-}
-
-/// Ноль в снимок не пишется — поле необязательное.
-fn is_zero(n: &i32) -> bool {
-    *n == 0
 }

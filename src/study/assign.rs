@@ -164,19 +164,13 @@ pub(crate) fn assign_tutor(
     desks: Query<(&Study, Option<&Skills>)>,
     // Ученики, ждущие учителя, — запасные учителя (§12.258): два класса, где
     // каждый ученик учитель другому, иначе стоят вечно.
-    pupils: Query<
-        (Entity, &UnitId, &Position, &Study, Option<&Skills>),
-        (Without<Rest>, Without<Healing>, Without<Away>),
-    >,
+    pupils: Query<(Entity, &UnitId, &Position, &Study, Option<&Skills>), (Upright, Without<Away>)>,
     cats: Query<
         (Entity, &UnitId, &Position, Option<&Skills>),
         (
-            Without<Rest>,
+            Upright,
+            NoErrand,
             Without<Study>,
-            Without<Equipping>,
-            Without<Eating>,
-            Without<Refilling>,
-            Without<Healing>,
             Without<Treating>,
             Without<Squad>,
             Without<OnDuty>,

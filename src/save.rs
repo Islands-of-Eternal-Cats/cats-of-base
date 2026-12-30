@@ -74,12 +74,12 @@ use state::{map_dto, restore_map, restore_state, state_dto};
 ///
 /// Держит это `the_save_shape_matches_its_format` (§12.604): отпечаток формы
 /// записан в `SHAPE`, и правка DTO без правки `SHAPE` роняет тест.
-pub(crate) const FORMAT: u32 = 74;
+pub(crate) const FORMAT: u32 = 75;
 
 /// Форма снимка, снятая с исходников: `FORMAT` и отпечаток всех типов, которые
 /// он тянет за собой. Новое число называет сам упавший сторож.
 #[cfg(test)]
-pub(crate) const SHAPE: (u32, u64) = (74, 0xcd17_30de_3442_7173);
+pub(crate) const SHAPE: (u32, u64) = (75, 0x29c6_8d2b_05b1_c8a0);
 
 /// Метка сборки ядра (§12.467): `src:<хеш исходников> git:<коммит>[+dirty]`,
 /// её считает `build.rs`. В снимок пишется ради разбора присланного сейва —

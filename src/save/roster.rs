@@ -18,7 +18,6 @@ pub(crate) const SAVED: &[&str] = &[
     "Fed",
     "Health",
     "Meters",
-    "Refilling",
     "Skills",
     "Stats",
     // След последнего начисления опыта (§12.17). Идёт в снимок, а не в
@@ -33,20 +32,8 @@ pub(crate) const SAVED: &[&str] = &[
     "Perks",
     "Gear",
     "Carrying",
-    // Двенадцать задач общего слоя плюс приказ игрока и приписка к узлу.
+    // Занятий здесь нет: их перечень — `TASKS` из `task_table!` (§12.635).
     "Order",
-    "Assignment",
-    "Haul",
-    "Rest",
-    "Study",
-    "Researching",
-    "Crafting",
-    "Equipping",
-    "Eating",
-    "Healing",
-    "Treating",
-    "Squad",
-    "OnDuty",
     // Приписка к узлу — конфигурация, а не задача (§12.60), но состояние мира:
     // без неё загруженная партия забыла бы, кого игрок посадил на связь.
     "Posted",

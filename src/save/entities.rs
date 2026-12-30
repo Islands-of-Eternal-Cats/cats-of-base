@@ -2,7 +2,7 @@
 //!
 //! ⚠️ Снимает её один литерал `EntityDto`, без `..Default::default()`: новое поле
 //! не соберётся, пока его не заполнят. У восстановления такой защиты нет — его
-//! держит `every_field_survives_the_round_trip` (§12.624).
+//! держит `every_field_survives_the_round_trip` (§12.624). Занятия кота — в `tasks`.
 //!
 //! `at` переводит ссылку: сущность в её номер в списке снимка или номер обратно.
 
@@ -26,7 +26,6 @@ pub(super) fn entity_dto(e: EntityRef, at: impl Fn(Entity) -> Option<u32> + Copy
         fed: e.get::<Fed>().map(|c| c.0),
         health: e.get::<Health>().map(|c| c.0),
         meters: e.get::<Meters>().map(|m| m.0.clone()),
-        refilling: e.get::<Refilling>().map(|r| (r.meter, r.spot)),
         skills: e.get::<Skills>().map(|s| s.xp.clone()),
         stats: e.get::<Stats>().map(|s| s.0.clone()),
         perks: e.get::<Perks>().map(|p| p.0.clone()),
@@ -37,36 +36,7 @@ pub(super) fn entity_dto(e: EntityRef, at: impl Fn(Entity) -> Option<u32> + Copy
         carrying: e.get::<Carrying>().map(|c| (c.item, c.count)),
 
         order: e.get::<Order>().map(|o| (o.x, o.y, o.tried_version)),
-        assignment: e.get::<Assignment>().and_then(|a| at(a.0)),
-        haul: e.get::<Haul>().map(|h| haul_dto(h, at)),
-        aim: e
-            .get::<Haul>()
-            .and_then(|h| h.aim)
-            .and_then(|a| at(a.pile).map(|pile| AimDto { pile, item: a.item })),
-        rest: e.get::<Rest>().map(|r| RestDto { spot: r.spot }),
-        study: e.get::<Study>().map(|s| StudyDto {
-            skill: s.skill,
-            spot: s.spot,
-            teacher: s.teacher,
-            auto: s.auto,
-        }),
-        researching: e.get::<Researching>().and_then(|r| at(r.0)),
-        crafting: e.get::<Crafting>().and_then(|c| at(c.0)),
-        equipping: e
-            .get::<Equipping>()
-            .map(|q| (q.item, at(q.pile).unwrap_or(u32::MAX))),
-        equipping_pack: e.get::<Equipping>().map_or(0, |q| q.pack),
-        eating: e
-            .get::<Eating>()
-            .map(|q| (q.item, at(q.pile).unwrap_or(u32::MAX))),
-        healing: e.get::<Healing>().map(|h| HealingDto {
-            spot: h.spot,
-            medic: h.medic.and_then(at),
-            kit: h.kit,
-        }),
-        treating: e.get::<Treating>().and_then(|t| at(t.0)),
-        squad: e.get::<Squad>().and_then(|s| at(s.0)),
-        on_duty: e.get::<OnDuty>().map(|d| d.spot),
+        tasks: tasks_dto(&e, &at),
         posted: e.get::<Posted>().map(|p| p.spot),
         lent: e.get::<Posted>().is_some_and(|p| p.lent),
         picked: e.get::<Posted>().is_some_and(|p| p.picked),
@@ -148,9 +118,6 @@ fn restore_body(e: &mut EntityWorldMut, dto: &EntityDto) {
     if let Some(m) = &dto.meters {
         e.insert(Meters(m.clone()));
     }
-    if let Some((meter, spot)) = dto.refilling {
-        e.insert(Refilling { meter, spot });
-    }
     if let Some(xp) = &dto.skills {
         e.insert(Skills { xp: xp.clone() });
     }
@@ -190,58 +157,8 @@ fn restore_tasks(
             tried_version,
         });
     }
-    if let Some(n) = dto.assignment.and_then(at) {
-        e.insert(Assignment(n));
-    }
-    if let Some(haul) = haul_of(dto, at) {
-        e.insert(haul);
-    }
-    if let Some(r) = &dto.rest {
-        e.insert(Rest { spot: r.spot });
-    }
-    if let Some(s) = &dto.study {
-        e.insert(Study {
-            skill: s.skill,
-            spot: s.spot,
-            teacher: s.teacher,
-            auto: s.auto,
-        });
-    }
-    if let Some(n) = dto.researching.and_then(at) {
-        e.insert(Researching(n));
-    }
-    if let Some(n) = dto.crafting.and_then(at) {
-        e.insert(Crafting(n));
-    }
-    if let Some((item, pile)) = dto.equipping
-        && let Some(pile) = at(pile)
-    {
-        e.insert(Equipping {
-            item,
-            pile,
-            pack: dto.equipping_pack,
-        });
-    }
-    if let Some((item, pile)) = dto.eating
-        && let Some(pile) = at(pile)
-    {
-        e.insert(Eating { item, pile });
-    }
-    if let Some(h) = &dto.healing {
-        e.insert(Healing {
-            spot: h.spot,
-            medic: h.medic.and_then(at),
-            kit: h.kit,
-        });
-    }
-    if let Some(n) = dto.treating.and_then(at) {
-        e.insert(Treating(n));
-    }
-    if let Some(n) = dto.squad.and_then(at) {
-        e.insert(Squad(n));
-    }
-    if let Some(spot) = dto.on_duty {
-        e.insert(OnDuty { spot });
+    for task in &dto.tasks {
+        restore_task(e, task, &at);
     }
     if let Some(spot) = dto.posted {
         e.insert(Posted {

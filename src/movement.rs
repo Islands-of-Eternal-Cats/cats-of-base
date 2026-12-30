@@ -405,17 +405,10 @@ pub(crate) const JOB_REST: &str = "rest";
 /// Ключ занятия «дремлет»: задачи нет, а место для сна под лапами (§12.52).
 pub(crate) const JOB_NAP: &str = "nap";
 
-/// Чем кот занят — в том же наборе, что и фильтры `Without<…>` раздатчиков.
+/// Чем кот занят — разбор [`Doing`], один на карточку, расход бодрости и «застрял».
 ///
-/// Отдельная структура, а не десяток аргументов: список задач общего слоя растёт
-/// (`Assignment`, `Haul`, `Rest`, `Study`, `Researching`, `Crafting`, `Equipping`,
-/// `Eating`, `Healing`, `Treating`, `Squad` — и это не конец), и собирать его в
-/// каждой точке вызова заново значит однажды забыть одну.
-///
-/// Отсюда же берётся `job` — то, что видит игрок в карточке кота (§12.41).
-/// Второй такой же разбор задач в снапшоте был бы ровно тем дублированием,
-/// ради которого эта структура и заведена: одна из двух копий однажды отстанет
-/// на новую задачу, и кот молча станет «бездельником».
+/// `job` — то, что видит игрок в карточке кота (§12.41); слова занятий — из
+/// `task_table!` (§12.635).
 #[derive(Clone, Copy)]
 pub(crate) struct Busy {
     /// Приказ игрока висит, но маршрута под него сейчас нет.
@@ -441,61 +434,29 @@ impl Busy {
         // не ходят. Задача ли это, решает уже сам разбор — последним пунктом.
         bed: bool,
     ) -> Self {
-        // Порядок разбора — тот же, что у раздатчиков (§12.15): задачи друг
-        // друга исключают фильтрами, так что выбирать обычно не из чего, но там,
-        // где всё-таки есть (кот в отряде идёт одеваться, §12.34), показать надо
-        // то же, что решила симуляция. `away` первым: ушедшего с базы не
+        // Старшинство занятий — порядок `task_table!`. `away` первым: ушедшего с базы не
         // касается ни одна задача, а `Squad` у пленного и вовсе нет (§12.40).
+        let task = doing.word();
         let job = if doing.away.is_some() {
             "away"
-        } else if doing.healing.is_some() {
-            "heal"
-        } else if doing.eating.is_some() {
-            "eat"
-        } else if doing.rest.is_some() {
-            JOB_REST
-        } else if doing.refilling.is_some() {
-            "refill"
-        } else if doing.treating.is_some() {
-            "treat"
-        } else if doing.equipping.is_some() {
-            "equip"
-        } else if doing.squad.is_some() {
-            "squad"
-        } else if doing.haul.is_some() {
-            "haul"
-        } else if doing.researching.is_some() {
-            "research"
-        } else if doing.crafting.is_some() {
-            "craft"
-        } else if doing.study.is_some_and(|s| s.teacher) {
+        } else if let Some(word) = task {
             // Учитель за партой (§12.258): та же задача, но другое дело —
             // «учится» про него было бы враньём.
-            "teach"
-        } else if doing.study.is_some() {
-            "study"
-        } else if doing.duty.is_some() {
-            // Ниже работ и выше приказа: дежурство раздаётся предпоследним, и
-            // порядок разбора повторяет порядок раздатчиков (§12.60).
-            "relay"
-        } else if doing.assignment.is_some() {
-            // Снос от стройки здесь не отличить: `Busy` знает, какая задача, а
-            // не во что она обернулась, — чертёж читает снапшот (§12.41).
-            "build"
+            let teaches = word == "study" && doing.study.is_some_and(|s| s.teacher);
+            if teaches { "teach" } else { word }
         } else if doing.order.is_some() {
             "order"
         } else if bed && doing.path.is_none() {
-            // Последней: дремлет тот, у кого не нашлось вообще ничего, — сюда
-            // разбор доходит, только перебрав все задачи. Маршрут исключаем
-            // явно: идущий по своим делам кот проходит мимо лежанки, а не
-            // дремлет на ней (§12.52).
+            // Последней: дремлет тот, у кого не нашлось вообще ничего. Маршрут
+            // исключаем явно: идущий по своим делам кот проходит мимо лежанки, а
+            // не дремлет на ней (§12.52).
             JOB_NAP
         } else {
             ""
         };
         Busy {
             ordered: doing.order.is_some() && doing.path.is_none(),
-            idle: doing.idle(),
+            idle: task.is_none(),
             away: doing.away.is_some(),
             job,
             moving: doing.path.is_some(),

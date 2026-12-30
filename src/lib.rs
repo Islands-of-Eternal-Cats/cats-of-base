@@ -49,8 +49,7 @@
 //
 // `too_many_arguments`: аргументы системы — это её зависимости, и bevy передаёт
 // их по одному. «Сгруппировать» их можно только в кортеж, который тут же
-// придётся распаковать (так и сделано у `release_work`, где группа осмысленна:
-// пять задач, которые кот может держать).
+// придётся распаковать.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
 mod chance;
@@ -86,6 +85,7 @@ mod skills;
 mod slots;
 mod snapshot;
 mod study;
+mod tasks;
 mod things;
 mod timeline;
 mod trade;
