@@ -1260,10 +1260,6 @@ impl Sim {
         };
         let orders = self.field_orders(mission_e, &field);
         let quit = self.field_quit(mission_e).unwrap_or_default();
-        let kept = self
-            .world
-            .get::<Mission>(mission_e)
-            .map_or_else(Vec::new, |m| m.got.clone());
         let way = field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1;
         let boost = self.trip_boost(mission_e);
         Some(FieldSnap {
@@ -1271,7 +1267,6 @@ impl Sim {
             goal: field.goal.tag().to_string(),
             work,
             carried: field.carried.clone(),
-            kept,
             quit_patron: quit.patron,
             turned: field.turned,
             camp: field.camp,

@@ -16,6 +16,7 @@ import {
   autoGateHint,
   factionName,
   itemLabel,
+  itemName,
   missionLabel,
 } from "../labels.js";
 import { trustGap } from "../market.js";
@@ -47,6 +48,7 @@ import {
   shownRaid,
   squadBounds,
   tablesBusyWhy,
+  tripGains,
   tripPhase,
   tripWhere,
   untrustedRaid,
@@ -565,8 +567,11 @@ function tripCard(m) {
   const works = m.workers?.length ? m.workers : m.squad;
   const waits = m.squad.filter((id) => !works.includes(id));
   const begun = m.phase === "work" || m.along;
-  const kept = (m.field?.kept ?? [])
-    .map(([i, n]) => `${itemLabel(i)} ${n}`)
+  // Место разбирают по кускам — в добыче то, что уже в рюкзаках: отозвать могут в
+  // любую минуту (§12.672). Прочее платят разом на конце, там остаётся прогноз.
+  const got = def?.partial && m.phase === "work" ? (m.kept ?? []) : null;
+  const whole = tripGains(m)
+    .map(([i, n]) => `${placeKindOf(def)?.look?.named ? itemLabel(i) : itemName(i)} ${n}`)
     .join(", ");
   return taskCard(
     {
@@ -588,7 +593,8 @@ function tripCard(m) {
       lootShare: lootShare(m),
       reap: m.reap,
       wait: m.wait,
-      lootTip: kept && `Уже собрали: ${kept}`,
+      got,
+      lootTip: got && whole && `Если доработают до конца: ${whole}`,
       sent: true,
       standing: m.standing,
       fame: m.fame,
@@ -873,7 +879,7 @@ function drainWarns(crew) {
 //   `toll`, `harm` — плата и раны по ноше отряда;
 //   `wait` — сколько ждать у прохода, `load` — сколько штук влезет (§12.650);
 //   `take`, `lootShare`, `lootTip`, `sent` — добыча (`missionLoot`), `reap` — какая
-//   её доля достанется;
+//   её доля достанется; `got` — уже собранное, вместо прогноза (§12.672);
 //   `standing`, `fame` — уже долей исхода.
 // `rest` — чем карточки и правда различаются: состав, кнопка, предупреждения.
 function taskCard(t, rest) {
@@ -923,7 +929,26 @@ function taskCard(t, rest) {
   });
 }
 
+// Собранное к этой минуте (§12.672): прогноз на всю работу — в подсказке.
+function gotFacts({ def, got, failed, lootTip }) {
+  const items = meta?.items ?? [];
+  const veiled = !placeKindOf(def)?.look?.named;
+  const chips = (samples) => {
+    const rows = got.filter(([k, n]) => n > 0 && !!items[k]?.collected === samples);
+    return rows.length
+      ? costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), veiled)
+      : "";
+  };
+  const loot = chips(false);
+  const samples = chips(true);
+  return [
+    ["Добыча", loot || (samples ? "" : failed ? "ничего" : "пока ничего"), [], lootTip],
+    ["Образцы", samples, [], lootTip],
+  ];
+}
+
 function lootFacts(t) {
+  if (t.got) return gotFacts(t);
   const got = missionLoot(t);
   // У порога ношу не меряют (§12.671): без слова об этом один кот с дюжиной вещей
   // читается ошибкой. На круге пола по одной вещи, объяснять там нечего.

@@ -217,6 +217,7 @@ impl Sim {
                 gather: rule.map_or(100, |r| crate::missions::gather(party.traits, r.squad_max)),
                 fame,
                 loot,
+                kept: m.got.clone(),
                 offer,
             });
         }
