@@ -358,7 +358,25 @@ impl Sim {
                 // Снятая вещь ложится со своей прочностью (§12.317): это и
                 // закрывает лазейку §12.268 «снять и надеть».
                 self.drop_stack(x, y, item, 1, Some(Place::Worn(cat_e)));
+                self.empty_pockets(cat_e, (x, y));
             }
+        }
+    }
+
+    /// Высыпать под ноги то, что без снятой вещи не влезает (§12.656). В лапах остаётся
+    /// полная ноша, и ходка продолжается; выпавшее увезёт обычная раздача.
+    fn empty_pockets(&mut self, cat_e: Entity, (x, y): (i32, i32)) {
+        let cap = self.world.resource::<ItemRules>().load_of(
+            self.world.get::<Carry>(cat_e),
+            self.world.get::<Gear>(cat_e),
+        );
+        let (Some(cap), Some(mut load)) = (cap, self.world.get_mut::<Carrying>(cat_e)) else {
+            return;
+        };
+        let (item, extra) = (load.item, load.count - cap);
+        if extra > 0 {
+            load.count = cap;
+            self.drop_stack(x, y, item, extra, Some(Place::Paws(cat_e)));
         }
     }
 }

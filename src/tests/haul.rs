@@ -349,10 +349,10 @@ fn pockets_supply_a_site() {
     assert_eq!(most, 7);
 }
 
-/// Раздели с полными карманами (§12.656): взятое он донесёт, добирать не станет и
-/// обещает куче ноль, а не меньше нуля, — на четыре штуки идёт один, а не двое.
+/// Гружёный сверх ноши обещает куче ноль, а не меньше нуля: на четыре штуки идёт
+/// один, а не двое.
 #[test]
-fn undressing_with_a_load_keeps_the_count_honest() {
+fn an_overloaded_cat_keeps_the_count_honest() {
     let mut sim = sim_from(&["#########", "#a.c...b#", "####.####", "#########"]);
     sim.set_capacity(1, 60);
     sim.force_tile(4, 2, 1);
@@ -370,4 +370,43 @@ fn undressing_with_a_load_keeps_the_count_honest() {
     assert_eq!(went, 1);
     sim.tick_n(600);
     assert_eq!(sim.scrap_at(4, 2), 12, "и груз, и куча на складе");
+}
+
+/// Сняли комбинезон с гружёного (§12.656): что не влезает в лапы, ложится под ноги,
+/// остальное он несёт дальше. Меньше полных лап — не падает ничего.
+#[test]
+fn undressing_empties_the_pockets() {
+    for (load, kept) in [(8, 4), (3, 3)] {
+        let mut sim = base_with_suits(&["b"], &["b"]);
+        sim.set_force(SUIT, 1);
+        sim.give_load("b", SCRAP, load);
+        sim.send_load("b", HaulTo::Store(None));
+        assert!(sim.set_outfit("b", SUIT, false));
+        assert_eq!(sim.carrying_of("b"), kept);
+        // Рядом с выпавшим лежит и сам комбинезон.
+        assert_eq!(sim.scrap_at(3, 1), load - kept + 1);
+        assert!(sim.has_haul("b"), "ходка продолжается");
+        sim.tick_n(600);
+        assert_eq!(sim.scrap_at(4, 2), load + 1, "всё на складе");
+    }
+}
+
+/// Выпавшая из карманов вещь помнит свою прочность (§12.317).
+#[test]
+fn what_falls_out_keeps_its_wear() {
+    let mut sim = base_with_suits(&["b"], &["b"]);
+    sim.set_force(SUIT, 1);
+    let coat = 3;
+    sim.set_force(coat, 1);
+    sim.world.resource_mut::<ItemRules>().0[coat].wear = 6;
+    sim.give_load("b", coat, 6);
+    let cat = sim.entity_of("b");
+    for _ in 0..6 {
+        sim.world
+            .spawn((Thing { item: coat }, Place::Paws(cat), Wear(2)));
+    }
+    assert!(sim.set_outfit("b", SUIT, false));
+    sim.tick();
+    assert_eq!(sim.wears_of(coat), vec![2; 6]);
+    assert_eq!(sim.wears_in(Place::Paws(cat), coat).len(), 4);
 }

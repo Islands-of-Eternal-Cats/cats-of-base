@@ -12,7 +12,7 @@ pub(super) fn portion(cap: Option<i32>, want: i32) -> i32 {
 }
 
 /// Сколько он ещё возьмёт из `want`, когда при нём уже `have`. Не меньше нуля:
-/// снявший комбинезон несёт больше, чем влезло бы сейчас (§12.656).
+/// при нём бывает больше, чем влезает, — груз из файла ничто не режет (§12.17).
 pub(super) fn portion_left(cap: Option<i32>, have: i32, want: i32) -> i32 {
     cap.map_or(want, |cap| want.min((cap - have).max(0)))
 }
