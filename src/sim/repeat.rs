@@ -253,7 +253,7 @@ impl Sim {
 
     /// Посмотреть на отряд правила: группы, в которых есть кому идти, и весь
     /// состав по `id`. На это время разовые выборы игрока (`worker_pick`,
-    /// `stay_pick`) подменены: работников правилу ставит ядро, а кто остаётся
+    /// `loot_pick`, `stay_pick`) подменены: работников правилу ставит ядро, а кто остаётся
     /// дома, помнит оно само.
     fn rule_view<T>(
         &mut self,
@@ -261,6 +261,7 @@ impl Sim {
         look: impl FnOnce(&mut Self, &[(i32, i32)], &[String]) -> T,
     ) -> T {
         let pick = std::mem::take(&mut self.worker_pick);
+        let loot = std::mem::take(&mut self.loot_pick);
         let stay = std::mem::replace(&mut self.stay_pick, rule.home.clone());
         let mut teams = rule.teams.clone();
         teams.retain(|&(x, y)| !self.roster_of(x, y).is_empty());
@@ -270,6 +271,7 @@ impl Sim {
         units.dedup();
         let out = look(self, &teams, &units);
         self.worker_pick = pick;
+        self.loot_pick = loot;
         self.stay_pick = stay;
         out
     }

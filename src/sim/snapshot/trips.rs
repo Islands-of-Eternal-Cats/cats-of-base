@@ -134,7 +134,7 @@ impl Sim {
                 }
                 _ => 0,
             };
-            let (fame, loot) = self.trip_take(m, rule, party.traits, reap);
+            let (fame, (loot, offer)) = self.trip_take(m, rule, party.traits, reap);
             let away = party.all.iter().any(|c| c.away);
             let on_air = || manned.iter().filter(|(key, ..)| *key == m.key());
             let ids = |cats: &[&Member]| cats.iter().map(|c| c.id.clone()).collect();
@@ -217,6 +217,7 @@ impl Sim {
                 gather: rule.map_or(100, |r| crate::missions::gather(party.traits, r.squad_max)),
                 fame,
                 loot,
+                offer,
             });
         }
         missions
@@ -273,23 +274,23 @@ impl Sim {
         rule: Option<&MissionRule>,
         traits: Crew,
         share: i32,
-    ) -> (i32, Vec<(usize, i32)>) {
+    ) -> (i32, (Vec<(usize, i32)>, Vec<(usize, i32)>)) {
         let Some(r) = rule else {
-            return (0, Vec::new());
+            return Default::default();
         };
         if m.verdict.is_some() {
-            return (m.fame, m.field.carried.clone());
+            return (m.fame, (m.field.carried.clone(), Vec::new()));
         }
         let items = self.world.resource::<ItemRules>();
         let portion = self.mission_portion(m, r);
         let fame = crate::missions::order_fame(items, traits, r, &portion) * share / 100;
-        let loot = (portion.into_iter())
-            .map(|(i, n)| {
-                let n = crate::missions::loot_count(items, traits, i, n, r.squad_max);
-                (i, n)
-            })
-            .collect();
-        (fame, loot)
+        // Ноша — записанная за вылазкой: у взявшего заказ снаружи лапы уже не пусты.
+        let traits = Crew {
+            load: m.load,
+            ..traits
+        };
+        let took = crate::missions::trip_loot(items, traits, r, &portion, share, m.first);
+        (fame, took)
     }
 
     /// Каков каждый ушедший или собирающийся кот в поле — слагаемые прогноза.

@@ -1,4 +1,4 @@
-//! Снаряжение и рюкзак: приписка и раздача запаса (§12.268, §12.499).
+//! Снаряжение и пояс: приписка и раздача запаса (§12.268, §12.499).
 
 use super::Sim;
 use crate::components::*;
@@ -204,6 +204,7 @@ impl Sim {
             self.world.get::<Away>(cat_e).is_some(),
             self.world.get::<Gear>(cat_e),
             self.world.get::<Skills>(cat_e),
+            &self.belt_of(cat_e),
         );
         if !gate.is_empty() {
             return false;
@@ -238,11 +239,11 @@ impl Sim {
         true
     }
 
-    /// Положить в ячейку рюкзака (§12.499): `item` и сколько штук (не больше
+    /// Положить в ячейку пояса (§12.499, §12.660): `item` и сколько штук (не больше
     /// `pack` предмета). Отрицательный `item` или ноль штук — очистить ячейку.
     /// **Приписка, а не выдача**, как `set_outfit` (§12.268): за вещами кот
-    /// сходит сам, потраченное в поле доберёт, вернувшись. Лишнее в рюкзаке —
-    /// под ноги. Ворота — `gear::kit_gate`.
+    /// сходит сам, потраченное в поле доберёт, вернувшись. Лишнее на поясе —
+    /// под ноги. Ворота — `gear::kit_gate`; ячейку, где висит прибор, припасы не занимают.
     pub fn set_kit(&mut self, unit_id: &str, slot: usize, item: i32, count: i32) -> bool {
         note(
             &mut self.world,
@@ -268,7 +269,7 @@ impl Sim {
             on,
             self.world.get::<Away>(cat_e).is_some(),
         );
-        if !gate.is_empty() {
+        if !gate.is_empty() || (on && self.belt_of(cat_e).tool_at(slot).is_some()) {
             return false;
         }
         let mut kit = self.world.get::<Kit>(cat_e).cloned().unwrap_or_default();
@@ -322,6 +323,17 @@ impl Sim {
             false => self.world.entity_mut(cat_e).insert(kit),
         };
         true
+    }
+
+    /// Пояс кота (§12.660) — тем же выражением, что в снимке.
+    pub(crate) fn belt_of(&self, cat: Entity) -> crate::gear::Belt {
+        crate::gear::Belt::of(
+            self.world.resource::<ItemRules>(),
+            self.world.resource::<FieldRules>().pack,
+            self.world.get::<Gear>(cat),
+            self.world.get::<Outfit>(cat),
+            self.world.get::<Kit>(cat),
+        )
     }
 
     /// Снять приписку вещи (§12.268): идущий за ней больше не идёт, надетое —

@@ -164,12 +164,23 @@ impl Sim {
     /// Что принесут с заказа коты со свёрткой `traits` (§12.588): порция —
     /// **следующего** выполнения (§12.349), тем же `Reserves::portion`, что
     /// положит возвращение.
-    pub(super) fn take_of(&self, at: Pitch, rule: &MissionRule, traits: Crew) -> OrderTake {
+    ///
+    /// `odds` — доля и провал того же прогноза: ношу по порядку набирают из того, что
+    /// причитается с этим исходом (§12.662).
+    pub(super) fn take_of(
+        &self,
+        at: Pitch,
+        rule: &MissionRule,
+        traits: Crew,
+        odds: (i32, bool),
+    ) -> OrderTake {
         let traits = traits.fielded(rule.abilities, self.abilities_active());
         let portion = self.crew_portion(at, rule, traits);
         let items = self.world.resource::<ItemRules>();
         let rule = crate::missions::hauled(items, traits, rule, &portion);
-        crate::missions::order_take(items, traits, &rule, &portion)
+        let reap = crate::missions::reap(&rule, odds.0, odds.1);
+        let first = self.loot_pick.get(&at.0).copied();
+        crate::missions::order_take(items, traits, &rule, &portion, reap, first)
     }
 
     /// Состав узла для прогноза и работники на каждый заказ палитры (§12.522).
@@ -609,7 +620,7 @@ impl Sim {
                 let len = hex_len(self.world.resource::<FieldRules>().step(), crew.road_cut);
                 let there = crate::missions::travel_there(&aimed, sites, len, crew);
                 let there = crate::missions::linked_span(there, there, boosts[def]);
-                let take = self.take_of(at, &rule, traits);
+                let take = self.take_of(at, &rule, traits, (o.share, o.failed));
                 out.push(AimSnap {
                     def,
                     spot: spot_code(spot),
@@ -621,7 +632,7 @@ impl Sim {
                     toll: aimed.toll,
                     harm: aimed.harm * (100 - o.share) / 100,
                     standing: aimed.standing,
-                    load: crew.load.filter(|_| rule.reserve > 0),
+                    load: crew.load.filter(|_| rule.packed()),
                     wait: self.wait_at(at, &rule, there, workers[def].len(), None),
                     span: linked(span),
                     road: there,
@@ -630,6 +641,8 @@ impl Sim {
                     work_slow: field_work(&rule, rule.squad, Crew::default()),
                     road_toll: rate * road,
                     loot: take.loot,
+                    offer: take.offer,
+                    first: take.first,
                     fame: take.fame,
                     gather: take.gather,
                     samples: take.samples,
@@ -693,12 +706,14 @@ impl Sim {
         // выбор игрока его прогноза не касается.
         let home = self.world.resource::<AutoRaids>().rule(x, y);
         if let Some(home) = home.map(|r| r.home.clone())
-            && !(self.worker_pick.is_empty() && self.stay_pick == home)
+            && !(self.worker_pick.is_empty() && self.loot_pick.is_empty() && self.stay_pick == home)
         {
             let pick = std::mem::take(&mut self.worker_pick);
+            let loot = std::mem::take(&mut self.loot_pick);
             let stay = std::mem::replace(&mut self.stay_pick, home);
             let snap = self.node_snap(x, y, name, named, plan);
             self.worker_pick = pick;
+            self.loot_pick = loot;
             self.stay_pick = stay;
             return snap;
         }
@@ -743,7 +758,8 @@ impl Sim {
         let orders: Vec<NodeOrder> = (self.orders_now().iter().enumerate())
             .map(|(def, r)| {
                 let at = (def, self.spot_now(def));
-                let take = self.take_of(at, r, order_traits[def]);
+                let odds = (shares[def], fails[def]);
+                let take = self.take_of(at, r, order_traits[def], odds);
                 let traits = order_traits[def].fielded(r.abilities, active);
                 let mine = self.hauled_order(at, r, traits);
                 NodeOrder {
@@ -766,10 +782,12 @@ impl Sim {
                         toll: mine.toll,
                         harm: mine.harm * (100 - shares[def]) / 100,
                         standing: mine.standing,
-                        load: traits.load.filter(|_| r.reserve > 0),
+                        load: traits.load.filter(|_| r.packed()),
                         wait: self.wait_at(at, r, road_spans[def], workers[def].len(), None),
                         road_toll: walk_rate * roads[def],
                         loot: take.loot,
+                        offer: take.offer,
+                        first: take.first,
                         fame: take.fame,
                         gather: take.gather,
                         samples: take.samples,
@@ -779,7 +797,7 @@ impl Sim {
                     points: works[def],
                     lead: self.guide_among(&workers[def]),
                     force_next: powers_next[def],
-                    loot_next: self.take_of(at, r, next_traits[def]).loot,
+                    loot_next: self.take_of(at, r, next_traits[def], odds).loot,
                     lacks: bits(r.abilities & !order_traits[def].abilities),
                     sleeps: std::mem::take(&mut sleeps[def]),
                     short: std::mem::take(&mut shorts[def]),

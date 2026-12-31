@@ -316,6 +316,7 @@ fn sim_from(rows: &[&str]) -> Sim {
             repair_cost: BTreeMap::new(),
             skill: String::new(),
             fixed: false,
+            clearable: false,
         }],
         // Штампов у схемы нет (§12.160): объекты ставит только `set_structure`,
         // как рынок включает `set_market`, а вылазки — `set_gate`.
@@ -355,6 +356,7 @@ fn sim_from(rows: &[&str]) -> Sim {
         ruleset: 0,
         addons: Vec::new(),
         worker_pick: std::collections::BTreeMap::new(),
+        loot_pick: std::collections::BTreeMap::new(),
         nearby_pick: Vec::new(),
         stay_pick: Vec::new(),
         crew_view: None,
@@ -2585,6 +2587,7 @@ impl Sim {
             self.world.get::<Away>(cat).is_some(),
             self.world.get::<Gear>(cat),
             self.world.get::<Skills>(cat),
+            &self.belt_of(cat),
         )
     }
 

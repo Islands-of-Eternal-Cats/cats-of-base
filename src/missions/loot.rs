@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::Crew;
-use super::haul::{bulk, pack_load, reaped};
+use super::haul::{bulk, pack_first, pack_load, reaped};
 use super::route::{hex_len, trip_left};
 use super::time::gather;
 use super::verdict::Outcome;
@@ -67,6 +67,11 @@ pub(crate) fn order_fame(
 /// Что отряд принесёт с заказа при полной доле (§12.588).
 pub(crate) struct OrderTake {
     pub(crate) loot: Vec<(usize, i32)>,
+    /// Сколько причитается с этим исходом там, где ношу набирают по порядку (§12.662);
+    /// `loot` тогда — сколько из этого унесут, доля исхода уже вычтена. Иначе пусто.
+    pub(crate) offer: Vec<(usize, i32)>,
+    /// Что игрок велел взять первым.
+    pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
     /// Доля запаса образцов в процентах (`gather`).
     pub(crate) gather: i32,
@@ -75,22 +80,44 @@ pub(crate) struct OrderTake {
 }
 
 /// Одно выражение на прогноз группы дома и отряда снаружи (инвариант 14).
-/// `crew` — уже `fielded` под этот заказ, `portion` — что лежит на месте.
+/// `crew` — уже `fielded` под этот заказ, `portion` — что лежит на месте; `reap` — доля
+/// исхода, `first` — что взять первым (§12.662).
 pub(crate) fn order_take(
     items: &ItemRules,
     crew: Crew,
     rule: &MissionRule,
     portion: &[(usize, i32)],
+    reap: i32,
+    first: Option<usize>,
 ) -> OrderTake {
+    let (loot, offer) = trip_loot(items, crew, rule, portion, reap, first);
     OrderTake {
-        loot: portion
-            .iter()
-            .map(|&(i, n)| (i, loot_count(items, crew, i, n, rule.squad_max)))
-            .collect(),
+        loot,
+        offer,
+        first,
         fame: order_fame(items, crew, rule, portion),
         gather: gather(crew, rule.squad_max),
         samples: crew.work_toll,
     }
+}
+
+/// Добыча прогноза и то, что причитается (`OrderTake::loot`, `OrderTake::offer`).
+pub(crate) fn trip_loot(
+    items: &ItemRules,
+    crew: Crew,
+    rule: &MissionRule,
+    portion: &[(usize, i32)],
+    reap: i32,
+    first: Option<usize>,
+) -> (Vec<(usize, i32)>, Vec<(usize, i32)>) {
+    let full = (portion.iter())
+        .map(|&(i, n)| (i, loot_count(items, crew, i, n, rule.squad_max)))
+        .collect();
+    if rule.packs.is_empty() || crew.load.is_none() {
+        return (full, Vec::new());
+    }
+    let offer: Vec<_> = full.iter().map(|&(i, n)| (i, n * reap / 100)).collect();
+    (pack_first(rule, first, crew.load, &offer), offer)
 }
 
 /// Добыча вылазки в штуках: доля исхода `share` от порции `portion`
@@ -99,33 +126,37 @@ pub(crate) fn order_take(
 fn mission_loot(
     items: &ItemRules,
     mission: &Mission,
+    rule: &MissionRule,
     portion: &[(usize, i32)],
     share: i32,
     done: (i32, i32),
 ) -> Vec<(usize, i32)> {
     let traits = frozen(mission);
-    portion
+    let due: Vec<_> = portion
         .iter()
         .map(|&(item, count)| {
             let whole = loot_count(items, traits, item, count, 0) * share / 100;
             (item, whole * done.0 / done.1.max(1))
         })
+        .collect();
+    pack_first(rule, mission.first, mission.load, &due)
+        .into_iter()
         .filter(|&(_, n)| n > 0)
         .collect()
 }
 
 /// Собранное к этому тику работы (§12.548): прибавка к тому, что отряд уже взял
-/// на этом заказе (`Mission::got`). Сюда же ляжет предел рюкзаков, когда он
-/// появится: не влезло — осталось на месте.
+/// на этом заказе (`Mission::got`). Не влезло — осталось на месте (§12.662).
 pub(super) fn collect(
     items: &ItemRules,
     mission: &mut Mission,
+    rule: &MissionRule,
     portion: &[(usize, i32)],
     share: i32,
     done: (i32, i32),
 ) -> Vec<(usize, i32)> {
     let mut fresh = Vec::new();
-    for (item, n) in mission_loot(items, mission, portion, share, done) {
+    for (item, n) in mission_loot(items, mission, rule, portion, share, done) {
         let more = match mission.got.iter_mut().find(|g| g.0 == item) {
             Some(had) => {
                 let more = (n - had.1).max(0);

@@ -71,7 +71,7 @@ impl PlaceRules {
     /// одним номером разом не бывает. `None` — место стоит мимо стоянок.
     pub(crate) fn slot_of(&self, place: &MapPlace) -> Option<usize> {
         let base: usize = self.0.iter().take(place.kind).map(PlaceKind::slots).sum();
-        let kind = self.0.get(place.kind)?;
+        let kind = self.0.get(place.kind).filter(|k| k.settles())?;
         let own = match kind.spots.is_empty() {
             true => usize::try_from(place.rank - 1).ok()?,
             false => kind.spots.iter().position(|&s| s == place.at)?,
@@ -114,9 +114,16 @@ pub(crate) struct PlaceKind {
     pub(crate) guarded: bool,
     /// Что с местом делает неполная доля.
     pub(crate) partial: PartialEnd,
+    /// Вид, которым становится взятое место: в нём ждёт то, что не унесли (§12.662).
+    pub(crate) leaves: Option<usize>,
 }
 
 impl PlaceKind {
+    /// Появляется ли место само: оставшееся от другого новостью не бывает.
+    fn settles(&self) -> bool {
+        self.keeps > 0 || !self.spots.is_empty()
+    }
+
     /// Предельная ступень.
     pub(crate) fn top(&self) -> i32 {
         self.ranks.len().max(1) as i32
@@ -128,6 +135,9 @@ impl PlaceKind {
     }
 
     fn slots(&self) -> usize {
+        if !self.settles() {
+            return 0;
+        }
         match self.spots.is_empty() {
             true => self.ranks.len(),
             false => self.spots.len(),

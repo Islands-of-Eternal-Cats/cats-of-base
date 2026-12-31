@@ -183,7 +183,7 @@ pub(crate) fn lost_names(rs: &Ruleset) -> Vec<String> {
         )*};
     }
     known!(items tiles skills stats perks factions missions abilities sites);
-    known!(blights research recipes goals units);
+    known!(blights places research recipes goals units);
 
     let mut need = |who: &str, what: &str, list: &BTreeSet<&str>, id: &str| {
         if !id.is_empty() && !list.contains(id) {
@@ -254,6 +254,7 @@ pub(crate) fn lost_names(rs: &Ruleset) -> Vec<String> {
         let who = format!("заказ «{}»", x.id);
         let sets = x.yields.iter().chain(&x.floor).chain([&x.loot]);
         each!(who, "предмета", items, sets.flat_map(BTreeMap::keys));
+        each!(who, "предмета", items, &x.packs);
         each!(who, "фракции", factions, [&x.patron, &x.against]);
         each!(who, "фракции", factions, x.needs.keys());
         each!(who, "возможности", abilities, &x.abilities);
@@ -275,7 +276,9 @@ pub(crate) fn lost_names(rs: &Ruleset) -> Vec<String> {
     }
     for x in &rs.places {
         let loot = x.ranks.iter().flat_map(|r| r.loot.keys());
-        each!(format!("место «{}»", x.id), "предмета", items, loot);
+        let who = format!("место «{}»", x.id);
+        each!(who, "предмета", items, loot);
+        need(&who, "вида места", &places, &x.leaves);
     }
     for x in &rs.recruits {
         let who = format!("кандидат «{}»", x.id);

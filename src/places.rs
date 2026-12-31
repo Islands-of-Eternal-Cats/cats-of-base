@@ -104,7 +104,8 @@ pub(crate) fn next_place(
 }
 
 /// Стоянка, у которой отрядов дольше всего не было; при равенстве — первая по
-/// списку. Занятая и заражённая не годятся.
+/// списку. Занятая и заражённая не годятся. Свободных нет — новое садится поверх
+/// брошенного остатка (`leaves`): иначе невывезенный лом остановил бы вид навсегда.
 fn long_unseen(
     rule: &PlaceKind,
     kind: usize,
@@ -113,8 +114,14 @@ fn long_unseen(
 ) -> Option<Hex> {
     let visits = places.clock(kind).map_or(&[][..], |c| &c.visits);
     (rule.spots.iter().enumerate())
-        .filter(|&(_, &at)| places.at(at).is_none() && blights.at(at).is_none())
-        .min_by_key(|&(i, _)| (visits.get(i).copied().unwrap_or(0), i))
+        .filter(|&(_, &at)| {
+            let free = places.at(at).is_none_or(|p| rule.leaves == Some(p.kind));
+            free && blights.at(at).is_none()
+        })
+        .min_by_key(|&(i, &at)| {
+            let seen = visits.get(i).copied().unwrap_or(0);
+            (places.at(at).is_some(), seen, i)
+        })
         .map(|(_, &at)| at)
 }
 
@@ -247,6 +254,8 @@ pub(crate) fn grow_places(
         let settle = |places: &mut MapPlaces| {
             let next = next_place(*seed, &rules, kind, places, &sites, &blights);
             if let Some((at, rank)) = next {
+                // Занят гекс бывает только брошенным остатком (`long_unseen`).
+                places.cells.retain(|p| p.at != at);
                 places.settle(kind, at, rank, time.tick, !rule.hidden);
                 places.clock_mut(kind).born += 1;
             }
@@ -350,7 +359,8 @@ pub(crate) fn sweep_places(
 
 /// Отработанный без провала заказ: место снято с карты, а неполная доля у вида с
 /// `partial: rank` лишь сбивает ступень. Снято сильнейшее или стало меньше
-/// обещанного — затишье.
+/// обещанного — затишье. У вида с `leaves` на гексе ложится остаток (§12.662): что из
+/// него унесли, запишет конец работы, а пустой в тот же тик уберёт `sweep_places`.
 pub(crate) fn strike(rules: &PlaceRules, places: &mut MapPlaces, at: Hex, share: i32) {
     let Some(place) = places.at_mut(at) else {
         return;
@@ -363,7 +373,11 @@ pub(crate) fn strike(rules: &PlaceRules, places: &mut MapPlaces, at: Hex, share:
         place.age = 0;
         return;
     }
+    let (rank, since, leaves) = (place.rank, place.since, rule.leaves);
     lift(rules, places, at);
+    if let Some(wreck) = leaves {
+        places.settle(wreck, at, rank, since, true);
+    }
 }
 
 /// Снять место с карты.

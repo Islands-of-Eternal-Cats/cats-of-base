@@ -44,7 +44,9 @@ use crate::path::Reach;
 /// * `slot` — слот вещи занят **личной** вещью (§12.293): её не снять, значит и
 ///   не заменить. Прочее в слоте не отказ — новая приписка его заменяет
 ///   (`Sim::set_outfit`). Отсюда же прежнее правило «второй прибор сбора ни к
-///   чему» (§12.256): анализатор и пробоотборник делят слот «в лапах».
+///   чему» (§12.256): анализатор и пробоотборник делят слот `belt`;
+/// * `belt` — прибор носят на поясе, а ячейки пояса заняты припасами (§12.660):
+///   чем пожертвовать, решает игрок, поэтому сама приписка ничего не вытесняет.
 ///
 /// Снятие спрашивает только первые два: запертая отмена оставила бы приписку
 /// несбрасываемой (довод §12.93).
@@ -66,6 +68,7 @@ pub(crate) fn outfit_gate(
     away: bool,
     gear: Option<&Gear>,
     skills: Option<&Skills>,
+    belt: &Belt,
 ) -> &'static str {
     if items.personal(item) {
         return "personal";
@@ -93,7 +96,78 @@ pub(crate) fn outfit_gate(
     }) {
         return "slot";
     }
+    if !belt.fits(items, item) {
+        return "belt";
+    }
     ""
+}
+
+/// Слот прибора (§12.660): вещь из него занимает ячейку пояса.
+pub(crate) const BELT_SLOT: &str = "belt";
+
+/// Ячейка пояса (§12.660).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BeltCell {
+    Empty,
+    /// Припасы: предмет и сколько велено носить (`Kit`).
+    Kit(usize, i32),
+    /// Прибор — надетый или приписанный (`Gear`, `Outfit`).
+    Tool(usize),
+}
+
+/// Пояс кота (§12.660): припасы и прибор делят одни ячейки. **Одно выражение** на
+/// ворота обеих приписок (`set_outfit`, `set_kit`) и на снимок (инвариант 14).
+///
+/// Своей клетки у прибора в данных нет: он встаёт в последнюю свободную, чтобы
+/// не сдвигать припасы, которые игрок разложил по номерам.
+pub(crate) struct Belt(pub(crate) Vec<BeltCell>);
+
+impl Belt {
+    pub(crate) fn of(
+        items: &ItemRules,
+        cells: usize,
+        gear: Option<&Gear>,
+        outfit: Option<&Outfit>,
+        kit: Option<&Kit>,
+    ) -> Belt {
+        let mut belt: Vec<BeltCell> = (0..cells)
+            .map(|k| match kit.and_then(|kit| kit.0.get(k)) {
+                Some(&(item, n)) if n > 0 => BeltCell::Kit(item, n),
+                _ => BeltCell::Empty,
+            })
+            .collect();
+        let worn = gear.into_iter().flat_map(|g| g.items());
+        let told = outfit.into_iter().flat_map(|o| o.0.iter().copied());
+        for item in worn.chain(told).filter(|&i| items.on_belt(i)) {
+            if belt.contains(&BeltCell::Tool(item)) {
+                continue;
+            }
+            if let Some(cell) = belt.iter_mut().rfind(|c| **c == BeltCell::Empty) {
+                *cell = BeltCell::Tool(item);
+            }
+        }
+        Belt(belt)
+    }
+
+    /// Прибор в ячейке — тогда припасов в неё не положить.
+    pub(crate) fn tool_at(&self, cell: usize) -> Option<usize> {
+        match self.0.get(cell) {
+            Some(&BeltCell::Tool(item)) => Some(item),
+            _ => None,
+        }
+    }
+
+    /// Найдётся ли вещи место: она не с пояса, свободна ячейка или её отдаст прибор,
+    /// который эта вещь заменит. Пояса в мире нет (`outskirts.pack` ноль) — нет и ворот.
+    fn fits(&self, items: &ItemRules, item: usize) -> bool {
+        self.0.is_empty()
+            || !items.on_belt(item)
+            || self.0.iter().any(|c| match *c {
+                BeltCell::Empty => true,
+                BeltCell::Tool(t) => t == item || items.same_slot(t, item),
+                BeltCell::Kit(..) => false,
+            })
+    }
 }
 
 /// Чего из приписки на коте нет и что он **может** надеть (§12.293): вещь
@@ -656,14 +730,17 @@ fn nearest_gear(
     Some((job, path))
 }
 
-/// Почему предмет нельзя положить в ячейку рюкзака — тегом (§12.499), идиома
+/// Почему предмет нельзя положить в ячейку пояса — тегом (§12.499), идиома
 /// `outfit_gate`. Одно выражение на фасад (`Sim::set_kit`) и снимок
 /// (`PackSnap::gates`):
 ///
-/// * `away` — кота нет на базе: ушедший отряд заморожен (§12.22);
 /// * `unseen` — вещь ни разу не бывала на базе (§12.131);
-/// * `pack` — в рюкзак не кладётся (`pack` у предмета ноль);
+/// * `pack` — на пояс не кладётся (`pack` у предмета ноль);
+/// * `away` — кота нет на базе: ушедший отряд заморожен (§12.22);
 /// * `unknown` — база вещь не поняла (§12.114).
+///
+/// Отлучка не перекрывает первых двух: по ним вид прячет то, чего на поясе не носят и чего
+/// игрок ещё не видел (§12.131), а у кота в поле список назвал бы всё подряд.
 ///
 /// Очистка ячейки спрашивает только отлучку (довод §12.93).
 pub(crate) fn kit_gate(
@@ -674,17 +751,17 @@ pub(crate) fn kit_gate(
     on: bool,
     away: bool,
 ) -> &'static str {
+    if on && items.pack_of(item) <= 0 {
+        return "pack";
+    }
+    if on && !seen.saw(item) {
+        return "unseen";
+    }
     if away {
         return "away";
     }
     if !on {
         return "";
-    }
-    if items.pack_of(item) <= 0 {
-        return "pack";
-    }
-    if !seen.saw(item) {
-        return "unseen";
     }
     if !items.understood(item, techs) {
         return "unknown";

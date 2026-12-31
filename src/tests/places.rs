@@ -106,7 +106,7 @@ fn a_misspelt_field_is_an_error() {
 }
 
 /// Боевые места собраны без дыр: у каждого вида ровно один заказ, заказ знает свой
-/// вид, а новому месту есть где лечь.
+/// вид, а новому месту есть где лечь. Остаток чужого места (`leaves`) сам не ложится.
 #[test]
 fn the_shipped_places_are_wired_up() {
     let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
@@ -118,6 +118,10 @@ fn the_shipped_places_are_wired_up() {
             .count();
         assert_eq!(orders, 1, "заказ для «{}»", p.id);
         assert!(!p.ranks.is_empty() && p.keeps <= p.max, "{}", p.id);
+        if rs.places.iter().any(|k| k.leaves == p.id) {
+            assert!(p.keeps == 0 && p.spots.is_empty() && p.sends == 0);
+            continue;
+        }
         let by_seed = p.spots.is_empty();
         assert!(!by_seed || p.sends == 0, "{}: высылка просит стоянок", p.id);
         assert!(!by_seed || p.ranks[0].ring[1] > 0, "{}: негде лечь", p.id);

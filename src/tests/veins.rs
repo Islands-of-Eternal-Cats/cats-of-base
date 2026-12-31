@@ -60,10 +60,9 @@ impl Sim {
     fn veins_now(&self) -> Vec<(Hex, i32)> {
         let rules = self.world.resource::<PlaceRules>();
         let places = self.world.resource::<MapPlaces>();
-        places
-            .of(rules.0.len() - 1)
-            .map(|p| (p.at, p.rank))
-            .collect()
+        // Последний из тех, что появляются сами: остаток логова — не жила.
+        let kind = rules.0.iter().rposition(|k| k.keeps > 0).expect("вид");
+        places.of(kind).map(|p| (p.at, p.rank)).collect()
     }
 
     /// Положить жилы руками; сами они больше не ложатся.

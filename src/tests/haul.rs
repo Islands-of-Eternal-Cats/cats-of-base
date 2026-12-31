@@ -199,6 +199,7 @@ fn gone_mission(node: i32) -> Mission {
         abilities: 0,
         gather: 0,
         load: None,
+        first: None,
         solo: false,
         crew: None,
         joined: Vec::new(),
@@ -409,4 +410,121 @@ fn what_falls_out_keeps_its_wear() {
     sim.tick();
     assert_eq!(sim.wears_of(coat), vec![2; 6]);
     assert_eq!(sim.wears_in(Place::Paws(cat), coat).len(), 4);
+}
+
+/// Ноша отряда по котам (§12.660): поровну, не больше лап и карманов каждого, а что не
+/// влезло — названо лишним. Ни одна штука не пропадает.
+#[test]
+fn the_squad_load_is_shared_out() {
+    use crate::missions::{share_out, stow};
+    let parts = share_out(&[(0, 5), (3, 2)], &[Some(4), Some(8)]);
+    assert_eq!(parts[0].mine, vec![(0, 3), (3, 1)]);
+    assert_eq!(parts[1].mine, vec![(0, 2), (3, 1)]);
+    assert!(parts[0].spare.is_empty());
+
+    let parts = share_out(&[(0, 9), (1, 4)], &[Some(2), Some(8)]);
+    let mine: i32 = parts.iter().flat_map(|p| &p.mine).map(|c| c.1).sum();
+    assert_eq!(parts[0].mine, vec![(0, 2)], "в лапы больше не лезет");
+    assert_eq!(mine, 10);
+    assert_eq!(parts[1].spare, vec![(1, 3)], "остальное тащат вместе");
+
+    assert_eq!(share_out(&[(0, 9)], &[None])[0].mine, vec![(0, 9)]);
+    assert!(share_out(&[(0, 9)], &[]).is_empty());
+
+    assert_eq!(
+        stow(&[(0, 3), (1, 3)], 4),
+        (vec![(0, 3), (1, 1)], vec![(1, 2)]),
+        "сперва лапы, потом карманы"
+    );
+    assert_eq!(stow(&[(0, 9)], 0), (vec![(0, 9)], vec![]));
+}
+
+// --- ноша без запаса (§12.662) -------------------------------------------------
+
+/// Караван: десять лома, четыре детали, комбинезон; ценное вперёд, лом последним. По
+/// четыре штуки в лапах.
+fn caravan() -> (Sim, usize) {
+    let mut sim = sim_from(&["#######", "#ab.cd#", "#.....#", "#######"]);
+    sim.set_items(3);
+    sim.set_gate(1, true);
+    sim.force_tile(1, 2, 1);
+    sim.force_tile(2, 2, 1);
+    let def = sim.set_mission(1, 10, &[(SCRAP, 10), (PART, 4), (SUIT, 1)]);
+    sim.set_squad_range(def, 1, 4);
+    sim.world.resource_mut::<MissionRules>().0[def].packs = vec![SUIT, PART, SCRAP];
+    for id in ["a", "b", "c", "d"] {
+        sim.set_carry(id, 4);
+    }
+    (sim, def)
+}
+
+fn brought(sim: &mut Sim) -> [i32; 3] {
+    [SCRAP, PART, SUIT].map(|i| sim.item_total(i))
+}
+
+/// Ценное вперёд, лишнее не приносят; хватает лап — берут всё.
+#[test]
+fn a_caravan_pays_only_what_the_squad_can_carry() {
+    for (squad, want) in [
+        (vec!["a"], [0, 3, 1]),
+        (vec!["a", "b"], [3, 4, 1]),
+        (vec!["a", "b", "c", "d"], [10, 4, 1]),
+    ] {
+        let (mut sim, def) = caravan();
+        assert!(sim.launch(def, cats(&squad)));
+        sim.tick_until_home();
+        assert_eq!(brought(&mut sim), want, "{squad:?}");
+    }
+}
+
+/// Названное игроком берут первым, и выбор живёт одну вылазку.
+#[test]
+fn the_player_names_what_goes_first() {
+    let (mut sim, def) = caravan();
+    sim.set_loot_first(def, SCRAP as i32);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(brought(&mut sim), [8, 0, 0]);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(brought(&mut sim), [11, 4, 1], "второй раз — как обычно");
+}
+
+/// Выбор можно вернуть, а чужого предмета и заказа без выбора он не касается.
+#[test]
+fn a_loot_pick_is_checked_and_can_be_undone() {
+    let (mut sim, def) = caravan();
+    sim.set_loot_first(def, SCRAP as i32);
+    sim.set_loot_first(def, -1);
+    assert!(sim.loot_pick.is_empty());
+    sim.set_loot_first(def, 7);
+    assert!(sim.loot_pick.is_empty(), "такого не дают");
+    sim.world.resource_mut::<MissionRules>().0[def]
+        .packs
+        .clear();
+    sim.set_loot_first(def, SCRAP as i32);
+    assert!(sim.loot_pick.is_empty(), "ношу тут не меряют");
+}
+
+/// Прогноз называет и ношу, и причитающееся — с долей исхода, — и сбывается.
+#[test]
+fn the_caravan_forecast_comes_true() {
+    let (mut sim, def) = caravan();
+    sim.world.resource_mut::<MissionRules>().0[def].danger = 3;
+    sim.set_loot_first(def, PART as i32);
+    sim.set_nearby_pick(cats(&["a", "b"]));
+    let node = sim.outskirts_snap();
+    let cast = &node.orders[def].cast;
+    assert!(cast.share < 100 && !cast.failed, "доля {}", cast.share);
+    let part = |n: i32| n * cast.share / 100;
+    assert_eq!(
+        cast.offer,
+        [(SCRAP, part(10)), (PART, part(4)), (SUIT, part(1))]
+    );
+    let said: Vec<i32> = cast.loot.iter().map(|l| l.1).collect();
+    assert_eq!(said[PART], part(4), "названное первым");
+    assert!(said.iter().sum::<i32>() <= 8);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(brought(&mut sim).to_vec(), said);
 }

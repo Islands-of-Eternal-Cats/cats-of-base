@@ -143,6 +143,8 @@ pub(crate) struct MissionSnap {
     pub(crate) samples: i32,
     /// Добыча этой вылазки при полной доле (§12.264), как `Forecast::loot`.
     pub(crate) loot: Vec<(usize, i32)>,
+    /// Сколько причитается, как `Forecast::offer` (§12.662); у отработавших пусто.
+    pub(crate) offer: Vec<(usize, i32)>,
     /// Известность (§12.547): сколько даст вся работа с этим исходом.
     pub(crate) fame: i32,
     /// Доля запаса образцов в процентах (§12.267), как `Forecast::gather`.

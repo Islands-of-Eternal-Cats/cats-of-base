@@ -51,6 +51,7 @@ export const OUTFIT_WHY = {
   unseen: "Такой вещи база ещё не видела",
   unknown: "База ещё не поняла эту вещь",
   slot: "Слот занят личной вещью — её не снять",
+  belt: "Пояс занят припасами — освободите ячейку в личном деле",
 };
 
 // Отказ, который чинится учёбой, несёт кнопку учёбы (§12.325). Под списком
@@ -156,18 +157,18 @@ export function gearState(e, i) {
     : "носит · сходит сам";
 }
 
-// Слоты на коте (§12.293): одежда и то, что в лапах. Какая вещь в какой слот,
+// Слоты на коте (§12.293): одежда и прибор на поясе (§12.660). Какая вещь в какой слот,
 // говорит рулсет (`slot` у предмета); здесь только порядок и слово.
 const SLOTS = [
   { id: "body", label: "Одежда" },
-  { id: "hand", label: "В лапах" },
+  { id: "belt", label: "На поясе" },
 ];
 
-// Контур пустого слота: силуэт рубашки и лапы. Не глиф вещи — тот назвал бы
+// Контур пустого слота: силуэт рубашки и пояс с пряжкой. Не глиф вещи — тот назвал бы
 // предмет, которого база, может быть, ещё не видела (§12.131).
 const SLOT_ICON = {
   body: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 4 6l2 4 2-1v11h8V9l2 1 2-4-5-3c-.6 1.6-1.8 2.5-3 2.5S9.6 4.6 9 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path></svg>',
-  hand: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="16" rx="4.5" ry="3.8"></ellipse><circle cx="6" cy="10" r="1.8"></circle><circle cx="10" cy="6.5" r="1.8"></circle><circle cx="14" cy="6.5" r="1.8"></circle><circle cx="18" cy="10" r="1.8"></circle></g></svg>',
+  belt: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 9h6M16 9h6M2 15h6M16 15h6"></path><rect x="8" y="7" width="8" height="10" rx="1.5"></rect><path d="M12 12h6"></path></g></svg>',
 };
 
 // Слоты, которые вообще бывают в этой игре: у какой-нибудь вещи палитры такой

@@ -555,6 +555,13 @@ impl ItemRules {
                 .is_some_and(|(x, y)| !x.slot.is_empty() && x.slot == y.slot)
     }
 
+    /// Носят ли вещь на поясе (§12.660): она занимает ячейку, общую с припасами.
+    pub(crate) fn on_belt(&self, item: usize) -> bool {
+        self.0
+            .get(item)
+            .is_some_and(|r| r.slot == crate::gear::BELT_SLOT)
+    }
+
     /// Надеваемая ли вещь вообще: у неё есть сила или она прибор (§12.268).
     /// Этим списком говорит окно «Личное дело».
     pub(crate) fn equippable(&self, item: usize) -> bool {

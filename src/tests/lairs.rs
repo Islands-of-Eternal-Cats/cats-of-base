@@ -428,6 +428,119 @@ fn a_settled_lair_is_news_and_a_beaten_one_is_not() {
     assert!(lairs(&sim).iter().all(|&(_, opened)| opened));
 }
 
+// --- остаток (§12.662) -------------------------------------------------------
+
+const WRECK: usize = 1;
+
+/// То же логово, но добычу уносят на себе — по четыре штуки, — а остаток ждёт своим
+/// видом места под вторым заказом.
+fn wreck_world() -> (Sim, usize, usize) {
+    let (mut sim, lair) = lair_world();
+    let haul = sim.set_mission(1, 10, &[(0, 6)]);
+    sim.set_squad_range(haul, 1, 3);
+    sim.set_mission_work(haul, 30);
+    sim.set_partial(haul);
+    sim.set_reserve(haul, 1, 0);
+    let mut rules = sim.world.resource_mut::<MissionRules>();
+    rules.0[lair].packs = vec![0];
+    rules.0[haul].target = Target::Place(WRECK);
+    rules.0[haul].effects = vec![Effect::Clear];
+    let mut kinds = sim.world.resource_mut::<PlaceRules>();
+    kinds.0[LAIR].leaves = Some(WRECK);
+    let ranks = (kinds.0[LAIR].ranks.iter())
+        .map(|r| PlaceRank {
+            loot: r.loot.clone(),
+            ..Default::default()
+        })
+        .collect();
+    kinds.0.push(PlaceKind {
+        order: Some(haul),
+        ranks,
+        max: 7,
+        ..Default::default()
+    });
+    for id in ["a", "b", "c"] {
+        sim.set_carry(id, 4);
+    }
+    (sim, lair, haul)
+}
+
+/// Унесли не всё — остаток ждёт на том же гексе, его вывозят отдельно, и пустое место
+/// уходит с карты. Ничего не пропало и не напечатано.
+#[test]
+fn what_the_squad_leaves_waits_in_the_wreck() {
+    let (mut sim, lair, haul) = wreck_world();
+    sim.lair_rules().ranks[2].danger = 1;
+    sim.put_lair(CAMPS[0], 3, true);
+    assert!(sim.launch_spot(lair, cats(&["a"]), CAMPS[0]));
+    sim.tick_until_home();
+    assert_eq!(sim.item_total(0), 4);
+    let left = sim.lair(CAMPS[0]).expect("остаток на карте");
+    assert_eq!((left.kind, left.rank, left.known), (WRECK, 3, true));
+    assert!(
+        sim.lull() > 0,
+        "лагерь взят — затишье, хоть остаток и стоит"
+    );
+    let fame = sim.fame();
+    for (squad, total) in [(vec!["a"], 8), (vec!["a", "b"], 9)] {
+        assert!(sim.launch_spot(haul, cats(&squad), CAMPS[0]), "{squad:?}");
+        sim.tick_until_home();
+        assert_eq!(sim.item_total(0), total);
+    }
+    assert!(sim.lair(CAMPS[0]).is_none(), "вывезли — место пусто");
+    assert_eq!(sim.fame(), fame, "за вывоз известности нет");
+}
+
+/// Унесли всё — остатка не бывает; рейдеры, что лишь откатились, лишнее оставляют себе.
+#[test]
+fn a_wreck_needs_a_full_victory_and_a_leftover() {
+    let (mut sim, lair, _) = wreck_world();
+    sim.put_lair(CAMPS[0], 1, true);
+    assert!(sim.launch_spot(lair, cats(&["a", "b"]), CAMPS[0]));
+    sim.tick_until_home();
+    assert_eq!(sim.item_total(0), 2);
+    assert!(sim.lair(CAMPS[0]).is_none());
+
+    let (mut sim, lair, _) = wreck_world();
+    sim.lair_rules().ranks[2].danger = 2;
+    sim.put_lair(CAMPS[0], 3, true);
+    assert!(sim.launch_spot(lair, cats(&["a"]), CAMPS[0]));
+    assert!(sim.tick_to_verdict().share < 100);
+    let place = sim.lair(CAMPS[0]).expect("логово стоит");
+    assert_eq!((place.kind, place.rank), (LAIR, 2));
+}
+
+/// Брошенные остатки новых рейдеров не останавливают: свободная стоянка лучше, но нет её
+/// — садятся поверх.
+#[test]
+fn abandoned_wrecks_do_not_stop_the_raiders() {
+    let (mut sim, ..) = wreck_world();
+    for &at in &CAMPS[..3] {
+        let mut places = sim.world.resource_mut::<MapPlaces>();
+        places.settle(WRECK, at, 1, 0, true);
+    }
+    sim.tick();
+    assert_eq!(sim.lairs_now(), [(CAMPS[3], 1)], "сперва свободная");
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    places.cells.retain(|p| p.at != CAMPS[3]);
+    places.settle(WRECK, CAMPS[3], 1, 0, true);
+    places.clock_mut(LAIR).lull = 0;
+    sim.tick();
+    assert_eq!(sim.lairs_now().len(), 1, "дальше — поверх остатка");
+}
+
+/// Остаток — не новость: место игрок сам и взял.
+#[test]
+fn a_wreck_is_not_news() {
+    let (mut sim, ..) = wreck_world();
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    places.settle(WRECK, CAMPS[0], 1, 0, true);
+    let place = sim.lair(CAMPS[0]).expect("остаток");
+    let rules = sim.world.resource::<PlaceRules>();
+    assert_eq!(rules.slot_of(&place), None);
+    assert_eq!(rules.slots(), CAMPS.len());
+}
+
 // --- заказ -----------------------------------------------------------------
 
 /// Полная доля снимает логово, а платят по его ступени.

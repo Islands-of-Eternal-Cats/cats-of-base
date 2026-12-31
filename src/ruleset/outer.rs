@@ -34,7 +34,7 @@ pub(crate) struct OutskirtsDef {
     /// участок (§12.320). Журнал `Raids`, монотонно. Пусто — разведана сразу.
     #[serde(default)]
     pub(crate) raided: String,
-    /// Ячеек рюкзака у кота (§12.499). Ноль — рюкзака нет.
+    /// Ячеек пояса у кота (§12.499, §12.660). Ноль — пояса нет.
     #[serde(default)]
     pub(crate) pack: usize,
 }
@@ -194,6 +194,10 @@ pub(crate) struct PlaceDef {
     /// Что с местом делает неполная доля.
     #[serde(default)]
     pub(crate) partial: PartialEnd,
+    /// Во что превращается взятое место, если вынесли не всё (§12.662): `id` вида с теми
+    /// же ступенями и добычей. Пусто — пропадает.
+    #[serde(default)]
+    pub(crate) leaves: String,
     /// Как место выглядит и каким словом зовётся — только для вида.
     #[serde(default)]
     pub(crate) look: PlaceLookDef,

@@ -742,10 +742,42 @@ fn an_order_keeps_a_planned_rubble_clearing() {
     assert!(sim.has_assignment("excellent"), "разбор не снят");
 }
 
+/// Найденный малый ящик разбирают до его темы (§12.661), а поставить новый ещё нельзя.
+/// Содержимое ложится на пол, лом за постройку возвращается.
+#[test]
+fn the_shipped_ruleset_dismantles_the_found_bin_before_its_topic() {
+    let mut sim = start();
+    let floor = sim.tile_index("floor").expect("пол");
+    let bin = sim.tile_index("small_bin").expect("малый ящик");
+    let part = sim.item_index("part").expect("деталь");
+    let scrap = sim.item_index("scrap").expect("лом");
+    sim.force_tile(27, 4, bin);
+    sim.put_item(27, 4, part, 3);
+    let (parts, before) = (sim.item_total(part), sim.item_total(scrap));
+
+    assert!(!sim.tile_is_open(bin as usize), "тема ещё не изучена");
+    assert!(
+        !sim.add_blueprint(27, 3, i32::from(bin)),
+        "новый не строится"
+    );
+    let mask = sim.buildable(-1, 0, 0, 0, 0);
+    let w = sim.world.resource::<BaseMap>().width;
+    assert_eq!(mask[(4 * w + 27) as usize], 1, "маска зовёт разобрать");
+    assert!(sim.add_blueprint(27, 4, -1), "ящик размечен на разбор");
+    assert!(
+        (0..1000).any(|_| {
+            sim.tick_n(1);
+            sim.tile(27, 4) == floor
+        }),
+        "под ящиком остался пол"
+    );
+    assert_eq!(sim.item_total(part), parts, "содержимое цело");
+    assert!(sim.item_total(scrap) > before, "лом вернулся");
+}
+
 /// **Находка — малый ящик** (§12.404, §12.433): обследование неисследованной
 /// ячейки оставляет ящик — с деталью и назначенный на неё (§12.415),
-/// переназначаемый с первой минуты и до темы «Малый ящик» неразбираемый
-/// (что нельзя построить, того нельзя и разобрать, §12.372).
+/// переназначаемый с первой минуты.
 #[test]
 fn the_shipped_ruleset_finds_a_small_bin_by_examining() {
     let mut sim = start();
@@ -807,10 +839,6 @@ fn the_shipped_ruleset_finds_a_small_bin_by_examining() {
         "детали из ящика никто не выносит"
     );
 
-    assert!(
-        !sim.add_blueprint(20, 7, -1),
-        "найденный ящик до темы разобран ластиком"
-    );
     let scrap = sim.item_index("scrap").expect("лом");
     assert!(
         sim.set_bin(20, 7, scrap, true),

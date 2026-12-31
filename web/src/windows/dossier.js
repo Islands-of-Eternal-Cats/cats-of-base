@@ -42,10 +42,10 @@ import {
   days,
   gearLine,
   itemLabel,
+  loadPlaces,
   missionLabel,
   noRadioWhy,
   nodeNameAt,
-  pawsLine,
   perkLabel,
   tutorWaitWord,
 } from "../labels.js";
@@ -259,9 +259,14 @@ function buildDossier(roster) {
   ui.needs.className = "dos-needs";
   right.appendChild(ui.needs);
 
-  ui.kit = document.createElement("div");
-  ui.kit.className = "cat-sub";
-  right.appendChild(ui.kit);
+  // Груз (§12.660): лапы и карманы строкой на место.
+  const loadHead = document.createElement("div");
+  loadHead.className = "cat-row";
+  loadHead.innerHTML = "<span>Груз</span>";
+  right.appendChild(loadHead);
+  ui.load = document.createElement("div");
+  ui.load.className = "dos-load";
+  right.appendChild(ui.load);
 
   // Снаряжение (§12.268): строка на каждую надеваемую вещь палитры, узлы
   // строятся раз — видимость и подписи правит `syncDossier` (§12.118).
@@ -284,7 +289,10 @@ function buildDossier(roster) {
     ui.roleCard.dataset.key = "slot@role";
     ui.slots.appendChild(ui.roleCard);
   }
-  ui.slotCards = slotsInPlay().map(({ id, label }) => {
+  // Прибор — не карточкой, а в ячейке пояса ниже (§12.660).
+  const cells = meta.outskirts?.pack ?? 0;
+  const cards = slotsInPlay().filter((s) => s.id !== "belt" || !cells);
+  ui.slotCards = cards.map(({ id, label }) => {
     const card = document.createElement("div");
     card.className = "dos-slot";
     card.dataset.key = `slot@${id}`;
@@ -322,14 +330,14 @@ function buildDossier(roster) {
     ui.gear.push({ row, live, btn, def, i });
   });
 
-  // Рюкзак (§12.499): ячейка на строку, узлы строятся раз, содержимое —
+  // Пояс (§12.499, §12.660): ячейка на строку, узлы строятся раз, содержимое —
   // `setHtml` только на изменении (§12.118). Кнопки — делегированием.
   ui.packHead = document.createElement("div");
   ui.packHead.className = "cat-row";
-  ui.packHead.innerHTML = "<span>Рюкзак</span>";
+  ui.packHead.innerHTML = "<span>Пояс</span>";
   right.appendChild(ui.packHead);
   ui.packRows = [];
-  for (let k = 0; k < (meta.outskirts?.pack ?? 0); k++) {
+  for (let k = 0; k < cells; k++) {
     const row = document.createElement("div");
     row.className = "dos-pack";
     right.appendChild(row);
@@ -418,7 +426,7 @@ function syncDossierGear(ui, e) {
   syncDossierPack(ui, e);
 }
 
-// Что предмет делает в рюкзаке (§12.499) — словом, по свойствам палитры.
+// Что предмет делает на поясе (§12.499) — словом, по свойствам палитры.
 function packUse(def) {
   if ((def.camp ?? 0) > 0) return "привал: сон в поле";
   if ((def.patch ?? 0) > 0) return "поднимает раненого в поле";
@@ -431,13 +439,13 @@ export function packText(list) {
   return list.map(([i, n]) => `${itemLabel(i)} ${n}`).join(", ");
 }
 
-// Слово по тегу ворот рюкзака (`gear::kit_gate`).
+// Слово по тегу ворот пояса (`gear::kit_gate`).
 const KIT_WHY = {
-  away: "Кота нет на базе — рюкзак собирают дома",
+  away: "Кота нет на базе — пояс собирают дома",
   unknown: "База ещё не поняла, что это",
 };
 
-// Кнопка ячейки рюкзака: шлёт `setKit` с готовыми числами.
+// Кнопка ячейки пояса: шлёт `setKit` с готовыми числами.
 function kitButton(slot, item, count, html, tip, off = false) {
   return (
     `<button class="tool kit-btn${off ? " off" : ""}" data-slot="${slot}"` +
@@ -445,26 +453,104 @@ function kitButton(slot, item, count, html, tip, off = false) {
   );
 }
 
-// Ячейки рюкзака в «Личном деле» (§12.499). Приписка — по ячейкам, что в
-// рюкзаке и чего не добрать — из ядра (`pack.has`, `pack.short`).
+// Кнопка прибора в ячейке пояса (§12.660): приписка снаряжения, а не припасов.
+function toolButton(item, on, html, tip, off = false) {
+  return (
+    `<button class="tool kit-btn${off ? " off" : ""}" data-item="${item}"` +
+    ` data-on="${on ? 1 : 0}" data-tip="${esc(tip)}">${html}</button>`
+  );
+}
+
+// Прибор в ячейке: что это, в каком он состоянии, и «×», если его можно снять.
+function toolCell(e, item) {
+  const def = (meta.items ?? [])[item] ?? {};
+  const why = OUTFIT_WHY[(e.outfit.gates ?? [])[item]] ?? "";
+  const btn = def.personal
+    ? ""
+    : `<span class="dos-pack-btns">${toolButton(item, false, "×", why || "Снять: прибор кот положит под ноги", !!why)}</span>`;
+  const does = (def.collects ?? 0) > 0 ? " · сбор образцов" : "";
+  return (
+    `<div class="cat-row"><span>${itemGlyph(item)} ${esc(def.label || def.id)}</span>${btn}</div>` +
+    `<div class="cat-sub">${gearState(e, item)}${does}</div>`
+  );
+}
+
+// Какие приборы предложить пустой ячейке. На поясе прибор один, и пока он есть,
+// второго не предлагаем; невиданного не называем (§12.131).
+function toolPicks(e) {
+  if ((e.pack.tools ?? []).some((i) => i >= 0)) return "";
+  return (meta.items ?? [])
+    .map((def, i) => {
+      if (def.slot !== "belt" || def.personal) return "";
+      if (!(lastSnap?.gear_open ?? [])[i]) return "";
+      const gate = (e.outfit.gates ?? [])[i] ?? "";
+      const why = gate === "unskilled" ? skillNeedWhy(def) : OUTFIT_WHY[gate];
+      return toolButton(
+        i,
+        true,
+        `${itemGlyph(i)} ${esc(def.label || def.id)}`,
+        why || "Повесить на пояс: кот сам сходит за прибором",
+        !!why,
+      );
+    })
+    .join("");
+}
+
+// Груз по местам (§12.660). На вылазке это часть кота в добыче отряда; что не влезло
+// ни к кому, несут вместе — там, где ношу не меряют.
+function loadHtml(e) {
+  const goods = (list) =>
+    list.length
+      ? list
+          .map(([i, n]) => `<span>${itemGlyph(i)} ${esc(itemLabel(i))} ${n}</span>`)
+          .join("")
+      : "<span>пусто</span>";
+  const rows = loadPlaces(e).map(
+    ({ label, list, n, max }) =>
+      `<div class="dos-load-row"><b>${label}${max > 0 ? ` ${n}/${max}` : ""}</b>${goods(list)}</div>`,
+  );
+  const spare = e.load.spare ?? [];
+  if (spare.length)
+    rows.push(
+      `<div class="dos-load-row" data-tip="Не влезло в лапы и карманы: несут всем отрядом"><b>Сообща</b>${goods(spare)}</div>`,
+    );
+  return rows.join("");
+}
+
+// Ячейки пояса в «Личном деле» (§12.499, §12.660). Приписка — по ячейкам, прибор,
+// что при коте и чего не добрать — из ядра (`pack.tools`, `pack.has`, `pack.short`).
 function syncDossierPack(ui, e) {
   const gates = e.pack.gates ?? [];
   const items = meta.items ?? [];
-  // Что вообще можно положить: в рюкзак кладётся и база это видела.
+  // Что вообще можно положить: на пояс кладётся и база это видела.
   const choices = items
     .map((def, i) => ({ def, i, gate: gates[i] ?? "pack" }))
     .filter(({ gate }) => gate !== "pack" && gate !== "unseen");
   const kit = e.pack.want ?? [];
+  const tools = e.pack.tools ?? [];
+  const hang = toolPicks(e);
+  // Прибор ядро вешает в последнюю свободную ячейку (`gear::Belt`): там его и
+  // предлагаем, иначе он появился бы не там, где нажали.
+  const last = kit.findLastIndex(([i], k) => i < 0 && (tools[k] ?? -1) < 0);
   const show =
-    ui.packRows.length > 0 && (choices.length > 0 || kit.some(([i]) => i >= 0));
+    ui.packRows.length > 0 &&
+    (choices.length > 0 ||
+      kit.some(([i]) => i >= 0) ||
+      tools.some((i) => i >= 0) ||
+      !!hang);
   ui.packHead.hidden = !show;
   const have = new Map((e.pack.has ?? []).map(([i, n]) => [i, n]));
   const short = new Map((e.pack.short ?? []).map(([i, n]) => [i, n]));
   ui.packRows.forEach((row, k) => {
     row.hidden = !show;
     if (!show) return;
+    if ((tools[k] ?? -1) >= 0) {
+      setHtml(row, toolCell(e, tools[k]));
+      return;
+    }
     const [item, n] = kit[k] ?? [-1, 0];
     if (item < 0) {
+      const tool = k === last ? hang : "";
       const picks = choices
         .map(({ def, i, gate }) => {
           const why = KIT_WHY[gate] ?? "";
@@ -482,7 +568,9 @@ function syncDossierPack(ui, e) {
       setHtml(
         row,
         `<div class="cat-sub">Ячейка ${k + 1} — пусто</div>` +
-          (picks ? `<div class="dos-pack-picks">${picks}</div>` : ""),
+          (picks || tool
+            ? `<div class="dos-pack-picks">${picks}${tool}</div>`
+            : ""),
       );
       return;
     }
@@ -495,7 +583,7 @@ function syncDossierPack(ui, e) {
     const away = !!e.away;
     const awayTip = KIT_WHY.away;
     const sub =
-      `в рюкзаке ${Math.min(inPack, want)} из ${want}` +
+      `с собой ${Math.min(inPack, want)} из ${want}` +
       (packUse(def) ? ` · ${packUse(def)}` : "") +
       (lack > 0 && !away
         ? ` · <b class="bad" data-tip="Свободного запаса на базе нет: уйдёт без">на базе нет: ${lack}</b>`
@@ -700,13 +788,12 @@ export function syncDossier() {
     );
   }
 
-  // Надетое и лапы — те же строки, что и в панели: это состояние, а не
-  // история, и дублируются они намеренно.
-  // С карточками слотов (§12.297) строка «надето: …» повторяла бы их же
-  // соседом снизу — остаются лапы.
+  // Груз — состояние, а не история. Надетое назовут карточки слотов (§12.297);
+  // нет их в рулсете — строка.
   setHtml(
-    ui.kit,
-    ui.slotCards.length ? pawsLine(e) : `${gearLine(e)} · ${pawsLine(e)}`,
+    ui.load,
+    loadHtml(e) +
+      (ui.slotCards.length ? "" : `<div class="cat-sub">${gearLine(e)}</div>`),
   );
 
   syncDossierGear(ui, e);
@@ -744,9 +831,19 @@ export function initDossier() {
     if (b && toggleSlot(b, "dos")) syncDossier();
   });
   onPanelClick(dossierEl, ".slot-pick", pickSlotItem);
-  // Ячейка рюкзака (§12.499): кнопка несёт готовые числа приписки.
+  // Ячейка пояса (§12.499): кнопка несёт готовые числа приписки, у прибора
+  // (§12.660) — его приписку.
   onPanelClick(dossierEl, ".kit-btn", (b) => {
     if (b.classList.contains("off") || !dossierAt) return;
+    if (b.dataset.on != null) {
+      sendAction({
+        type: "setOutfit",
+        id: dossierAt,
+        item: Number(b.dataset.item),
+        on: b.dataset.on === "1",
+      });
+      return;
+    }
     sendAction({
       type: "setKit",
       id: dossierAt,

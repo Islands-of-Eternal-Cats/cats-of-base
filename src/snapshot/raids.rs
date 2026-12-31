@@ -136,6 +136,11 @@ pub(crate) struct AimSnap {
     /// Что принесут отсюда — как в `Forecast`, но по этой цели (§12.614): у
     /// логова добыча и известность своей ступени.
     pub(crate) loot: Vec<(usize, i32)>,
+    /// Сколько причитается, если ношу набирают по порядку (`OrderTake::offer`, §12.662);
+    /// `loot` тогда — уже с долей исхода.
+    pub(crate) offer: Vec<(usize, i32)>,
+    /// Что игрок велел взять первым (`Sim::set_loot_first`).
+    pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
     pub(crate) gather: i32,
     pub(crate) samples: i32,
@@ -367,6 +372,11 @@ pub(crate) struct Forecast {
     /// §12.547), доля запаса образцов (§12.267) и надбавка сбора (§12.261), обе в
     /// процентах.
     pub(crate) loot: Vec<(usize, i32)>,
+    /// Сколько причитается, если ношу набирают по порядку (`OrderTake::offer`, §12.662);
+    /// `loot` тогда — уже с долей исхода.
+    pub(crate) offer: Vec<(usize, i32)>,
+    /// Что игрок велел взять первым (`Sim::set_loot_first`).
+    pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
     pub(crate) gather: i32,
     pub(crate) samples: i32,

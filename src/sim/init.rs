@@ -90,6 +90,7 @@ impl Sim {
             addons: rs.addons,
             nearby_pick: Vec::new(),
             worker_pick: std::collections::BTreeMap::new(),
+            loot_pick: std::collections::BTreeMap::new(),
             stay_pick: Vec::new(),
             crew_view: None,
             crew_key: None,

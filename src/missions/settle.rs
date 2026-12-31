@@ -382,11 +382,19 @@ fn move_on(
     // унесённое списывается с запаса места (§12.546).
     let mut field = std::mem::take(&mut mission.field);
     // Заказ по кускам всё уже собрал по ходу работы (§12.548).
-    let got = collect(items, mission, portion, reaped(rule, out), (1, 1));
+    let got = collect(items, mission, rule, portion, reaped(rule, out), (1, 1));
     if rule.reserve > 0
         && let Some(place) = reserve_mut(reserves, places, mission.def, rule, mission.spot)
     {
         place.take(&got);
+    }
+    // Взятое место стало другим видом, и лежит там то, что не унесли (§12.662).
+    let left = (rule.place()).and_then(|k| raid_rules.places.0.get(k)?.leaves);
+    if let Some(wreck) = (mission.spot)
+        .and_then(|at| places.at_mut(at))
+        .filter(|p| left == Some(p.kind))
+    {
+        wreck.dug.take(&got);
     }
     for (item, n) in got {
         field.carry(item, n);

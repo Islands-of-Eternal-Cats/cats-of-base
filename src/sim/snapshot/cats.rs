@@ -30,7 +30,7 @@ struct CatFacts {
     /// считаются по раздаче запаса, а не по «есть ли хоть одна куча» — иначе две
     /// штуки обещались бы четверым.
     plan: OutfitPlan,
-    /// Рюкзаки (§12.499): чей, приписка, содержимое и что не добрать.
+    /// Припасы на поясе (§12.499): чей, приписка, содержимое и что не добрать.
     kits: Vec<(
         String,
         Vec<(i32, i32)>,
@@ -49,6 +49,8 @@ struct CatFacts {
     waiting: Vec<Entity>,
     lonely: Vec<Entity>,
     worn_left: Vec<(Entity, usize, i32)>,
+    /// Добыча вылазок по котам и то, что ни у кого не влезло (§12.660).
+    hauls: HashMap<Entity, crate::missions::Portion>,
 }
 
 /// Правила и мир, по которым считаются числа кота, — одним заёмом.
@@ -166,11 +168,11 @@ impl Sim {
                 // это разные решения игрока об одном и том же узле — «идёт
                 // отсюда» и «сидит здесь».
                 crew: cat.get::<Enlisted>().map(|c| c.spot).into(),
-                load: load_snap(cat),
+                load: load_snap(cat, &facts, &ctx),
                 learn: learn_snap(cat, study, facts.tutor_waits.get(&cat_e), tick),
                 record: record_snap(cat),
                 outfit: outfit_snap(cat, &id.0, away, &facts, &ctx),
-                pack: pack_snap(&id.0, away, &facts, &ctx),
+                pack: pack_snap(cat, &id.0, away, &facts, &ctx),
                 raid: raider_snap(cat, &id.0, &facts, &ctx),
                 energy: EnergySnap {
                     now: cat.get::<Energy>().map_or(0, |e| e.0),
@@ -222,7 +224,36 @@ impl Sim {
             waiting,
             lonely,
             worn_left: self.worn_left(),
+            hauls: self.trip_hauls(),
         }
+    }
+
+    /// Кто что несёт с вылазки (§12.660). Ноша отряда общая (`Field::carried`), по котам
+    /// её раскладывает `missions::share_out`; порядок котов — по `id`.
+    pub(crate) fn trip_hauls(&mut self) -> HashMap<Entity, crate::missions::Portion> {
+        let mut q = self
+            .world
+            .query_filtered::<(Entity, &UnitId, &Squad, Option<&Carry>, Option<&Gear>), With<Away>>(
+            );
+        let items = self.world.resource::<ItemRules>();
+        let mut trips: HashMap<Entity, Vec<(&str, Entity, Option<i32>)>> = HashMap::new();
+        for (cat, id, squad, carry, gear) in q.iter(&self.world) {
+            trips
+                .entry(squad.0)
+                .or_default()
+                .push((&id.0, cat, items.load_of(carry, gear)));
+        }
+        let mut out = HashMap::new();
+        for (trip, mut cats) in trips {
+            let Some(m) = self.world.get::<Mission>(trip) else {
+                continue;
+            };
+            cats.sort_unstable_by_key(|c| c.0);
+            let loads: Vec<Option<i32>> = cats.iter().map(|c| c.2).collect();
+            let shares = crate::missions::share_out(&m.field.carried, &loads);
+            out.extend(cats.iter().map(|c| c.1).zip(shares));
+        }
+        out
     }
 
     /// Кого ждёт приписанный ученик (§12.344): учителю не прийти — тег
@@ -336,13 +367,26 @@ fn job_of(
     }
 }
 
-/// Что в лапах и сколько влезет.
-fn load_snap(cat: EntityRef) -> LoadSnap {
+/// Что в лапах и карманах и сколько влезет (§12.660).
+fn load_snap(cat: EntityRef, facts: &CatFacts, ctx: &CatRules) -> LoadSnap {
     let load = cat.get::<Carrying>();
+    let carry = cat.get::<Carry>();
+    let paws = carry.map_or(0, |c| c.0);
+    let trip = facts.hauls.get(&cat.id());
+    let mine = match (trip, load) {
+        (Some(t), _) => t.mine.clone(),
+        (None, Some(c)) => vec![(c.item, c.count)],
+        (None, None) => Vec::new(),
+    };
+    let (held, stuffed) = crate::missions::stow(&mine, paws);
     LoadSnap {
         count: load.map_or(0, |c| c.count),
         item: load.map_or(-1, |c| c.item as i32),
-        max: cat.get::<Carry>().map_or(0, |c| c.0),
+        max: (ctx.items.load_of(carry, cat.get::<Gear>())).unwrap_or(0),
+        paws,
+        held,
+        stuffed,
+        spare: trip.map(|t| t.spare.clone()).unwrap_or_default(),
     }
 }
 
@@ -411,6 +455,7 @@ fn outfit_snap(
 ) -> OutfitSnap {
     let gear = cat.get::<Gear>();
     let want = cat.get::<Outfit>().map_or(&[][..], |o| &o.0);
+    let belt = belt_snap(cat, ctx);
     OutfitSnap {
         worn: gear.map(|g| g.items().collect()).unwrap_or_default(),
         left: gear.map_or_else(Vec::new, |g| gear_left(cat.id(), g, facts)),
@@ -427,6 +472,7 @@ fn outfit_snap(
                     away,
                     gear,
                     cat.get::<Skills>(),
+                    &belt,
                 )
                 .to_string()
             })
@@ -435,10 +481,25 @@ fn outfit_snap(
     }
 }
 
-/// Рюкзак (§12.499): приписка, содержимое, недобор и ворота предметов.
-fn pack_snap(id: &str, away: bool, facts: &CatFacts, ctx: &CatRules) -> PackSnap {
+/// Пояс кота (§12.660) — тем же `gear::Belt`, что у ворот фасада.
+fn belt_snap(cat: EntityRef, ctx: &CatRules) -> crate::gear::Belt {
+    crate::gear::Belt::of(
+        ctx.items,
+        ctx.field.pack,
+        cat.get::<Gear>(),
+        cat.get::<Outfit>(),
+        cat.get::<Kit>(),
+    )
+}
+
+/// Пояс (§12.499, §12.660): припасы, прибор, недобор и ворота предметов.
+fn pack_snap(cat: EntityRef, id: &str, away: bool, facts: &CatFacts, ctx: &CatRules) -> PackSnap {
     let kit = facts.kits.iter().find(|k| k.0 == id);
+    let belt = belt_snap(cat, ctx);
     PackSnap {
+        tools: (0..ctx.field.pack)
+            .map(|k| belt.tool_at(k).map_or(-1, |i| i as i32))
+            .collect(),
         want: kit.map_or_else(|| vec![(-1, 0); ctx.field.pack], |k| k.1.clone()),
         has: kit.map(|k| k.2.clone()).unwrap_or_default(),
         short: kit.map(|k| k.3.clone()).unwrap_or_default(),

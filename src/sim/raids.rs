@@ -576,6 +576,22 @@ impl Sim {
         }
     }
 
+    /// Поставить предмет первым в ноше заказа (§12.662) — выбор игрока в карточке; `-1`
+    /// возвращает порядок рулсета. Мир не меняет.
+    pub fn set_loot_first(&mut self, def: usize, item: i32) {
+        note(&mut self.world, format!("set_loot_first {def} {item}"));
+        let rules = &self.world.resource::<MissionRules>().0;
+        let named = usize::try_from(item).ok().filter(|i| {
+            rules
+                .get(def)
+                .is_some_and(|r| r.picks_loot() && r.packs.contains(i))
+        });
+        match named {
+            Some(item) => self.loot_pick.insert(def, item),
+            None => self.loot_pick.remove(&def),
+        };
+    }
+
     /// Кто из выбранных групп остаётся дома на эту вылазку (§12.524). Разовый
     /// выбор: читают его прогноз и заявка (`roster_of`), группа не меняется.
     pub fn set_stay_pick(&mut self, units: Vec<String>) {
@@ -1215,8 +1231,10 @@ impl Sim {
         } = plan;
         let traits = self.order_traits(&cats, &workers);
         let workers = self.workers_field(&cats, &workers);
+        let first = self.loot_pick.get(&def).copied();
         if !ruled {
             self.worker_pick.remove(&def);
+            self.loot_pick.remove(&def);
         }
         let part = match lead {
             Some(_) => None,
@@ -1243,6 +1261,7 @@ impl Sim {
             abilities: 0,
             gather: 0,
             load: None,
+            first,
             solo,
             crew: lead,
             joined,

@@ -192,18 +192,34 @@ export function gearLine(e) {
     : "не экипирован";
 }
 
-// Что в лапах. Строка остаётся в панели, и `jobLabel` её не заменяет: «несёт
+// Груз по местам (§12.660): лапы и карманы раскладывает ядро (`load.held`,
+// `load.stuffed`), здесь только слова. Карманов нет — нет и строки.
+export function loadPlaces(e) {
+  const { max, paws, held = [], stuffed = [] } = e.load;
+  const sum = (list) => list.reduce((n, [, c]) => n + c, 0);
+  const out = [{ label: "Лапы", list: held, n: sum(held), max: paws }];
+  if (max > paws)
+    out.push({
+      label: "Карманы",
+      list: stuffed,
+      n: sum(stuffed),
+      max: max - paws,
+    });
+  return out;
+}
+
+// Что в лапах и карманах одной строкой. Строка остаётся в панели, и `jobLabel` её не заменяет: «несёт
 // Лом» он говорит только пока `job === "haul"`, а груз задачу переживает —
 // усталость и рана отпускают кота вместе с ношей (§12.106), роняет её только
 // заявка на вылазку (§12.38). У спящего с ломом в лапах панель иначе не
 // сказала бы ничего, а лом при этом числится «валяющимся» в шапке.
 export function pawsLine(e) {
-  const held = e.load.count > 0 ? ` ${esc(itemLabel(e.load.item))}` : "";
-  return (
-    (e.load.max > 0
-      ? `лапы ${e.load.count}/${e.load.max}`
-      : `в лапах ${e.load.count}`) + held
-  );
+  return loadPlaces(e)
+    .map(({ label, list, n, max }) => {
+      const what = list.map(([i]) => esc(itemLabel(i))).join(", ");
+      return `${label.toLowerCase()} ${n}${max > 0 ? `/${max}` : ""}${what ? ` ${what}` : ""}`;
+    })
+    .join(" · ");
 }
 
 // Название вылазки по индексу палитры — панели узла и миссии говорят о ней

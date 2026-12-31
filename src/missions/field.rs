@@ -353,7 +353,14 @@ fn work_on(
             mission.fame = now;
             // И добыча: собранное — сразу в рюкзаки (§12.548).
             let done = (done, field.work_span);
-            earned.loot = collect(ctx.items, mission, ctx.portion, reaped(rule, out), done);
+            earned.loot = collect(
+                ctx.items,
+                mission,
+                rule,
+                ctx.portion,
+                reaped(rule, out),
+                done,
+            );
             for &(item, n) in &earned.loot {
                 field.carry(item, n);
             }

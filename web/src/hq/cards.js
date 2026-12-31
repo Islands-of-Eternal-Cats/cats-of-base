@@ -37,6 +37,7 @@ import {
   hiddenRaid,
   linkSourceOf,
   lootShare,
+  packedOrder,
   missionHolds,
   onTask,
   raidHead,
@@ -88,7 +89,7 @@ import {
   verdictHtml,
 } from "../ui/card.js";
 import { ruleButtons } from "./roster.js";
-import { costChips, factionGlyph, statGlyph } from "../ui/glyph.js";
+import { costChips, factionGlyph, itemGlyph, statGlyph } from "../ui/glyph.js";
 import { newlyOpen } from "../news.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
 import { tripPicked } from "./aim.js";
@@ -600,7 +601,7 @@ function tripCard(m) {
         waits,
         most: Math.max(squadBounds(def)[1], works.length),
         pip: (id) => facePip(id, [], waits.includes(id) ? " wait" : ""),
-        haul: def.reserve > 0,
+        haul: packedOrder(def),
       }),
       price: canGoHome(m) ? quitWarn(m) : "",
       act: tripAct(m, cardStop("Уже отправлены")),
@@ -759,11 +760,13 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   // своя (`counts`); до отправки его показывает `haulFacts`.
   const depleting = (def.yields ?? []).length || (def.floor ?? []).length;
   const reserve = reserveAt(i, t.spot);
+  // Ношу набирали по порядку (§12.662): что достанется, говорят только числа.
+  const packs = sent && (def.packs ?? []).length > 0;
   // Место идущей вылазки (§12.631) — по его ступени, её знает ядро.
   const all =
-    depleting || reserve || (targetId(def, "place") && sent)
+    depleting || reserve || packs || (targetId(def, "place") && sent)
       ? (counts ?? [])
-          .filter(([, n]) => !reserve || n > 0)
+          .filter(([, n]) => (!reserve && !packs) || n > 0)
           .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
       : def.loot instanceof Map
         ? [...def.loot.entries()]
@@ -875,16 +878,18 @@ function drainWarns(crew) {
 function taskCard(t, rest) {
   const { def, blank } = t;
   const hauls = def ? reserveAt(t.i, t.spot) : null;
+  const packs = def && !blank && !t.sent && t.take?.offer?.length > 0;
   return cardHtml({
     title: def ? orderTitle(t) : t.title,
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share), !!hauls && (!t.sent || t.work > 0))
+        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)))
         : "",
     facts: [
       // Ради этих чисел меняют состав — они сразу под ним (§12.657).
       ...(hauls && !t.sent ? haulFacts(t, hauls) : []),
+      ...(packs ? packFacts(t) : []),
       def && strengthFact(t),
       t.work > 0 && [
         t.begun ? "Осталось" : "Работа",
@@ -908,7 +913,7 @@ function taskCard(t, rest) {
         : []),
       ...(def
         ? [
-            ...(hauls && !t.sent ? [] : lootFacts(t)),
+            ...((hauls && !t.sent) || packs ? [] : lootFacts(t)),
             sidesFact(def, t.standing, t.fame),
           ]
         : []),
@@ -967,6 +972,59 @@ function haulFacts({ def, blank, failed, load, take, lootTip }, reserve) {
     ],
   ]);
   return facts;
+}
+
+// Ноша без запаса до отправки (§12.662): что унесут и что не влезет. Там, куда за
+// остатком не вернуться, фишки — кнопки: нажатую возьмут первой. Счёт — ядра.
+function packFacts({ i, def, failed, reap, load, take, lootTip }) {
+  const items = meta?.items ?? [];
+  const kind = placeKindOf(def);
+  const row = (rows) => rows.filter(([, n]) => n > 0);
+  const mine = failed ? [] : row(take.loot);
+  const took = new Map(mine);
+  const left = failed
+    ? []
+    : row(take.offer.map(([k, n]) => [k, n - (took.get(k) ?? 0)]));
+  const picks = !kind && left.length > 0;
+  const chips = (rows) =>
+    picks
+      ? `<span class="cost">${rows
+          .map(([k, n]) => {
+            const on = take.first === k;
+            const known = stock[k]?.seen;
+            const mark = known ? itemGlyph(k) : '<i class="chip veiled">??</i>';
+            const what = known ? `${itemLabel(k)}: ` : "";
+            const tip = what + (on ? "берут первым; клик — вернуть обычный порядок" : "клик — взять первым");
+            return (
+              `<button class="loot-first${on ? " on" : ""}" data-def="${i}" data-item="${k}"` +
+              ` data-key="loot${i}@${k}" data-tip="${esc(tip)}">${mark}${n}</button>`
+            );
+          })
+          .join("")}</span>`
+      : costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), true);
+  const got = mine.reduce((sum, [, n]) => sum + n, 0);
+  const waits = kind?.leaves && reap >= 100;
+  return [
+    [
+      "Унесут",
+      got ? chips(mine) : "ничего",
+      [
+        got && !left.length && "заберут всё",
+        mine.length > 1 && `${got} шт.`,
+        got && got < load && `влезло бы ещё ${load - got}`,
+        !take.samples &&
+          take.offer.some(([k]) => items[k]?.collected && stock[k]?.seen) &&
+          "образцы не возьмут: нет прибора сбора",
+      ],
+      lootTip,
+    ],
+    left.length > 0 && [
+      "Не влезет",
+      chips(left),
+      [waits ? "дождётся на месте" : "пропадёт"],
+      picks && "Нажмите на вещь, чтобы её взяли первой",
+    ],
+  ];
 }
 
 // Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).

@@ -81,6 +81,32 @@ pub(crate) fn pack_load(
         .collect()
 }
 
+/// Набрать ношу там, где запаса нет (§12.662): сперва выбор игрока `first`, дальше по
+/// `MissionRule::packs`. `got` — сколько причитается с этим исходом; лишнее остаётся.
+/// **Одно выражение** на конец работы, прогноз и карточку вылазки (инвариант 14).
+pub(crate) fn pack_first(
+    rule: &MissionRule,
+    first: Option<usize>,
+    load: Option<i32>,
+    got: &[(usize, i32)],
+) -> Vec<(usize, i32)> {
+    let mut out = got.to_vec();
+    let Some(mut room) = load.filter(|_| !rule.packs.is_empty()) else {
+        return out;
+    };
+    let turn = |item: usize| {
+        let place = rule.packs.iter().position(|&p| p == item);
+        (first != Some(item), place.unwrap_or(usize::MAX), item)
+    };
+    let mut order: Vec<usize> = (0..out.len()).collect();
+    order.sort_by_key(|&i| turn(out[i].0));
+    for i in order {
+        out[i].1 = out[i].1.min(room);
+        room -= out[i].1;
+    }
+    out
+}
+
 /// Какую часть полной ходки составляет порция глазами этого отряда: `(штук, всего)`.
 /// Одно выражение на известность, работу и плату.
 pub(crate) fn bulk(
@@ -247,4 +273,68 @@ pub(crate) fn passage_wait(most: usize, inside: &[Guest], ahead: &[Guest], me: G
         busy.push((now + g.work, g.paws));
     }
     0
+}
+
+/// Часть кота в ноше отряда (§12.660): что у него и что не влезло ни к кому.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Portion {
+    pub(crate) mine: Vec<(usize, i32)>,
+    pub(crate) spare: Vec<(usize, i32)>,
+}
+
+/// Разложить общую ношу по котам: по штуке по кругу, пока есть место. `loads` — сколько
+/// уносит каждый, `None` — без предела. **Подача, а не учёт**: добыча остаётся общей
+/// (`Field::carried`), и сколько её, решает `pack_load`.
+///
+/// Лишнее бывает только с мест, где ношу не меряют, — оно и названо лишним, а не
+/// приписано коту сверх лап.
+pub(crate) fn share_out(carried: &[(usize, i32)], loads: &[Option<i32>]) -> Vec<Portion> {
+    let mut left = loads.to_vec();
+    let mut out = vec![Portion::default(); loads.len()];
+    let mut spare = Vec::new();
+    let mut turn = 0;
+    for &(item, count) in carried {
+        for n in 0..count {
+            let next = (0..left.len())
+                .map(|k| (turn + k) % left.len())
+                .find(|&k| left[k].is_none_or(|l| l > 0));
+            let Some(k) = next else {
+                spare.push((item, count - n));
+                break;
+            };
+            if let Some(l) = &mut left[k] {
+                *l -= 1;
+            }
+            match out[k].mine.last_mut() {
+                Some((i, c)) if *i == item => *c += 1,
+                _ => out[k].mine.push((item, 1)),
+            }
+            turn = k + 1;
+        }
+    }
+    for p in &mut out {
+        p.spare = spare.clone();
+    }
+    out
+}
+
+/// Груз кота по местам (§12.660): сперва лапы, остальное — карманы. `paws` ноль — предела
+/// нет, и карманов не считают.
+pub(crate) fn stow(load: &[(usize, i32)], paws: i32) -> (Vec<(usize, i32)>, Vec<(usize, i32)>) {
+    if paws <= 0 {
+        return (load.to_vec(), Vec::new());
+    }
+    let mut room = paws;
+    let (mut held, mut stuffed) = (Vec::new(), Vec::new());
+    for &(item, n) in load {
+        let up = n.min(room);
+        room -= up;
+        if up > 0 {
+            held.push((item, up));
+        }
+        if n > up {
+            stuffed.push((item, n - up));
+        }
+    }
+    (held, stuffed)
 }

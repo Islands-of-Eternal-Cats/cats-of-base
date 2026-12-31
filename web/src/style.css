@@ -3018,7 +3018,23 @@ body.rail-wide #screenbar .door-label {
   gap: 4px;
 }
 
-/* Рюкзак в «Личном деле» (§12.499): строка на ячейку — что в ней и кнопки
+/* Груз в «Личном деле» (§12.660): строка на место — лапы, карманы. */
+.dos-load {
+  margin: 4px 0 10px;
+}
+.dos-load-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dos-load-row b {
+  min-width: 84px;
+  font-weight: 600;
+}
+
+/* Пояс в «Личном деле» (§12.499): строка на ячейку — что в ней и кнопки
    «−», «+», «×»; пустая ячейка — кнопки выбора предмета. Содержимое строки
    меняется только на изменении (`setHtml`), кнопки ловит `onPanelClick`. */
 .dos-pack {
@@ -3849,6 +3865,25 @@ body.rail-wide #screenbar .door-label {
   top: 50%;
   border-top: 1.5px solid var(--text, currentColor);
   pointer-events: none;
+}
+/* Что взять первым (§12.662): фишка-кнопка, выбранная — в кольце. */
+.loot-first {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.loot-first:hover {
+  border-color: var(--muted);
+}
+.loot-first.on {
+  border-color: var(--accent);
 }
 /* Строка-причина (§12.259): имя и сказуемое одной фразой слева — внутри
    `.news-label` вес задаёт `<b>`, а не сама ячейка. */

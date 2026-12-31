@@ -5,7 +5,7 @@ import {
 } from "./places.js";
 import { lastSnap, meta, raids } from "../state.js";
 import { fieldPlan, raidGate } from "./cards.js";
-import { fieldOfNode } from "./raids.js";
+import { fieldOfNode, packedOrder } from "./raids.js";
 import { crewRows } from "../ui/card.js";
 import { facePip, pipLack } from "../ui/portrait.js";
 import { esc } from "../ui/text.js";
@@ -80,7 +80,7 @@ export function crewHtml(def, i, node, g, out) {
   const { need, most } = g;
   const c = workCrew(i, node, g);
   if (!c.crew.length) return "";
-  const haul = def.reserve > 0;
+  const haul = packedOrder(def);
   const late = new Set(out ? [] : (node.unfit ?? []));
   const fm = fieldOfNode(node);
   const plan = fm ? fieldPlan(fm, i) : null;
@@ -175,6 +175,14 @@ function workDragEnd(hit) {
 
 /// Слушатели окна. Зовёт `main.js` — на своём месте в порядке подписки.
 export function initWorkers() {
+  // Что взять первым (§12.662): выбор живёт в ядре, как и работники.
+  onPanelClick(raidWinEl, ".loot-first", (b) =>
+    worker.postMessage({
+      type: "setLootFirst",
+      mission: Number(b.dataset.def),
+      item: b.classList.contains("on") ? -1 : Number(b.dataset.item),
+    }),
+  );
   onPanelClick(raidWinEl, ".pip.act", (b) => {
     const { def, x, y, id } = b.dataset;
     workToggle(Number(def), Number(x), Number(y), id);

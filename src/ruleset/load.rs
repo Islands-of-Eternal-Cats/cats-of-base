@@ -282,10 +282,44 @@ impl Ruleset {
             if m.regrows > 0 && matches!(m.target, TargetDef::Place(_)) {
                 return fail("`regrows` у места на карте не бывает: пустое с неё уходит".into());
             }
+            // Ноша по порядку (§12.662) — на заказ, где добычу отдают разом.
+            if !m.packs.is_empty() {
+                if m.reserve > 0 || m.partial {
+                    return fail("`packs` не сочетается с `reserve` и `partial`".into());
+                }
+                let ranks = (self.places.iter())
+                    .filter(|p| p.id == m.target.place())
+                    .flat_map(|p| p.ranks.iter().map(|r| &r.loot));
+                let lost = (std::iter::once(&m.loot).chain(ranks))
+                    .flat_map(|loot| loot.keys())
+                    .find(|id| !m.packs.contains(id));
+                if let Some(id) = lost {
+                    return fail(format!("`packs` не называет «{id}» из добычи"));
+                }
+            }
             // Плен обратим всегда (§12.40): за своим ходят, чтобы вернуть, и второго
             // пленного там не оставляют.
             if m.target == TargetDef::Captive && (!does(Effect::Free) || does(Effect::Capture)) {
                 return fail("за своим идут с `free` и без `capture`".into());
+            }
+        }
+        // Остаток взятого места (§12.662) считают от той же добычи, что была на нём.
+        for p in self.places.iter().filter(|p| !p.leaves.is_empty()) {
+            let same = self
+                .places
+                .iter()
+                .find(|k| k.id == p.leaves)
+                .is_some_and(|k| {
+                    k.ranks.len() == p.ranks.len()
+                        && k.ranks.iter().zip(&p.ranks).all(|(a, b)| a.loot == b.loot)
+                });
+            let taken =
+                (self.missions.iter()).any(|m| m.target.place() == p.leaves && m.reserve == 1);
+            if !same || !taken {
+                return Err(format!(
+                    "место «{}»: у `leaves` нужны те же ступени и добыча и заказ с `reserve: 1`",
+                    p.id
+                ));
             }
         }
         // Очаг умеет только расти (§12.633): порода, которую нечем снять, отнимала бы

@@ -1,4 +1,4 @@
-//! Рюкзак полевого отряда (§12.499): у кота ячейки со стопкой — паёк,
+//! Пояс полевого отряда (§12.499, §12.660): у кота ячейки со стопкой — паёк,
 //! аптечка, спальник. Приписку ставит игрок, добирает кот сам, ногами; в поле
 //! рюкзак тратится по порогам и входит в запас хода тем же `field_lack`.
 //!
@@ -290,4 +290,101 @@ fn a_pack_survives_a_save() {
     assert_eq!(kit.want(ration), 2);
     assert_eq!(kit.0.len(), 3, "три ячейки");
     assert_eq!(loaded.pack_of(&id), vec![(ration, 2)], "рюкзак цел");
+}
+
+/// Прибор и припасы делят ячейки пояса (§12.660): прибор встаёт в последнюю свободную,
+/// припасов туда не положить, а на полный пояс его не приписать — тем же тегом, что
+/// видит кнопка.
+#[test]
+fn a_tool_takes_a_belt_cell() {
+    let (mut sim, _) = pack_world();
+    let sampler = 4;
+    sim.set_item_traits(sampler, 10, false, false);
+    sim.set_slot(sampler, "belt");
+    sim.put_item(2, 1, RATION, 9);
+    sim.put_item(4, 1, sampler, 1);
+    sim.tick();
+
+    assert!(sim.set_outfit("a", sampler, true));
+    let a = sim.entity_of("a");
+    assert_eq!(sim.belt_of(a).tool_at(2), Some(sampler), "последняя ячейка");
+    assert!(!sim.set_kit("a", 2, RATION as i32, 1), "там прибор");
+    assert!(sim.set_kit("a", 0, RATION as i32, 3));
+    assert!(sim.set_kit("a", 1, RATION as i32, 3));
+    sim.tick_n(40);
+    assert_eq!(sim.gear_of("a"), vec![sampler], "прибор надет");
+    assert_eq!(sim.pack_of("a"), vec![(RATION, 6)], "и припасы при нём");
+
+    for k in 0..3 {
+        assert!(sim.set_kit("b", k, RATION as i32, 1));
+    }
+    assert_eq!(sim.outfit_gate("b", sampler, true), "belt");
+    assert!(!sim.set_outfit("b", sampler, true), "пояс полон");
+    assert!(sim.set_kit("b", 1, -1, 0));
+    assert_eq!(sim.outfit_gate("b", sampler, true), "");
+    assert!(sim.set_outfit("b", sampler, true), "ячейку освободили");
+}
+
+/// Прибор на полном поясе меняют на прибор: ячейку отдаёт прежний (§12.293).
+#[test]
+fn a_tool_is_swapped_in_its_own_cell() {
+    let (mut sim, _) = pack_world();
+    for tool in [4, 5] {
+        sim.set_item_traits(tool, 10, false, false);
+        sim.set_slot(tool, "belt");
+        sim.put_item(2, 1, tool, 1);
+    }
+    sim.put_item(4, 1, RATION, 9);
+    sim.tick();
+    assert!(sim.set_outfit("a", 4, true));
+    assert!(sim.set_kit("a", 0, RATION as i32, 1));
+    assert!(sim.set_kit("a", 1, RATION as i32, 1));
+    assert!(sim.set_outfit("a", 5, true));
+    assert_eq!(sim.outfit_of("a"), vec![5]);
+}
+
+/// На вылазке по котам разложено ровно то, что несёт отряд (§12.660), и никто не несёт
+/// сверх лап; дома разложенного нет.
+#[test]
+fn every_cat_on_a_trip_has_its_part_of_the_loot() {
+    let (mut sim, _) = pack_world();
+    for cat in ["a", "b"] {
+        sim.set_carry(cat, 1);
+    }
+    assert!(sim.trip_hauls().is_empty(), "все дома");
+    assert!(sim.go_out(GATE, &["a", "b"], -1));
+    sim.away_soon("b");
+    let trip = sim.the_mission();
+    sim.world
+        .get_mut::<Mission>(trip)
+        .expect("вылазка")
+        .field
+        .carry(LOOT, 3);
+    let hauls = sim.trip_hauls();
+    for cat in ["a", "b"] {
+        let part = &hauls[&sim.entity_of(cat)];
+        assert_eq!(part.mine, vec![(LOOT, 1)], "{cat}: сколько в лапы");
+        assert_eq!(part.spare, vec![(LOOT, 1)], "{cat}: остальное — вместе");
+    }
+}
+
+/// Отлучка не перекрывает «это на пояс не кладут» и «не видели»: вид прячет предметы по
+/// этим тегам, и у кота в поле иначе предлагал бы всю палитру (§12.660).
+#[test]
+fn being_away_does_not_hide_what_the_belt_refuses() {
+    let (mut sim, _) = pack_world();
+    sim.put_item(2, 1, RATION, 1);
+    sim.tick();
+    let gate = |item, on| {
+        let w = &sim.world;
+        crate::gear::kit_gate(w.resource(), w.resource(), w.resource(), item, on, true)
+    };
+    assert_eq!(gate(LOOT, true), "pack");
+    assert_eq!(gate(MEDKIT, true), "unseen");
+    assert_eq!(gate(RATION, true), "away");
+    assert_eq!(
+        gate(LOOT, false),
+        "away",
+        "очистка спрашивает только отлучку"
+    );
 }

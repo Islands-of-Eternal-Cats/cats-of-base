@@ -202,6 +202,7 @@ pub(super) fn tile_rules(ids: &Ids) -> TileRules {
                 repair_cost: ids.counts(&t.repair_cost),
                 skill: ids.skill(&t.skill),
                 fixed: t.fixed,
+                clearable: t.clearable,
                 internal: t.internal,
                 quiet: t.quiet,
                 noisy: t.noisy,
@@ -586,6 +587,7 @@ pub(super) fn place_rules(ids: &Ids) -> PlaceRules {
                 hidden: p.hidden,
                 guarded: p.guarded,
                 partial: p.partial,
+                leaves: rs.places.iter().position(|k| k.id == p.leaves),
             })
             .collect(),
     )
@@ -631,6 +633,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
                 alone: (!m.alone.is_empty()).then(|| m.alone.clone()),
                 partial: m.partial,
                 reserve: m.reserve,
+                packs: m.packs.iter().filter_map(|id| ids.item(id)).collect(),
                 regrows: m.regrows,
                 after: (!m.after.is_empty())
                     .then(|| ids.tile(&m.after))

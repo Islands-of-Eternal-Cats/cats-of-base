@@ -569,6 +569,7 @@ impl Sim {
         let hands = self.workers_of(&cats, def, Some(there + back));
         let workers = self.workers_field(&cats, &hands);
         self.worker_pick.remove(&def);
+        let first = self.loot_pick.remove(&def);
         let traits = self
             .order_traits(&cats, &hands)
             .fielded(rule.abilities, self.abilities_active());
@@ -582,6 +583,7 @@ impl Sim {
             m.site = site;
             m.spot = spot;
             m.workers = workers;
+            m.first = first;
             take_order(
                 &mut m,
                 &field,
@@ -728,6 +730,7 @@ impl Sim {
                 abilities: 0,
                 gather: 0,
                 load: None,
+                first: None,
                 solo: false,
                 crew: teams.first().copied(),
                 joined: teams.iter().skip(1).copied().collect(),
@@ -1044,7 +1047,7 @@ impl Sim {
         let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
         let traits = self.order_traits(&cats, &workers);
         let traits = crate::missions::with_load_left(traits, field);
-        let take = self.take_of((def, spot), &rule, traits);
+        let take = self.take_of((def, spot), &rule, traits, (out.share, out.failed));
         let traits = traits.fielded(rule.abilities, self.abilities_active());
         let rule = self.hauled_order((def, spot), &rule, traits);
         let wait = self.wait_at((def, spot), &rule, road, workers.len(), Some(mission_e));
@@ -1070,10 +1073,12 @@ impl Sim {
             toll: rule.toll,
             harm: rule.harm * (100 - out.share) / 100,
             standing: rule.standing,
-            load: traits.load.filter(|_| rule.reserve > 0),
+            load: traits.load.filter(|_| rule.packed()),
             wait,
             road_toll: self.walk_rate() * (road + back),
             loot: take.loot,
+            offer: take.offer,
+            first: take.first,
             fame: take.fame,
             gather: take.gather,
             samples: take.samples,

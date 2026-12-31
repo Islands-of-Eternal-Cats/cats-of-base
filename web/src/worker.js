@@ -36,6 +36,7 @@ const READ_ONLY = new Set([
   "setSquadPick",
   "setGoAim",
   "setWorkers",
+  "setLootFirst",
   "setStay",
 ]);
 
@@ -269,6 +270,9 @@ onmessage = (e) => {
     // Кому работать на заказе (§12.522): читают прогноз и заявка. `crew` —
     // отряд, для которого выбирали; пустой список — выбирает ядро.
     sim?.set_workers(m.mission, m.units, m.crew);
+  } else if (m.type === "setLootFirst") {
+    // Что взять первым, если всё не влезет (§12.662); -1 — порядок рулсета.
+    sim?.set_loot_first(m.mission, m.item);
   } else if (m.type === "setStay") {
     // Кто из выбранных групп остаётся дома (§12.524): прогноз и заявка.
     sim?.set_stay_pick(m.units);
@@ -419,7 +423,7 @@ onmessage = (e) => {
     // сам; снятие роняет надетое под ноги. Личную вещь ворота не пустят.
     sim.set_outfit(m.id, m.item, m.on);
   } else if (m.type === "setKit" && sim) {
-    // Ячейка рюкзака (§12.499): что кот носит в поле. Приписка, как у
+    // Ячейка пояса (§12.499): что кот носит в поле. Приписка, как у
     // снаряжения: добирает кот сам, лишнее кладёт под ноги.
     sim.set_kit(m.id, m.slot, m.item, m.count);
   } else if (m.type === "enlist" && sim) {
