@@ -49,6 +49,94 @@ impl GoSnap {
 
 #[wasm_bindgen]
 impl Sim {
+    /// Повести отряд снаружи на гекс `to` и там встать; ворота — у зовущего.
+    pub(super) fn walk_to(&mut self, mission_e: Entity, to: Hex) {
+        let Ok(field) = self.field_of(mission_e) else {
+            return;
+        };
+        let pace = self.mission_pace(mission_e);
+        let to = self.go_stop(Some((&field, pace)), to);
+        self.quit_field(mission_e);
+        let ground = &self.world.resource::<SiteRules>().2;
+        let (mut field, _) = field_way(ground, pace, &field, to, 0);
+        field.goal = Goal::Stand;
+        field.turned = false;
+        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+            drop_order(&mut field, &mut m);
+            m.field = field;
+        }
+    }
+
+    /// Повести отряд снаружи к заказу; ворота — у зовущего. `own` — цель выбрала сама
+    /// группа (§12.676), а не игрок.
+    pub(super) fn lead_to(
+        &mut self,
+        mission_e: Entity,
+        def: usize,
+        asked: Option<Hex>,
+        own: bool,
+    ) -> bool {
+        let Some((site, spot)) = aim_of(
+            self.world.resource::<MissionRules>(),
+            self.world.resource::<SiteRules>(),
+            self.world.resource::<Blights>(),
+            self.world.resource::<MapPlaces>(),
+            def,
+            asked,
+        ) else {
+            return false;
+        };
+        let Ok(mut field) = self.field_of(mission_e) else {
+            return false;
+        };
+        self.quit_field(mission_e);
+        // Приказ снаружи назад не ведёт: отработал — жди следующего. Группа со своей
+        // целью возвращается сама.
+        field.back = own;
+        let Some(rule) = self.rule_at(def, spot) else {
+            return false;
+        };
+        let cats: Vec<Entity> = self
+            .crew_of(mission_e)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        let pace = self.hex_pace(&cats);
+        let (there, back) = self.order_legs(&rule, &cats, &field, site, spot, pace);
+        let hands = self.workers_of(&cats, def, Some(there + back));
+        let workers = self.workers_field(&cats, &hands);
+        self.worker_pick.remove(&def);
+        let first = self.loot_pick.remove(&def);
+        let traits = self
+            .order_traits(&cats, &hands)
+            .fielded(rule.abilities, self.abilities_active());
+        let traits = crate::missions::with_load_left(traits, &field);
+        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
+        let sites = self.world.resource::<SiteRules>().clone();
+        let field_rules = *self.world.resource::<FieldRules>();
+        let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
+        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
+            m.def = def;
+            m.site = site;
+            m.spot = spot;
+            m.workers = workers;
+            m.first = first;
+            // Рискует игрок своим приказом, а не группа (§12.673).
+            m.sure = own;
+            m.outgrown = false;
+            take_order(
+                &mut m,
+                &field,
+                &aimed,
+                &sites,
+                &field_rules,
+                traits,
+                hands.len(),
+            );
+        }
+        true
+    }
+
     /// Отряд вылазки как адресат приказа (§12.498, §12.530, §12.596).
     ///
     /// Ещё не вышел — стоит на гексе базы, и приказ заводит заявку заново
@@ -265,17 +353,17 @@ impl Sim {
         self.go_fit(&crew, pace, from, to).0.why
     }
 
-    /// Отряд группы с обязанностями (§12.400): он расписан, полевых приказов
-    /// ему нет.
+    /// Собирается ли это группа с обязанностями: до выхода она расписана (§12.400).
+    /// Снаружи приказ она слышит, а исполнив, возвращается к своим делам (§12.676).
     fn field_ruled(&mut self, mission_e: Entity) -> bool {
+        if !self.at_home(mission_e) {
+            return false;
+        }
         let Some(m) = self.world.get::<Mission>(mission_e) else {
             return false;
         };
         let auto = self.world.resource::<AutoRaids>();
-        m.crew
-            .into_iter()
-            .chain(m.joined.iter().copied())
-            .any(|(x, y)| auto.runs(x, y))
+        m.teams().any(|(x, y)| auto.runs(x, y))
     }
 
     /// Ворота приказа «иди и выполни заказ» (§12.498) и срок звена — дорога
@@ -504,15 +592,7 @@ impl Sim {
         if !self.field_go_gate(mission_e, to).is_empty() {
             return false;
         }
-        self.quit_field(mission_e);
-        let ground = &self.world.resource::<SiteRules>().2;
-        let (mut field, _) = field_way(ground, pace, &field, to, 0);
-        field.goal = Goal::Stand;
-        field.turned = false;
-        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
-            drop_order(&mut field, &mut m);
-            m.field = field;
-        }
+        self.walk_to(mission_e, to);
         true
     }
 
@@ -539,64 +619,7 @@ impl Sim {
                 sim.launch_crew(def, units, teams, asked, table)
             });
         }
-        let Some((site, spot)) = aim_of(
-            self.world.resource::<MissionRules>(),
-            self.world.resource::<SiteRules>(),
-            self.world.resource::<Blights>(),
-            self.world.resource::<MapPlaces>(),
-            def,
-            asked,
-        ) else {
-            return false;
-        };
-        let Ok(mut field) = self.field_of(mission_e) else {
-            return false;
-        };
-        self.quit_field(mission_e);
-        // Приказ снаружи назад не ведёт: отработал — жди следующего.
-        field.back = false;
-        let Some(rule) = self.rule_at(def, spot) else {
-            return false;
-        };
-        let cats: Vec<Entity> = self
-            .crew_of(mission_e)
-            .into_iter()
-            .map(|(e, _)| e)
-            .collect();
-        let pace = self.hex_pace(&cats);
-        let (there, back) = self.order_legs(&rule, &cats, &field, site, spot, pace);
-        let hands = self.workers_of(&cats, def, Some(there + back));
-        let workers = self.workers_field(&cats, &hands);
-        self.worker_pick.remove(&def);
-        let first = self.loot_pick.remove(&def);
-        let traits = self
-            .order_traits(&cats, &hands)
-            .fielded(rule.abilities, self.abilities_active());
-        let traits = crate::missions::with_load_left(traits, &field);
-        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
-        let sites = self.world.resource::<SiteRules>().clone();
-        let field_rules = *self.world.resource::<FieldRules>();
-        let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
-        if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
-            m.def = def;
-            m.site = site;
-            m.spot = spot;
-            m.workers = workers;
-            m.first = first;
-            // Рискует игрок своим приказом, а не группа (§12.673).
-            m.sure = false;
-            m.outgrown = false;
-            take_order(
-                &mut m,
-                &field,
-                &aimed,
-                &sites,
-                &field_rules,
-                traits,
-                hands.len(),
-            );
-        }
-        true
+        self.lead_to(mission_e, def, asked, false)
     }
 
     /// Приказ отряду снаружи: домой (§12.498). Работающий бросает работу —

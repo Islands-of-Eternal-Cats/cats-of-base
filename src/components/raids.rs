@@ -143,7 +143,7 @@ pub(crate) struct Mission {
     pub(crate) field: Field,
     /// Идёт наверняка (§12.673): отряд ведут обязанности группы, и работу он не
     /// начнёт, если на месте прогноз уже не полный. Без заказа — это разведка
-    /// (§12.675): раскрыл «?» и сразу домой.
+    /// (§12.675): раскрыл «?» — решает, что дальше (`steer_groups`, §12.676).
     pub(crate) sure: bool,
     /// Поэтому и повернул: цель выросла, пока шли.
     pub(crate) outgrown: bool,
@@ -284,6 +284,11 @@ impl Mission {
     /// По нему делят запас и проход (§12.650, §12.651).
     pub(crate) fn pitch(&self) -> Pitch {
         (self.def, self.spot)
+    }
+
+    /// Группы отряда, ведущая первой.
+    pub(crate) fn teams(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.crew.into_iter().chain(self.joined.iter().copied())
     }
 
     /// Куда собирается или идёт отряд без заказа; `None` — у него заказ.

@@ -13,20 +13,20 @@ use crate::snapshot::DutySnap;
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 const GATE: (i32, i32) = (3, 1);
-const CAMPS: [Hex; 4] = [[3, 0], [-3, 0], [0, 3], [0, -3]];
+pub(super) const CAMPS: [Hex; 4] = [[3, 0], [-3, 0], [0, 3], [0, -3]];
 /// Срок ступени и высылки, затишье.
 const GROWS: u64 = 100;
 const LULL: u64 = 250;
 /// Логова в палитре мест — первые, и у схемы, и в боевом рулсете.
 const LAIR: usize = 0;
 
-fn cats(ids: &[&str]) -> Vec<String> {
+pub(super) fn cats(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 
 /// Мир с двумя слотами, четырьмя стоянками и ступенями сложностью 1, 2 и 8.
 /// Логов на карте ещё нет: сажает их сам тест.
-fn lair_world() -> (Sim, usize) {
+pub(super) fn lair_world() -> (Sim, usize) {
     let mut sim = sim_from(&["#######", "#a.b.c#", "#.....#", "#######"]);
     sim.set_gate(1, true);
     sim.force_tile(GATE.0, GATE.1, 1);
@@ -65,7 +65,7 @@ fn lair_world() -> (Sim, usize) {
 
 impl Sim {
     /// Посадить логово руками.
-    fn put_lair(&mut self, at: Hex, rank: i32, known: bool) {
+    pub(super) fn put_lair(&mut self, at: Hex, rank: i32, known: bool) {
         self.world
             .resource_mut::<MapPlaces>()
             .settle(LAIR, at, rank, 0, known);
@@ -75,12 +75,12 @@ impl Sim {
         self.world.resource::<MapPlaces>().at(at).cloned()
     }
 
-    fn lairs_now(&self) -> Vec<(Hex, i32)> {
+    pub(super) fn lairs_now(&self) -> Vec<(Hex, i32)> {
         let places = self.world.resource::<MapPlaces>();
         places.of(LAIR).map(|l| (l.at, l.rank)).collect()
     }
 
-    fn lair_rules(&mut self) -> Mut<'_, PlaceKind> {
+    pub(super) fn lair_rules(&mut self) -> Mut<'_, PlaceKind> {
         let rules = self.world.resource_mut::<PlaceRules>();
         rules.map_unchanged(|r| &mut r.0[LAIR])
     }
@@ -925,7 +925,7 @@ fn a_group_on_duty_turns_back_from_an_outgrown_lair() {
 // --- разведка группой (§12.675) --------------------------------------------
 
 impl Sim {
-    fn scouts(&mut self, units: &[&str]) -> (i32, i32) {
+    pub(super) fn scouts(&mut self, units: &[&str]) -> (i32, i32) {
         let team = self.new_squad_of(cats(units));
         assert!(self.set_scout(team[0], team[1], true));
         (team[0], team[1])

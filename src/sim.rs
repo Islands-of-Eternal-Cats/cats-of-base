@@ -39,6 +39,7 @@ use wasm_bindgen::prelude::*;
 
 mod build;
 mod cats;
+mod chain;
 mod craft;
 mod field;
 mod forecast;

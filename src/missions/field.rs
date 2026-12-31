@@ -424,11 +424,14 @@ fn walk_on(
     // пока шли (её выжег сосед): делать здесь нечего, и отряд идёт домой,
     // если так велено, иначе стоит на гексе.
     if !target_is_live(ctx, mission, rule) {
-        if field.back {
+        // Группа с обязанностями сперва поищет другую (`steer_groups`, §12.676).
+        let own = mission.sure;
+        if field.back && !own {
             turn_home(field, mission, ctx.sites, pace);
         } else {
             field.goal = Goal::Stand;
             drop_order(field, mission);
+            mission.sure = own;
         }
         return false;
     }

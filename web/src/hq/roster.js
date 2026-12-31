@@ -43,6 +43,7 @@ import {
   ORDERS_TIP,
   raidHead,
   raidName,
+  DUTY_ORDERS_TIP,
   RULED_TIP,
   ruleOfNode,
   ruleOfRaid,
@@ -633,7 +634,7 @@ function raidPlate(m, teams, free) {
       // акцентом, как у группы дома: клик по гексу и «Отправить» адресованы
       // ему.
       field: takesOrders(m),
-      ruled: !!rule,
+      ruled: !!rule && !takesOrders(m),
       foldKey,
       folded,
       tint: tripTag(m).tint,
@@ -1145,7 +1146,9 @@ export function syncCrewRows(sel) {
             : "Остались дома: сейчас на вылазку никто не свободен"
           : g.sel.rest
             ? "Остались дома: клик — послать отдельным отрядом"
-            : "";
+            : g.sel.rule && g.sel.field
+              ? DUTY_ORDERS_TIP
+              : "";
       if ((b.dataset.tip ?? "") !== stip) {
         if (stip) b.dataset.tip = stip;
         else delete b.dataset.tip;

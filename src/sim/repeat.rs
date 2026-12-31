@@ -2,6 +2,7 @@
 
 use super::Sim;
 use super::raids::{Refusal, Sortie};
+use super::scout::ScoutLook;
 use crate::components::*;
 use crate::hex::{Hex, spot_of};
 use crate::save::note;
@@ -11,7 +12,7 @@ use wasm_bindgen::prelude::*;
 
 /// Чем группа занимается сама.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Duty {
+pub(super) enum Duty {
     Order(usize),
     /// К видимым «?» (§12.675).
     Scout,
@@ -28,22 +29,33 @@ impl Duty {
 }
 
 /// Обязанность глазами группы: лучшая цель или причина, почему не едут.
-struct DutyLook {
-    duty: Duty,
-    spot: Option<Hex>,
+pub(super) struct DutyLook {
+    pub(super) duty: Duty,
+    pub(super) spot: Option<Hex>,
     /// Дорога туда, в тиках.
-    road: i32,
+    pub(super) road: i32,
     /// Пусто — ехать можно; иначе тег: отказ заявки (`Sim::node_gate`), `weak` —
     /// прогноз не полный, `dry` — брать нечего, `floor` и `clash` — граница
     /// репутации (`Politics::bars`); у разведки — `ScoutLook::why`.
-    why: String,
+    pub(super) why: String,
+}
+
+impl From<ScoutLook> for DutyLook {
+    fn from(scout: ScoutLook) -> Self {
+        DutyLook {
+            duty: Duty::Scout,
+            spot: scout.aim,
+            road: scout.road,
+            why: scout.why.to_string(),
+        }
+    }
 }
 
 /// Шаг границы репутации.
 const FLOOR_STEP: i32 = 10;
 
 /// Репутация глазами групп с обязанностями (§12.674).
-struct Politics {
+pub(super) struct Politics {
     floors: StandingFloors,
     now: Standing,
     /// То же за вычетом того, что ещё отнимут вылазки в деле: две группы порознь
@@ -309,7 +321,7 @@ impl Sim {
     }
 
     /// Репутация и её границы — одно на выбор цели и на снимок.
-    fn politics(&mut self) -> Politics {
+    pub(super) fn politics(&mut self) -> Politics {
         let now = self.world.resource::<Standing>().clone();
         let spans = self.world.resource::<FactionRules>().clone();
         let mut ahead = now.clone();
@@ -369,38 +381,42 @@ impl Sim {
     ) -> Vec<DutyLook> {
         let mut looks = self.order_looks(rule, node, politics);
         if rule.scout {
-            let scout = self.scout_look(rule);
-            looks.push(DutyLook {
-                duty: Duty::Scout,
-                spot: scout.aim,
-                road: scout.road,
-                why: scout.why.to_string(),
-            });
+            looks.push(self.scout_look(rule).into());
         }
         looks
     }
 
+    /// Почему группа не возьмётся за цель — одно на группу дома и в поле. `why` — отказ
+    /// ворот, `odds` — доля, провал и сдвиг репутации прогноза; пусто — возьмётся.
+    pub(super) fn duty_why(
+        &self,
+        def: usize,
+        why: &str,
+        (share, failed, moved): (i32, bool, i32),
+        loot: &[(usize, i32)],
+        load: Option<i32>,
+        politics: &Politics,
+    ) -> String {
+        let rule = &self.world.resource::<MissionRules>().0[def];
+        // Пустое место заявка зовёт «идти не за чем»: группе это «ждём, пока
+        // наберётся».
+        let bare = why == "none" && rule.reserve > 0;
+        let tag = if !why.is_empty() && !bare {
+            why
+        } else if bare {
+            "dry"
+        } else if failed || share < 100 {
+            "weak"
+        } else if self.raid_is_dry(def, loot, load) {
+            "dry"
+        } else {
+            politics.bars(rule, moved).unwrap_or_default()
+        };
+        tag.to_string()
+    }
+
     fn order_looks(&self, rule: &AutoSquad, node: &NodeSnap, politics: &Politics) -> Vec<DutyLook> {
         let missions = &self.world.resource::<MissionRules>().0;
-        let judge = |def: usize, why: &str, (share, failed, moved), loot: &[(usize, i32)], load| {
-            // Пустое место заявка зовёт «идти не за чем»: группе это «ждём, пока
-            // наберётся».
-            let bare = why == "none" && missions[def].reserve > 0;
-            if !why.is_empty() && !bare {
-                why.to_string()
-            } else if bare {
-                "dry".to_string()
-            } else if failed || share < 100 {
-                "weak".to_string()
-            } else if self.raid_is_dry(def, loot, load) {
-                "dry".to_string()
-            } else {
-                politics
-                    .bars(&missions[def], moved)
-                    .unwrap_or_default()
-                    .to_string()
-            }
-        };
         (rule.orders.iter())
             .filter_map(|&def| {
                 let order = node.orders.get(def)?;
@@ -411,7 +427,7 @@ impl Sim {
                         duty: Duty::Order(def),
                         spot: None,
                         road: c.road,
-                        why: judge(def, &order.why, odds, &c.loot, c.load),
+                        why: self.duty_why(def, &order.why, odds, &c.loot, c.load, politics),
                     });
                 }
                 let aims = node.aims.iter().filter(|a| a.def == def);
@@ -420,12 +436,13 @@ impl Sim {
                         duty: Duty::Order(def),
                         spot: spot_of(a.spot),
                         road: a.road,
-                        why: judge(
+                        why: self.duty_why(
                             def,
                             &a.why,
                             (a.share, a.failed, a.standing),
                             &a.loot,
                             a.load,
+                            politics,
                         ),
                     })
                     .min_by_key(|l| (!l.why.is_empty(), l.road, l.spot));
@@ -445,7 +462,11 @@ impl Sim {
     /// Куда группа поедет: сперва то, что появилось на карте, «?» тоже, потом постоянные
     /// места, среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
     /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674).
-    fn duty_pick(&self, looks: &[DutyLook], politics: &Politics) -> Option<(Duty, Option<Hex>)> {
+    pub(super) fn duty_pick(
+        &self,
+        looks: &[DutyLook],
+        politics: &Politics,
+    ) -> Option<(Duty, Option<Hex>)> {
         let missions = &self.world.resource::<MissionRules>().0;
         (looks.iter())
             .filter(|l| l.why.is_empty())
@@ -524,7 +545,7 @@ impl Sim {
     /// заявка правила, поданная над спящим, заняла бы стол на всё время его сна.
     pub(super) fn run_auto_raids(&mut self) {
         self.settle_rules();
-        self.recall_scouts();
+        self.steer_groups();
         for rule in self.rules_in_order() {
             let (x, y) = rule.team;
             if self.rule_mission(&rule).is_some()

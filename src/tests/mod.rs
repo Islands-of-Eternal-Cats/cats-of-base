@@ -11,6 +11,7 @@ mod addons;
 mod bins;
 mod blights;
 mod captivity;
+mod chain;
 mod combined;
 mod crafting;
 mod crowd;

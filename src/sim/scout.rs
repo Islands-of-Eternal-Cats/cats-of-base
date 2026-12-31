@@ -6,12 +6,11 @@
 use super::Sim;
 use crate::components::*;
 use crate::hex::{Hex, hex_distance};
-use crate::missions::turn_home;
 use bevy_ecs::prelude::*;
 
 /// Знак «?» на карте штаба.
 #[derive(Clone, Copy)]
-struct Mark {
+pub(super) struct Mark {
     at: Hex,
     /// С какого расстояния раскрывается: место видно с соседнего гекса, до участка
     /// надо дойти (§12.554, §12.565).
@@ -20,7 +19,7 @@ struct Mark {
 
 impl Mark {
     /// Раскроет ли его отряд, вставший на этом гексе.
-    fn seen_from(&self, stop: Hex) -> bool {
+    pub(super) fn seen_from(&self, stop: Hex) -> bool {
         hex_distance(self.at, stop) <= self.sight
     }
 }
@@ -38,7 +37,7 @@ pub(super) struct ScoutLook {
 impl Sim {
     /// Все видимые «?»: неразведанные участки и нераскрытые места. О месте, чей заказ ещё
     /// не открывался, карта молчит (§12.552) — молчит и разведка.
-    fn marks(&self) -> Vec<Mark> {
+    pub(super) fn marks(&self) -> Vec<Mark> {
         let met = self.world.resource::<SitesMet>();
         let sites = &self.world.resource::<SiteRules>().0;
         let places = self.world.resource::<MapPlaces>();
@@ -74,22 +73,33 @@ impl Sim {
         if rule.table.is_none() {
             return no("tables");
         }
-        let marks = self.marks();
-        if marks.is_empty() {
-            return no("none");
-        }
-        let mut q = self.world.query::<&Mission>();
-        let stops: Vec<Hex> = (q.iter(&self.world))
-            .filter(|m| m.field.goal == Goal::Stand)
-            .filter_map(Mission::heading)
-            .collect();
         let units = self.rule_view(|s| s.roster_of(rule.team.0, rule.team.1));
         let cats: Vec<Entity> = self.node_crew(&units).into_iter().map(|(e, _)| e).collect();
+        self.nearest_mark(&cats, None)
+    }
+
+    /// Ближайший посильный «?» для этих котов: от базы или от точки, где их отряд
+    /// снаружи.
+    pub(super) fn nearest_mark(
+        &mut self,
+        cats: &[Entity],
+        out: Option<(Entity, &Field)>,
+    ) -> ScoutLook {
+        let marks = self.marks();
+        let bare = marks.is_empty();
+        let me = out.map(|(e, _)| e);
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        let stops: Vec<Hex> = (q.iter(&self.world))
+            .filter(|&(e, m)| Some(e) != me && m.field.goal == Goal::Stand)
+            .filter_map(|(_, m)| m.heading())
+            .collect();
+        let pace = self.hex_pace(cats);
+        let from = out.map(|(_, field)| field);
         (marks.into_iter())
             .filter(|mark| !stops.iter().any(|&s| mark.seen_from(s)))
             .map(|mark| {
-                let stop = self.go_stop(None, mark.at);
-                let plan = self.go_plan(&cats, None, stop);
+                let stop = self.go_stop(from.map(|f| (f, pace)), mark.at);
+                let plan = self.go_plan(cats, from, stop);
                 ScoutLook {
                     aim: Some(mark.at),
                     road: plan.road,
@@ -97,7 +107,11 @@ impl Sim {
                 }
             })
             .min_by_key(|l| (!l.why.is_empty(), l.road, l.aim))
-            .unwrap_or_else(|| no("taken"))
+            .unwrap_or(ScoutLook {
+                aim: None,
+                road: 0,
+                why: if bare { "none" } else { "taken" },
+            })
     }
 
     /// Отправить группу на разведку.
@@ -109,41 +123,6 @@ impl Sim {
         });
         if let Some(mut m) = sent.and_then(|e| self.world.get_mut::<Mission>(e)) {
             m.sure = true;
-        }
-    }
-
-    /// Вернуть разведчиков, которым больше нечего раскрывать: дошли или «?» погас, пока
-    /// шли. Ещё не вышедших распускают.
-    pub(super) fn recall_scouts(&mut self) {
-        let mut q = self.world.query::<(Entity, &Mission)>();
-        let mut out: Vec<(Entity, (i32, i32), Hex, bool)> = (q.iter(&self.world))
-            .filter(|(_, m)| m.sure && m.field.goal == Goal::Stand)
-            .filter_map(|(e, m)| Some((e, m.node, m.heading()?, m.gone && !m.field.moving())))
-            .collect();
-        if out.is_empty() {
-            return;
-        }
-        out.sort_by_key(|&(_, node, ..)| node);
-        let marks = self.marks();
-        for (e, _, stop, arrived) in out {
-            if !arrived && marks.iter().any(|mark| mark.seen_from(stop)) {
-                continue;
-            }
-            if !self.world.get::<Mission>(e).is_some_and(|m| m.gone) {
-                // Кто-то уже за шлюзом — распускать поздно (как у `recall`): выйдут все
-                // и повернут.
-                if !self.crew_of(e).iter().any(|&(_, away)| away) {
-                    self.disband(e);
-                }
-                continue;
-            }
-            let pace = self.mission_pace(e);
-            let sites = self.world.resource::<SiteRules>().clone();
-            if let Some(mut m) = self.world.get_mut::<Mission>(e) {
-                let mut field = m.field.clone();
-                turn_home(&mut field, &mut m, &sites, pace);
-                m.field = field;
-            }
         }
     }
 }
