@@ -29,7 +29,7 @@ export let stock = [];
 // `postFree` считает ядро — это ворота, и второй их экземпляр в JS однажды
 // покажет кнопку, которую фасад отклонит (§12.26).
 export let posts = 0;
-export let postFree = false;
+export let postFree = 0;
 // Сколько влезает в контейнер ячейки, которую займёт следующая сделка (§12.90);
 // ноль — предела нет. Считает ядро тем же выражением, что и `trade`: разойдись
 // они, и Shift обещал бы объём, который фасад отклоняет молча.
@@ -238,7 +238,7 @@ export function takeWorld(snap) {
   // Правило живёт в ядре и сохраняется в снимке, поэтому вид его **читает**,
   // а не помнит (§12.96): от него зависит, есть ли у кучи кнопка «на склад».
   autoTidy = snap.auto_tidy ?? true;
-  postFree = !!snap.post_free;
+  postFree = snap.post_free ?? 0;
   postLot = snap.post_lot ?? 0;
   shops = snap.shops ?? 0;
   stores = snap.stores ?? 0;

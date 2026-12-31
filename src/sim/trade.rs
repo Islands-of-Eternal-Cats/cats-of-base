@@ -32,12 +32,18 @@ impl Sim {
     }
 
     /// Свободная ячейка под новую сделку — первая по обходу карты, или `None`.
+    pub(super) fn free_post_cell(&mut self) -> Option<(i32, i32)> {
+        self.free_post_cells().into_iter().next()
+    }
+
+    /// Все свободные ячейки постов по обходу карты: первую займёт сделка, число
+    /// их показывает окно «Покупка» (§12.654).
     ///
     /// Ячейка занята, если на ней уже стоит сделка **или** на ней лежит куча:
     /// привезённое покупателю освобождает пост только вывозом (§12.68), и это
     /// то самое давление на логистику, ради которого гараж и заведён. Ленивый
     /// подвоз затыкает торговлю — обратимо и своими силами.
-    pub(super) fn free_post_cell(&mut self) -> Option<(i32, i32)> {
+    pub(crate) fn free_post_cells(&mut self) -> Vec<(i32, i32)> {
         let taken: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Deal>();
             q.iter(&self.world).map(|d| d.cell).collect()
@@ -48,7 +54,8 @@ impl Sim {
         };
         self.post_cells()
             .into_iter()
-            .find(|c| !taken.contains(c) && !piles.contains(c))
+            .filter(|c| !taken.contains(c) && !piles.contains(c))
+            .collect()
     }
 
     /// Сколько влезает в контейнер этой клетки; ноль — без предела (§12.90).

@@ -1,7 +1,7 @@
 // Окно «Покупка».
 
 import { closeOtherWindows } from "./manager.js";
-import { hideLiveTip } from "../ui/livetip.js";
+import { hideLiveTip, liveTitle } from "../ui/livetip.js";
 import {
   dealSize,
   quoteOf,
@@ -50,6 +50,8 @@ let buyHeads = null;
 
 let buyWarnEl = null;
 
+let buyFreeEl = null;
+
 // Закладки и строки, пока окно открыто. Строка — это `mkTool`, лежащий заодно в
 // общем `tradeButtons`: состояние, цену и причину отказа ей считает тот же
 // `syncTradeButtons`, что и ленте тикеров (§12.100).
@@ -71,6 +73,7 @@ export function closeBuyWindow() {
   buyWinOpen = false;
   buyHeads = null;
   buyWarnEl = null;
+  buyFreeEl = null;
   buyTabs.length = 0;
   buyRows.length = 0;
   // Строки окна лежали в общем массиве кнопок сделки — вынимаем ровно свои:
@@ -86,7 +89,7 @@ export function closeBuyWindow() {
 }
 
 function buildBuyWindow() {
-  const { box, list } = mkWindow(
+  const { box, top, close, list } = mkWindow(
     buyWinEl,
     "Покупка",
     () => closeBuyWindow(),
@@ -95,6 +98,13 @@ function buildBuyWindow() {
   buyList = list;
   buyTabs.length = 0;
   buyRows.length = 0;
+
+  // Сколько сделок ещё влезет (§12.654) — в линию с заголовком, как сводка
+  // окна «Склад» (§12.107).
+  buyFreeEl = document.createElement("div");
+  buyFreeEl.className = "win-busy";
+  buyFreeEl.hidden = true;
+  top.insertBefore(buyFreeEl, close);
 
   // Красная строка в шапке: чего базе не хватает, чтобы показанное вообще
   // работало (§12.100). Одна на окно, а не по строке на товар: «нет торгового
@@ -185,6 +195,15 @@ export function syncBuyWindow() {
     const html = rateText(q, true);
     if (rate.innerHTML !== html) rate.innerHTML = html;
   }
+
+  // Оба числа считает ядро: ячейку занимает и сделка, и невывезенный привоз.
+  buyFreeEl.hidden = !posts;
+  const free = `Свободно постов: ${postFree} из ${posts}`;
+  if (buyFreeEl.textContent !== free) buyFreeEl.textContent = free;
+  liveTitle(
+    buyFreeEl,
+    "Пост занят, пока идёт сделка и пока с него не вывезли купленное",
+  );
 
   // Причина словом там, где она чинится стройкой, а не ростом (§12.100):
   // технологии у поста нет — прячем, ячейки нет — называем.

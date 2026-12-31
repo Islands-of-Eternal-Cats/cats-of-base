@@ -238,6 +238,24 @@ fn a_second_post_opens_a_second_deal() {
     assert!(!sim.trade(f, 0, 1, true), "а третьей вставать некуда");
 }
 
+/// Число свободных постов (§12.654) убавляет и сделка, и невывезенная куча:
+/// ноль в окне обязан значить то же, что отказ `trade`.
+#[test]
+fn free_posts_are_counted_by_deals_and_piles() {
+    let (mut sim, f) = sim_with_market();
+    sim.set_money(1000);
+    sim.force_tile(4, 1, 2); // второй торговый пост рядом с первым
+    assert_eq!(sim.free_post_cells().len(), 2);
+
+    assert!(sim.trade(f, 0, 1, true));
+    assert_eq!(sim.free_post_cells().len(), 1, "одну ячейку держит сделка");
+
+    sim.put_scrap(5, 1, 1);
+    sim.put_scrap(4, 1, 1);
+    assert_eq!(sim.free_post_cells().len(), 0, "вторую — куча");
+    assert!(!sim.trade(f, 0, 1, true));
+}
+
 /// Пост стал **местом, но не рабочим местом** (§12.68): за ним никто не
 /// работает, к нему только возят, — а возить не значит работать.
 ///

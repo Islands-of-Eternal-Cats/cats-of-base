@@ -135,7 +135,7 @@ export function tradeState(fi, ii, buying, qty) {
                   ? ""
                   : ` · Shift — полный контейнер (${dealSize(true)})`
               }${ahead}${auto}`;
-  return { q, unit, ready: !gate && postFree && !broke && !empty, title };
+  return { q, unit, ready: !gate && postFree > 0 && !broke && !empty, title };
 }
 
 // Почему этот товар нельзя купить у этой стороны — словом, или `null`, если
