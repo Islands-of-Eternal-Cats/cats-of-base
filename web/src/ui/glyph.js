@@ -2,6 +2,7 @@
 
 import {
   DOOR_GLYPHS,
+  FACTION_GLYPHS,
   ITEM_GLYPHS,
   STAT_GLYPHS,
   TILE_GLYPHS,
@@ -30,6 +31,7 @@ export function installGlyphSprite() {
       sym("tile", TILE_GLYPHS) +
       sym("door", DOOR_GLYPHS) +
       sym("stat", STAT_GLYPHS) +
+      sym("faction", FACTION_GLYPHS) +
       "</svg>",
   );
 }
@@ -54,6 +56,15 @@ export function itemGlyph(i, cls = "") {
   return ITEM_GLYPHS[it.id]
     ? glyphHtml(`g-item-${it.id}`, it.color, cls)
     : `<i class="chip" style="background:${it.color}"></i>`;
+}
+
+/// Знак стороны по её `id` (§12.659) — один на шапку и карточку заказа.
+export function factionGlyph(id) {
+  const f = (meta?.factions ?? []).find((v) => v.id === id);
+  if (!f) return "";
+  return FACTION_GLYPHS[id]
+    ? glyphHtml(`g-faction-${id}`, f.color)
+    : `<i class="chip" style="background:${f.color}"></i>`;
 }
 
 /// Глиф тайла по индексу палитры `tiles:`. У «Пола» его нет — это фон, а не

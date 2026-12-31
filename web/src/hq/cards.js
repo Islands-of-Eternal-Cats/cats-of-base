@@ -88,7 +88,7 @@ import {
   verdictHtml,
 } from "../ui/card.js";
 import { ruleButtons } from "./roster.js";
-import { costChips, statGlyph } from "../ui/glyph.js";
+import { costChips, factionGlyph, statGlyph } from "../ui/glyph.js";
 import { newlyOpen } from "../news.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
 import { tripPicked } from "./aim.js";
@@ -245,22 +245,17 @@ export function fieldPlan(fm, i) {
   );
 }
 
-// Чего нет на экране карточки, но знать полезно, — подсказкой у добычи: можно ли
-// бросить на полпути, что изменит приписанное.
-function lootTip(def, i, node, live) {
-  const list = (rows) =>
-    rows.map(([k, n]) => `${itemLabel(k)} ${n}`).join(", ");
+// Чего нет на экране карточки, но знать полезно, — подсказкой у добычи: что изменит
+// приписанное, когда его наденут.
+function lootTip(i, node, live) {
   const o = node?.orders?.[i];
   const now = new Map(o?.cast.loot ?? []);
   const next = live
     ? (o?.loot_next ?? []).filter(([k, n]) => (now.get(k) ?? 0) !== n)
     : [];
-  return [
-    def.partial ? "можно бросить на полпути: добыча по отработанному" : "",
-    next.length ? `наденут приписанное — станет: ${list(next)}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return next.length
+    ? `наденут приписанное — станет: ${next.map(([k, n]) => `${itemLabel(k)} ${n}`).join(", ")}`
+    : "";
 }
 
 // Строка на фракцию про невиданные заказы, закрытые её недоверием (§12.246): сколько их и
@@ -823,17 +818,21 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
 // Репутация и известность одной строкой: кого заказ заденет.
 function sidesFact(def, standing, fame) {
   const moves = [];
-  // Имя и число не разрывать переносом.
-  const side = (f, by) => `<span class="side">${esc(factionName(f))} ${by}</span>`;
+  // Знак и число не разрывать переносом; имя стороны — в подсказке.
+  const names = [];
+  const side = (f, by) => {
+    names.push(`${factionName(f)} ${by}`);
+    return `<span class="side">${factionGlyph(f)} ${by}</span>`;
+  };
   if (def.patron && standing)
     moves.push(side(def.patron, `+${standing}`));
   if (def.against && standing)
     moves.push(side(def.against, `−${standing}`));
   return [
     "Репутация",
-    moves.join(" · ") || "никого не заденет",
+    moves.join(" ") || "никого не заденет",
     [],
-    fame > 0 ? `Известность +${fame}` : "",
+    [names.join(", "), fame > 0 ? `Известность +${fame}` : ""],
   ];
 }
 
@@ -1132,7 +1131,7 @@ function raidCard(i, node) {
             load: cast.load,
           }),
       take,
-      lootTip: lootTip(def, i, node, !blank && !live && !hit),
+      lootTip: lootTip(i, node, !blank && !live && !hit),
       standing: part((blank ? null : cast.standing) ?? def.standing ?? 0),
       fame: part(take?.fame ?? def.fame ?? 0),
     },

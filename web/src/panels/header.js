@@ -8,7 +8,7 @@ import { lighting } from "../map/stage.js";
 import { tickEl } from "../toolbar/speed.js";
 import { liveTitle } from "../ui/livetip.js";
 import { incomingByItem, owedByItem, stockLine } from "../recipes.js";
-import { itemGlyph } from "../ui/glyph.js";
+import { factionGlyph, itemGlyph } from "../ui/glyph.js";
 import { esc } from "../ui/text.js";
 
 const scrapEl = document.getElementById("scrap");
@@ -116,7 +116,7 @@ export function renderStock(snap) {
         const sign = v > 0 ? `+${v}` : `${v}`;
         return (
           `<span class="standing${v < 0 ? " bad" : ""}" data-tip="${esc(f.label || f.id)}">` +
-          `<i class="chip" style="background:${f.color}"></i><b>${sign}</b></span>`
+          `${factionGlyph(f.id)}<b>${sign}</b></span>`
         );
       })
       .join("") +
