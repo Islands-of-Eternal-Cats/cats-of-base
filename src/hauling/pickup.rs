@@ -144,7 +144,7 @@ pub(super) fn take_needed(
     cat: Entity,
     at: &[(i32, i32)],
     miss: &[(usize, i32)],
-    carry: Option<&Carry>,
+    cap: Option<i32>,
 ) -> Option<(usize, i32)> {
     for &(item, need) in miss {
         // Клетки — в порядке `worked_cells` (своя, потом соседи), а не в
@@ -157,7 +157,7 @@ pub(super) fn take_needed(
                 .find(|(_, p, s)| (p.x, p.y) == c && s.item == item && s.count > 0)
                 .map(|(e, ..)| e)
         });
-        let want = portion(carry, need);
+        let want = portion(cap, need);
         if let Some((item, taken)) = take_from_pile(floor, cat, found, at, want) {
             // Лапы не полны, а рядом лежит ещё того же (§12.466): по кучке
             // в штуку раскоп иначе возили бы по штуке за ходку.

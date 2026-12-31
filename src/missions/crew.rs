@@ -35,7 +35,7 @@ pub(crate) struct Crew {
     pub(crate) paws: i32,
     /// В отряде есть прибор, собирающий весь запас (§12.266): доля — 100 %.
     pub(crate) sweep: bool,
-    /// Сколько штук отряд унесёт (§12.650, `load_of`) — вместе с ждущими рядом.
+    /// Сколько штук отряд унесёт (§12.650, `ItemRules::load_of`) — вместе с ждущими рядом.
     /// `None` — предела нет.
     pub(crate) load: Option<i32>,
 }
@@ -83,9 +83,7 @@ pub(crate) fn crew_traits<'a>(
     let mut crew = Crew::default();
     let mut load = Some(0);
     for (perks, gear, carry) in cats {
-        load = load
-            .zip(super::haul::load_of(items, carry, gear))
-            .map(|(a, b)| a + b);
+        load = load.zip(items.load_of(carry, gear)).map(|(a, b)| a + b);
         crew.road_cut = crew.road_cut.max(perks_rules.road_of(perks));
         crew.work_toll = crew.work_toll.max(items.toll_of_gear(gear));
         crew.abilities |= items.grants_of_gear(gear);

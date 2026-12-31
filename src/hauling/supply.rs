@@ -32,6 +32,8 @@ use super::promises::{claimed, less_incoming, need_of, pile_count, portion, tidy
 pub(crate) fn assign_hauls(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
+    // Карманы надетого (§12.656).
+    items: Res<ItemRules>,
     mut commands: Commands,
     blueprints: Query<(Entity, &Blueprint)>,
     deals: Query<(Entity, &Deal)>,
@@ -46,7 +48,7 @@ pub(crate) fn assign_hauls(
     going: Porters,
     free_cats: FreeCats,
 ) {
-    let (incoming, aiming) = in_transit(&going);
+    let (incoming, aiming) = in_transit(&items, &going);
     // Адресаты, которым чего-то не хватает сверх уже обещанного.
     let mut needy = site_needs(&map, &rules, &blueprints, &incoming);
     needy.extend(post_needs(
@@ -59,8 +61,12 @@ pub(crate) fn assign_hauls(
     // Считаются **обе** раздачи разом: уборка ходит к тем же кучам, и её
     // носильщик, не попавший в счёт, уносит лом из-под приехавшего за ним
     // подвоза.
-    let mut spoken_for: Vec<(Entity, i32)> =
-        tidy_promises(going.iter().map(|(_, h, l, c)| (h, l, c)), &stacks);
+    let mut spoken_for: Vec<(Entity, i32)> = tidy_promises(
+        going
+            .iter()
+            .map(|(_, h, l, c, g)| (h, l, items.load_of(c, g))),
+        &stacks,
+    );
     let promised = promise_trips(aiming, &mut needy, &mut spoken_for, &stacks);
 
     let free_of = |item: usize| free_stock(item, &stacks, &deals, &going, &free_cats);
@@ -94,7 +100,7 @@ pub(crate) fn assign_hauls(
     let map = &*map;
     let tiles = &*rules;
     let held = &held_cells(standing.iter())[..];
-    let mut idle = idle_cats(map, tiles, &free_cats);
+    let mut idle = idle_cats(map, tiles, &items, &free_cats);
     // Обходы от куч нужны только пустым котам — гружёный идёт сразу на площадку.
     // Остаток кучи считается за вычетом обещанного идущим (§12.49): расписанная
     // куча из списка уходит, и второго кота к пустому месту не зовут.
@@ -113,7 +119,7 @@ pub(crate) fn assign_hauls(
             break;
         };
 
-        let (_, cat_e, loaded, carry, reach) = idle.remove(ci);
+        let (_, cat_e, loaded, cap, reach) = idle.remove(ci);
         let path = reach.path_to(goal.0, goal.1).unwrap_or_default();
         // Адресат остаётся в списке, пока ему есть что везти (§12.48): гружёный
         // забирает из недостачи ровно свой груз, идущий налегке — обещанную
@@ -126,7 +132,7 @@ pub(crate) fn assign_hauls(
             n.committed = true;
         }
         let to = n.dest.haul(n.target);
-        let aim = book_trip(n, loaded, carry, pi.map(|pi| &mut piles[pi]));
+        let aim = book_trip(n, loaded, cap, pi.map(|pi| &mut piles[pi]));
         if n.budget <= 0 || n.miss.is_empty() {
             needy.remove(ni);
         }
@@ -146,6 +152,7 @@ type Porters<'w, 's> = Query<
         &'static Haul,
         Option<&'static Carrying>,
         Option<&'static Carry>,
+        Option<&'static Gear>,
     ),
 >;
 
@@ -160,6 +167,7 @@ pub(super) type FreeCats<'w, 's> = Query<
         &'static Position,
         Option<&'static Carrying>,
         Option<&'static Carry>,
+        Option<&'static Gear>,
     ),
     Free,
 >;
@@ -262,7 +270,7 @@ fn free_stock(
     let free = crate::trade::free_to_spend(
         stacks.iter().map(|(_, _, s)| s),
         deals.iter().map(|(_, d)| d),
-        going.iter().filter_map(|(_, h, l, _)| l.map(|l| (h, l))),
+        going.iter().filter_map(|(_, h, l, ..)| l.map(|l| (h, l))),
         item,
     );
     // Плюс то, что уже в лапах у свободных котов: их ходка не поднимает
@@ -270,7 +278,7 @@ fn free_stock(
     // поэтому `work_hauls` режет недостачу только на подъёме.
     let in_paws: i32 = free_cats
         .iter()
-        .filter_map(|(_, _, _, load, _)| load)
+        .filter_map(|(_, _, _, load, ..)| load)
         .filter(|load| load.item == item)
         .map(|load| load.count)
         .sum();
@@ -292,15 +300,20 @@ fn cut_to_free(needy: &mut [Needy], free_of: impl Fn(usize) -> i32) {
 }
 
 /// Свободные коты по `id`, каждый — со своим обходом.
-fn idle_cats<'a>(map: &BaseMap, tiles: &TileRules, free_cats: &'a FreeCats) -> Vec<Idle<'a>> {
+fn idle_cats<'a>(
+    map: &BaseMap,
+    tiles: &TileRules,
+    items: &ItemRules,
+    free_cats: &'a FreeCats,
+) -> Vec<Idle<'a>> {
     let mut idle: Vec<Idle> = free_cats
         .iter()
-        .map(|(e, id, p, load, carry)| {
+        .map(|(e, id, p, load, carry, gear)| {
             (
                 id.0.as_str(),
                 e,
                 load.map(|l| (l.item, l.count)),
-                carry,
+                items.load_of(carry, gear),
                 Reach::all(map, tiles, (p.x, p.y)),
             )
         })
@@ -331,13 +344,13 @@ fn open_piles(
 fn book_trip(
     n: &mut Needy,
     loaded: Option<(usize, i32)>,
-    carry: Option<&Carry>,
+    cap: Option<i32>,
     pile: Option<&mut Pile>,
 ) -> Option<Aim> {
     let (item, promise, aim) = match (loaded, pile) {
         (Some((item, count)), _) => (item, count, None),
         (None, Some((pile, _, item, left, _))) => {
-            let take = portion(carry, *left).min(need_of(&n.miss, *item));
+            let take = portion(cap, *left).min(need_of(&n.miss, *item));
             *left -= take;
             let aim = Aim {
                 pile: *pile,
@@ -354,28 +367,33 @@ fn book_trip(
     aim
 }
 
-/// Кот, идущий налегке: `id`, адресат, наводка и лапы.
-type Going<'a> = (&'a str, Entity, Aim, Option<&'a Carry>);
+/// Кот, идущий налегке: `id`, адресат, наводка и ноша.
+type Going<'a> = (&'a str, Entity, Aim, Option<i32>);
 
 /// Что уже везут к каждому адресату — по самим носильщикам, а не по claim'у на
 /// адресате (§12.48): груз гружёных (адресат, тип, сколько) и отдельно идущие
 /// налегке. Гружёный вычитается из недостачи своим грузом, идущий — обещанной
 /// ходкой; тип у обоих известен, потому что у второго он записан наводкой
 /// (§12.49).
-fn in_transit<'a>(going: &'a Porters) -> (Vec<(Entity, usize, i32)>, Vec<Going<'a>>) {
+fn in_transit<'a>(
+    items: &ItemRules,
+    going: &'a Porters,
+) -> (Vec<(Entity, usize, i32)>, Vec<Going<'a>>) {
     let mut incoming: Vec<(Entity, usize, i32)> = Vec::new();
     // Идущие налегке — отдельным списком: их обещание меряется не только лапами
     // и кучей, но и нуждой адресата, а она известна только после того, как из
     // недостачи вычтен весь груз в пути. Порядок — по `id`, чтобы обрезание по
     // остатку не зависело от обхода ECS (§11).
     let mut aiming: Vec<Going> = Vec::new();
-    for (id, haul, load, carry) in going {
+    for (id, haul, load, carry, gear) in going {
         let Some(target) = haul.to.target() else {
             continue;
         };
         match (load, haul.aim) {
             (Some(load), _) => incoming.push((target, load.item, load.count)),
-            (None, Some(aim)) => aiming.push((id.0.as_str(), target, aim, carry)),
+            (None, Some(aim)) => {
+                aiming.push((id.0.as_str(), target, aim, items.load_of(carry, gear)))
+            }
             // Наводки нет и груза нет: кот идёт к адресату, но за чем — не
             // записано. У живой раздачи такого не бывает; снимок мог приехать
             // из партии, где наводки ещё не было.
@@ -400,12 +418,12 @@ fn promise_trips(
     stacks: &Query<(Entity, &Position, &Stack)>,
 ) -> Vec<(usize, i32)> {
     let mut promised: Vec<(usize, i32)> = Vec::new();
-    for (_, target, aim, carry) in aiming {
+    for (_, target, aim, cap) in aiming {
         let Some(n) = needy.iter_mut().find(|n| n.target == target) else {
             continue; // адресат уже снабжён — обещать нечего
         };
         let left = pile_count(stacks, aim.pile) - claimed(spoken_for, aim.pile);
-        let promise = portion(carry, left.max(0)).min(need_of(&n.miss, aim.item));
+        let promise = portion(cap, left.max(0)).min(need_of(&n.miss, aim.item));
         if promise <= 0 {
             continue;
         }
@@ -531,14 +549,8 @@ fn cheapest_trip(
         .min_by_key(|&(steps, ..)| steps)
 }
 
-/// Свободный кот в раздаче: `id`, сущность, груз, лапы и обход от него.
-type Idle<'a> = (
-    &'a str,
-    Entity,
-    Option<(usize, i32)>,
-    Option<&'a Carry>,
-    Reach,
-);
+/// Свободный кот в раздаче: `id`, сущность, груз, ноша и обход от него.
+type Idle<'a> = (&'a str, Entity, Option<(usize, i32)>, Option<i32>, Reach);
 
 /// Адресат подвоза для раздачи.
 ///

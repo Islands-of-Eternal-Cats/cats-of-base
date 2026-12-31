@@ -14,18 +14,6 @@ use super::loot::{frozen, loot_count};
 use super::time::{field_work, gather};
 use super::verdict::Outcome;
 
-/// Сколько штук унесёт кот с вылазки: лапы — те же, что на базе, — и карманы
-/// надетого. `None` — предела нет.
-pub(crate) fn load_of(
-    items: &ItemRules,
-    carry: Option<&Carry>,
-    gear: Option<&Gear>,
-) -> Option<i32> {
-    carry
-        .filter(|c| c.0 > 0)
-        .map(|c| c.0 + items.pockets_of_gear(gear))
-}
-
 /// Ноша, пока при отряде уже есть добыча: место в лапах общее на все заказы.
 pub(crate) fn with_load_left(crew: Crew, field: &Field) -> Crew {
     let had: i32 = field.carried.iter().map(|c| c.1).sum();

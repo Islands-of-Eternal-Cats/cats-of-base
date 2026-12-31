@@ -5,13 +5,16 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 
-/// Сколько кот унесёт за эту ходку: `Carry` — предел лап, его отсутствие (и
-/// ноль) читается как «без предела», по правилу нулей у тайлов (§12.17).
-pub(super) fn portion(carry: Option<&Carry>, want: i32) -> i32 {
-    match carry {
-        Some(&Carry(cap)) if cap > 0 => want.min(cap),
-        _ => want,
-    }
+/// Сколько кот унесёт за эту ходку. `cap` — его ноша (`ItemRules::load_of`);
+/// `None` — без предела (§12.17).
+pub(super) fn portion(cap: Option<i32>, want: i32) -> i32 {
+    cap.map_or(want, |cap| want.min(cap))
+}
+
+/// Сколько он ещё возьмёт из `want`, когда при нём уже `have`. Не меньше нуля:
+/// снявший комбинезон несёт больше, чем влезло бы сейчас (§12.656).
+pub(super) fn portion_left(cap: Option<i32>, have: i32, want: i32) -> i32 {
+    cap.map_or(want, |cap| want.min((cap - have).max(0)))
 }
 
 /// Сколько этого типа адресату не хватает; ноль — не нужен вовсе.
@@ -48,18 +51,18 @@ pub(super) fn claimed(promised: &[(Entity, i32)], pile: Entity) -> i32 {
 /// ходку. Считать это обязаны обе раздачи (§12.49): кучи у них общие, и
 /// носильщик, не попавший в счёт, уносит лом из-под того, кто за ним приехал.
 pub(super) fn tidy_promises<'a>(
-    going: impl Iterator<Item = (&'a Haul, Option<&'a Carrying>, Option<&'a Carry>)>,
+    going: impl Iterator<Item = (&'a Haul, Option<&'a Carrying>, Option<i32>)>,
     stacks: &Query<(Entity, &Position, &Stack)>,
 ) -> Vec<(Entity, i32)> {
     let mut promised: Vec<(Entity, i32)> = Vec::new();
-    for (haul, load, carry) in going {
+    for (haul, load, cap) in going {
         let (HaulTo::Store(Some(pile)) | HaulTo::Hand(Some(pile), _)) = haul.to else {
             continue;
         };
         // Гружёный идёт к ней добрать (§12.466): обещано то, что влезет в лапы
         // сверх груза.
         let have = load.map_or(0, |l| l.count);
-        let trip = portion(carry, pile_count(stacks, pile) + have) - have;
+        let trip = portion_left(cap, have, pile_count(stacks, pile));
         match promised.iter_mut().find(|(e, _)| *e == pile) {
             Some((_, n)) => *n += trip,
             None => promised.push((pile, trip)),

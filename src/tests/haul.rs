@@ -270,7 +270,7 @@ fn the_shipped_ruleset_loads() {
     let paws = Carry(sim.carry_max_of("excellent"));
     let items = sim.world.resource::<ItemRules>();
     let suit = Gear(vec![suit]);
-    let load = |carry: &Carry, gear| crate::missions::load_of(items, Some(carry), gear);
+    let load = |carry: &Carry, gear| items.load_of(Some(carry), gear);
     assert_eq!(
         (load(&paws, None), load(&paws, Some(&suit))),
         (Some(4), Some(8))
@@ -278,4 +278,96 @@ fn the_shipped_ruleset_loads() {
     let strong = Carry(paws.0 * 4);
     assert_eq!(load(&strong, None), Some(16));
     assert_eq!(load(&strong, Some(&suit)), Some(20));
+}
+
+/// Склад на шестьдесят у правой стены, лапы по четыре, в комбинезоне ещё четыре.
+fn base_with_suits(cats: &[&str], dressed: &[&str]) -> Sim {
+    let mut sim = sim_from(&["#########", "#a.b...##", "####.####", "#########"]);
+    sim.set_capacity(1, 60);
+    sim.force_tile(4, 2, 1);
+    sim.set_pockets(SUIT, 4);
+    for cat in cats {
+        sim.set_carry(cat, 4);
+    }
+    for cat in dressed {
+        let cat = sim.entity_of(cat);
+        sim.world.entity_mut(cat).insert(Gear(vec![SUIT]));
+    }
+    sim
+}
+
+/// Самый большой груз кота, пока идёт работа.
+fn biggest_load(sim: &mut Sim, cat: &str, ticks: u32) -> i32 {
+    let mut most = 0;
+    for _ in 0..ticks {
+        sim.tick();
+        most = most.max(sim.carrying_of(cat));
+    }
+    most
+}
+
+/// На базе карманы работают так же, как снаружи (§12.656): раздетый носит четыре,
+/// одетый — восемь, и лом не пропадает.
+#[test]
+fn pockets_work_on_the_base() {
+    for (dressed, load) in [(&[][..], 4), (&["a", "b"][..], 8)] {
+        let mut sim = base_with_suits(&["a", "b"], dressed);
+        sim.put_scrap(6, 1, 24);
+        let most = biggest_load(&mut sim, "b", 600);
+        assert_eq!(most, load, "{dressed:?}");
+        assert_eq!(sim.scrap_at(4, 2), 24, "всё на складе");
+    }
+}
+
+/// Раздача обещает ходку с карманами: на восемь штук хватает одного одетого, а
+/// раздетых идут двое.
+#[test]
+fn a_dressed_cat_promises_a_full_load() {
+    for (dressed, sent) in [(&[][..], 2), (&["a", "b"][..], 1)] {
+        let mut sim = base_with_suits(&["a", "b"], dressed);
+        sim.put_scrap(6, 1, 8);
+        for _ in 0..3 {
+            sim.tick();
+            let went = ["a", "b"].iter().filter(|c| sim.has_haul(c)).count();
+            assert_eq!(went, sent, "{dressed:?}");
+        }
+    }
+}
+
+/// Подвоз к площадке — тоже с карманами.
+#[test]
+fn pockets_supply_a_site() {
+    let mut sim = base_with_suits(&["a", "b"], &["a", "b"]);
+    sim.set_cost(2, 7);
+    sim.put_scrap(6, 1, 7);
+    sim.add_blueprint(2, 1, 2);
+    let mut most = 0;
+    for _ in 0..100 {
+        sim.tick();
+        most = most.max(sim.carrying_of("a")).max(sim.carrying_of("b"));
+    }
+    assert_eq!(most, 7);
+}
+
+/// Раздели с полными карманами (§12.656): взятое он донесёт, добирать не станет и
+/// обещает куче ноль, а не меньше нуля, — на четыре штуки идёт один, а не двое.
+#[test]
+fn undressing_with_a_load_keeps_the_count_honest() {
+    let mut sim = sim_from(&["#########", "#a.c...b#", "####.####", "#########"]);
+    sim.set_capacity(1, 60);
+    sim.force_tile(4, 2, 1);
+    for cat in ["a", "b", "c"] {
+        sim.set_carry(cat, 4);
+    }
+    sim.put_scrap(5, 1, 4);
+    sim.give_load("b", SCRAP, 8);
+    let mut piles = sim.world.query::<(Entity, &Stack)>();
+    let pile = piles.iter(&sim.world).next().expect("куча").0;
+    sim.send_load("b", HaulTo::Store(Some(pile)));
+
+    sim.tick();
+    let went = ["a", "c"].iter().filter(|c| sim.has_haul(c)).count();
+    assert_eq!(went, 1);
+    sim.tick_n(600);
+    assert_eq!(sim.scrap_at(4, 2), 12, "и груз, и куча на складе");
 }

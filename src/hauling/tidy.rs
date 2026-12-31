@@ -8,7 +8,7 @@ use crate::map::BaseMap;
 use crate::path::{Idle, Reach, cheapest_pair, idle_by_id};
 use crate::things::{Pick, ThingsMut, shift};
 
-use super::promises::{claimed, pile_count, portion};
+use super::promises::{claimed, pile_count, portion, portion_left};
 use super::room::{
     any_store_room, best_tiers, book_load, evicted, nearest_store, rises, stock_grid, store_dest,
     top_room,
@@ -126,6 +126,8 @@ pub(crate) fn assign_tidy(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
     bins: Res<Bins>,
+    // Карманы надетого (§12.656).
+    items: Res<ItemRules>,
     mut commands: Commands,
     marks: Query<(Entity, &Position), With<ToStore>>,
     going: Query<(
@@ -133,6 +135,7 @@ pub(crate) fn assign_tidy(
         &Haul,
         Option<&Carrying>,
         Option<&Carry>,
+        Option<&Gear>,
         Option<&Path>,
     )>,
     stacks: Query<(Entity, &Position, &Stack)>,
@@ -147,13 +150,18 @@ pub(crate) fn assign_tidy(
     let (map, tiles) = (&*map, &*rules);
     let stock = stock_grid(map, stacks.iter().map(|(_, p, s)| ((p.x, p.y), s.count)));
     // Порядок — по `id`: обход ECS решал бы, кому досталось последнее место (§11).
-    let mut going: Vec<_> = going.iter().collect();
+    let mut going: Vec<Tidier> = going
+        .iter()
+        .map(|(id, haul, load, carry, gear, path)| {
+            (id, haul, load, items.load_of(carry, gear), path)
+        })
+        .collect();
     going.sort_unstable_by_key(|&(id, ..)| id.0.as_str());
     let mut booked = book_going(map, tiles, &bins, stock.clone(), &going);
 
-    let cats = free_cats
-        .iter()
-        .map(|(e, id, p, load, carry)| (e, id, p, (load, carry, (p.x, p.y))));
+    let cats = free_cats.iter().map(|(e, id, p, load, carry, gear)| {
+        (e, id, p, (load, items.load_of(carry, gear), (p.x, p.y)))
+    });
     let (loaded, mut empty): (Vec<_>, Vec<_>) = idle_by_id(map, tiles, cats)
         .into_iter()
         .partition(|cat| cat.extra.0.is_some());
@@ -230,11 +238,11 @@ pub(crate) fn assign_tidy(
         let Idle {
             cat: cat_e,
             reach,
-            extra: (_, carry, _),
+            extra: (_, cap, _),
         } = empty.remove(ci);
         let pile = &mut open[oi];
         let (pile_e, item) = (pile.stack, pile.item);
-        let mut trip = portion(carry, pile.left);
+        let mut trip = portion(cap, pile.left);
         if let Some(Some(room)) = target(pile.at, item) {
             trip = trip.min(room);
             book_load(map, tiles, &bins, &mut booked, None, item, trip);
@@ -367,12 +375,12 @@ fn open_marks(
     open
 }
 
-/// Носильщик в счёте уборки: кто, какая задача, груз, лапы и маршрут.
+/// Носильщик в счёте уборки: кто, какая задача, груз, ноша и маршрут.
 type Tidier<'a> = (
     &'a UnitId,
     &'a Haul,
     Option<&'a Carrying>,
-    Option<&'a Carry>,
+    Option<i32>,
     Option<&'a Path>,
 );
 
@@ -388,7 +396,7 @@ fn promise_tidy(
     booked: &mut [i32],
 ) -> Vec<(Entity, i32)> {
     let mut promised: Vec<(Entity, i32)> = Vec::new();
-    for (_, haul, load, carry, _) in going {
+    for (_, haul, load, cap, _) in going {
         // Груз в лапах из кучи **уже взят**, поэтому обещанием не считается:
         // обещает только тот, кто за ней ещё идёт, — или зашёл по дороге
         // добрать (§12.466), и тогда на остаток лап.
@@ -403,7 +411,7 @@ fn promise_tidy(
             (_, Some(aim)) => (aim.pile, false),
             _ => continue,
         };
-        let mut trip = portion(*carry, pile_count(stacks, pile_e) + have) - have;
+        let mut trip = portion_left(*cap, have, pile_count(stacks, pile_e));
         if stores && let Ok((_, p, s)) = stacks.get(pile_e) {
             // Больше, чем примет адресат, он не поднимет — и обещать нечего.
             // Выселенное без адресата выносят на пол, место там не считают.

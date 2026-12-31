@@ -13,7 +13,7 @@ use crate::path::Reach;
 use crate::things::{Pick, ThingsMut, shift};
 
 use super::pickup::{Floor, StacksMut, gather_at, next_pile, take_from_pile, take_needed};
-use super::promises::{less_incoming, need_of, portion};
+use super::promises::{less_incoming, need_of, portion, portion_left};
 use super::room::{
     book_load, evicted, free_space, nearest_store, rises, room_at, stock_grid, store_dest,
     unload_spot,
@@ -29,7 +29,8 @@ struct Porter<'a> {
     at: (i32, i32),
     haul: &'a Haul,
     load: Option<&'a Carrying>,
-    carry: Option<&'a Carry>,
+    /// Сколько уносит за ходку: лапы и карманы (`ItemRules::load_of`).
+    cap: Option<i32>,
     /// Ещё в дороге: делать нечего, разве что адресат исчез.
     walking: bool,
 }
@@ -104,6 +105,8 @@ pub(crate) fn work_hauls(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
     bins: Res<Bins>,
+    // Карманы надетого (§12.656).
+    items: Res<ItemRules>,
     commands: Commands,
     cats: Query<(
         Entity,
@@ -111,7 +114,7 @@ pub(crate) fn work_hauls(
         &Haul,
         Option<&Carrying>,
         Option<&Path>,
-        Option<&Carry>,
+        (Option<&Carry>, Option<&Gear>),
         &UnitId,
     )>,
     mut blueprints: Query<&mut Blueprint>,
@@ -172,13 +175,13 @@ pub(crate) fn work_hauls(
         stacks,
         things,
     };
-    for (cat, pos, haul, load, path, carry, _) in queue {
+    for (cat, pos, haul, load, path, (carry, gear), _) in queue {
         let me = Porter {
             cat,
             at: (pos.x, pos.y),
             haul,
             load,
-            carry,
+            cap: items.load_of(carry, gear),
             walking: path.is_some(),
         };
         let busy = match haul.to {
@@ -258,9 +261,9 @@ fn at_site(
     // недостачи.
     let before = gathering.map_or(0, |(l, _)| l.count);
     let got = match gathering {
-        None => take_needed(floor, me.cat, &worked, &left, me.carry),
+        None => take_needed(floor, me.cat, &worked, &left, me.cap),
         Some((load, aim)) => {
-            let want = need_of(&left, load.item).min(portion(me.carry, i32::MAX) - before);
+            let want = portion_left(me.cap, before, need_of(&left, load.item));
             let more = gather_at(floor, me.cat, &worked, aim.pile, load.item, want, |_| true);
             Some((load.item, before + more))
         }
@@ -273,7 +276,7 @@ fn at_site(
     // Площадке ещё не хватает, а лапы не полны — заходим по дороге за соседней
     // кучей того же типа (§12.466).
     let rest = need_of(&left, item) - (taken - before);
-    let room = portion(me.carry, i32::MAX) - taken;
+    let room = portion_left(me.cap, taken, i32::MAX);
     if rest > 0
         && room > 0
         && let Some((pile, spot)) =
@@ -401,7 +404,7 @@ fn at_hand(
     let Some(item) = lying.map(|(_, _, s)| s.item) else {
         return false; // кучу разобрали, пока кот шёл
     };
-    let want = portion(me.carry, unbooked(scene, floor, deals, item));
+    let want = portion(me.cap, unbooked(scene, floor, deals, item));
     let Some((item, taken)) = take_from_pile(floor, me.cat, pile, &scene.worked(me.at), want)
     else {
         return false;
@@ -510,10 +513,7 @@ fn lift_for_store(
     let before = me.load.map_or(0, |l| l.count);
     let worth = lying.is_some_and(|(at, kind)| rises(map, rules, bins, at, kind, Some(tier)));
     let free = if worth {
-        portion(
-            me.carry,
-            room_at(map, rules, bins, &ahead, spot, tier, item),
-        )
+        portion(me.cap, room_at(map, rules, bins, &ahead, spot, tier, item))
     } else {
         before
     };
@@ -557,7 +557,7 @@ fn carry_out(
             me.cat,
             Some(pile),
             &worked,
-            portion(me.carry, i32::MAX),
+            portion(me.cap, i32::MAX),
         )
     {
         floor.put_down(me.cat, out, item, taken);
@@ -684,7 +684,7 @@ fn fetch(
     cell: (i32, i32),
 ) -> bool {
     let worked = scene.worked(me.at);
-    let Some(taken) = take_needed(floor, me.cat, &worked, left, me.carry) else {
+    let Some(taken) = take_needed(floor, me.cat, &worked, left, me.cap) else {
         return false;
     };
     let reach = Reach::all(scene.map, scene.rules, me.at);
