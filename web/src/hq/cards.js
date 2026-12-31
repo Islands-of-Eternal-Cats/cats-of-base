@@ -469,7 +469,7 @@ function quitWarn(m) {
 
 // Насколько связь ускоряет дорогу, словом — одно на все карточки.
 const linkNote = (boost, who = "") =>
-  `дорога быстрее на ${roadCut(boost)} %: связь${who ? `, ${esc(who)}` : ""}`;
+  `дорога быстрее на ${roadCut(boost)} %: связь${who ? `, ${who}` : ""}`;
 
 const trailsNote = (pct) => (pct > 0 ? `дорога −${pct} %: тропы` : "");
 
@@ -488,7 +488,7 @@ function tripLink(m) {
   if (!who && !(m.link > 0)) return "";
   // На месте связь ничего не ускоряет.
   const road = !onTask(m) || m.phase !== "work";
-  return m.link > 0 && road ? linkNote(m.link, who) : `связь: ${esc(who)}`;
+  return m.link > 0 && road ? linkNote(m.link, who) : `связь: ${who}`;
 }
 
 const tripReserve = (m) =>
@@ -605,6 +605,7 @@ function tripCard(m) {
         waits,
         most: Math.max(squadBounds(def)[1], works.length),
         pip: (id) => facePip(id, [], waits.includes(id) ? " wait" : ""),
+        haul: def.reserve > 0,
       }),
       price: canGoHome(m) ? quitWarn(m) : "",
       act: tripAct(m, cardStop("Уже отправлены")),
@@ -822,10 +823,12 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
 // Репутация и известность одной строкой: кого заказ заденет.
 function sidesFact(def, standing, fame) {
   const moves = [];
+  // Имя и число не разрывать переносом.
+  const side = (f, by) => `<span class="side">${esc(factionName(f))} ${by}</span>`;
   if (def.patron && standing)
-    moves.push(`${esc(factionName(def.patron))} +${standing}`);
+    moves.push(side(def.patron, `+${standing}`));
   if (def.against && standing)
-    moves.push(`${esc(factionName(def.against))} −${standing}`);
+    moves.push(side(def.against, `−${standing}`));
   return [
     "Репутация",
     moves.join(" · ") || "никого не заденет",
@@ -860,7 +863,8 @@ function drainWarns(crew) {
 //   неизвестно, поэтому `road` тогда нет (§12.608);
 //   `share`, `failed`, `force`, `danger`, `base`, `guide` — чем кончится и отчего;
 //   `work`, `begun`, `workNotes` — время самого заказа, начат ли он, отчего
-//   столько; `road`, `roadNotes`, `roadTip` — дорога, отдельной строкой (§12.610);
+//   столько; `road`, `roadNotes`, `roadTip` — дорога, отдельной строкой (§12.610), и
+//   подсказка к ней, `roadWarn` — что в дороге можно поправить;
 //   `stay` — сколько простоят на месте;
 //   `roadToll` — бодрость за дорогу; нет — цена решения уже принята;
 //   `toll`, `harm` — плата и раны по ноше отряда;
@@ -880,13 +884,16 @@ function taskCard(t, rest) {
         ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share), !!hauls && (!t.sent || t.work > 0))
         : "",
     facts: [
+      // Ради этих чисел меняют состав — они сразу под ним (§12.657).
+      ...(hauls && !t.sent ? haulFacts(t, hauls) : []),
       def && strengthFact(t),
       t.work > 0 && [
         t.begun ? "Осталось" : "Работа",
         hoursText(t.work),
-        t.workNotes ?? [],
+        [],
+        t.workNotes,
       ],
-      t.road > 0 && ["Дорога", hoursText(t.road), t.roadNotes, t.roadTip],
+      t.road > 0 && ["Дорога", hoursText(t.road), t.roadWarn, [...(t.roadNotes ?? []), t.roadTip]],
       t.wait > 0 && [
         "Ожидание",
         hoursText(t.wait),
@@ -902,7 +909,7 @@ function taskCard(t, rest) {
         : []),
       ...(def
         ? [
-            ...(hauls && !t.sent ? haulFacts(t, hauls) : lootFacts(t)),
+            ...(hauls && !t.sent ? [] : lootFacts(t)),
             sidesFact(def, t.standing, t.fame),
           ]
         : []),
@@ -957,7 +964,7 @@ function haulFacts({ def, blank, failed, load, take, lootTip }, reserve) {
     left.length ? chips(left) : "пусто",
     [
       reserve.claimed > 0 && `из них ${reserve.claimed} шт. уже обещано отрядам`,
-      reserve.next > 0 && `прибавится через ${spanText(reserve.next)}`,
+      reserve.next > 0 && `прибавится через ${hoursText(reserve.next)}`,
     ],
   ]);
   return facts;
@@ -991,8 +998,8 @@ function strengthFact({ def, spot, blank, force, danger, base, guide, forceTip }
     : forceFact(force, danger, base, guide);
   // У очага сложность — от ступени гекса (§12.495).
   const cell = targetId(def, "place") ? null : cellOf(spot);
-  if (cell) row[2] = `${blightWord(cell.blight, cell.root ? "root" : "edge")}, ступень ${cell.stage}`;
-  if (forceTip) row[3] = forceTip;
+  if (cell) row[3] = `${blightWord(cell.blight, cell.root ? "root" : "edge")}, ступень ${cell.stage}`;
+  if (forceTip) row[3] = [row[3], forceTip];
   return row;
 }
 
@@ -1028,7 +1035,7 @@ function raidCard(i, node) {
   const quiet = g.busy && !live;
   const blank = empty || quiet;
 
-  // Время: число крупно, отчего оно такое — мелко. Слагаемые известны только у
+  // Время: число на экране, отчего оно такое — в подсказке (§12.658). Слагаемые известны только у
   // группы дома и без названной цели.
   const terms = !blank && !live && !hit && o.walk != null;
   const workSpan = blank
@@ -1046,9 +1053,7 @@ function raidCard(i, node) {
   ];
   const roadNotes = [
     terms && o.walk > 0 ? trailsNote(node.trails) : "",
-    linked
-      ? linkNote(cast.boost, live ? tripRadio(fm) : node.operator)
-      : esc(link),
+    linked ? linkNote(cast.boost, live ? tripRadio(fm) : node.operator) : "",
   ];
   const roadToll = blank ? 0 : (cast.road_toll ?? 0);
   // Что принесут (`missions::order_take`).
@@ -1112,6 +1117,8 @@ function raidCard(i, node) {
       workNotes,
       road: roadSpan,
       roadNotes,
+      // Связь могла бы быть — это игроку чинить, поэтому на виду.
+      roadWarn: esc(link),
       roadTip: homeTip(cast.back),
       roadToll,
       ...(blank

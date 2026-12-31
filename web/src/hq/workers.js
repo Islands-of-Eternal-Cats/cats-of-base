@@ -80,6 +80,7 @@ export function crewHtml(def, i, node, g, out) {
   const { need, most } = g;
   const c = workCrew(i, node, g);
   if (!c.crew.length) return "";
+  const haul = def.reserve > 0;
   const late = new Set(out ? [] : (node.unfit ?? []));
   const fm = fieldOfNode(node);
   const plan = fm ? fieldPlan(fm, i) : null;
@@ -95,10 +96,12 @@ export function crewHtml(def, i, node, g, out) {
       c.frozen
         ? on
           ? "работает"
-          : "ждёт рядом"
+          : haul
+            ? "поможет нести"
+            : "ждёт рядом"
         : on
           ? move
-            ? "клик — пусть ждёт рядом"
+            ? `клик — пусть ${haul ? "только несёт" : "ждёт рядом"}`
             : c.crew.length > 1
               ? "кто-то должен работать: поставьте другого"
               : ""
@@ -126,6 +129,7 @@ export function crewHtml(def, i, node, g, out) {
         : "",
     zone: (side) => ` data-work="${side}" data-def="${i}"`,
     open: workDrag?.on && workDrag.def === i,
+    haul,
   });
 }
 

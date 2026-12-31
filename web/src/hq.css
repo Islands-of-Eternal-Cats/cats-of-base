@@ -1001,6 +1001,17 @@
 .card-facts dt {
   color: var(--dim);
 }
+.card-facts [data-tip] {
+  cursor: help;
+}
+.card-facts dt[data-tip] span {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 4px;
+}
+.card-facts .side {
+  white-space: nowrap;
+}
 .card-facts dt .stat-g {
   width: 14px;
   height: 14px;

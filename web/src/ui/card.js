@@ -55,7 +55,8 @@ export const pipsRow = (ids, pip, attrs = "") =>
 
 // Состав двумя рядами (§12.522): «работают» и «ждут рядом». `few` — почему
 // работников мало; `zone` — атрибуты ряда, куда можно бросить портрет;
-// `open` — держать второй ряд и пустым.
+// `open` — держать второй ряд и пустым; `haul` — место с запасом: там второй ряд
+// не работает, но ношу берёт (§12.650).
 export const crewRows = ({
   works,
   waits,
@@ -64,27 +65,35 @@ export const crewRows = ({
   few = "",
   zone = () => "",
   open = false,
+  haul = false,
 }) =>
   `<div class="card-cap${few ? " bad" : ""}"${few ? ` data-tip="${esc(few)}"` : ""}>Работают ${works.length} из ${most}</div>` +
   pipsRow(works, pip, zone("on")) +
   (waits.length || open
-    ? '<div class="card-cap">Ждут рядом</div>' + pipsRow(waits, pip, zone("off"))
+    ? `<div class="card-cap">${haul ? "Помогут нести" : "Ждут рядом"}</div>` +
+      pipsRow(waits, pip, zone("off"))
     : "");
 
-// Факты карточки: имя слева, ответ справа, мелко под ним — отчего так.
-// Подробности, которых на экране нет, — в подсказке строки.
+// Факты карточки: имя слева, ответ справа. Мелко под ним — только то, что меняет
+// решение; отчего число такое — в подсказке строки, её выдаёт пунктир под именем
+// (§12.658). `tip` — строка или список строк, без экранирования.
 export function factsHtml(rows) {
   const dl = rows
     .filter((r) => r && r[1])
     .map(
-      ([k, v, small = [], tip = ""]) =>
-        `<dt>${k}</dt><dd${tip ? ` data-tip="${esc(tip)}"` : ""}>${v}` +
-        [small]
-          .flat()
-          .filter(Boolean)
-          .map((t) => `<small>${t}</small>`)
-          .join("") +
-        "</dd>",
+      ([k, v, small = [], tip = ""]) => {
+        const why = [tip].flat().filter(Boolean).join("\n");
+        const at = why ? ` data-tip="${esc(why)}"` : "";
+        return (
+          `<dt${at}>${at ? `<span>${k}</span>` : k}</dt><dd${at}>${v}` +
+          [small]
+            .flat()
+            .filter(Boolean)
+            .map((t) => `<small>${t}</small>`)
+            .join("") +
+          "</dd>"
+        );
+      },
     )
     .join("");
   return dl ? `<dl class="card-facts">${dl}</dl>` : "";
@@ -137,8 +146,9 @@ export function forceFact(force, danger, base, guide) {
   return [
     `${statGlyph("force")}Сила`,
     `${force} против ${danger}`,
+    [],
     guide && cut > 0
-      ? `сложность ${base}, −${cut} % — ведёт ${esc(guide)}`
+      ? `сложность ${base}, −${cut} % — ведёт ${guide}`
       : base > 0
         ? `сложность ${base}, вести некому`
         : "",
