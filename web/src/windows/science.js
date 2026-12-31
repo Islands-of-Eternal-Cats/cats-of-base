@@ -181,7 +181,7 @@ export function syncTopicButtons(list) {
       t.known
         ? "Уже изучено"
         : unmastered
-          ? `Нужен учёный: ${masteryHint((meta.research ?? [])[i]?.mastered)}`
+          ? `Нужен навык: ${masteryHint((meta.research ?? [])[i]?.mastered)}`
           : teasing
             ? // Причина названа классом блокера, а не конкретной темой-предком:
               // «когда-нибудь ты это поймёшь» — обещание, а перечень требований

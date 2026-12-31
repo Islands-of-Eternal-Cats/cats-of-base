@@ -267,7 +267,8 @@ function newsRow(key, { kind, def }, html, loud = true) {
 
 // Строка-причина к теме, открытой котом с навыком (`mastered`, §12.259):
 // «Мурка достигает 3 лвл науки и может учить». Живёт по ключу своей темы,
-// гаснет вместе с ней. Требования нет — `null`.
+// гаснет вместе с ней. Требования нет — `null`. Первый уровень тоже не повод: с ним
+// приходят, а не дорастают, и учить он не даёт (§12.666).
 function masteryCauseRow(n) {
   const need = meta?.research?.[n.def]?.mastered;
   if (!(need instanceof Map) || need.size === 0) return null;
@@ -275,6 +276,7 @@ function masteryCauseRow(n) {
   const old = newsRows.get(key);
   if (old) return old;
   const [skillId, lvl] = [...need.entries()][0];
+  if (lvl <= 1) return null;
   const skill = (meta?.skills ?? []).findIndex((s) => s.id === skillId);
   const who = (lastSnap?.entities ?? []).find(
     (e) => (e.skills?.[skill]?.level ?? 0) >= lvl,

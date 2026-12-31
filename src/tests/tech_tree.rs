@@ -678,6 +678,40 @@ fn the_shipped_ruleset_opens_its_market_early() {
     );
 }
 
+/// **Рынок ждёт рации** (§12.666): тема торгового поста требует не меньше того
+/// навыка, которым открывается узел связи.
+///
+/// Без этих ворот порядок держался на стартовой «Связи» Антенны: лабораторию
+/// открывает её анализатор. Сменись её навык или источник анализатора — и рынок
+/// молча обогнал бы рацию. Обе записи ищутся по свойству тайла.
+#[test]
+fn the_shipped_ruleset_opens_its_market_after_the_radio() {
+    let rs = shipped();
+    let radio = rs
+        .tiles
+        .iter()
+        .find(|t| t.relay)
+        .expect("узел связи в палитре");
+    assert!(!radio.mastered.is_empty(), "узел связи открывает связист");
+    let post = rs
+        .tiles
+        .iter()
+        .find(|t| t.trade)
+        .expect("торговый пост в палитре");
+    let topic = rs
+        .research
+        .iter()
+        .find(|t| t.id == post.tech)
+        .expect("тема рынка");
+    for (skill, level) in &radio.mastered {
+        assert!(
+            topic.mastered.get(skill).is_some_and(|l| l >= level),
+            "«{}» не ждёт навыка {skill} {level}, а рация ждёт",
+            topic.label,
+        );
+    }
+}
+
 /// **Тема партии, открытая с нулевой технологии, ровно одна** (§12.219).
 ///
 /// На старте игроку предложено одно дело — выйти за периметр (§12.208), — и
