@@ -12,7 +12,7 @@ use crate::skills::{SKILL_RAID, SKILL_RELAY, level_of};
 
 use super::field::{FieldCtx, FieldStep, field_step};
 use super::gathering::{Party, muster};
-use super::haul::{Passage, fit_work, hauled};
+use super::haul::{Passage, fit_work, hauled, on_shift, toilers};
 use super::loot::{Claims, Earned, claims, frozen};
 use super::settle::{Roll, settle_work};
 use super::verdict::{Outcome, crew_danger, crew_force, guide_of, outcome};
@@ -200,26 +200,31 @@ pub(crate) fn run_missions(
             .0
             .get(mission.def)
             .map(|r| crate::places::ranked(r, place_rules, Some(mission.rank)));
-        // Место с запасом — по ноше отряда (§12.650): своя порция, своя работа и плата.
-        let portion = ranked
-            .as_deref()
-            .map_or_else(Vec::new, |rule| portion_of(&shared, &books, &mission, rule));
-        let hauled = ranked
-            .as_deref()
-            .map(|rule| hauled(&raid_rules.items, frozen(&mission), rule, &portion));
-        let rule_of = hauled.as_deref();
-        if rule_of.is_none() && mission.def != NO_ORDER {
-            continue;
-        }
-
         let squad = squad_of(&crew, &raid_rules, mission_e);
         // Кто из отряда работает на заказе (§12.522): по ним исход, плата,
-        // раны, износ и опыт. Прочие идут вместе и ждут рядом.
+        // раны и износ. Прочие ждут рядом, а на месте с запасом сменяют их (§12.667).
         let hands: Vec<Entity> = crew
             .iter()
             .filter(|(_, s, id, ..)| s.0 == mission_e && mission.works(&id.0))
             .map(|(e, ..)| e)
             .collect();
+        // Место с запасом — по ноше отряда (§12.650): своя порция, своя работа и плата.
+        let portion = ranked
+            .as_deref()
+            .map_or_else(Vec::new, |rule| portion_of(&shared, &books, &mission, rule));
+        let hauled = ranked.as_deref().map(|rule| {
+            hauled(
+                &raid_rules.items,
+                frozen(&mission),
+                squad.len(),
+                rule,
+                &portion,
+            )
+        });
+        let rule_of = hauled.as_deref();
+        if rule_of.is_none() && mission.def != NO_ORDER {
+            continue;
+        }
 
         if !squad.iter().any(|m| m.away) {
             muster(
@@ -246,10 +251,16 @@ pub(crate) fn run_missions(
         // встаёт на конце работы (§12.244), плата заказа копится до него по
         // тикам (§12.369); домой отряд несёт только долю добычи.
         anyone_away = true;
-        train_raiders(&mut commands, skill_rules, &mission, &hands);
         let out =
             rule_of.map(|rule| outcome_now(&raid_rules, &books, &mission, rule, &squad, &hands));
         let cats: Vec<Entity> = squad.iter().map(|m| m.cat).collect();
+        train_raiders(
+            &mut commands,
+            skill_rules,
+            &mission,
+            toilers(rule_of, &cats, &hands),
+            hands.len(),
+        );
         let boost = air.boost_of(mission.key());
         let (pitch, key) = (mission.pitch(), mission.key());
         let open = passage.open(pitch, key, rule_of, hands.len());
@@ -294,7 +305,7 @@ pub(crate) fn run_missions(
                     (mission_e, &mut mission),
                     (rule, out),
                     &hands,
-                    squad.len(),
+                    &cats,
                     &portion,
                 );
             }
@@ -356,7 +367,8 @@ pub(super) struct Member {
     guide: i32,
 }
 
-/// Отряд вылазки поимённо.
+/// Отряд вылазки поимённо, по `id`: на этом порядке стоит очередь смен (`on_shift`), а
+/// обход ECS меняется от тика к тику.
 fn squad_of(crew: &CrewQuery, raid_rules: &RaidRules, mission_e: Entity) -> Vec<Member> {
     let RaidRules {
         skills: skill_rules,
@@ -365,21 +377,29 @@ fn squad_of(crew: &CrewQuery, raid_rules: &RaidRules, mission_e: Entity) -> Vec<
         ..
     } = raid_rules;
     let raid = skill_rules.index_of(SKILL_RAID);
-    crew.iter()
+    let mut squad: Vec<(&str, Member)> = crew
+        .iter()
         .filter(|(_, s, ..)| s.0 == mission_e)
         .map(
-            |(cat, _, _, p, path, away, skills, _, gear, _, stats, ..)| Member {
-                cat,
-                at: (p.x, p.y),
-                walking: path.is_some_and(|p| !p.steps.is_empty()),
-                away: away.is_some(),
-                force: 1
-                    + raid.map_or(0, |s| level_of(skill_rules, skills, s))
-                    + items.force_of_gear(gear),
-                guide: guide_of(stat_rules, stats),
+            |(cat, _, id, p, path, away, skills, _, gear, _, stats, ..)| {
+                (
+                    id.0.as_str(),
+                    Member {
+                        cat,
+                        at: (p.x, p.y),
+                        walking: path.is_some_and(|p| !p.steps.is_empty()),
+                        away: away.is_some(),
+                        force: 1
+                            + raid.map_or(0, |s| level_of(skill_rules, skills, s))
+                            + items.force_of_gear(gear),
+                        guide: guide_of(stat_rules, stats),
+                    },
+                )
             },
         )
-        .collect()
+        .collect();
+    squad.sort_unstable_by_key(|m| m.0);
+    squad.into_iter().map(|m| m.1).collect()
 }
 
 /// Эфир базы в этом тике.
@@ -501,13 +521,20 @@ fn train_raiders(
     commands: &mut Commands,
     skill_rules: &SkillRules,
     mission: &Mission,
-    hands: &[Entity],
+    // Кто трудится и сколько их работает разом (§12.667).
+    cats: &[Entity],
+    room: usize,
 ) {
     if mission.def == NO_ORDER || mission.field.camp || mission.field.waiting() {
         return;
     }
     if let Some(skill) = skill_rules.index_of(SKILL_RAID) {
-        for &cat_e in hands {
+        // Дорогой идут все, а в проходе — смена.
+        let room = match mission.field.working() {
+            true => room,
+            false => cats.len(),
+        };
+        for cat_e in on_shift(cats, room, mission.field.work) {
             commands.entity(cat_e).insert(Worked(skill));
         }
     }

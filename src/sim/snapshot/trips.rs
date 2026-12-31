@@ -114,10 +114,10 @@ impl Sim {
             let aimed_rule = ranked
                 .as_deref()
                 .map(|r| crate::missions::aimed(r, sites, field_rules, m.spot));
+            let party = Party::of(&members, e, m, aimed_rule.as_deref(), active);
             // Место с запасом — по ноше отряда (§12.650), как в `run_missions`.
-            let own = aimed_rule.as_deref().map(|r| self.mission_order(m, r));
+            let own = (aimed_rule.as_deref()).map(|r| self.mission_order(m, r, party.all.len()));
             let rule = own.as_ref();
-            let party = Party::of(&members, e, m, rule, active);
             let odds = self.trip_odds(m, rule, &party);
             // Шаг — по составу, как у самой ходьбы (`field_step`): у вышедших без
             // заказа `Mission::cut` ещё пуст.

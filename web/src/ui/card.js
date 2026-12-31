@@ -55,8 +55,8 @@ export const pipsRow = (ids, pip, attrs = "") =>
 
 // Состав двумя рядами (§12.522): «работают» и «ждут рядом». `few` — почему
 // работников мало; `zone` — атрибуты ряда, куда можно бросить портрет;
-// `open` — держать второй ряд и пустым; `haul` — место с запасом: там второй ряд
-// не работает, но ношу берёт (§12.650).
+// `open` — держать второй ряд и пустым; `haul` — второй ряд не работает, но ношу берёт
+// (§12.650); `shifts` — место с запасом: там коты сменяются (§12.667).
 export const crewRows = ({
   works,
   waits,
@@ -66,11 +66,14 @@ export const crewRows = ({
   zone = () => "",
   open = false,
   haul = false,
+  shifts = false,
 }) =>
   `<div class="card-cap${few ? " bad" : ""}"${few ? ` data-tip="${esc(few)}"` : ""}>Работают ${works.length} из ${most}</div>` +
   pipsRow(works, pip, zone("on")) +
   (waits.length || open
-    ? `<div class="card-cap">${haul ? "Помогут нести" : "Ждут рядом"}</div>` +
+    ? (shifts
+        ? '<div class="card-cap" data-tip="Работают по очереди и несут все: усталость и опыт поровну. Сила, раны и риск плена — по тем, кто в первом ряду.">Сменят и помогут нести</div>'
+        : `<div class="card-cap">${haul ? "Помогут нести" : "Ждут рядом"}</div>`) +
       pipsRow(waits, pip, zone("off"))
     : "");
 

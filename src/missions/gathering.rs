@@ -10,6 +10,7 @@ use crate::slots::{Rooms, seats_at};
 
 use super::crew::{Crew, crew_traits, order_crew};
 use super::field::take_order;
+use super::haul::toilers;
 use super::route::{aimed, field_road, field_way, hex_len};
 use super::run::{Air, CrewQuery, DutyQuery, Member, RaidBooks, RaidRules};
 use super::seats::{nearest_exit, seat_of, seat_order};
@@ -293,12 +294,14 @@ fn plan_order<'a>(
     };
     // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
     // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
+    let cats: Vec<Entity> = party.squad.iter().map(|m| m.cat).collect();
+    let busy = toilers(Some(rule), &cats, hands);
     mission.rest = rest_due(
         raid_rules,
         crew,
         party.squad,
         travel(rule, traits),
-        (rule.toll, field_work(rule, hands.len(), traits), hands),
+        (rule.toll, field_work(rule, hands.len(), traits), busy),
     );
     Leave::Order(rule, traits)
 }

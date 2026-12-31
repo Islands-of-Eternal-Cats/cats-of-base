@@ -314,13 +314,14 @@ impl Sim {
         def: usize,
         asked: Option<Hex>,
     ) -> (&'static str, i32, Vec<FieldShort>, Vec<FieldShort>) {
-        let (walk, total, toll, span, workers) = match self.field_gate_open(mission_e, def, asked) {
-            Ok(plan) => plan,
-            Err(why) => return (why, 0, Vec::new(), Vec::new()),
-        };
+        let (walk, total, toll, span, workers, busy) =
+            match self.field_gate_open(mission_e, def, asked) {
+                Ok(plan) => plan,
+                Err(why) => return (why, 0, Vec::new(), Vec::new()),
+            };
         // Ждущий рядом платит простоем (§12.522).
         let fee = |id: &str, c: &Stamina| {
-            crate::missions::stay_toll(workers.iter().any(|w| w == id), toll, c.idle, total - walk)
+            crate::missions::stay_toll(busy.iter().any(|w| w == id), toll, c.idle, total - walk)
         };
         let cats = self.field_crew(mission_e);
         let (cats, strong) = if self.at_home(mission_e) {
@@ -350,13 +351,13 @@ impl Sim {
     }
 
     /// Ворота `field_gate` до запаса хода: отказ тегом или план — сколько
-    /// идти, сколько пробыть снаружи, какая плата, и срок звена.
+    /// идти, сколько пробыть снаружи, какая плата, срок звена, работники и все, кто трудится.
     fn field_gate_open(
         &mut self,
         mission_e: Entity,
         def: usize,
         asked: Option<Hex>,
-    ) -> Result<(i32, i32, i32, i32, Vec<String>), &'static str> {
+    ) -> Result<(i32, i32, i32, i32, Vec<String>, Vec<String>), &'static str> {
         let field = self.field_of(mission_e)?;
         if self.field_ruled(mission_e) {
             return Err("auto");
@@ -433,7 +434,7 @@ impl Sim {
         if rule.reserve > 0 && traits.load == Some(0) {
             return Err("full");
         }
-        let rule = self.hauled_order((def, spot), &rule, traits);
+        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         let work = field_work(&rule, workers.len(), traits);
         Ok((
             there + back,
@@ -441,6 +442,7 @@ impl Sim {
             rule.toll,
             there + work,
             self.names_of(&workers),
+            self.names_of(crate::missions::toilers(Some(&rule), &cats, &workers)),
         ))
     }
 
@@ -574,7 +576,7 @@ impl Sim {
             .order_traits(&cats, &hands)
             .fielded(rule.abilities, self.abilities_active());
         let traits = crate::missions::with_load_left(traits, &field);
-        let rule = self.hauled_order((def, spot), &rule, traits);
+        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         let sites = self.world.resource::<SiteRules>().clone();
         let field_rules = *self.world.resource::<FieldRules>();
         let aimed = crate::missions::aimed(&rule, &sites, &field_rules, spot);
@@ -1049,7 +1051,7 @@ impl Sim {
         let traits = crate::missions::with_load_left(traits, field);
         let take = self.take_of((def, spot), &rule, traits, (out.share, out.failed));
         let traits = traits.fielded(rule.abilities, self.abilities_active());
-        let rule = self.hauled_order((def, spot), &rule, traits);
+        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         let wait = self.wait_at((def, spot), &rule, road, workers.len(), Some(mission_e));
         // Путь с караваном — это сам заказ, а не дорога к нему (§12.610).
         let led = match spot {
@@ -1227,7 +1229,7 @@ impl Sim {
             .collect();
         let (.., out) = self.field_outcome(&rule, spot, &hands, cats.len());
         let m = self.world.get::<Mission>(mission_e)?;
-        let rule = self.mission_order(m, &rule);
+        let rule = self.mission_order(m, &rule, cats.len());
         crate::missions::quit_work(m, &field, &rule, out, true)
     }
 

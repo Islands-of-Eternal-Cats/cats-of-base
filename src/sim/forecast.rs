@@ -96,8 +96,10 @@ impl Sim {
             return cats.to_vec();
         }
         let walk = walk.unwrap_or_else(|| travel(&rule, self.traits_of(cats)));
-        // Плата — по ноше всего отряда (§12.650): от того, кто работает, она не зависит.
-        let toll = self.hauled_order(at, &rule, self.traits_of(cats)).toll;
+        // Плата — по ноше на весь отряд (§12.667): от того, кто работает, она не зависит.
+        let toll = self
+            .hauled_order(at, &rule, self.traits_of(cats), cats.len())
+            .toll;
         let ready = self.readiness_on(cats, walk, |_, _| toll);
         let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
         let skills = self.world.resource::<SkillRules>();
@@ -177,7 +179,8 @@ impl Sim {
         let traits = traits.fielded(rule.abilities, self.abilities_active());
         let portion = self.crew_portion(at, rule, traits);
         let items = self.world.resource::<ItemRules>();
-        let rule = crate::missions::hauled(items, traits, rule, &portion);
+        // Сколько котов, добыче безразлично: от этого зависит одна плата (§12.667).
+        let rule = crate::missions::hauled(items, traits, rule.squad_max, rule, &portion);
         let reap = crate::missions::reap(&rule, odds.0, odds.1);
         let first = self.loot_pick.get(&at.0).copied();
         crate::missions::order_take(items, traits, &rule, &portion, reap, first)
@@ -262,7 +265,11 @@ impl Sim {
             .map(|((def, r), w)| {
                 let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
                 let at = (def, self.spot_now(def));
-                time(&self.hauled_order(at, r, traits), w.len(), traits)
+                time(
+                    &self.hauled_order(at, r, traits, cats.len()),
+                    w.len(),
+                    traits,
+                )
             })
             .collect()
     }
@@ -285,7 +292,7 @@ impl Sim {
                 .map(|((def, r), w)| {
                     let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
                     let at = (def, self.spot_now(def));
-                    crate::missions::work(&self.hauled_order(at, r, traits), traits)
+                    crate::missions::work(&self.hauled_order(at, r, traits, cats.len()), traits)
                 })
                 .collect(),
         )
@@ -348,10 +355,10 @@ impl Sim {
             .order_traits(cats, &workers)
             .fielded(rule.abilities, self.abilities_active());
         let walk = travel(&rule, traits);
-        let rule = self.hauled_order((def, spot), &rule, traits);
+        let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         // Ждущий рядом платит простоем, а не платой заказа (§12.522).
         let work = field_work(&rule, workers.len(), traits);
-        let names = self.names_of(&workers);
+        let names = self.names_of(crate::missions::toilers(Some(&rule), cats, &workers));
         self.readiness_on(cats, walk, |id, c| {
             let works = as_workers || names.iter().any(|n| n == id);
             crate::missions::stay_toll(works, rule.toll, c.idle, work)
@@ -615,7 +622,7 @@ impl Sim {
                 let crew = traits.fielded(rule.abilities, active);
                 // Место с запасом — по ноше (§12.651): у каждого своя.
                 let at = (def, Some(spot));
-                let aimed = self.hauled_order(at, &rule, crew);
+                let aimed = self.hauled_order(at, &rule, crew, cats.len());
                 let road = travel(&aimed, crew);
                 let span = duration(&aimed, workers[def].len(), crew);
                 let linked = |span| crate::missions::linked_span(road, span, boosts[def]);
@@ -764,7 +771,7 @@ impl Sim {
                 let odds = (shares[def], fails[def]);
                 let take = self.take_of(at, r, order_traits[def], odds);
                 let traits = order_traits[def].fielded(r.abilities, active);
-                let mine = self.hauled_order(at, r, traits);
+                let mine = self.hauled_order(at, r, traits, cats.len());
                 NodeOrder {
                     // Ворота знает тот, кто зовёт: `name_refusals`.
                     why: String::new(),

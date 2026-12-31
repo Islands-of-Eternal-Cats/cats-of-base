@@ -602,6 +602,7 @@ function tripCard(m) {
         most: Math.max(squadBounds(def)[1], works.length),
         pip: (id) => facePip(id, [], waits.includes(id) ? " wait" : ""),
         haul: packedOrder(def),
+        shifts: def?.reserve > 0,
       }),
       price: canGoHome(m) ? quitWarn(m) : "",
       act: tripAct(m, cardStop("Уже отправлены")),

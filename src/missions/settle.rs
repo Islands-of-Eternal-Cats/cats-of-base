@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::field::drop_order;
-use super::haul::reaped;
+use super::haul::{reaped, toilers};
 use super::loot::{collect, frozen, order_fame};
 use super::route::{field_way, hex_len};
 use super::run::{CrewQuery, RaidBooks, RaidRules};
@@ -50,7 +50,7 @@ pub(super) struct Roll {
 /// Отряд закончил дело: исход, плата за него и приказ дальше (§12.244).
 ///
 /// Зовёт `run_missions` в тот тик, когда полевой шаг дал `FieldStep::Settle`.
-/// `out` — исход этого же тика, `hands` — работавшие, `party` — весь отряд.
+/// `out` — исход этого же тика, `hands` — работавшие, `cats` — весь отряд.
 ///
 /// Конец работы (§12.244): исход считается **здесь**, а не на
 /// возвращении. Очаг гаснет, известность и репутация двигаются, раны
@@ -73,7 +73,7 @@ pub(super) fn settle_work(
     (mission_e, mission): (Entity, &mut Mission),
     (rule, out): (&MissionRule, Outcome),
     hands: &[Entity],
-    party: usize,
+    cats: &[Entity],
     portion: &[(usize, i32)],
 ) {
     let captive = pick_captive(
@@ -94,6 +94,14 @@ pub(super) fn settle_work(
         hands,
         captive,
     );
+    // Сменщики (§12.667) тоже сходили: дело пишет им вылазку, а раны и плен — не про них.
+    for &cat_e in toilers(Some(rule), cats, hands) {
+        if !hands.contains(&cat_e)
+            && let Ok((.., Some(mut record), _)) = crew.get_mut(cat_e)
+        {
+            record.note_raid(mission.def);
+        }
+    }
     // Плата своими шкалами (§12.634) — здесь и только здесь.
     if !rule.spends.is_empty() {
         let (hands, spends) = (hands.to_vec(), rule.spends.clone());
@@ -112,7 +120,7 @@ pub(super) fn settle_work(
     // В плену остался единственный кот отряда: домой идти некому, и
     // вылазка кончилась здесь. Иначе она без состава не завершилась бы
     // никогда — держала бы стол и дежурного (§12.515).
-    if captive.is_some() && party == 1 {
+    if captive.is_some() && cats.len() == 1 {
         commands.entity(mission_e).despawn();
         return;
     }

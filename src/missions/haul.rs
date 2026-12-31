@@ -1,11 +1,14 @@
 //! Ноша и проход (§12.650): место с запасом разбирают лапами, и унести с него можно
 //! столько, сколько влезет, а работать на нём разом — стольким, сколько поместится.
 //!
-//! **Ноша — весь отряд, работа — работники.** Ждущие рядом (§12.522) тоже несут. Предела
+//! **Несут и трудятся все, а разом — сколько поместится** (§12.667): коты сменяются, и
+//! усталость с опытом делят поровну. Сила, раны и плен — за работниками (§12.522). Предела
 //! лап у кота нет (`Carry` не повешен, синтетические схемы) — нет его и у отряда, и
 //! порция остаётся прежней ходкой `loot`.
 
 use std::borrow::Cow;
+
+use bevy_ecs::prelude::Entity;
 
 use crate::components::*;
 
@@ -126,9 +129,13 @@ pub(crate) fn bulk(
 /// Заказ глазами отряда с такой ношей: работа, плата, раны и репутация — той частью,
 /// какую его порция составляет от полной ходки. **Одно место**: срок, запас хода и
 /// прогноз считают по этому заказу обычными выражениями (инвариант 14).
+///
+/// Бодрость платят за **свою долю груза** (§12.667): в проходе коты сменяются, и делят его
+/// все `cats` котов отряда. `toll` заказа — цена полной ходки при полном проходе.
 pub(crate) fn hauled<'a>(
     items: &ItemRules,
     crew: Crew,
+    cats: usize,
     rule: &'a MissionRule,
     portion: &[(usize, i32)],
 ) -> Cow<'a, MissionRule> {
@@ -139,11 +146,38 @@ pub(crate) fn hauled<'a>(
     let up = |whole: i32| (whole * n + full - 1) / full;
     let mut mine = rule.clone();
     mine.work = up(rule.work).max(1);
-    mine.toll = up(rule.toll);
+    // Предела нет — делить не на что: плата остаётся по грузу.
+    let cats = cats.max(1) as i64;
+    let wide = match rule.squad_max {
+        0 => cats,
+        most => most as i64,
+    };
+    let (whole, parts) = (rule.toll as i64 * n as i64 * wide, full as i64 * cats);
+    mine.toll = ((whole + parts - 1) / parts) as i32;
     mine.harm = up(rule.harm);
     mine.standing = up(rule.standing);
     mine.hauled = true;
     Cow::Owned(mine)
+}
+
+/// Кто трудится на заказе (§12.667): там, где добычу меряют ношей, коты сменяются в
+/// проходе и платят бодростью все; на прочих — одни работники (§12.522). **Одно место**
+/// на плату, запас хода и опыт.
+pub(crate) fn toilers<'a, T>(rule: Option<&MissionRule>, cats: &'a [T], hands: &'a [T]) -> &'a [T] {
+    match rule.is_some_and(|r| r.hauled) {
+        true => cats,
+        false => hands,
+    }
+}
+
+/// Чья сейчас смена (§12.667): по тику работы в проходе `room` котов, и очередь идёт по
+/// кругу. Опыта отряд набирает столько же, сколько без смен, только поровну.
+pub(crate) fn on_shift(cats: &[Entity], room: usize, tick: i32) -> impl Iterator<Item = Entity> {
+    let all = cats.len().max(1);
+    let first = tick.max(0) as usize;
+    (cats.iter().enumerate())
+        .filter(move |(i, _)| (i + first) % all < room)
+        .map(|(_, &e)| e)
 }
 
 /// Какую долю обещанного отряд унесёт с таким исходом. Там, где добычу меряют ношей,

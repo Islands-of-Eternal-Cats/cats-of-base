@@ -249,6 +249,83 @@ fn nobody_jumps_the_queue() {
     );
 }
 
+/// Бодрость платят за свою долю груза (§12.667): сколько его на кота отряда, столько и
+/// устал, а число котов само по себе ничего не меняет. Прогноз сбывается.
+#[test]
+fn a_cat_tires_by_its_own_share() {
+    for (squad, heavy, span, toll) in [
+        (vec!["a"], 4, 8, 160),
+        (vec!["a", "b"], 4, 8, 160),
+        // «Носильщик» работает за одного, а набивают его вдвоём.
+        (vec!["a", "b"], 8, 12, 240),
+        // Проход на двоих, а сменяются четверо: дольше, но не тяжелее.
+        (vec!["a", "b", "c", "d"], 4, 16, 160),
+    ] {
+        let (mut sim, def) = dump();
+        sim.world.resource_mut::<MissionRules>().0[def].toll = 440;
+        sim.set_carry("a", heavy);
+        sim.set_nearby_pick(cats(&squad));
+        let node = sim.outskirts_snap();
+        assert_eq!(node.orders[def].cast.toll, toll, "прогноз {squad:?}");
+        assert!(sim.launch(def, cats(&squad)));
+        sim.tick_until_away("a");
+        assert_eq!(field_with(&mut sim, "a").work_span, span, "{squad:?}");
+        let m = mission_with(&mut sim, "a");
+        let mut paid = 0;
+        for _ in 0..200 {
+            sim.tick();
+            paid = paid.max(sim.world.get::<Mission>(m).map_or(0, |m| m.drained));
+        }
+        assert_eq!(paid, toll, "{squad:?}");
+    }
+}
+
+/// Толпа сменяется в узком проходе (§12.667): устают и учатся все поровну, а раны — у
+/// тех, кто назван работником. Двоим одним такая ноша была бы не по силам.
+#[test]
+fn a_crowd_takes_turns_in_the_passage() {
+    let (mut sim, def) = dump();
+    let raid = sim.set_skill(crate::skills::SKILL_RAID, &[10_000]);
+    sim.set_mission_work(def, 440);
+    sim.set_needs(220, 0, 0);
+    sim.set_health_rules(1000, 0, 0);
+    sim.set_mission_harm(def, 440);
+    {
+        let rule = &mut sim.world.resource_mut::<MissionRules>().0[def];
+        rule.toll = 440;
+        rule.danger = 3;
+    }
+    let all = ["a", "b", "c", "d"];
+    let sums = |sim: &mut Sim| all.map(|c| sim.xp_of(c, raid));
+    assert!(sim.launch(def, cats(&all)), "вдвоём ушло бы по 320 из 220");
+    sim.tick_until_away("a");
+    while !field_with(&mut sim, "a").working() {
+        sim.tick();
+    }
+    let (before, fresh) = (sums(&mut sim), all.map(|c| sim.energy_of(c)));
+    let span = field_with(&mut sim, "a").work_span;
+    assert_eq!(span, 160);
+    while field_with(&mut sim, "a").working() {
+        assert!(paws_inside(&mut sim) <= 2);
+        sim.tick();
+    }
+    let after = sums(&mut sim);
+    let gains: Vec<i32> = (0..4).map(|i| after[i] - before[i]).collect();
+    let (low, high) = (gains.iter().min().unwrap(), gains.iter().max().unwrap());
+    assert!(high - low <= 2, "поровну: {gains:?}");
+    let total: i32 = gains.iter().sum();
+    assert!(
+        (total - 2 * span).abs() <= 4,
+        "и не больше, чем вдвоём: {total}"
+    );
+    let paid: Vec<i32> = (0..4).map(|i| fresh[i] - sim.energy_of(all[i])).collect();
+    assert!(paid.iter().all(|&p| p == paid[0] && p >= 160), "{paid:?}");
+    let hurt = all.iter().filter(|c| sim.health_of(c) < 1000).count();
+    assert_eq!(hurt, 2, "раны — у работников");
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 16);
+}
+
 /// Не хватает силы — добыча та же, а раны есть.
 #[test]
 fn a_weak_squad_pays_with_wounds_not_loot() {

@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::{Crew, crew_traits};
-use super::haul::{has_passage, reaped};
+use super::haul::{has_passage, reaped, toilers};
 use super::loot::{Earned, Quit, collect, frozen, order_fame, quit_work};
 use super::route::{advance, field_way, hex_len, order_way};
 use super::run::CrewQuery;
@@ -143,6 +143,7 @@ fn pay_work(
     mission: &mut Mission,
     rule: &MissionRule,
     out: Outcome,
+    cats: &[Entity],
     hands: &[Entity],
     crew: &mut CrewQuery,
 ) {
@@ -152,12 +153,15 @@ fn pay_work(
     };
     let drain = part(rule.toll);
     let harm = part(rule.harm * (100 - out.share) / 100);
-    for &cat_e in hands {
+    // Устают все, кто сменяется в проходе (§12.667), а раны — у работников.
+    for &cat_e in toilers(Some(rule), cats, hands) {
         if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
             if let Some(mut energy) = energy {
                 energy.0 = (energy.0 - (drain - mission.drained)).max(0);
             }
-            if let Some(mut health) = health {
+            if let Some(mut health) = health
+                && hands.contains(&cat_e)
+            {
                 health.0 =
                     (health.0 - (harm - mission.harmed)).clamp(0, ctx.hurts.max.max(health.0));
             }
@@ -349,10 +353,11 @@ fn work_on(
     earned: &mut Earned,
 ) -> bool {
     // Ждущие рядом (§12.522) за тик работы платят простоем.
-    tire_all(ctx, cats.iter().filter(|e| !hands.contains(e)), crew, false);
+    let busy = toilers(rule, cats, hands);
+    tire_all(ctx, cats.iter().filter(|e| !busy.contains(e)), crew, false);
     field.work = (field.work - 1).max(0);
     if let (Some(rule), Some(out)) = (rule, out) {
-        pay_work(ctx, field, mission, rule, out, hands, crew);
+        pay_work(ctx, field, mission, rule, out, cats, hands, crew);
         // Известность заказа по кускам растёт с работой (§12.547).
         if rule.partial {
             let whole =
@@ -435,7 +440,7 @@ fn walk_on(
         return false;
     }
     if let (Some(rule), Some(out)) = (rule, out) {
-        pay_work(ctx, field, mission, rule, out, hands, crew);
+        pay_work(ctx, field, mission, rule, out, cats, hands, crew);
     }
     true
 }
@@ -479,6 +484,7 @@ fn must_turn(
         (Goal::Work, Some(rule)) if field.waiting() => (field.work_span, rule.toll),
         _ => (0, 0),
     };
+    let busy = toilers(rule, cats, hands);
     cats.iter().any(|&e| {
         crew.get(e)
             .is_ok_and(|(.., energy, _, health, stats, _, (_, fed, pack, _))| {
@@ -492,7 +498,7 @@ fn must_turn(
                 let cat = stamina_of(
                     ctx.needs, ctx.food, ctx.items, ctx.stats, energy, health, stats, fed, pack,
                 );
-                let toll = stay_toll(hands.contains(&e), toll, cat.idle, stay);
+                let toll = stay_toll(busy.contains(&e), toll, cat.idle, stay);
                 !field_lack(ctx.needs, ctx.hurts, cat, back, back + stay, toll).is_empty()
             })
     })

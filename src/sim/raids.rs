@@ -194,21 +194,34 @@ impl Sim {
     }
 
     /// Заказ глазами отряда с такой ношей (§12.650, `missions::hauled`): по нему считают
-    /// срок, плату и запас хода. `crew` — уже `fielded`.
-    pub(super) fn hauled_order(&self, at: Pitch, rule: &MissionRule, crew: Crew) -> MissionRule {
+    /// срок, плату и запас хода. `crew` — уже `fielded`, `cats` — сколько котов в
+    /// отряде: плату делят все (§12.667).
+    pub(super) fn hauled_order(
+        &self,
+        at: Pitch,
+        rule: &MissionRule,
+        crew: Crew,
+        cats: usize,
+    ) -> MissionRule {
         if rule.reserve <= 0 || rule.hauled {
             return rule.clone();
         }
         let portion = self.crew_portion(at, rule, crew);
         let items = self.world.resource::<ItemRules>();
-        crate::missions::hauled(items, crew, rule, &portion).into_owned()
+        crate::missions::hauled(items, crew, cats, rule, &portion).into_owned()
     }
 
     /// То же для идущей вылазки: порция — та, с какой она начинала.
-    pub(super) fn mission_order(&self, m: &Mission, rule: &MissionRule) -> MissionRule {
+    pub(super) fn mission_order(
+        &self,
+        m: &Mission,
+        rule: &MissionRule,
+        cats: usize,
+    ) -> MissionRule {
         let portion = self.mission_portion(m, rule);
         let items = self.world.resource::<ItemRules>();
-        crate::missions::hauled(items, crate::missions::frozen(m), rule, &portion).into_owned()
+        crate::missions::hauled(items, crate::missions::frozen(m), cats, rule, &portion)
+            .into_owned()
     }
 
     /// Сколько ждать прохода отряду, который придёт на место через `comes` тиков
