@@ -117,6 +117,7 @@
   border-radius: 10px;
 }
 .rail-btn {
+  position: relative;
   flex: none;
   height: 40px;
   padding: 0;
@@ -140,6 +141,32 @@
 .rail-btn.on {
   border-color: var(--gold);
   background: #201f1d;
+}
+.rail-btn.cats {
+  font-size: 15px;
+}
+/* Угол кнопки, наполовину в поле полоски: число силы не закрывает. */
+.rail-add {
+  position: absolute;
+  top: -4px;
+  right: -7px;
+  display: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  background: #11141c;
+  color: var(--gold);
+  font-size: 14px;
+  line-height: 1;
+}
+.rail-btn:hover .rail-add {
+  display: grid;
+}
+.rail-add:hover {
+  background: var(--gold);
+  color: #11141c;
 }
 .rail-btn.open {
   background: #2b3142;
@@ -577,6 +604,10 @@
 .squad-tools .tool:hover {
   background: #2b3142;
   color: var(--ink);
+}
+.squad-tools .squad-add {
+  color: var(--gold);
+  font-size: 18px;
 }
 .squad-tools .squad-edit.on {
   color: var(--gold);

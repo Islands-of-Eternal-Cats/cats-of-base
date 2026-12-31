@@ -76,11 +76,45 @@ export function squadPicked(x, y) {
   return (n?.x === x && n?.y === y) || squadJoin.has(`${x},${y}`);
 }
 
-// Выбор отряда в штабе (§12.489) — одно выражение на шапку и строку кота.
-// Отряд дома прибавляется к выбору (или снимается с него), отряд в деле
-// выбирается один: его колонка — карточка идущей вылазки, смешивать его не с
-// кем. Правку состава любая смена выбора снимает (§12.359).
-export function pickSquad(x, y) {
+// Взята ли шапка дома: группа — выбором, остаток ушедшей (§12.616) — отметками.
+export const groupPicked = (n) =>
+  n.busy
+    ? restCats(n).some((id) => nearbyPick.has(id))
+    : squadPicked(n.x, n.y);
+
+const restCats = (n) => (n.crew ?? []).filter(isSpare);
+
+// Взята ли она одна, без других групп и отмеченных котов.
+export function groupAlone(n) {
+  const now = leadNode();
+  const team = now && !now.busy;
+  if (!groupPicked(n)) return false;
+  if (!n.busy) return !squadJoin.size && !nearbyPick.size;
+  const ids = restCats(n);
+  return !team && [...nearbyPick].every((id) => ids.includes(id));
+}
+
+// Что сделают «+» и Shift+клик по группе дома (§12.652): `+` — добавить к
+// выбранным, `−` — убрать, пусто — добавлять не к чему. Одно выражение на
+// полоску и список.
+export function groupMark(n) {
+  if (crewEdit || squadRuled(n) || (n.busy && !restCats(n).length)) return "";
+  if (groupPicked(n)) return groupAlone(n) ? "" : "−";
+  const now = leadNode();
+  return (now && !now.busy) || nearbyPick.size ? "+" : "";
+}
+
+export const markTip = (mark) =>
+  mark === "+"
+    ? "Добавить к выбранным (Shift+клик по группе)"
+    : "Убрать из выбранных (Shift+клик по группе)";
+
+// Выбор отряда в штабе (§12.489, §12.652) — одно выражение на шапку, полоску и
+// строку кота. Клик оставляет выбранной одну эту группу, повторный снимает;
+// `add` — прибавляет её к выбору или убирает из него. Отряд в деле выбирается
+// один: его колонка — карточка идущей вылазки, смешивать его не с кем. Правку
+// состава любая смена выбора снимает (§12.359).
+export function pickSquad(x, y, add = false) {
   const n = pickAt(x, y);
   // Отряд правила не выбирается (§12.438): причина — в подсказке шапки.
   if (!n || squadRuled(n)) return;
@@ -98,6 +132,8 @@ export function pickSquad(x, y) {
     // Отряд в деле, который приказов не слушает, не снимается (§12.362): снятый
     // выбор подменял его карточку вылазки чужими заказами.
     pickLead(field && here ? null : n, true);
+  } else if (!add) {
+    pickLead(groupAlone(n) ? null : n, true);
   } else if (here) {
     // Снят ведущий — ведёт следующий взятый, иначе идут одни отмеченные.
     const [next, ...rest] = squadJoin;
@@ -136,7 +172,7 @@ export function syncStay() {
 export function toggleStay(id, n) {
   if (crewStay.has(id)) crewStay.delete(id);
   else if (n.crew.some((c) => c !== id && !crewStay.has(c))) crewStay.add(id);
-  else return pickSquad(n.x, n.y);
+  else return pickSquad(n.x, n.y, true);
   syncStay();
   renderRaidWindow();
 }
@@ -324,18 +360,24 @@ export const isSpare = (id) =>
   (lastSnap?.free ?? []).includes(id) &&
   (lastSnap?.entities ?? []).some((e) => e.id === id && e.crew.x !== -1);
 
-// Шапка остатка: взять всех, кто свободен, повторно — снять.
-export function pickRest(x, y) {
-  const ids = (nodeAt(x, y)?.crew ?? []).filter(isSpare);
+// Шапка остатка: взять всех, кто свободен. Клик и `add` — как у `pickSquad`.
+export function pickRest(x, y, add = false) {
+  const n = nodeAt(x, y);
+  const ids = n ? restCats(n) : [];
   if (!ids.length) return;
-  const now = leadNode();
-  if (!now || now.busy) pickLead(null);
-  setCrewEdit(null);
   const all = ids.every((id) => nearbyPick.has(id));
-  for (const id of ids) all ? nearbyPick.delete(id) : nearbyPick.add(id);
+  const off = all && (add || groupAlone(n));
+  const now = leadNode();
+  if (!add || !now || now.busy) pickLead(null, !add);
+  setCrewEdit(null);
+  for (const id of ids) off ? nearbyPick.delete(id) : nearbyPick.add(id);
   syncNearbyPick();
   renderRaidWindow();
 }
+
+// Шапка дома, какой бы она ни была: группа или её остаток.
+export const pickGroup = (n, add) =>
+  (n.busy ? pickRest : pickSquad)(n.x, n.y, add);
 
 // Что сделает «+ Отряд» сейчас (§12.504): `new` — отряд из отмеченных
 // свободных, `join` — влить их в выбранный отряд дома, `off` — причина словом.

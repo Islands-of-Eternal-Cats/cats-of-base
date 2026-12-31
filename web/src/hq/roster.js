@@ -58,7 +58,14 @@ import {
 } from "./raids.js";
 import { tripPicked } from "./aim.js";
 import { capital, esc } from "../ui/text.js";
-import { crewEditing, isSpare, squadPicked } from "./pick.js";
+import {
+  crewEditing,
+  groupMark,
+  groupPicked,
+  isSpare,
+  markTip,
+  squadPicked,
+} from "./pick.js";
 import { tripTag } from "./trips.js";
 import { statGlyph } from "../ui/glyph.js";
 import {
@@ -137,8 +144,8 @@ export function setFold(key, folded) {
 export function rosterFolded(key) {
   // Состав правят развёрнутым: «−» стоит на строках.
   if (crewEdit === key) return false;
-  // Одна на экране (список в полоске) — раскрыта: стрелки у неё нет.
-  if (rosterView?.k === "group" && rosterView.key === key) return false;
+  // Состав, открытый из полоски, раскрыт всегда: стрелка его закрывает.
+  if (rosterOnly()?.k === "group") return false;
   return isFolded(key);
 }
 
@@ -155,7 +162,7 @@ export function tripFold(m) {
 export const tripOn = (m) => leadTrip() === m;
 
 // Группы, у которых кто-то дома: ключ её шапки и сила тех, кто на базе.
-function homeGroups() {
+export function homeGroups() {
   const cats = lastSnap?.entities ?? [];
   return nodes.flatMap((n) => {
     const raid = missionsOut.find((m) => missionHolds(m, n.x, n.y));
@@ -217,6 +224,16 @@ export function settleTripPlace() {
   placeHeld = held;
 }
 
+// Отмеченные без группы: в полоске их строк нет, а на вылазку они пойдут.
+function railCats() {
+  const ids = [...nearbyPick].filter((id) => !isSpare(id)).sort();
+  if (!ids.length) return "";
+  return (
+    '<button class="rail-btn cats on" data-key="rail-cats" data-rail="all"' +
+    ` data-tip="${esc(`Идут без группы: ${ids.join(", ")}. Клик — показать список`)}">+${ids.length}</button>`
+  );
+}
+
 // Полоска вместо списка: сила отрядов в деле и групп дома.
 function syncRail() {
   const off = listOff();
@@ -237,11 +254,21 @@ function syncRail() {
       .join("") +
     homeGroups()
       .map(
-        ({ n, key, force }) =>
-          `<button class="rail-btn${!n.busy && squadPicked(n.x, n.y) ? " on" : ""}${rosterView?.key === key ? " open" : ""}"` +
-          ` data-key="rail-${key}" data-rail="group" data-at="${key}" data-tip="${esc(n.name)}">${force}</button>`,
+        ({ n, key, force }) => {
+          const mark = groupMark(n);
+          const hint = mark && ` · Shift — ${mark === "+" ? "добавить" : "убрать"}`;
+          return (
+            `<button class="rail-btn${groupPicked(n) ? " on" : ""}${rosterView?.key === key ? " open" : ""}"` +
+            ` data-key="rail-${key}" data-rail="group" data-at="${key}" data-tip="${esc(n.name + hint)}">${force}` +
+            (mark
+              ? `<span class="rail-add" data-tip="${esc(`${n.name}. ${markTip(mark)}`)}">${mark}</span>`
+              : "") +
+            "</button>"
+          );
+        },
       )
-      .join("");
+      .join("") +
+    railCats();
   if (raidUi.railHtml === html) return;
   raidUi.railHtml = html;
   raidUi.rail.innerHTML = html;
@@ -928,9 +955,12 @@ function rosterCut(groups, only) {
   if (!only) return groups;
   if (only.k === "none") return [];
   if (only.k === "home") return groups.filter((g) => !g.out && !g.section);
+  // Открыта одна из выбранных — видны все выбранные (§12.652).
+  const keyOf = (s) => s.foldKey ?? `${s.x},${s.y}`;
+  const all = groups.some((g) => g.sel?.on && keyOf(g.sel) === only.key);
   let mine = false;
   return groups.filter((g) => {
-    if (g.sel) mine = (g.sel.foldKey ?? `${g.sel.x},${g.sel.y}`) === only.key;
+    if (g.sel) mine = keyOf(g.sel) === only.key || (all && !!g.sel.on);
     else if (!g.inner) mine = false;
     return mine;
   });
@@ -985,10 +1015,13 @@ export function syncCrewRows(sel) {
       const fold = mk(`fold:${g.key}`, "tool squad-fold", "button");
       fold.dataset.key = `fold@${g.key}`;
       fold.dataset.fold = g.sel.foldKey ?? `${g.sel.x},${g.sel.y}`;
-      fold.hidden = lone;
       const mark = g.sel.folded ? "▾" : "▴";
       if (fold.textContent !== mark) fold.textContent = mark;
-      const ftip = g.sel.folded ? "Развернуть состав" : "Свернуть состав";
+      const ftip = lone
+        ? "Убрать состав с карты"
+        : g.sel.folded
+          ? "Развернуть состав"
+          : "Свернуть состав";
       if (fold.dataset.tip !== ftip) fold.dataset.tip = ftip;
       const b = mk(`sel:${g.key}`, "tool squad-sel", "button");
       b.dataset.key = `sel@${g.key}`;
@@ -1008,7 +1041,7 @@ export function syncCrewRows(sel) {
             ? "Ушли без стола: приказов снаружи не берут, вернутся сами"
             : "Остались дома: сейчас на вылазку никто не свободен"
           : g.sel.rest
-            ? "Остались дома: клик — послать ещё одним отрядом группы"
+            ? "Остались дома: клик — послать отдельным отрядом"
             : "";
       if ((b.dataset.tip ?? "") !== stip) {
         if (stip) b.dataset.tip = stip;
@@ -1021,12 +1054,22 @@ export function syncCrewRows(sel) {
         b._html = g.sel.html;
         b.innerHTML = g.sel.html;
       }
+      // «+» и «−» — набрать несколько групп на одну вылазку (§12.652).
+      const add = mk(`add:${g.key}`, "tool squad-add", "button");
+      const home = !g.sel.tint && nodeAt(g.sel.x, g.sel.y);
+      const sign = home ? groupMark(home) : "";
+      add.dataset.key = `add@${g.key}`;
+      add.dataset.x = g.sel.x;
+      add.dataset.y = g.sel.y;
+      add.hidden = !sign;
+      if (add.textContent !== sign) add.textContent = sign;
+      if (sign && add.dataset.tip !== markTip(sign)) add.dataset.tip = markTip(sign);
       // У отряда в деле (§12.540, §12.542) — только стрелка: имя и состав
       // правят у группы, а она до возвращения заморожена (§12.22); без групп
       // править и вовсе нечего.
       if (g.sel.raid || g.sel.loose) {
         const tools = mk(`tools:${g.key}`, "squad-tools");
-        const kids = [fold];
+        const kids = [add, fold];
         if (g.sel.rule) {
           const off = mk(`off:${g.key}`, "squad-off", "span");
           setHtml(off, ruleButtons(g.sel.rule));
@@ -1090,7 +1133,7 @@ export function syncCrewRows(sel) {
       // Стрелка, карандаш и крестик — одним рядом в правом верхнем углу:
       // ширина «Готово» и «удалить отряд?» меняется, и ряд раздвигается сам.
       const tools = mk(`tools:${g.key}`, "squad-tools");
-      orderChildren(tools, [del, edit, fold]);
+      orderChildren(tools, [add, del, edit, fold]);
       orderChildren(head, [b, tools, ...extra]);
       order.push(head);
       continue;
