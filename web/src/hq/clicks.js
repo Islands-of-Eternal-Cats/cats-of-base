@@ -10,6 +10,7 @@ import {
   NEARBY_X,
   nearbyPick,
   pickedHex,
+  placeKey,
   raidWinEl,
   rosterView,
   setCrewDrag,
@@ -28,6 +29,7 @@ import {
   crewOut,
   focusOnJoin,
   joinedCells,
+  noteSent,
   pickGroup,
   pickLead,
   pickRest,
@@ -414,7 +416,7 @@ function initLaunch() {
     if (!nearBase((meta.missions ?? [])[def]))
       sendAction({ type: "launchNodes", mission: def, cells: [], units, site });
     else sendAction({ type: "scavenge", mission: def, units, site });
-    dropPicks();
+    noteSent({ ids: units });
   });
   onPanelClick(raidWinEl, ".raid-go", (b) => {
     // Классом, а не `disabled` (§12.121). Причина отказа у заказа написана
@@ -432,6 +434,7 @@ function initLaunch() {
     // одна вылазка (§12.489): `launch_nodes`, первый стол ведущий.
     const units = pickedFree();
     const joins = joinedCells(x, y);
+    noteSent({ x, y });
     if (units.length || joins.length) {
       sendAction({
         type: "launchNodes",
@@ -440,7 +443,6 @@ function initLaunch() {
         units,
         site,
       });
-      dropPicks();
       return;
     }
     sendAction({
@@ -492,7 +494,7 @@ function initField() {
   );
   // «Дойти сюда» (§12.509): отряд снаружи — `fieldGo` или «Домой», отряд дома
   // выходит к гексу (`sortie`) вместе со всеми, кого отметили (§12.523).
-  // Решение принято — гекс снимается.
+  // Приказ отряду снаружи гекс снимает: решение принято, а выбран он сам.
   onPanelClick(raidWinEl, ".go-go", (b) => {
     if (b.classList.contains("off")) return;
     const x = Number(b.dataset.x);
@@ -510,7 +512,11 @@ function initField() {
         units,
         site: b.dataset.home ? -1 : code,
       });
-      dropPicks();
+      noteSent({
+        ...(x === NEARBY_X ? { ids: units } : { x, y }),
+        hex: placeKey(),
+      });
+      return;
     }
     setPickedHex(null);
     renderRaidWindow();

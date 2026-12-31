@@ -242,6 +242,40 @@ export let soloSquadSeen = null;
 // переходит к верхнему из вернувшихся.
 export let awayTeams = null;
 
+// Кого только что послали с базы (§12.653): `{x, y}` ведущей группы или `ids`
+// котов без групп. `hex` — ключ пустого гекса из «Дойти сюда»: карточки похода на
+// нём нет, и он снимается вместе с выбором.
+let sent = null;
+
+export function noteSent(who) {
+  sent = { ...who, tick: lastSnap?.tick ?? 0 };
+}
+
+// Отряд ушёл с базы — выбор снят, место на карте остаётся: следующий клик по
+// карте не должен перенаправить ушедших. Ждём снимка, а не клика: отказало ядро —
+// набранный состав цел. Игрок успел выбрать другого — его выбор не трогаем.
+export function settleSent() {
+  if (!sent) return;
+  const { x, y, ids, hex, tick } = sent;
+  const gone = ids
+    ? !ids.some((id) => (lastSnap.free ?? []).includes(id))
+    : nodeAt(x, y)?.busy;
+  if (!gone) {
+    if ((lastSnap.tick ?? 0) > tick + 30) sent = null;
+    return;
+  }
+  sent = null;
+  if (hex && hex === placeKey()) setPickedHex(null);
+  if (ids) {
+    for (const id of ids) nearbyPick.delete(id);
+    syncNearbyPick();
+  } else if (lead?.x === x && lead?.y === y) pickLead(null, true);
+  // Остался дома кто-то один — сам он не выбирается (§12.390): только что
+  // послали другого, и приказ достался бы ему не глядя.
+  soloSeen = soloFreeCat();
+  soloSquadSeen = soloFreeSquad();
+}
+
 // Сверить выбор со снимком: кадр за кадром выбранный отряд уходит, возвращается
 // или пропадает. Пропал или встал на правило (§12.438) — не выбран никто:
 // другого отряда вид за игрока не берёт (§12.584).

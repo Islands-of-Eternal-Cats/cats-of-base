@@ -54,6 +54,7 @@ import {
   setSoloSeen,
   setSoloSquadSeen,
   settleLead,
+  settleSent,
   soloFreeCat,
   soloFreeSquad,
   soloSeen,
@@ -298,6 +299,7 @@ function renderEmptyRaidWindow() {
 
 export function renderRaidWindow() {
   if (!raidWinOpen || !meta || !lastSnap) return;
+  settleSent();
   const solo = soloFreeCat();
   if (solo !== soloSeen) {
     setSoloSeen(solo);
