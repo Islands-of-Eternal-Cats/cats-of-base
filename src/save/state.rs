@@ -50,6 +50,7 @@ pub(super) fn state_dto(world: &World) -> StateDto {
         auto_rest: world.resource::<AutoRest>().0,
         stocking: world.resource::<Stocking>().0.clone(),
         auto_raids: world.resource::<AutoRaids>().0.clone(),
+        floors: world.resource::<StandingFloors>().0.clone(),
         teams: world
             .resource::<Teams>()
             .list
@@ -147,6 +148,7 @@ fn restore_choices(world: &mut World, s: &StateDto) {
     world.resource_mut::<AutoRest>().0 = s.auto_rest;
     world.resource_mut::<Stocking>().0 = s.stocking.clone();
     world.resource_mut::<AutoRaids>().0 = s.auto_raids.clone();
+    world.resource_mut::<StandingFloors>().0 = s.floors.clone();
     world.resource_mut::<Bins>().0 = s.bins.clone();
     {
         let mut teams = world.resource_mut::<Teams>();

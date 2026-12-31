@@ -235,6 +235,7 @@ fn insert_state(world: &mut World, rs: &Ruleset) {
     // И автовылазок тоже: узел, только что построенный, никуда сам не ходит
     // (§12.67). Правило — решение игрока, а не свойство рации.
     world.insert_resource(AutoRaids::default());
+    world.insert_resource(StandingFloors::default());
     world.insert_resource(Teams::default());
     // И наборов у ящиков: свежий ящик принимает всё, потому что «принимает
     // всё» и «не выбрано ничего» — одно состояние (§12.195). Пустой список

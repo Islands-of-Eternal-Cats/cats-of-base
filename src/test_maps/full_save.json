@@ -9,6 +9,7 @@
         "auto_raids": [{
             "team": [-7, 1], "orders": [2, 5], "table": [3, 4]
         }],
+        "floors": [null, -50],
         "teams": [[1, "Первые", [5, 6]]], "teams_issued": 9,
         "bins": [[1, 0, [2, 3]]],
         "blights": [[[1, 2], 1, 2, 33, [3, 4]]], "wards": [[[5, 6], 44]],

@@ -175,6 +175,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     // Автовылазок тоже нет: узел ходит сам только по правилу игрока (§12.67).
     // Включает `set_duty`.
     world.insert_resource(AutoRaids::default());
+    world.insert_resource(StandingFloors::default());
     world.insert_resource(Teams::default());
     // Наборов у ящиков нет: пустой список — это «все клетки принимают всё»
     // (§12.195), то есть поведение до ящиков. Набор заводит `set_bin`.

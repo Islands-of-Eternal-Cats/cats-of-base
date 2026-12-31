@@ -253,6 +253,8 @@ pub(crate) struct Snapshot {
     pub(crate) combo: Option<NodeSnap>,
     /// Группы с обязанностями (§12.673), в порядке очереди.
     pub(crate) rules: Vec<RuleSnap>,
+    /// Границы репутации для этих групп (§12.674), по индексу фракции.
+    pub(crate) floors: Vec<FloorSnap>,
     /// Карточка «Дойти сюда» (§12.509): выбранный отряд и гекс карты штаба.
     /// `None` — гекс не выбран или отряда по адресу нет.
     pub(crate) go: Option<GoSnap>,

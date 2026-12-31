@@ -198,3 +198,143 @@ fn duties_survive_a_save() {
     let back = Sim::load_from(yaml, &sim.save().expect("снимок")).expect("загрузка");
     assert_eq!(back.rules_now(), rules);
 }
+
+// --- границы репутации (§12.674) -------------------------------------------------
+
+/// Две фракции и два зеркальных заказа по 20: первый злит вторую, второй — первую.
+fn torn_world() -> (Sim, [usize; 2], [usize; 2]) {
+    let mut sim = sim_from(&["#######", "#a.b.c#", "#.....#", "#######"]);
+    sim.set_gate(1, true);
+    sim.force_tile(3, 1, 1);
+    sim.force_tile(4, 2, 1);
+    let sides = [sim.set_faction(100), sim.set_faction(100)];
+    let orders = [
+        sim.set_mission(1, 10, &[(0, 1)]),
+        sim.set_mission(1, 10, &[(0, 1)]),
+    ];
+    sim.set_mission_factions(orders[0], Some(sides[0]), Some(sides[1]), 20);
+    sim.set_mission_factions(orders[1], Some(sides[1]), Some(sides[0]), 20);
+    (sim, sides, orders)
+}
+
+fn duty_whys(sim: &mut Sim) -> Vec<String> {
+    let nodes = sim.team_snaps();
+    let rules = sim.rule_snaps(&nodes);
+    (rules.iter().flat_map(|r| &r.duties))
+        .map(|d| d.why.clone())
+        .collect()
+}
+
+/// Заказ берут, пока граница цела, — ровно до неё, и стоят со словом.
+#[test]
+fn a_group_on_duty_stops_at_the_floor() {
+    let (mut sim, [_, foe], [order, _]) = torn_world();
+    sim.world
+        .resource_mut::<StandingFloors>()
+        .set(foe, Some(-40));
+    let team = sim.new_squad_of(vec!["a".into()]);
+    assert!(sim.set_duty(order, team[0], team[1], true));
+    for _ in 0..600 {
+        sim.tick();
+        assert!(sim.standing(foe) >= -40, "граница пробита");
+    }
+    assert_eq!(sim.standing(foe), -40, "до самой границы ходят");
+    assert_eq!(sim.raid_count(), 0);
+    assert_eq!(duty_whys(&mut sim), ["floor"]);
+}
+
+/// Без границы не держит ничто: так было до §12.674.
+#[test]
+fn without_a_floor_duties_ignore_politics() {
+    let (mut sim, [_, foe], [order, _]) = torn_world();
+    let team = sim.new_squad_of(vec!["a".into()]);
+    assert!(sim.set_duty(order, team[0], team[1], true));
+    sim.tick_n(600);
+    assert!(sim.standing(foe) <= -60);
+}
+
+/// Две группы разом границу не пробивают: ушедшая уже отняла своё.
+#[test]
+fn groups_in_the_field_share_one_floor() {
+    let (mut sim, [_, foe], [order, _]) = torn_world();
+    let twin = sim.set_mission(1, 10, &[(0, 1)]);
+    sim.set_mission_factions(twin, None, Some(foe), 20);
+    sim.world
+        .resource_mut::<StandingFloors>()
+        .set(foe, Some(-20));
+    for (cat, def) in [("a", order), ("b", twin)] {
+        let team = sim.new_squad_of(vec![cat.into()]);
+        assert!(sim.set_duty(def, team[0], team[1], true));
+    }
+    let mut most = 0;
+    for _ in 0..300 {
+        sim.tick();
+        most = most.max(sim.raid_count());
+        assert!(sim.standing(foe) >= -20, "граница пробита");
+    }
+    assert_eq!(sim.standing(foe), -20);
+}
+
+/// Фракцию ниже границы поднимают раньше прочих дел.
+#[test]
+fn a_faction_below_its_floor_comes_first() {
+    let (mut sim, [friend, _], [order, _]) = torn_world();
+    // Без сторон и с меньшим номером он при прочих равных был бы первым.
+    sim.set_mission_factions(order, None, None, 0);
+    let lift = sim.set_mission(1, 10, &[(0, 1)]);
+    sim.set_mission_factions(lift, Some(friend), None, 20);
+    let team = sim.new_squad_of(vec!["a".into()]);
+    assert!(sim.set_duty(order, team[0], team[1], true));
+    assert!(sim.set_duty(lift, team[0], team[1], true));
+    let next = |sim: &mut Sim| {
+        let nodes = sim.team_snaps();
+        sim.rule_snaps(&nodes)[0].next
+    };
+    assert_eq!(next(&mut sim), order as i32);
+    sim.world
+        .resource_mut::<StandingFloors>()
+        .set(friend, Some(10));
+    assert_eq!(next(&mut sim), lift as i32);
+}
+
+/// Границы, которые не выполнить разом, группа называет спором, а не молчит.
+#[test]
+fn two_floors_at_odds_are_reported() {
+    let (mut sim, [friend, foe], [order, _]) = torn_world();
+    let mut floors = sim.world.resource_mut::<StandingFloors>();
+    floors.set(friend, Some(20));
+    floors.set(foe, Some(0));
+    let team = sim.new_squad_of(vec!["a".into()]);
+    assert!(sim.set_duty(order, team[0], team[1], true));
+    sim.tick();
+    assert_eq!(sim.raid_count(), 0);
+    assert_eq!(duty_whys(&mut sim), ["clash"]);
+}
+
+/// Заявку игрока граница не держит.
+#[test]
+fn a_floor_does_not_bind_the_player() {
+    let (mut sim, [_, foe], [order, _]) = torn_world();
+    sim.world.resource_mut::<StandingFloors>().set(foe, Some(0));
+    let team = sim.new_squad_of(vec!["a".into()]);
+    assert!(sim.launch_node(order, team[0], team[1], -1));
+}
+
+/// Граница встаёт под нынешней репутацией, ходит шагом и не выходит за предел.
+#[test]
+fn a_floor_moves_by_steps_within_the_span() {
+    let (mut sim, [side, _], _) = torn_world();
+    let floor = |sim: &Sim| sim.world.resource::<StandingFloors>().of(side);
+    sim.set_standing(side, -25);
+    assert!(sim.move_floor(side, true));
+    assert_eq!(floor(&sim), Some(-30));
+    assert!(sim.move_floor(side, true));
+    assert_eq!(floor(&sim), Some(-20));
+    for _ in 0..20 {
+        sim.move_floor(side, false);
+    }
+    assert_eq!(floor(&sim), Some(-100));
+    assert!(sim.drop_floor(side) && !sim.drop_floor(side));
+    assert_eq!(floor(&sim), None);
+    assert!(!sim.move_floor(9, true), "такой фракции нет");
+}

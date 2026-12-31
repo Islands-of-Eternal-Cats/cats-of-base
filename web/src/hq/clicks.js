@@ -538,6 +538,16 @@ function initField() {
     toggleDutyList(`${b.dataset.x},${b.dataset.y}`);
     renderRaidWindow();
   });
+  onPanelClick(raidWinEl, ".floor-move", (b) =>
+    sendAction({
+      type: "moveFloor",
+      faction: Number(b.dataset.f),
+      up: b.dataset.up === "1",
+    }),
+  );
+  onPanelClick(raidWinEl, ".floor-drop", (b) =>
+    sendAction({ type: "dropFloor", faction: Number(b.dataset.f) }),
+  );
   onPanelClick(raidWinEl, ".duty-pick", (b) =>
     sendAction({
       type: "setDuty",

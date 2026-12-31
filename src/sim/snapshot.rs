@@ -222,6 +222,7 @@ impl Sim {
         let outskirts = self.outskirts_snap();
         let combo = self.combo_snap();
         let rules_out = self.rule_snaps(&nodes);
+        let floors = self.floor_snaps();
         let go = self.go_snap();
         let reach = self.go_reach();
         let recruits = self.recruit_snaps(&stock);
@@ -293,6 +294,7 @@ impl Sim {
             outskirts,
             combo,
             rules: rules_out,
+            floors,
             go,
             reach,
             sites,

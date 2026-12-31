@@ -6,6 +6,7 @@ import {
   meta,
   missionsOut,
   nodes,
+  standing,
   wounded,
 } from "../state.js";
 import { autoGateHint, missionLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
@@ -52,7 +53,7 @@ import {
   tripWhere,
 } from "./raids.js";
 import { tripPicked } from "./aim.js";
-import { capital, esc } from "../ui/text.js";
+import { capital, esc, signed } from "../ui/text.js";
 import {
   crewEditing,
   groupMark,
@@ -928,8 +929,38 @@ function dutyListHtml(n, rule) {
   );
   return (
     '<div class="cat-sub">Ездит сама — отметьте, на что:</div>' +
-    rows.join("")
+    rows.join("") +
+    floorsHtml()
   );
+}
+
+// Границы репутации (§12.674): одни на все группы, поэтому подписаны. Незнакомой
+// фракции здесь нет, как и в шапке (§12.214).
+function floorsHtml() {
+  const rows = (meta?.factions ?? [])
+    .map((f, i) => {
+      if (!(lastSnap?.factions_met ?? [])[i]) return "";
+      const { floor, low } = lastSnap?.floors?.[i] ?? {};
+      const btn = (cls, sign, tip, up = "") =>
+        `<button class="tool ${cls}" data-key="${cls}${up}@${i}" data-f="${i}" data-up="${up}"` +
+        ` data-tip="${tip}">${sign}</button>`;
+      const now = `сейчас ${signed(standing[i] ?? 0)}`;
+      return (
+        `<div class="duty-row floor-row"><span>${esc(f.label || f.id)} ` +
+        `<span class="${low ? "bad" : "cat-sub"}"` +
+        `${low ? ' data-tip="Ниже границы: группы сперва берут то, что её поднимет"' : ""}>${now}</span></span>` +
+        "<span>" +
+        (floor == null
+          ? btn("floor-move", "задать", "Группы перестанут злить фракцию ниже этой границы", "1")
+          : btn("floor-move", "−", "Опустить границу", "0") +
+            `<b>${signed(floor)}</b>` +
+            btn("floor-move", "+", "Поднять границу", "1") +
+            btn("floor-drop", "×", "Снять границу")) +
+        "</span></div>"
+      );
+    })
+    .join("");
+  return rows && `<div class="cat-sub floor-head" data-tip="Ваших собственных приказов граница не держит">Репутация не ниже — для всех групп:</div>${rows}`;
 }
 
 // Простой группы целиком (§12.116): причины те же и в том же порядке, что в
@@ -967,7 +998,7 @@ function dutyStateHtml(n, rule, out) {
   const rows = rule.duties.map(({ def, why }) => {
     // Пока группа не в сборе или в деле, цель ей не ищут.
     const word = !out && !hold && why ? dutyWhy(def, n, why) : "";
-    const calm = why === "none" || why === "dry";
+    const calm = ["none", "dry", "floor"].includes(why);
     return (
       `<div class="duty-row"><span>${esc(missionLabel(def))}</span>` +
       (word ? `<span class="${calm ? "cat-sub" : "bad"}">${word}</span>` : "") +

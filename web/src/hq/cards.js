@@ -11,7 +11,7 @@ import {
   standing,
   stock,
 } from "../state.js";
-import { capital, esc, hoursText, plural, spanText } from "../ui/text.js";
+import { capital, esc, hoursText, plural, signed, spanText } from "../ui/text.js";
 import {
   autoGateHint,
   factionName,
@@ -174,11 +174,23 @@ const RAID_WHY = {
 
 const refusal = (tag, about) => RAID_WHY[tag]?.(about) ?? FIELD_WHY[tag] ?? tag;
 
+// Держит граница репутации (§12.674). `clash` — заказчик сам ниже своей границы, и
+// поднять его, не уронив другого, нельзя.
+function floorWhy(def, tag) {
+  const factions = meta.factions ?? [];
+  const name = (id) => esc(factions.find((f) => f.id === id)?.label || id);
+  const floor = lastSnap?.floors?.[factions.findIndex((f) => f.id === def.against)]?.floor;
+  return tag === "clash"
+    ? `границы спорят: ${name(def.patron)} и ${name(def.against)}`
+    : `${name(def.against)} упадёт ниже ${signed(floor)}`;
+}
+
 // Почему группа не берётся за свою обязанность (`DutySnap::why`, §12.673).
 export function dutyWhy(i, node, tag) {
   if (tag === "weak") return "не по силам целиком";
   if (tag === "dry") return "брать пока нечего";
   const def = meta.missions[i];
+  if (tag === "floor" || tag === "clash") return floorWhy(def, tag);
   const o = node.orders?.[i] ?? {};
   const [need, most] = squadBounds(def);
   return refusal(tag, { i, def, node, o, hands: o.cast?.workers?.length ?? 0, need, most });

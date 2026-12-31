@@ -5,7 +5,7 @@ use super::raids::{Refusal, Sortie};
 use crate::components::*;
 use crate::hex::{Hex, spot_of};
 use crate::save::note;
-use crate::snapshot::{DutySnap, NodeSnap, RuleSnap};
+use crate::snapshot::{DutySnap, FloorSnap, NodeSnap, RuleSnap};
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
@@ -16,12 +16,95 @@ struct DutyLook {
     /// Дорога туда, в тиках.
     road: i32,
     /// Пусто — ехать можно; иначе тег: отказ заявки (`Sim::node_gate`), `weak` —
-    /// прогноз не полный, `dry` — брать нечего.
+    /// прогноз не полный, `dry` — брать нечего, `floor` и `clash` — граница
+    /// репутации (`Politics::bars`).
     why: String,
+}
+
+/// Шаг границы репутации.
+const FLOOR_STEP: i32 = 10;
+
+/// Репутация глазами групп с обязанностями (§12.674).
+struct Politics {
+    floors: StandingFloors,
+    now: Standing,
+    /// То же за вычетом того, что ещё отнимут вылазки в деле: две группы порознь
+    /// границу не пробьют. Прибавок не считаем — они ещё не заработаны.
+    ahead: Standing,
+    spans: FactionRules,
+}
+
+impl Politics {
+    /// Ниже ли фракция своей границы сейчас.
+    fn low(&self, faction: usize) -> bool {
+        (self.floors.of(faction)).is_some_and(|floor| self.now.value_of(faction) < floor)
+    }
+
+    /// Поднимает ли заказ фракцию, которая ниже границы: такие берут первыми.
+    fn lifts(&self, rule: &MissionRule) -> bool {
+        rule.standing > 0 && rule.patron.is_some_and(|f| self.low(f))
+    }
+
+    /// Держит ли граница заказ, который сдвинет репутацию на `moved`: `floor` —
+    /// пострадавший упадёт ниже своей, `clash` — а заказчик при этом ждёт помощи,
+    /// то есть границы спорят между собой.
+    fn bars(&self, rule: &MissionRule, moved: i32) -> Option<&'static str> {
+        let against = rule.against.filter(|_| moved > 0)?;
+        let floor = self.floors.of(against)?;
+        let mut after = self.ahead.clone();
+        after.add(against, -moved, self.spans.span_of(against));
+        if after.value_of(against) >= floor {
+            return None;
+        }
+        Some(if self.lifts(rule) { "clash" } else { "floor" })
+    }
 }
 
 #[wasm_bindgen]
 impl Sim {
+    /// Поднять или опустить границу репутации фракции на шаг (§12.674). Границы нет —
+    /// ставит её под нынешней репутацией, округлив вниз до шага.
+    ///
+    /// Ворота те же, что у обязанностей (§12.93): без них граница никого не держит.
+    pub fn move_floor(&mut self, faction: usize, up: bool) -> bool {
+        note(&mut self.world, format!("move_floor {faction} {up}"));
+        let open = self
+            .world
+            .resource::<AutoRules>()
+            .raids_open(self.world.resource::<Techs>());
+        if !open || faction >= self.world.resource::<FactionRules>().0.len() {
+            return false;
+        }
+        let span = self.world.resource::<FactionRules>().span_of(faction);
+        let next = match self.world.resource::<StandingFloors>().of(faction) {
+            Some(floor) if up => floor + FLOOR_STEP,
+            Some(floor) => floor - FLOOR_STEP,
+            None => {
+                let now = self.world.resource::<Standing>().value_of(faction);
+                now.div_euclid(FLOOR_STEP) * FLOOR_STEP
+            }
+        };
+        let next = if span > 0 {
+            next.clamp(-span, span)
+        } else {
+            next
+        };
+        let mut floors = self.world.resource_mut::<StandingFloors>();
+        floors.set(faction, Some(next));
+        true
+    }
+
+    /// Снять границу; ворот не спрашивает, как и снятие любого правила (§12.93).
+    pub fn drop_floor(&mut self, faction: usize) -> bool {
+        note(&mut self.world, format!("drop_floor {faction}"));
+        let mut floors = self.world.resource_mut::<StandingFloors>();
+        let had = floors.of(faction).is_some();
+        if had {
+            floors.set(faction, None);
+        }
+        had
+    }
+
     /// Дать группе `(x, y)` обязанность ездить на заказ `def` или снять её
     /// (§12.673).
     ///
@@ -190,6 +273,51 @@ impl Sim {
         got == 0
     }
 
+    /// Репутация и её границы — одно на выбор цели и на снимок.
+    fn politics(&mut self) -> Politics {
+        let now = self.world.resource::<Standing>().clone();
+        let spans = self.world.resource::<FactionRules>().clone();
+        let mut ahead = now.clone();
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        let live: Vec<Entity> = (q.iter(&self.world))
+            .filter(|(_, m)| !m.done())
+            .map(|(e, _)| e)
+            .collect();
+        // Порядок обхода не важен: вычитания складываются до обрезки по пределу.
+        let mut loss = vec![0; spans.0.len()];
+        for e in live {
+            let cats = self.crew_of(e).len();
+            let Some(m) = self.world.get::<Mission>(e) else {
+                continue;
+            };
+            if let Some(rule) = self.rule_at(m.def, m.spot)
+                && let Some(by) = rule.against.and_then(|f| loss.get_mut(f))
+            {
+                *by += self.mission_order(m, &rule, cats).standing;
+            }
+        }
+        for (f, by) in loss.into_iter().enumerate() {
+            ahead.add(f, -by, spans.span_of(f));
+        }
+        Politics {
+            floors: self.world.resource::<StandingFloors>().clone(),
+            now,
+            ahead,
+            spans,
+        }
+    }
+
+    /// Границы репутации для снимка, по индексу фракции.
+    pub(crate) fn floor_snaps(&mut self) -> Vec<FloorSnap> {
+        let politics = self.politics();
+        (0..politics.spans.0.len())
+            .map(|f| FloorSnap {
+                floor: politics.floors.of(f),
+                low: politics.low(f),
+            })
+            .collect()
+    }
+
     /// Обязанности группы по одной: лучшая цель каждой или причина простоя.
     ///
     /// Прогноз и ворота — готовые, из `node` (`node_snap`, `name_refusals`): то же
@@ -198,9 +326,9 @@ impl Sim {
     ///
     /// Из целей одного заказа — ближайшая посильная; нет такой — ближайшая, и
     /// причина о ней.
-    fn duty_looks(&self, rule: &AutoSquad, node: &NodeSnap) -> Vec<DutyLook> {
+    fn duty_looks(&self, rule: &AutoSquad, node: &NodeSnap, politics: &Politics) -> Vec<DutyLook> {
         let missions = &self.world.resource::<MissionRules>().0;
-        let judge = |def: usize, why: &str, (share, failed), loot: &[(usize, i32)], load| {
+        let judge = |def: usize, why: &str, (share, failed, moved), loot: &[(usize, i32)], load| {
             // Пустое место заявка зовёт «идти не за чем»: группе это «ждём, пока
             // наберётся».
             let bare = why == "none" && missions[def].reserve > 0;
@@ -213,7 +341,10 @@ impl Sim {
             } else if self.raid_is_dry(def, loot, load) {
                 "dry".to_string()
             } else {
-                String::new()
+                politics
+                    .bars(&missions[def], moved)
+                    .unwrap_or_default()
+                    .to_string()
             }
         };
         (rule.orders.iter())
@@ -221,7 +352,7 @@ impl Sim {
                 let order = node.orders.get(def)?;
                 let c = &order.cast;
                 if !missions.get(def)?.targeted() {
-                    let odds = (c.share, c.failed);
+                    let odds = (c.share, c.failed, c.standing);
                     return Some(DutyLook {
                         def,
                         spot: None,
@@ -235,7 +366,13 @@ impl Sim {
                         def,
                         spot: spot_of(a.spot),
                         road: a.road,
-                        why: judge(def, &a.why, (a.share, a.failed), &a.loot, a.load),
+                        why: judge(
+                            def,
+                            &a.why,
+                            (a.share, a.failed, a.standing),
+                            &a.loot,
+                            a.load,
+                        ),
                     })
                     .min_by_key(|l| (!l.why.is_empty(), l.road, l.spot));
                 Some(best.unwrap_or_else(|| DutyLook {
@@ -253,12 +390,15 @@ impl Sim {
 
     /// Куда группа поедет: сперва то, что появилось на карте, потом постоянные
     /// места, среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
-    /// заслонила бы жилу.
-    fn duty_pick(&self, looks: &[DutyLook]) -> Option<(usize, Option<Hex>)> {
+    /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674).
+    fn duty_pick(&self, looks: &[DutyLook], politics: &Politics) -> Option<(usize, Option<Hex>)> {
         let missions = &self.world.resource::<MissionRules>().0;
         (looks.iter())
             .filter(|l| l.why.is_empty())
-            .min_by_key(|l| (!missions[l.def].targeted(), l.road, l.def))
+            .min_by_key(|l| {
+                let rule = &missions[l.def];
+                (!politics.lifts(rule), !rule.targeted(), l.road, l.def)
+            })
             .map(|l| (l.def, l.spot))
     }
 
@@ -291,14 +431,17 @@ impl Sim {
     /// Обязанности групп для снимка (§12.673); `nodes` — их прогнозы с отказами
     /// (`team_snaps`).
     pub(crate) fn rule_snaps(&mut self, nodes: &[NodeSnap]) -> Vec<RuleSnap> {
+        let politics = self.politics();
         self.rules_in_order()
             .into_iter()
             .filter_map(|r| {
                 let node = nodes.iter().find(|n| (n.x, n.y) == r.team)?;
-                let looks = self.duty_looks(&r, node);
+                let looks = self.duty_looks(&r, node, &politics);
                 Some(RuleSnap {
                     team: r.team,
-                    next: self.duty_pick(&looks).map_or(-1, |(def, _)| def as i32),
+                    next: self
+                        .duty_pick(&looks, &politics)
+                        .map_or(-1, |(def, _)| def as i32),
                     unfit: self.rule_unfit(r.team),
                     duties: (looks.into_iter())
                         .map(|l| DutySnap {
@@ -345,8 +488,10 @@ impl Sim {
                 true => s.rule_plan(&rule, def, aim).err().unwrap_or_default(),
                 false => "auto",
             });
-            let looks = self.duty_looks(&rule, &node);
-            if let Some((def, spot)) = self.duty_pick(&looks)
+            // На каждую группу заново: ушедшая перед ней уже отнимет своё.
+            let politics = self.politics();
+            let looks = self.duty_looks(&rule, &node, &politics);
+            if let Some((def, spot)) = self.duty_pick(&looks, &politics)
                 && let Ok(mut plan) = self.rule_plan(&rule, def, spot)
             {
                 plan.sure = true;

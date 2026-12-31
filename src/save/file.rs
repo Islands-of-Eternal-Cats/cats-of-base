@@ -65,6 +65,9 @@ pub(crate) struct StateDto {
     /// Обязанности групп (§12.67, §12.673). `FORMAT` 77.
     #[serde(default)]
     pub(crate) auto_raids: Vec<AutoSquad>,
+    /// Нижние границы репутации (§12.674). Необязательное: в старом снимке границ нет.
+    #[serde(default)]
+    pub(crate) floors: Vec<Option<i32>>,
     /// Отряды (§12.469): номер, имя, стол-псевдоним. Необязательное: старый
     /// снимок отрядов не знает, и `Sim::adopt_tables` заводит их по столам.
     #[serde(default)]

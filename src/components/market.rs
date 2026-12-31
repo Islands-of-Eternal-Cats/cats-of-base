@@ -249,6 +249,27 @@ impl Standing {
     }
 }
 
+/// Нижние границы репутации по фракциям (§12.674): ниже них группы с обязанностями
+/// базу не опускают. `None` — границы нет.
+///
+/// Правило игрока на всю базу, а не ворота: его собственную заявку граница не
+/// держит. Спрашивает её только `Sim::duty_looks`.
+#[derive(Resource, Default, Clone)]
+pub(crate) struct StandingFloors(pub(crate) Vec<Option<i32>>);
+
+impl StandingFloors {
+    pub(crate) fn of(&self, faction: usize) -> Option<i32> {
+        self.0.get(faction).copied().flatten()
+    }
+
+    pub(crate) fn set(&mut self, faction: usize, floor: Option<i32>) {
+        if self.0.len() <= faction {
+            self.0.resize(faction + 1, None);
+        }
+        self.0[faction] = floor;
+    }
+}
+
 /// Журнал: сколько котоденег заработано продажей за всю партию.
 ///
 /// Пишется **ровно в одном месте** — `work_hauls`, там же, где деньги капают

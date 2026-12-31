@@ -364,6 +364,11 @@ onmessage = (e) => {
     // Обязанность группы (§12.673) — правило, а не заявка: в поле её отправляет
     // ядро, каждым тиком, пока есть посильная цель.
     sim.set_duty(m.mission, m.x, m.y, m.on);
+  } else if (m.type === "moveFloor" && sim) {
+    // Граница репутации (§12.674) — одна на все группы с обязанностями.
+    sim.move_floor(m.faction, m.up);
+  } else if (m.type === "dropFloor" && sim) {
+    sim.drop_floor(m.faction);
   } else if (m.type === "dropDuties" && sim) {
     sim.drop_duties(m.x, m.y);
   } else if (m.type === "renameSquad" && sim) {

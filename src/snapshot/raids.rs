@@ -185,9 +185,18 @@ pub(crate) struct RuleSnap {
 #[derive(Serialize)]
 pub(crate) struct DutySnap {
     pub(crate) def: usize,
-    /// Пусто — есть куда ехать; иначе тег: отказ заявки (`Sim::node_gate`), `weak`
-    /// или `dry` (`Sim::duty_looks`).
+    /// Пусто — есть куда ехать; иначе тег: отказ заявки (`Sim::node_gate`), `weak`,
+    /// `dry`, `floor` или `clash` (`Sim::duty_looks`).
     pub(crate) why: String,
+}
+
+/// Граница репутации фракции (§12.674).
+#[derive(Serialize)]
+pub(crate) struct FloorSnap {
+    /// Ниже чего группы её не опустят; `None` — границы нет.
+    pub(crate) floor: Option<i32>,
+    /// Репутация уже ниже: группы сперва берут то, что её поднимет.
+    pub(crate) low: bool,
 }
 
 /// Узел связи: где он, кто в его отряде и занят ли он вылазкой (§12.61).
