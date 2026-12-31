@@ -346,11 +346,11 @@ export function fieldLine(e, led, node, guide) {
       skillChip("science", sci, e.role === "science", !!e.role, `${name}: может работать в лаборатории`),
     );
   }
-  // Припасы на поясе (§12.499): что кот несёт в поле — значком с числом, как сила.
+  // Припасы на поясе и в рюкзаке (§12.499, §12.665): что кот несёт в поле — значком с числом, как сила.
   const packed = e.pack.has ?? [];
   if (packed.length) {
     parts.push(
-      `<span class="stat" data-tip="${esc(`На поясе: ${packText(packed)}`)}">` +
+      `<span class="stat" data-tip="${esc(`Припасы: ${packText(packed)}`)}">` +
         packed.map(([i, n]) => `${itemGlyph(i)}${n}`).join("") +
         "</span>",
     );
@@ -371,7 +371,7 @@ export function fieldLine(e, led, node, guide) {
   const kitShort = e.pack.short ?? [];
   if (kitShort.length && !node?.busy && !e.away) {
     parts.push(
-      `<span class="stat bad" data-tip="${esc(`На пояс нет: ${packText(kitShort)}. Свободного запаса на базе нет: отряд уйдёт без этого`)}">` +
+      `<span class="stat bad" data-tip="${esc(`Не хватает припасов: ${packText(kitShort)}. Свободного запаса на базе нет: отряд уйдёт без этого`)}">` +
         kitShort.map(([i, n]) => `${itemGlyph(i)}${n}`).join("") +
         "</span>",
     );

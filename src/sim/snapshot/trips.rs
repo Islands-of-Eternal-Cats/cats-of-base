@@ -305,7 +305,7 @@ impl Sim {
             Option<&Rest>,
             Option<&Stats>,
             Option<&Perks>,
-            Option<&Carry>,
+            Bears,
         )>();
         let skill_rules = self.world.resource::<SkillRules>();
         let stat_rules = self.world.resource::<StatRules>();
@@ -316,25 +316,23 @@ impl Sim {
         // сверху. Прогноз и результат обязаны быть одним выражением (§12.23).
         let mut members: Vec<Member> = crew
             .iter(&self.world)
-            .map(
-                |(id, squad, away, skills, gear, rest, stats, perks, carry)| {
-                    let force = 1
-                        + raid.map_or(0, |s| level_of(skill_rules, skills, s))
-                        + items.force_of_gear(gear);
-                    Member {
-                        raid: squad.0,
-                        id: id.0.clone(),
-                        away: away.is_some(),
-                        resting: rest.is_some(),
-                        force,
-                        guide: guide_of(stat_rules, stats),
-                        reflex: guide_value(stat_rules, stats),
-                        // Тропы и прибор — тем же `crew_traits`, что на уходе
-                        // (§12.256); у отряда они складываются «или».
-                        kit: crew_traits(items, perk_rules, [(perks, gear, carry)]),
-                    }
-                },
-            )
+            .map(|(id, squad, away, skills, gear, rest, stats, perks, who)| {
+                let force = 1
+                    + raid.map_or(0, |s| level_of(skill_rules, skills, s))
+                    + items.force_of_gear(gear);
+                Member {
+                    raid: squad.0,
+                    id: id.0.clone(),
+                    away: away.is_some(),
+                    resting: rest.is_some(),
+                    force,
+                    guide: guide_of(stat_rules, stats),
+                    reflex: guide_value(stat_rules, stats),
+                    // Тропы и прибор — тем же `crew_traits`, что на уходе
+                    // (§12.256); у отряда они складываются «или».
+                    kit: crew_traits(items, perk_rules, [(perks, who.into())]),
+                }
+            })
             .collect();
         // Порядок состава — по `id`: обход ECS меняется, когда кот получает
         // или теряет компонент, и имена отряда переставлялись бы в подписи.

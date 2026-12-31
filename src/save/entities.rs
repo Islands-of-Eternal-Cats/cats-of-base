@@ -31,7 +31,11 @@ pub(super) fn entity_dto(e: EntityRef, at: impl Fn(Entity) -> Option<u32> + Copy
         perks: e.get::<Perks>().map(|p| p.0.clone()),
         gear: e.get::<Gear>().map(|g| g.0.clone()),
         outfit: e.get::<Outfit>().map(|o| o.0.clone()),
-        kit: e.get::<Kit>().map(|k| k.0.clone()),
+        kit: e.get::<Kit>().map(|k| k.belt.clone()),
+        bag: e
+            .get::<Kit>()
+            .map(|k| k.bag.clone())
+            .filter(|b| !b.is_empty()),
         pack: e.get::<Pack>().map(|p| p.0.clone()),
         carrying: e.get::<Carrying>().map(|c| (c.item, c.count)),
 
@@ -133,7 +137,10 @@ fn restore_body(e: &mut EntityWorldMut, dto: &EntityDto) {
         e.insert(Outfit(v.clone()));
     }
     if let Some(v) = &dto.kit {
-        e.insert(Kit(v.clone()));
+        e.insert(Kit {
+            belt: v.clone(),
+            bag: dto.bag.clone().unwrap_or_default(),
+        });
     }
     if let Some(v) = &dto.pack {
         e.insert(Pack(v.clone()));

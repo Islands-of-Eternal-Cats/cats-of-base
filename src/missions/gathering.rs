@@ -256,7 +256,11 @@ fn traits_among(
         &raid_rules.perks,
         crew.iter()
             .filter(|(e, s, ..)| s.0 == mission_e && who(*e))
-            .map(|(.., gear, _, _, _, (perks, _, _, carry))| (perks, gear, carry)),
+            .map(
+                |(_, _, _, _, _, away, _, _, gear, .., (perks, _, pack, (carry, kit)))| {
+                    (perks, (carry, gear, kit, pack, away.is_some()).into())
+                },
+            ),
     )
 }
 

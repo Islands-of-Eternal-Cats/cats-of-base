@@ -30,13 +30,8 @@ struct CatFacts {
     /// считаются по раздаче запаса, а не по «есть ли хоть одна куча» — иначе две
     /// штуки обещались бы четверым.
     plan: OutfitPlan,
-    /// Припасы на поясе (§12.499): чей, приписка, содержимое и что не добрать.
-    kits: Vec<(
-        String,
-        Vec<(i32, i32)>,
-        Vec<(usize, i32)>,
-        Vec<(usize, i32)>,
-    )>,
+    /// Припасы (§12.499): чьи, приписка, содержимое и что не добрать.
+    kits: Vec<crate::sim::gear::KitLine>,
     /// Занятые парты: `Study::spot` держит и ту клетку, к которой ученик ещё
     /// только идёт (§12.20).
     desks_taken: Vec<(i32, i32)>,
@@ -233,15 +228,14 @@ impl Sim {
     pub(crate) fn trip_hauls(&mut self) -> HashMap<Entity, crate::missions::Portion> {
         let mut q = self
             .world
-            .query_filtered::<(Entity, &UnitId, &Squad, Option<&Carry>, Option<&Gear>), With<Away>>(
-            );
+            .query_filtered::<(Entity, &UnitId, &Squad, Bears), With<Away>>();
         let items = self.world.resource::<ItemRules>();
         let mut trips: HashMap<Entity, Vec<(&str, Entity, Option<i32>)>> = HashMap::new();
-        for (cat, id, squad, carry, gear) in q.iter(&self.world) {
+        for (cat, id, squad, who) in q.iter(&self.world) {
             trips
                 .entry(squad.0)
                 .or_default()
-                .push((&id.0, cat, items.load_of(carry, gear)));
+                .push((&id.0, cat, items.load_of(who)));
         }
         let mut out = HashMap::new();
         for (trip, mut cats) in trips {
@@ -378,8 +372,14 @@ fn load_snap(cat: EntityRef, facts: &CatFacts, ctx: &CatRules) -> LoadSnap {
         (None, Some(c)) => vec![(c.item, c.count)],
         (None, None) => Vec::new(),
     };
-    let gear = cat.get::<Gear>();
-    let pockets = ctx.items.pockets_by_item(gear);
+    let who = Bearer {
+        carry,
+        gear: cat.get(),
+        kit: cat.get(),
+        pack: cat.get(),
+        away: cat.contains::<Away>(),
+    };
+    let pockets = ctx.items.pockets_by_item(who);
     let mut places = crate::missions::stow(&mine, paws, &pockets).into_iter();
     let held = places.next().unwrap_or_default();
     let stuffed = pockets
@@ -390,7 +390,7 @@ fn load_snap(cat: EntityRef, facts: &CatFacts, ctx: &CatRules) -> LoadSnap {
     LoadSnap {
         count: load.map_or(0, |c| c.count),
         item: load.map_or(-1, |c| c.item as i32),
-        max: (ctx.items.load_of(carry, gear)).unwrap_or(0),
+        max: (ctx.items.load_of(who)).unwrap_or(0),
         paws,
         held,
         stuffed,
@@ -500,22 +500,28 @@ fn belt_snap(cat: EntityRef, ctx: &CatRules) -> crate::gear::Belt {
     )
 }
 
-/// Пояс (§12.499, §12.660): припасы, прибор, недобор и ворота предметов.
+/// Пояс и рюкзак (§12.499, §12.660, §12.665): припасы, прибор, недобор и ворота.
 fn pack_snap(cat: EntityRef, id: &str, away: bool, facts: &CatFacts, ctx: &CatRules) -> PackSnap {
-    let kit = facts.kits.iter().find(|k| k.0 == id);
+    let kit = facts.kits.iter().find(|k| k.id == id);
     let belt = belt_snap(cat, ctx);
+    let gates = |bag: bool| {
+        (0..ctx.items.0.len())
+            .map(|i| {
+                crate::gear::kit_gate(ctx.items, ctx.techs, ctx.seen, i, true, away, bag)
+                    .to_string()
+            })
+            .collect()
+    };
     PackSnap {
         tools: (0..ctx.field.pack)
             .map(|k| belt.tool_at(k).map_or(-1, |i| i as i32))
             .collect(),
-        want: kit.map_or_else(|| vec![(-1, 0); ctx.field.pack], |k| k.1.clone()),
-        has: kit.map(|k| k.2.clone()).unwrap_or_default(),
-        short: kit.map(|k| k.3.clone()).unwrap_or_default(),
-        gates: (0..ctx.items.0.len())
-            .map(|i| {
-                crate::gear::kit_gate(ctx.items, ctx.techs, ctx.seen, i, true, away).to_string()
-            })
-            .collect(),
+        want: kit.map(|k| k.belt.clone()).unwrap_or_default(),
+        bag: kit.map(|k| k.bag.clone()).unwrap_or_default(),
+        has: kit.map(|k| k.has.clone()).unwrap_or_default(),
+        short: kit.map(|k| k.short.clone()).unwrap_or_default(),
+        gates: gates(false),
+        bag_gates: gates(true),
     }
 }
 

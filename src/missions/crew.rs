@@ -78,12 +78,13 @@ impl Crew {
 pub(crate) fn crew_traits<'a>(
     items: &ItemRules,
     perks_rules: &PerkRules,
-    cats: impl IntoIterator<Item = (Option<&'a Perks>, Option<&'a Gear>, Option<&'a Carry>)>,
+    cats: impl IntoIterator<Item = (Option<&'a Perks>, Bearer<'a>)>,
 ) -> Crew {
     let mut crew = Crew::default();
     let mut load = Some(0);
-    for (perks, gear, carry) in cats {
-        load = load.zip(items.load_of(carry, gear)).map(|(a, b)| a + b);
+    for (perks, who) in cats {
+        let gear = who.gear;
+        load = load.zip(items.load_of(who)).map(|(a, b)| a + b);
         crew.road_cut = crew.road_cut.max(perks_rules.road_of(perks));
         crew.work_toll = crew.work_toll.max(items.toll_of_gear(gear));
         crew.abilities |= items.grants_of_gear(gear);

@@ -64,7 +64,7 @@ pub(crate) fn assign_hauls(
     let mut spoken_for: Vec<(Entity, i32)> = tidy_promises(
         going
             .iter()
-            .map(|(_, h, l, c, g)| (h, l, items.load_of(c, g))),
+            .map(|(_, h, l, who)| (h, l, items.load_of(who))),
         &stacks,
     );
     let promised = promise_trips(aiming, &mut needy, &mut spoken_for, &stacks);
@@ -151,8 +151,7 @@ type Porters<'w, 's> = Query<
         &'static UnitId,
         &'static Haul,
         Option<&'static Carrying>,
-        Option<&'static Carry>,
-        Option<&'static Gear>,
+        Bears,
     ),
 >;
 
@@ -166,8 +165,7 @@ pub(super) type FreeCats<'w, 's> = Query<
         &'static UnitId,
         &'static Position,
         Option<&'static Carrying>,
-        Option<&'static Carry>,
-        Option<&'static Gear>,
+        Bears,
     ),
     Free,
 >;
@@ -308,12 +306,12 @@ fn idle_cats<'a>(
 ) -> Vec<Idle<'a>> {
     let mut idle: Vec<Idle> = free_cats
         .iter()
-        .map(|(e, id, p, load, carry, gear)| {
+        .map(|(e, id, p, load, who)| {
             (
                 id.0.as_str(),
                 e,
                 load.map(|l| (l.item, l.count)),
-                items.load_of(carry, gear),
+                items.load_of(who),
                 Reach::all(map, tiles, (p.x, p.y)),
             )
         })
@@ -385,15 +383,13 @@ fn in_transit<'a>(
     // недостачи вычтен весь груз в пути. Порядок — по `id`, чтобы обрезание по
     // остатку не зависело от обхода ECS (§11).
     let mut aiming: Vec<Going> = Vec::new();
-    for (id, haul, load, carry, gear) in going {
+    for (id, haul, load, who) in going {
         let Some(target) = haul.to.target() else {
             continue;
         };
         match (load, haul.aim) {
             (Some(load), _) => incoming.push((target, load.item, load.count)),
-            (None, Some(aim)) => {
-                aiming.push((id.0.as_str(), target, aim, items.load_of(carry, gear)))
-            }
+            (None, Some(aim)) => aiming.push((id.0.as_str(), target, aim, items.load_of(who))),
             // Наводки нет и груза нет: кот идёт к адресату, но за чем — не
             // записано. У живой раздачи такого не бывает; снимок мог приехать
             // из партии, где наводки ещё не было.

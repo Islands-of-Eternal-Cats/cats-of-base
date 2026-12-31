@@ -1,6 +1,6 @@
 //! Имущество: кучи, перенос, ящики, правила предметов и знакомство с ними.
 
-use super::{Gear, SkillRules, Skills, Techs};
+use super::{Bearer, Gear, SkillRules, Skills, Techs};
 use bevy_ecs::prelude::{Component, Entity, Resource};
 
 /// Куча предметов на клетке пола. Тип живёт в самой куче, поэтому на одной
@@ -367,8 +367,10 @@ pub(crate) struct ItemRule {
     /// отбирать надкушенное не приходится, потому что технологии не забываются
     /// (§12.18).
     pub(crate) requires: Vec<String>,
-    /// Штук в ячейке рюкзака (§12.499); ноль — в рюкзак не кладётся.
+    /// Штук в ячейке пояса (§12.499); ноль — это не припасы. В рюкзаке — по одной.
     pub(crate) pack: i32,
+    /// Только в рюкзак (§12.665).
+    pub(crate) bulky: bool,
     /// Здоровье разом из рюкзака в поле (§12.499): аптечка.
     pub(crate) patch: i32,
     /// Бодрость за тик сна на привале (§12.499): спальник.
@@ -378,9 +380,14 @@ pub(crate) struct ItemRule {
 }
 
 impl ItemRules {
-    /// Штук в ячейке рюкзака (§12.499); ноль — не кладётся.
+    /// Штук в ячейке пояса (§12.499); ноль — это не припасы.
     pub(crate) fn pack_of(&self, item: usize) -> i32 {
         self.0.get(item).map_or(0, |r| r.pack)
+    }
+
+    /// На пояс не повесить, только в рюкзак (§12.665).
+    pub(crate) fn bulky(&self, item: usize) -> bool {
+        self.0.get(item).is_some_and(|r| r.bulky)
     }
 
     /// Здоровье разом из рюкзака в поле (§12.499).
@@ -469,24 +476,53 @@ impl ItemRules {
         })
     }
 
-    /// Карманы надетого по вещам: `(вещь, сколько влезает)`, по порядку палитры (§12.663).
-    pub(crate) fn pockets_by_item(&self, gear: Option<&Gear>) -> Vec<(usize, i32)> {
-        let mut out: Vec<(usize, i32)> = gear
+    /// Мест в рюкзаке среди этих вещей (§12.665): карманы того, что за спиной.
+    pub(crate) fn bag_room(&self, worn: impl IntoIterator<Item = usize>) -> i32 {
+        worn.into_iter()
+            .filter_map(|i| self.0.get(i))
+            .filter(|r| r.slot == crate::gear::BAG_SLOT)
+            .map(|r| r.pockets)
+            .sum()
+    }
+
+    /// Сколько мест рюкзака держат припасы (§12.665). Дома — сколько **назначено**:
+    /// место отведено, даже пока кот за вещью не сходил, иначе прогноз прыгал бы. В поле —
+    /// сколько **лежит**: съеденное место освобождает.
+    pub(crate) fn stowed(&self, who: Bearer) -> i32 {
+        let room = self.bag_room(who.gear.into_iter().flat_map(|g| g.items()));
+        match who.away {
+            true => who.pack.map_or(0, |p| p.in_bag(who.kit, room)),
+            false => who.kit.map_or(0, |k| k.booked(room)),
+        }
+    }
+
+    /// Места под груз в надетом по вещам: `(вещь, сколько влезает)`, по порядку палитры
+    /// (§12.663). Занятое припасами из рюкзака вычтено.
+    pub(crate) fn pockets_by_item(&self, who: Bearer) -> Vec<(usize, i32)> {
+        let mut held = self.stowed(who);
+        let mut out: Vec<(usize, i32)> = who
+            .gear
             .into_iter()
             .flat_map(|g| g.items())
             .filter_map(|i| Some((i, self.0.get(i)?.pockets)).filter(|p| p.1 > 0))
             .collect();
+        for (item, room) in &mut out {
+            let took = held.min(self.bag_room([*item]));
+            *room -= took;
+            held -= took;
+        }
         out.sort_unstable();
         out
     }
 
-    /// Сколько штук кот уносит за ходку: лапы и карманы надетого. **Одно место** на
-    /// базу и вылазку (§12.656). `None` — предела нет (§12.17); без предела лап карманы
-    /// не считают.
-    pub(crate) fn load_of(&self, carry: Option<&Carry>, gear: Option<&Gear>) -> Option<i32> {
-        carry
+    /// Сколько штук кот уносит за ходку: лапы и карманы надетого минус припасы в рюкзаке.
+    /// **Одно место** на базу и вылазку (§12.656, §12.665). `None` — предела нет (§12.17);
+    /// без предела лап карманы не считают.
+    pub(crate) fn load_of<'a>(&self, who: impl Into<Bearer<'a>>) -> Option<i32> {
+        let who = who.into();
+        who.carry
             .filter(|c| c.0 > 0)
-            .map(|c| c.0 + self.pockets_of_gear(gear))
+            .map(|c| c.0 + self.pockets_of_gear(who.gear) - self.stowed(who))
     }
 
     /// Несёт ли кот прибор сбора образцов (§12.256).

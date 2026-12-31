@@ -287,8 +287,8 @@ fn a_pack_survives_a_save() {
         .get::<Kit>(cat)
         .cloned()
         .expect("приписка цела");
-    assert_eq!(kit.want(ration), 2);
-    assert_eq!(kit.0.len(), 3, "три ячейки");
+    assert_eq!(kit.want(ration, 0), 2);
+    assert_eq!(kit.belt, [(0, 0), (ration, 2)], "во второй ячейке");
     assert_eq!(loaded.pack_of(&id), vec![(ration, 2)], "рюкзак цел");
 }
 
@@ -377,7 +377,15 @@ fn being_away_does_not_hide_what_the_belt_refuses() {
     sim.tick();
     let gate = |item, on| {
         let w = &sim.world;
-        crate::gear::kit_gate(w.resource(), w.resource(), w.resource(), item, on, true)
+        crate::gear::kit_gate(
+            w.resource(),
+            w.resource(),
+            w.resource(),
+            item,
+            on,
+            true,
+            false,
+        )
     };
     assert_eq!(gate(LOOT, true), "pack");
     assert_eq!(gate(MEDKIT, true), "unseen");
@@ -387,4 +395,185 @@ fn being_away_does_not_hide_what_the_belt_refuses() {
         "away",
         "очистка спрашивает только отлучку"
     );
+}
+
+/// Рюкзак на три места (§12.663) и лапы на четыре у кота `a`; рюкзак уже за спиной.
+const BAG: usize = 4;
+fn bag_world() -> (Sim, usize) {
+    let (mut sim, far) = pack_world();
+    sim.set_pockets(BAG, 3);
+    sim.set_slot(BAG, "back");
+    sim.world.resource_mut::<ItemRules>().0[BEDROLL].bulky = true;
+    for cat in ["a", "b"] {
+        sim.set_carry(cat, 4);
+    }
+    let a = sim.entity_of("a");
+    sim.world.entity_mut(a).insert(Gear(vec![BAG]));
+    (sim, far)
+}
+
+impl Sim {
+    /// Сколько кот унесёт — тем же выражением, что у подвоза и вылазки.
+    fn load_now(&mut self, unit: &str) -> i32 {
+        let cat = self.entity_of(unit);
+        let items = self.world.resource::<ItemRules>();
+        items.load_of(self.bearer(cat)).expect("лапы с пределом")
+    }
+}
+
+/// Припасы в рюкзаке занимают место добычи по штуке, на поясе — нет (§12.665). Место
+/// отведено с приписки, а не с похода к куче: прогноз не прыгает, пока кот собирается.
+#[test]
+fn supplies_in_the_bag_take_loot_room() {
+    let (mut sim, _) = bag_world();
+    sim.put_item(2, 1, RATION, 9);
+    sim.put_item(2, 1, BEDROLL, 1);
+    sim.tick();
+    assert_eq!(sim.load_now("a"), 7);
+    assert!(sim.set_kit("a", 0, RATION as i32, 3));
+    assert_eq!(sim.load_now("a"), 7, "пояс места не берёт");
+    assert!(sim.set_kit("a", 3, BEDROLL as i32, 1));
+    assert_eq!(sim.load_now("a"), 6, "под добычу в рюкзаке осталось два");
+    assert!(sim.set_kit("a", 4, RATION as i32, 3));
+    assert_eq!(sim.load_now("a"), 5, "на место — одна штука");
+    sim.tick_n(40);
+    assert_eq!(sim.pack_of("a"), vec![(RATION, 4), (BEDROLL, 1)]);
+    assert_eq!(sim.load_now("a"), 5, "добрал — ничего не изменилось");
+}
+
+/// Спальник — только в рюкзак, а мест в нём столько, сколько у вещи за спиной (§12.665).
+#[test]
+fn a_bedroll_fits_only_the_bag() {
+    let (mut sim, _) = bag_world();
+    sim.put_item(2, 1, BEDROLL, 1);
+    sim.tick();
+    let bedroll = BEDROLL as i32;
+    assert!(!sim.set_kit("a", 0, bedroll, 1), "на пояс не повесить");
+    assert!(!sim.set_kit("b", 3, bedroll, 1), "рюкзака нет");
+    assert!(!sim.set_kit("a", 6, bedroll, 1), "мест три");
+    assert!(sim.set_kit("a", 5, bedroll, 1), "третье место");
+}
+
+/// В рюкзак назначают, не дожидаясь рюкзака: кот сперва надевает его, потом кладёт.
+#[test]
+fn a_cat_puts_the_bag_on_before_filling_it() {
+    let (mut sim, _) = bag_world();
+    sim.put_item(2, 1, BEDROLL, 1);
+    sim.tick();
+    assert!(!sim.set_kit("b", 3, BEDROLL as i32, 1));
+    // Рюкзака на базе ещё нет, только приписка.
+    let b = sim.entity_of("b");
+    sim.world.entity_mut(b).insert(Outfit(vec![BAG]));
+    assert!(sim.set_kit("b", 3, BEDROLL as i32, 1));
+    sim.tick_n(40);
+    assert!(sim.pack_of("b").is_empty(), "класть не во что");
+    assert_eq!(sim.load_now("b"), 4, "и места он не держит");
+    sim.put_item(2, 1, BAG, 1);
+    sim.tick_n(60);
+    assert_eq!(sim.gear_of("b"), vec![BAG]);
+    assert_eq!(sim.pack_of("b"), vec![(BEDROLL, 1)]);
+}
+
+/// Снятый рюкзак высыпает припасы под ноги, но приписка его ждёт: надел снова — кот
+/// доберёт сам. Пояс при этом цел.
+#[test]
+fn taking_the_bag_off_drops_what_was_in_it() {
+    let (mut sim, _) = bag_world();
+    sim.put_item(2, 1, RATION, 4);
+    sim.put_item(2, 1, BEDROLL, 1);
+    sim.put_item(4, 1, BAG, 1);
+    sim.tick();
+    assert!(sim.set_kit("a", 0, RATION as i32, 3));
+    assert!(sim.set_kit("a", 3, BEDROLL as i32, 1));
+    assert!(sim.set_kit("a", 4, RATION as i32, 1));
+    sim.tick_n(60);
+    assert_eq!(sim.pack_of("a"), vec![(RATION, 4), (BEDROLL, 1)]);
+
+    let (x, y) = sim.pos_of("a");
+    let was = (sim.item_at(x, y, RATION), sim.item_at(x, y, BEDROLL));
+    assert!(sim.set_outfit("a", BAG, false));
+    assert_eq!(sim.pack_of("a"), vec![(RATION, 3)], "остался пояс");
+    let now = (sim.item_at(x, y, RATION), sim.item_at(x, y, BEDROLL));
+    assert_eq!(now, (was.0 + 1, was.1 + 1), "остальное под ногами");
+    assert_eq!(sim.load_now("a"), 4);
+
+    assert!(sim.set_outfit("a", BAG, true));
+    sim.tick_n(80);
+    assert_eq!(sim.pack_of("a"), vec![(RATION, 4), (BEDROLL, 1)]);
+}
+
+/// Назначили припас на полный рюкзак — лишний груз ложится под ноги, а не едет сверх
+/// мест и не пропадает (инвариант 8).
+#[test]
+fn booking_a_full_bag_spills_the_load() {
+    let (mut sim, _) = bag_world();
+    sim.put_item(2, 1, RATION, 1);
+    sim.tick();
+    let a = sim.entity_of("a");
+    sim.world.entity_mut(a).insert(Carrying {
+        item: LOOT,
+        count: 7,
+    });
+    let (x, y) = sim.pos_of("a");
+    assert!(sim.set_kit("a", 3, RATION as i32, 1));
+    assert_eq!(sim.world.get::<Carrying>(a).expect("груз").count, 6);
+    assert_eq!(sim.item_at(x, y, LOOT), 1);
+}
+
+/// В пути из рюкзака едят первым, и съеденное освобождает место под добычу; то, что
+/// висит на поясе, места не держало. Дома до ухода отряд обещает ровно столько, со
+/// сколькими местами и уйдёт.
+#[test]
+fn a_ration_eaten_on_the_way_frees_its_place() {
+    let (mut sim, far) = bag_world();
+    sim.set_food(500, 100, 0);
+    sim.put_item(2, 1, RATION, 5);
+    sim.tick();
+    assert!(sim.set_kit("a", 0, RATION as i32, 3));
+    assert!(sim.set_kit("a", 3, RATION as i32, 1));
+    assert!(sim.set_kit("a", 4, RATION as i32, 1));
+    let cats = [sim.entity_of("a"), sim.entity_of("b")];
+    let said = sim.traits_of(&cats).load;
+    assert_eq!(said, Some(9), "четыре и четыре в лапах, одно в рюкзаке");
+    assert!(sim.launch(far, vec!["a".into(), "b".into()]));
+    sim.away_soon("a");
+    let trip = sim.the_mission();
+    let load = |sim: &Sim| sim.world.get::<Mission>(trip).expect("вылазка").load;
+    assert_eq!(load(&sim), said, "ушёл с тем, что обещал");
+
+    for (left, room) in [(4, 10), (3, 11), (2, 11)] {
+        sim.set_fed("a", 40);
+        sim.tick();
+        assert_eq!(sim.pack_of("a"), vec![(RATION, left)]);
+        assert_eq!(load(&sim), Some(room), "осталось пайков: {left}");
+    }
+}
+
+/// Приписка рюкзака переживает сохранение, как и пояс.
+#[test]
+fn a_bag_survives_a_save() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    let item = |live: &Sim, id: &str| live.item_index(id).expect("предмет");
+    let (bag, bedroll) = (item(&live, "knapsack"), item(&live, "bedroll"));
+    let (x, y) = live.pos_of("excellent");
+    live.put_item(x, y, bag, 1);
+    live.put_item(x, y, bedroll, 1);
+    live.tick();
+    assert!(live.set_outfit("excellent", bag, true));
+    let belt = live.world.resource::<FieldRules>().pack;
+    assert!(
+        !live.set_kit("excellent", 0, bedroll as i32, 1),
+        "не на пояс"
+    );
+    assert!(live.set_kit("excellent", belt + 1, bedroll as i32, 1));
+    live.tick_n(200);
+    assert_eq!(live.pack_of("excellent"), vec![(bedroll, 1)]);
+    assert_eq!(live.load_now("excellent"), 6);
+
+    let json = live.save().expect("снимок");
+    let mut loaded = Sim::load_from(CORE, &json).expect("загрузка");
+    let cat = loaded.entity_of("excellent");
+    let kit = loaded.world.get::<Kit>(cat).expect("приписка цела");
+    assert_eq!(kit.bag, [(0, 0), (bedroll, 1)]);
+    assert_eq!(loaded.load_now("excellent"), 6);
 }

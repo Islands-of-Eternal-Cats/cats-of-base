@@ -708,6 +708,7 @@ pub(super) fn item_rules(ids: &Ids) -> ItemRules {
                     .collect(),
                 requires: i.requires.clone(),
                 pack: i.pack,
+                bulky: i.bulky,
                 patch: i.patch,
                 camp: i.camp,
                 wake: i.wake,

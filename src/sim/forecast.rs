@@ -308,8 +308,14 @@ impl Sim {
             self.world.resource::<ItemRules>(),
             self.world.resource::<PerkRules>(),
             cats.iter().zip(&gears).map(|(&e, g)| {
-                let w = &self.world;
-                (w.get::<Perks>(e), g.as_ref(), w.get::<Carry>(e))
+                let gear = g.as_ref();
+                (
+                    self.world.get(e),
+                    Bearer {
+                        gear,
+                        ..self.bearer(e)
+                    },
+                )
             }),
         )
     }
@@ -466,14 +472,11 @@ impl Sim {
         self.hex_pace(&cats)
     }
 
-    pub(super) fn traits_of(&self, cats: &[Entity]) -> Crew {
+    pub(crate) fn traits_of(&self, cats: &[Entity]) -> Crew {
         crew_traits(
             self.world.resource::<ItemRules>(),
             self.world.resource::<PerkRules>(),
-            cats.iter().map(|&e| {
-                let w = &self.world;
-                (w.get::<Perks>(e), w.get::<Gear>(e), w.get::<Carry>(e))
-            }),
+            cats.iter().map(|&e| (self.world.get(e), self.bearer(e))),
         )
     }
 

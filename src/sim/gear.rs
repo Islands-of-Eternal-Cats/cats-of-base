@@ -7,6 +7,16 @@ use crate::save::note;
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
+/// Припасы кота в снимке: приписка по ячейкам (пустая — `(-1, 0)`), что при нём и чего
+/// не добрать.
+pub(crate) struct KitLine {
+    pub(crate) id: String,
+    pub(crate) belt: Vec<(i32, i32)>,
+    pub(crate) bag: Vec<(i32, i32)>,
+    pub(crate) has: Vec<(usize, i32)>,
+    pub(crate) short: Vec<(usize, i32)>,
+}
+
 #[wasm_bindgen]
 impl Sim {
     /// Тропы и прибор сбора у этих котов (§12.256) — тем же `crew_traits`,
@@ -101,39 +111,29 @@ impl Sim {
         )
     }
 
-    /// Рюкзаки котов для снимка (§12.499): `(id, приписка по ячейкам,
-    /// содержимое, чего не добрать)`. Свободный запас раздаётся по `id` — тем
+    /// Припасы котов для снимка (§12.499). Свободный запас раздаётся по `id` — тем
     /// же порядком, каким `assign_equip` шлёт котов, — по `gear::kit_missing`.
-    pub(super) fn kit_plan(
-        &mut self,
-    ) -> Vec<(
-        String,
-        Vec<(i32, i32)>,
-        Vec<(usize, i32)>,
-        Vec<(usize, i32)>,
-    )> {
+    pub(crate) fn kit_plan(&mut self) -> Vec<KitLine> {
         let spare = self.spare();
-        let slots = self.world.resource::<FieldRules>().pack;
-        let mut q = self
-            .world
-            .query::<(&UnitId, Option<&Kit>, Option<&Pack>, Option<&Away>)>();
-        let mut cats: Vec<(String, Option<Kit>, Option<Pack>, bool)> = q
+        let cells = self.world.resource::<FieldRules>().pack;
+        let mut q = self.world.query::<(Entity, &UnitId)>();
+        let mut cats: Vec<(String, Entity)> = q
             .iter(&self.world)
-            .filter(|(_, k, p, _)| k.is_some() || p.is_some())
-            .map(|(id, k, p, away)| (id.0.clone(), k.cloned(), p.cloned(), away.is_some()))
+            .map(|(e, id)| (id.0.clone(), e))
             .collect();
-        cats.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        cats.sort_unstable();
         let items = self.world.resource::<ItemRules>();
         let techs = self.world.resource::<Techs>();
         let mut left: Vec<i32> = (0..items.0.len()).map(|i| spare.count(i)).collect();
         cats.into_iter()
-            .map(|(id, kit, pack, away)| {
+            .map(|(id, cat)| {
+                let kit = self.world.get::<Kit>(cat);
+                let pack = self.world.get::<Pack>(cat);
+                let room = self.bag_told(cat);
                 let mut short = Vec::new();
                 // Ушедшему добрать нечего — он в поле; предупреждать не о чем.
-                if !away {
-                    for (item, n) in
-                        crate::gear::kit_missing(items, techs, kit.as_ref(), pack.as_ref())
-                    {
+                if self.world.get::<Away>(cat).is_none() {
+                    for (item, n) in crate::gear::kit_missing(items, techs, kit, pack, room) {
                         let got = left.get(item).copied().unwrap_or(0).min(n);
                         if let Some(l) = left.get_mut(item) {
                             *l -= got;
@@ -143,20 +143,44 @@ impl Sim {
                         }
                     }
                 }
-                let mut slots_out: Vec<(i32, i32)> = kit
-                    .map(|k| {
-                        k.0.iter()
-                            .map(|&(i, n)| match n > 0 {
-                                true => (i as i32, n),
-                                false => (-1, 0),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                slots_out.resize(slots, (-1, 0));
-                (id, slots_out, pack.map(|p| p.0).unwrap_or_default(), short)
+                let told = |cells: Option<&Vec<(usize, i32)>>, len: usize| {
+                    (0..len)
+                        .map(|k| match cells.and_then(|c| c.get(k)) {
+                            Some(&(i, n)) if n > 0 => (i as i32, n),
+                            _ => (-1, 0),
+                        })
+                        .collect()
+                };
+                KitLine {
+                    id,
+                    belt: told(kit.map(|k| &k.belt), cells),
+                    bag: told(kit.map(|k| &k.bag), room as usize),
+                    has: pack.map(|p| p.0.clone()).unwrap_or_default(),
+                    short,
+                }
             })
             .collect()
+    }
+
+    /// Мест в рюкзаке, который на коте есть или **приписан** (§12.665): припасы в него
+    /// назначают, не дожидаясь, пока кот за рюкзаком сходит.
+    pub(crate) fn bag_told(&self, cat: Entity) -> i32 {
+        let items = self.world.resource::<ItemRules>();
+        let told = self.world.get::<Outfit>(cat).map_or(&[][..], |o| &o.0[..]);
+        let worn = self.world.get::<Gear>(cat);
+        items.bag_room(crate::gear::planned_gear(items, worn, told))
+    }
+
+    /// Кот глазами счёта ноши (`ItemRules::load_of`).
+    pub(crate) fn bearer(&self, cat: Entity) -> Bearer<'_> {
+        let w = &self.world;
+        Bearer {
+            carry: w.get(cat),
+            gear: w.get(cat),
+            kit: w.get(cat),
+            pack: w.get(cat),
+            away: w.get::<Away>(cat).is_some(),
+        }
     }
 
     /// Сколько штук предмета база обязана придержать под приписки снаряжения
@@ -239,11 +263,12 @@ impl Sim {
         true
     }
 
-    /// Положить в ячейку пояса (§12.499, §12.660): `item` и сколько штук (не больше
-    /// `pack` предмета). Отрицательный `item` или ноль штук — очистить ячейку.
+    /// Назначить припасы в ячейку (§12.499, §12.660): сперва номера пояса, за ними —
+    /// места рюкзака (§12.665). На пояс — не больше `pack` предмета в ячейку, в рюкзак —
+    /// одна штука на место. Отрицательный `item` или ноль штук — очистить ячейку.
     /// **Приписка, а не выдача**, как `set_outfit` (§12.268): за вещами кот
-    /// сходит сам, потраченное в поле доберёт, вернувшись. Лишнее на поясе —
-    /// под ноги. Ворота — `gear::kit_gate`; ячейку, где висит прибор, припасы не занимают.
+    /// сходит сам, потраченное в поле доберёт, вернувшись. Лишнее — под ноги.
+    /// Ворота — `gear::kit_gate`; ячейку, где висит прибор, припасы не занимают.
     pub fn set_kit(&mut self, unit_id: &str, slot: usize, item: i32, count: i32) -> bool {
         note(
             &mut self.world,
@@ -252,10 +277,11 @@ impl Sim {
         let Some(cat_e) = self.unit(unit_id) else {
             return false;
         };
-        let slots = self.world.resource::<FieldRules>().pack;
-        if slot >= slots {
+        let belt = self.world.resource::<FieldRules>().pack;
+        if slot >= belt + self.bag_told(cat_e) as usize {
             return false;
         }
+        let bag = slot >= belt;
         let on = item >= 0 && count > 0;
         let item = item.max(0) as usize;
         if on && item >= self.world.resource::<ItemRules>().0.len() {
@@ -268,20 +294,40 @@ impl Sim {
             item,
             on,
             self.world.get::<Away>(cat_e).is_some(),
+            bag,
         );
         if !gate.is_empty() || (on && self.belt_of(cat_e).tool_at(slot).is_some()) {
             return false;
         }
         let mut kit = self.world.get::<Kit>(cat_e).cloned().unwrap_or_default();
-        kit.0.resize(slots, (0, 0));
-        kit.0[slot] = match on {
-            true => (
-                item,
-                count.min(self.world.resource::<ItemRules>().pack_of(item)),
-            ),
+        let (cells, at, most) = match bag {
+            true => (&mut kit.bag, slot - belt, 1),
+            false => {
+                let most = self.world.resource::<ItemRules>().pack_of(item);
+                (&mut kit.belt, slot, most)
+            }
+        };
+        cells.resize(cells.len().max(at + 1), (0, 0));
+        cells[at] = match on {
+            true => (item, count.min(most)),
             false => (0, 0),
         };
-        // Идущий добирать рюкзак — переберёт заново по новой приписке.
+        let empty = kit.cells(i32::MAX).next().is_none();
+        match empty {
+            true => self.world.entity_mut(cat_e).remove::<Kit>(),
+            false => self.world.entity_mut(cat_e).insert(kit),
+        };
+        self.shed_pack(cat_e);
+        // Под припасы отвели место, где лежал груз.
+        if let Some(at) = self.world.get::<Position>(cat_e).map(|p| (p.x, p.y)) {
+            self.empty_pockets(cat_e, at);
+        }
+        true
+    }
+
+    /// Припасы сверх приписки или без рюкзака, в котором лежали, — под ноги, со своим
+    /// состоянием (§12.317). Идущий их добирать переберёт заново.
+    fn shed_pack(&mut self, cat_e: Entity) {
         if self
             .world
             .get::<Equipping>(cat_e)
@@ -291,38 +337,31 @@ impl Sim {
                 .entity_mut(cat_e)
                 .remove::<(Equipping, Path, Stride)>();
         }
-        // Лишнее в рюкзаке — под ноги, со своим состоянием (§12.317).
-        let extra: Vec<(usize, i32)> = self
-            .world
-            .get::<Pack>(cat_e)
-            .map(|p| {
-                p.0.iter()
-                    .map(|&(i, n)| (i, n - kit.want(i)))
-                    .filter(|&(_, n)| n > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !extra.is_empty() {
-            let mut pack = self.world.get::<Pack>(cat_e).cloned().unwrap_or_default();
-            for &(i, n) in &extra {
-                pack.take(i, n);
-            }
-            match pack.0.is_empty() {
-                true => self.world.entity_mut(cat_e).remove::<Pack>(),
-                false => self.world.entity_mut(cat_e).insert(pack),
-            };
-            let at = self.world.get::<Position>(cat_e).map(|p| (p.x, p.y));
-            if let Some((x, y)) = at {
-                for (i, n) in extra {
-                    self.drop_stack(x, y, i, n, Some(Place::Packed(cat_e)));
-                }
-            }
-        }
-        match kit.0.iter().all(|&(_, n)| n <= 0) {
-            true => self.world.entity_mut(cat_e).remove::<Kit>(),
-            false => self.world.entity_mut(cat_e).insert(kit),
+        let Some(mut pack) = self.world.get::<Pack>(cat_e).cloned() else {
+            return;
         };
-        true
+        let worn = self.world.get::<Gear>(cat_e);
+        let room =
+            (self.world.resource::<ItemRules>()).bag_room(worn.into_iter().flat_map(|g| g.items()));
+        let kit = self.world.get::<Kit>(cat_e);
+        let extra: Vec<(usize, i32)> = (pack.0.iter())
+            .map(|&(i, n)| (i, n - kit.map_or(0, |k| k.want(i, room))))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        let at = self.world.get::<Position>(cat_e).map(|p| (p.x, p.y));
+        let (false, Some((x, y))) = (extra.is_empty(), at) else {
+            return;
+        };
+        for &(i, n) in &extra {
+            pack.take(i, n);
+        }
+        match pack.0.is_empty() {
+            true => self.world.entity_mut(cat_e).remove::<Pack>(),
+            false => self.world.entity_mut(cat_e).insert(pack),
+        };
+        for (i, n) in extra {
+            self.drop_stack(x, y, i, n, Some(Place::Packed(cat_e)));
+        }
     }
 
     /// Пояс кота (§12.660) — тем же выражением, что в снимке.
@@ -370,6 +409,7 @@ impl Sim {
                 // Снятая вещь ложится со своей прочностью (§12.317): это и
                 // закрывает лазейку §12.268 «снять и надеть».
                 self.drop_stack(x, y, item, 1, Some(Place::Worn(cat_e)));
+                self.shed_pack(cat_e);
                 self.empty_pockets(cat_e, (x, y));
             }
         }
@@ -378,10 +418,8 @@ impl Sim {
     /// Высыпать под ноги то, что без снятой вещи не влезает (§12.656). В лапах остаётся
     /// полная ноша, и ходка продолжается; выпавшее увезёт обычная раздача.
     fn empty_pockets(&mut self, cat_e: Entity, (x, y): (i32, i32)) {
-        let cap = self.world.resource::<ItemRules>().load_of(
-            self.world.get::<Carry>(cat_e),
-            self.world.get::<Gear>(cat_e),
-        );
+        let items = self.world.resource::<ItemRules>();
+        let cap = items.load_of(self.bearer(cat_e));
         let (Some(cap), Some(mut load)) = (cap, self.world.get_mut::<Carrying>(cat_e)) else {
             return;
         };

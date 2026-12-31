@@ -343,6 +343,14 @@ function buildDossier(roster) {
     right.appendChild(row);
     ui.packRows.push(row);
   }
+  // Рюкзак (§12.665) — одним узлом: назначенное строками и один выбор на все
+  // свободные места, а не шесть пустых ячеек.
+  ui.bagHead = document.createElement("div");
+  ui.bagHead.className = "cat-row";
+  right.appendChild(ui.bagHead);
+  ui.bag = document.createElement("div");
+  ui.bag.className = "dos-pack";
+  right.appendChild(ui.bag);
 
   ui.log = document.createElement("div");
   ui.log.className = "dos-log";
@@ -424,9 +432,10 @@ function syncDossierGear(ui, e) {
   }
   ui.gearHead.hidden = !any;
   syncDossierPack(ui, e);
+  syncDossierBag(ui, e);
 }
 
-// Что предмет делает на поясе (§12.499) — словом, по свойствам палитры.
+// Что припас делает в поле (§12.499) — словом, по свойствам палитры.
 function packUse(def) {
   if ((def.camp ?? 0) > 0) return "привал: сон в поле";
   if ((def.patch ?? 0) > 0) return "поднимает раненого в поле";
@@ -441,7 +450,7 @@ export function packText(list) {
 
 // Слово по тегу ворот пояса (`gear::kit_gate`).
 const KIT_WHY = {
-  away: "Кота нет на базе — пояс собирают дома",
+  away: "Кота нет на базе — припасы собирают дома",
   unknown: "База ещё не поняла, что это",
 };
 
@@ -505,9 +514,11 @@ function loadHtml(e) {
           .map(([i, n]) => `<span>${itemGlyph(i)} ${esc(itemLabel(i))} ${n}</span>`)
           .join("")
       : "<span>пусто</span>";
+  const said = ({ list, full }) =>
+    full ? "<span>занят припасами</span>" : goods(list);
   const rows = loadPlaces(e).map(
-    ({ label, list, n, max }) =>
-      `<div class="dos-load-row"><b>${label}${max > 0 ? ` ${n}/${max}` : ""}</b>${goods(list)}</div>`,
+    (p) =>
+      `<div class="dos-load-row"><b>${p.label}${p.max > 0 ? ` ${p.n}/${p.max}` : ""}</b>${said(p)}</div>`,
   );
   const spare = e.load.spare ?? [];
   if (spare.length)
@@ -517,15 +528,97 @@ function loadHtml(e) {
   return rows.join("");
 }
 
+// Что вообще можно положить: это припасы, сюда они влезают и база их видела.
+function kitChoices(gates = []) {
+  return (meta.items ?? [])
+    .map((def, i) => ({ def, i, gate: gates[i] ?? "pack" }))
+    .filter(({ gate }) => !["pack", "bulky", "unseen"].includes(gate));
+}
+
+// Кнопки выбора припаса для пустого места `slot`; `count` — сколько класть разом.
+function kitPicks(choices, slot, count) {
+  return choices
+    .map(({ def, i, gate }) => {
+      const why = KIT_WHY[gate] ?? "";
+      return kitButton(
+        slot,
+        i,
+        count(def),
+        `${itemGlyph(i)} ${esc(def.label || def.id)}`,
+        why ||
+          `Положить: ${packUse(def)}. Кот сам сходит за вещью, потраченное доберёт`,
+        !!why,
+      );
+    })
+    .join("");
+}
+
+const NO_STOCK =
+  'data-tip="Свободного запаса на базе нет: уйдёт без"';
+
+// Припасы в рюкзаке (§12.665): каждый занимает место добычи. Номера мест идут за
+// ячейками пояса, сколько их и что назначено — из ядра (`pack.bag`).
+function syncDossierBag(ui, e) {
+  const bag = e.pack.bag ?? [];
+  const belt = e.pack.want ?? [];
+  const choices = kitChoices(e.pack.bag_gates);
+  const booked = bag.filter(([i]) => i >= 0).length;
+  const show = bag.length > 0 && (choices.length > 0 || booked > 0);
+  ui.bagHead.hidden = ui.bag.hidden = !show;
+  if (!show) return;
+  setHtml(
+    ui.bagHead,
+    `<span>Рюкзак</span><span class="cat-sub">под добычу ${bag.length - booked} из ${bag.length}</span>`,
+  );
+  // Ядро считает заполненным сперва пояс: в рюкзаке — то, что сверх него.
+  const left = new Map(e.pack.has ?? []);
+  for (const [i, n] of belt) if (i >= 0) left.set(i, (left.get(i) ?? 0) - n);
+  const short = new Map(e.pack.short ?? []);
+  const away = !!e.away;
+  const rows = bag.map(([item], k) => {
+    if (item < 0) return "";
+    const def = (meta.items ?? [])[item] ?? {};
+    const here = (left.get(item) ?? 0) > 0;
+    left.set(item, (left.get(item) ?? 0) - 1);
+    const state = here
+      ? "с собой"
+      : away
+        ? "нет с собой"
+        : (short.get(item) ?? 0) > 0
+          ? `<b class="bad" ${NO_STOCK}>на базе нет</b>`
+          : "ещё не взял";
+    const off = kitButton(
+      belt.length + k,
+      -1,
+      0,
+      "×",
+      away ? KIT_WHY.away : "Убрать: место вернётся под добычу",
+      away,
+    );
+    const use = packUse(def);
+    return (
+      `<div class="cat-row"><span>${itemGlyph(item)} ${esc(def.label || def.id)}</span>` +
+      `<span class="dos-pack-btns">${off}</span></div>` +
+      `<div class="cat-sub">${state}${use ? ` · ${use}` : ""}</div>`
+    );
+  });
+  const free = bag.findIndex(([i]) => i < 0);
+  const picks = free < 0 ? "" : kitPicks(choices, belt.length + free, () => 1);
+  setHtml(
+    ui.bag,
+    rows.join("") +
+      (picks
+        ? `<div class="cat-sub" data-tip="Каждый припас займёт место добычи; съеденный в пути его освободит">Положить припасы</div>` +
+          `<div class="dos-pack-picks">${picks}</div>`
+        : ""),
+  );
+}
+
 // Ячейки пояса в «Личном деле» (§12.499, §12.660). Приписка — по ячейкам, прибор,
 // что при коте и чего не добрать — из ядра (`pack.tools`, `pack.has`, `pack.short`).
 function syncDossierPack(ui, e) {
-  const gates = e.pack.gates ?? [];
   const items = meta.items ?? [];
-  // Что вообще можно положить: на пояс кладётся и база это видела.
-  const choices = items
-    .map((def, i) => ({ def, i, gate: gates[i] ?? "pack" }))
-    .filter(({ gate }) => gate !== "pack" && gate !== "unseen");
+  const choices = kitChoices(e.pack.gates);
   const kit = e.pack.want ?? [];
   const tools = e.pack.tools ?? [];
   const hang = toolPicks(e);
@@ -551,20 +644,7 @@ function syncDossierPack(ui, e) {
     const [item, n] = kit[k] ?? [-1, 0];
     if (item < 0) {
       const tool = k === last ? hang : "";
-      const picks = choices
-        .map(({ def, i, gate }) => {
-          const why = KIT_WHY[gate] ?? "";
-          return kitButton(
-            k,
-            i,
-            def.pack ?? 1,
-            `${itemGlyph(i)} ${esc(def.label || def.id)}`,
-            why ||
-              `Положить: ${packUse(def)}. Кот сам сходит за вещью, потраченное доберёт`,
-            !!why,
-          );
-        })
-        .join("");
+      const picks = kitPicks(choices, k, (def) => def.pack ?? 1);
       setHtml(
         row,
         `<div class="cat-sub">Ячейка ${k + 1} — пусто</div>` +
@@ -585,8 +665,8 @@ function syncDossierPack(ui, e) {
     const sub =
       `с собой ${Math.min(inPack, want)} из ${want}` +
       (packUse(def) ? ` · ${packUse(def)}` : "") +
-      (lack > 0 && !away
-        ? ` · <b class="bad" data-tip="Свободного запаса на базе нет: уйдёт без">на базе нет: ${lack}</b>`
+      (lack > 0 && inPack < want && !away
+        ? ` · <b class="bad" ${NO_STOCK}>на базе нет: ${lack}</b>`
         : "");
     const max = def.pack ?? 1;
     const btns =

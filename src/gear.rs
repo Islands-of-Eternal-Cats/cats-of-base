@@ -105,6 +105,9 @@ pub(crate) fn outfit_gate(
 /// Слот прибора (§12.660): вещь из него занимает ячейку пояса.
 pub(crate) const BELT_SLOT: &str = "belt";
 
+/// Слот рюкзака (§12.663): в карманы вещи из него кладут и припасы (§12.665).
+pub(crate) const BAG_SLOT: &str = "back";
+
 /// Ячейка пояса (§12.660).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BeltCell {
@@ -131,7 +134,7 @@ impl Belt {
         kit: Option<&Kit>,
     ) -> Belt {
         let mut belt: Vec<BeltCell> = (0..cells)
-            .map(|k| match kit.and_then(|kit| kit.0.get(k)) {
+            .map(|k| match kit.and_then(|kit| kit.belt.get(k)) {
                 Some(&(item, n)) if n > 0 => BeltCell::Kit(item, n),
                 _ => BeltCell::Empty,
             })
@@ -602,7 +605,9 @@ fn lacking_cats<'a>(
                         .into_iter()
                         .map(|i| (i, 0))
                         .collect();
-                missing.extend(kit_missing(items, techs, kit, pack));
+                // В рюкзак кладут, когда он уже за спиной (§12.665).
+                let room = items.bag_room(gear.into_iter().flat_map(|g| g.items()));
+                missing.extend(kit_missing(items, techs, kit, pack, room));
                 (!missing.is_empty()).then_some(Naked {
                     id: id.0.as_str(),
                     cat,
@@ -730,16 +735,17 @@ fn nearest_gear(
     Some((job, path))
 }
 
-/// Почему предмет нельзя положить в ячейку пояса — тегом (§12.499), идиома
+/// Почему предмет нельзя положить в ячейку пояса или, при `bag`, в рюкзак — тегом (§12.499), идиома
 /// `outfit_gate`. Одно выражение на фасад (`Sim::set_kit`) и снимок
 /// (`PackSnap::gates`):
 ///
 /// * `unseen` — вещь ни разу не бывала на базе (§12.131);
-/// * `pack` — на пояс не кладётся (`pack` у предмета ноль);
+/// * `pack` — это не припасы (`pack` у предмета ноль);
+/// * `bulky` — на пояс не повесить, только в рюкзак (§12.665);
 /// * `away` — кота нет на базе: ушедший отряд заморожен (§12.22);
 /// * `unknown` — база вещь не поняла (§12.114).
 ///
-/// Отлучка не перекрывает первых двух: по ним вид прячет то, чего на поясе не носят и чего
+/// Отлучка не перекрывает первых трёх: по ним вид прячет то, чего на поясе не носят и чего
 /// игрок ещё не видел (§12.131), а у кота в поле список назвал бы всё подряд.
 ///
 /// Очистка ячейки спрашивает только отлучку (довод §12.93).
@@ -750,9 +756,13 @@ pub(crate) fn kit_gate(
     item: usize,
     on: bool,
     away: bool,
+    bag: bool,
 ) -> &'static str {
     if on && items.pack_of(item) <= 0 {
         return "pack";
+    }
+    if on && !bag && items.bulky(item) {
+        return "bulky";
     }
     if on && !seen.saw(item) {
         return "unseen";
@@ -769,30 +779,26 @@ pub(crate) fn kit_gate(
     ""
 }
 
-/// Чего не хватает в рюкзаке до приписки (§12.499): `(предмет, сколько)` по
-/// возрастанию предмета. Одно выражение на раздатчик и на снимок.
+/// Чего из припасов не хватает до приписки (§12.499): `(предмет, сколько)` по
+/// возрастанию предмета; `room` — мест в рюкзаке (`ItemRules::bag_room`). Одно выражение на раздатчик и на снимок.
 pub(crate) fn kit_missing(
     items: &ItemRules,
     techs: &Techs,
     kit: Option<&Kit>,
     pack: Option<&Pack>,
+    room: i32,
 ) -> Vec<(usize, i32)> {
     let Some(kit) = kit else {
         return Vec::new();
     };
-    let mut wanted: Vec<usize> = kit
-        .0
-        .iter()
-        .filter(|&&(_, n)| n > 0)
-        .map(|&(i, _)| i)
-        .collect();
+    let mut wanted: Vec<usize> = kit.cells(room).map(|c| c.0).collect();
     wanted.sort_unstable();
     wanted.dedup();
     wanted
         .into_iter()
         .filter(|&i| items.understood(i, techs))
         .filter_map(|i| {
-            let short = kit.want(i) - pack.map_or(0, |p| p.has(i));
+            let short = kit.want(i, room) - pack.map_or(0, |p| p.has(i));
             (short > 0).then_some((i, short))
         })
         .collect()

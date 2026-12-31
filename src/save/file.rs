@@ -252,9 +252,12 @@ pub(crate) struct EntityDto {
     /// Приписка снаряжения (§12.268).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outfit: Option<Vec<usize>>,
-    /// Приписка рюкзака и его содержимое (§12.499); `FORMAT` 62.
+    /// Приписка пояса и припасы при коте (§12.499); `FORMAT` 62.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) kit: Option<Vec<(usize, i32)>>,
+    /// Приписка рюкзака (§12.665). Нет поля — рюкзак без припасов.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bag: Option<Vec<(usize, i32)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pack: Option<Vec<(usize, i32)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

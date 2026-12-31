@@ -883,6 +883,7 @@ impl Sim {
                 // Рюкзака тоже нет (§12.499): ячейки и свойства ставит
                 // `set_pack_rules`.
                 pack: 0,
+                bulky: false,
                 patch: 0,
                 camp: 0,
                 wake: 0,

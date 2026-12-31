@@ -271,7 +271,13 @@ fn the_shipped_ruleset_loads() {
     let paws = Carry(sim.carry_max_of("excellent"));
     let items = sim.world.resource::<ItemRules>();
     let suit = Gear(vec![suit]);
-    let load = |carry: &Carry, gear| items.load_of(Some(carry), gear);
+    let load = |carry: &Carry, gear| {
+        items.load_of(Bearer {
+            carry: Some(carry),
+            gear,
+            ..Default::default()
+        })
+    };
     assert_eq!(
         (load(&paws, None), load(&paws, Some(&suit))),
         (Some(4), Some(8))
@@ -539,7 +545,11 @@ fn a_backpack_adds_to_the_suit() {
     let cat = live.entity_of("excellent");
     let load = |live: &Sim, gear: Vec<usize>| {
         let items = live.world.resource::<ItemRules>();
-        items.load_of(live.world.get::<Carry>(cat), Some(&Gear(gear)))
+        items.load_of(Bearer {
+            carry: live.world.get(cat),
+            gear: Some(&Gear(gear)),
+            ..Default::default()
+        })
     };
     assert_eq!(load(&live, vec![bag]), Some(7));
     assert_eq!(load(&live, vec![suit, bag]), Some(11));
@@ -565,7 +575,14 @@ fn a_big_backpack_trades_force_for_room() {
     let items = live.world.resource::<ItemRules>().clone();
     let carry = live.world.get::<Carry>(cat);
     let gear = Gear(vec![big]);
-    assert_eq!(items.load_of(carry, Some(&gear)), Some(10));
+    assert_eq!(
+        items.load_of(Bearer {
+            carry,
+            gear: Some(&gear),
+            ..Default::default()
+        }),
+        Some(10)
+    );
     assert_eq!(items.force_of_gear(Some(&gear)), -1);
 
     live.put_item(4, 3, small, 1);

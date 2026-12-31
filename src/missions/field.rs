@@ -197,16 +197,24 @@ pub(crate) fn field_step(
 ) -> FieldStep {
     // Шаг по гексу со срезом троп (§12.514): «Знание троп» знает кот отряда,
     // и по тропам идёт весь отряд — снаружи так же, как с базы (`travel`).
-    let cut = crew_traits(
+    let ate = use_packs(&ctx, cats, crew);
+    let traits = crew_traits(
         ctx.items,
         ctx.perks,
-        cats.iter()
-            .filter_map(|&e| crew.get(e).ok())
-            .map(|(.., gear, _, _, _, (perks, _, _, carry))| (perks, gear, carry)),
-    )
-    .road_cut;
-    let pace = hex_len(ctx.rules.step(), cut);
-    use_packs(&ctx, cats, crew);
+        cats.iter().filter_map(|&e| crew.get(e).ok()).map(
+            |(.., gear, _, _, _, (perks, _, pack, (carry, kit)))| {
+                (perks, (carry, gear, kit, pack, true).into())
+            },
+        ),
+    );
+    let pace = hex_len(ctx.rules.step(), traits.road_cut);
+    // Съеденное из рюкзака освободило место (§12.665): ноша растёт, даже если работа уже
+    // идёт. Взятое на этом заказе в неё входит, взятое раньше — нет.
+    if ate {
+        let had = |l: &[(usize, i32)]| l.iter().map(|c| c.1).sum::<i32>();
+        let before = had(&field.carried) - had(&mission.got);
+        mission.load = traits.load.map(|l| (l - before).max(0));
+    }
     if ctx.needs.max > 0 && !field.camp {
         field.camp = camp_is_due(&ctx, cats, crew);
     }
@@ -241,11 +249,13 @@ pub(crate) fn field_step(
     FieldStep::Go(field)
 }
 
-/// Рюкзаки отряда — первым делом тика (§12.499): поел и перевязался до платы.
-fn use_packs(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) {
+/// Припасы отряда — первым делом тика (§12.499): поел и перевязался до платы. Ответ —
+/// потрачено ли что-нибудь.
+fn use_packs(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) -> bool {
+    let mut ate = false;
     for &cat_e in cats {
         if let Ok((.., health, _, _, (_, fed, Some(mut pack), _))) = crew.get_mut(cat_e) {
-            use_pack(
+            ate |= use_pack(
                 ctx.items,
                 ctx.food,
                 ctx.hurts,
@@ -255,6 +265,7 @@ fn use_packs(ctx: &FieldCtx, cats: &[Entity], crew: &mut CrewQuery) {
             );
         }
     }
+    ate
 }
 
 /// Снять с кота бодрость за тик снаружи — одно место на ходьбу, стояние,

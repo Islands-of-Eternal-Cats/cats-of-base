@@ -41,7 +41,7 @@
             "record": {
                 "joined": 1, "raids": [[2, 3]], "wounds": 4, "captures": 5, "schooled": [6]
             },
-            "perks": ["p"], "gear": [1], "outfit": [2], "kit": [[3, 1]], "pack": [[4, 2]],
+            "perks": ["p"], "gear": [1], "outfit": [2], "kit": [[3, 1]], "bag": [[4, 1]], "pack": [[4, 2]],
             "carrying": [5, 3],
             "order": [1, 1, 12],
             "posted": [8, 9],

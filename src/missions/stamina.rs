@@ -334,7 +334,7 @@ pub(crate) fn stamina_of(
 
 /// Потратить рюкзак по порогам (§12.499): голодный съедает паёк, выбывающий
 /// по ранам — аптечку. По штуке за тик, первой по палитре. Одно место на всё
-/// поле; запас хода считает его `stamina_of`.
+/// поле; запас хода считает его `stamina_of`. Ответ — потрачено ли что-нибудь.
 pub(crate) fn use_pack(
     items: &ItemRules,
     food: &FoodRules,
@@ -342,7 +342,8 @@ pub(crate) fn use_pack(
     pack: &mut Pack,
     fed: Option<&mut Fed>,
     health: Option<&mut Health>,
-) {
+) -> bool {
+    let mut spent = false;
     if let Some(fed) = fed
         && food.max > 0
         && fed.0 < food.hungry
@@ -350,6 +351,7 @@ pub(crate) fn use_pack(
     {
         fed.0 = (fed.0 + items.meal_of(item)).min(food.max);
         pack.take(item, 1);
+        spent = true;
     }
     if let Some(health) = health
         && hurts.max > 0
@@ -358,5 +360,7 @@ pub(crate) fn use_pack(
     {
         health.0 = (health.0 + items.patch_of(item)).min(hurts.max);
         pack.take(item, 1);
+        spent = true;
     }
+    spent
 }

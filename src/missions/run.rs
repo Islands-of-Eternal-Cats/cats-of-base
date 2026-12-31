@@ -55,8 +55,8 @@ pub(crate) type CrewQuery<'w, 's> = Query<
             Option<&'static Perks>,
             Option<&'static mut Fed>,
             Option<&'static mut Pack>,
-            // Лапы (§12.650): сколько отряд унесёт.
-            Option<&'static Carry>,
+            // Лапы и приписка припасов (§12.650, §12.665): сколько отряд унесёт.
+            (Option<&'static Carry>, Option<&'static Kit>),
         ),
     ),
 >;

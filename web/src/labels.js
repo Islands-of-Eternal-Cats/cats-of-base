@@ -204,6 +204,8 @@ export function loadPlaces(e) {
       list,
       n: sum(list),
       max,
+      // Все места отведены под припасы (§12.665).
+      full: max <= 0,
     })),
   ];
 }
@@ -215,6 +217,7 @@ export function loadPlaces(e) {
 // сказала бы ничего, а лом при этом числится «валяющимся» в шапке.
 export function pawsLine(e) {
   return loadPlaces(e)
+    .filter((p) => !p.full)
     .map(({ label, list, n, max }) => {
       const what = list.map(([i]) => esc(itemLabel(i))).join(", ");
       return `${label.toLowerCase()} ${n}${max > 0 ? `/${max}` : ""}${what ? ` ${what}` : ""}`;

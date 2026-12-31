@@ -130,14 +130,7 @@ pub(crate) fn assign_tidy(
     items: Res<ItemRules>,
     mut commands: Commands,
     marks: Query<(Entity, &Position), With<ToStore>>,
-    going: Query<(
-        &UnitId,
-        &Haul,
-        Option<&Carrying>,
-        Option<&Carry>,
-        Option<&Gear>,
-        Option<&Path>,
-    )>,
+    going: Query<(&UnitId, &Haul, Option<&Carrying>, Bears, Option<&Path>)>,
     stacks: Query<(Entity, &Position, &Stack)>,
     sites: Query<&Blueprint>,
     free_cats: FreeCats,
@@ -152,16 +145,14 @@ pub(crate) fn assign_tidy(
     // Порядок — по `id`: обход ECS решал бы, кому досталось последнее место (§11).
     let mut going: Vec<Tidier> = going
         .iter()
-        .map(|(id, haul, load, carry, gear, path)| {
-            (id, haul, load, items.load_of(carry, gear), path)
-        })
+        .map(|(id, haul, load, who, path)| (id, haul, load, items.load_of(who), path))
         .collect();
     going.sort_unstable_by_key(|&(id, ..)| id.0.as_str());
     let mut booked = book_going(map, tiles, &bins, stock.clone(), &going);
 
-    let cats = free_cats.iter().map(|(e, id, p, load, carry, gear)| {
-        (e, id, p, (load, items.load_of(carry, gear), (p.x, p.y)))
-    });
+    let cats = free_cats
+        .iter()
+        .map(|(e, id, p, load, who)| (e, id, p, (load, items.load_of(who), (p.x, p.y))));
     let (loaded, mut empty): (Vec<_>, Vec<_>) = idle_by_id(map, tiles, cats)
         .into_iter()
         .partition(|cat| cat.extra.0.is_some());

@@ -114,7 +114,7 @@ pub(crate) fn work_hauls(
         &Haul,
         Option<&Carrying>,
         Option<&Path>,
-        (Option<&Carry>, Option<&Gear>),
+        Bears,
         &UnitId,
     )>,
     mut blueprints: Query<&mut Blueprint>,
@@ -175,13 +175,13 @@ pub(crate) fn work_hauls(
         stacks,
         things,
     };
-    for (cat, pos, haul, load, path, (carry, gear), _) in queue {
+    for (cat, pos, haul, load, path, who, _) in queue {
         let me = Porter {
             cat,
             at: (pos.x, pos.y),
             haul,
             load,
-            cap: items.load_of(carry, gear),
+            cap: items.load_of(who),
             walking: path.is_some(),
         };
         let busy = match haul.to {
