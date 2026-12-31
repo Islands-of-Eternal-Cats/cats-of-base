@@ -420,11 +420,12 @@ export function syncRaidMap() {
   });
 
   // Куда группы ездят сами (§12.294, §12.673): участки их обязанностей, и пока
-  // группа в поле — тоже. Жила и очаг своего участка не имеют и не метятся.
+  // группа в поле — тоже. Жила и очаг своего участка не имеют и не метятся. Места, где
+  // брать пока нечего, не метим (§12.678): туда никто не поедет, и участок гаснет.
   const ruled = new Map();
   for (const r of rulesOf()) {
     for (const { def } of r.duties) {
-      if (def === SCOUT) continue;
+      if (def === SCOUT || !shownRaid(def)) continue;
       const site = siteIndexOf(targetId(meta.missions[def], "site"));
       if (site == null || site < 0) continue;
       if (!ruled.has(site)) ruled.set(site, []);
