@@ -161,14 +161,14 @@ export function tripFold(m) {
 // на плашку, полоску и портреты на карте.
 export const tripOn = (m) => leadTrip() === m;
 
-// Группы, у которых кто-то дома: ключ её шапки и сила тех, кто на базе.
+// Группы, у которых кто-то дома: ключ её шапки, кто на базе и их сила.
 export function homeGroups() {
   const cats = lastSnap?.entities ?? [];
   return nodes.flatMap((n) => {
     const raid = missionsOut.find((m) => missionHolds(m, n.x, n.y));
     if (!raid)
       return n.crew.length
-        ? [{ n, key: `${n.x},${n.y}`, force: n.force ?? 0 }]
+        ? [{ n, key: `${n.x},${n.y}`, force: n.force ?? 0, cats: n.crew }]
         : [];
     const home = cats.filter(
       (e) =>
@@ -176,7 +176,7 @@ export function homeGroups() {
     );
     if (!home.length) return [];
     const force = home.reduce((a, e) => a + (e.raid.force ?? 0), 0);
-    return [{ n, key: `home${n.x},${n.y}`, force }];
+    return [{ n, key: `home${n.x},${n.y}`, force, cats: home.map((e) => e.id) }];
   });
 }
 
@@ -234,6 +234,27 @@ function railCats() {
   );
 }
 
+// Группа в полоске: клик выбирает, «+» прибавляет, «»» открывает состав (§12.652).
+function railGroupHtml({ n, key, force, cats }) {
+  const mark = groupMark(n);
+  const open = rosterView?.key === key;
+  const hint = mark && ` · Shift — ${mark === "+" ? "добавить" : "убрать"}`;
+  const names = cats.map(
+    (id) => id + (wounded.has(id) ? " (ранен)" : crewStay.has(id) ? " (дома)" : ""),
+  );
+  const look = open ? "Убрать состав с карты" : "Показать состав";
+  return (
+    `<button class="rail-btn${groupPicked(n) ? " on" : ""}${open ? " open" : ""}"` +
+    ` data-key="rail-${key}" data-rail="group" data-at="${key}"` +
+    ` data-tip="${esc(`${n.name}${hint}\n${names.join(", ")}`)}">${force}` +
+    (mark
+      ? `<span class="rail-mark rail-add" data-tip="${esc(`${n.name}. ${markTip(mark)}`)}">${mark}</span>`
+      : "") +
+    `<span class="rail-mark rail-open" data-tip="${esc(`${n.name}. ${look}`)}">${open ? "«" : "»"}</span>` +
+    "</button>"
+  );
+}
+
 // Полоска вместо списка: сила отрядов в деле и групп дома.
 function syncRail() {
   const off = listOff();
@@ -252,22 +273,7 @@ function syncRail() {
         );
       })
       .join("") +
-    homeGroups()
-      .map(
-        ({ n, key, force }) => {
-          const mark = groupMark(n);
-          const hint = mark && ` · Shift — ${mark === "+" ? "добавить" : "убрать"}`;
-          return (
-            `<button class="rail-btn${groupPicked(n) ? " on" : ""}${rosterView?.key === key ? " open" : ""}"` +
-            ` data-key="rail-${key}" data-rail="group" data-at="${key}" data-tip="${esc(n.name + hint)}">${force}` +
-            (mark
-              ? `<span class="rail-add" data-tip="${esc(`${n.name}. ${markTip(mark)}`)}">${mark}</span>`
-              : "") +
-            "</button>"
-          );
-        },
-      )
-      .join("") +
+    homeGroups().map(railGroupHtml).join("") +
     railCats();
   if (raidUi.railHtml === html) return;
   raidUi.railHtml = html;
@@ -955,12 +961,9 @@ function rosterCut(groups, only) {
   if (!only) return groups;
   if (only.k === "none") return [];
   if (only.k === "home") return groups.filter((g) => !g.out && !g.section);
-  // Открыта одна из выбранных — видны все выбранные (§12.652).
-  const keyOf = (s) => s.foldKey ?? `${s.x},${s.y}`;
-  const all = groups.some((g) => g.sel?.on && keyOf(g.sel) === only.key);
   let mine = false;
   return groups.filter((g) => {
-    if (g.sel) mine = keyOf(g.sel) === only.key || (all && !!g.sel.on);
+    if (g.sel) mine = (g.sel.foldKey ?? `${g.sel.x},${g.sel.y}`) === only.key;
     else if (!g.inner) mine = false;
     return mine;
   });

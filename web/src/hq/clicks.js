@@ -27,8 +27,6 @@ import {
   crewEditRow,
   crewOut,
   focusOnJoin,
-  groupAlone,
-  groupPicked,
   joinedCells,
   pickGroup,
   pickLead,
@@ -289,16 +287,11 @@ function initHeads() {
   onPanelClick(raidWinEl, ".squad-add", (b) => {
     const n = nodeAt(Number(b.dataset.x), Number(b.dataset.y));
     hideLiveTip();
-    if (!n) return;
-    pickGroup(n, true);
-    followView();
+    if (n) pickGroup(n, true);
   });
   onPanelClick(raidWinEl, ".squad-sel", (b, e) => {
     const [x, y] = [Number(b.dataset.x), Number(b.dataset.y)];
-    if (b.dataset.rest) {
-      pickRest(x, y, e.shiftKey);
-      return followView();
-    }
+    if (b.dataset.rest) return pickRest(x, y, e.shiftKey);
     // Плашка отряда в деле показывает его место на карте (§12.556) — и у того,
     // кого не выбрать: на автоповторе или ушедшего без стола.
     if (b.classList.contains("away")) {
@@ -309,7 +302,6 @@ function initHeads() {
       if (m) return pickTrip(m);
     }
     pickSquad(x, y, e.shiftKey);
-    followView();
   });
   // «×» карточки: снять выбор места, а нет его — отряда, чья карточка открыта.
   onPanelClick(raidWinEl, ".card-x", () => {
@@ -356,7 +348,7 @@ function initFolds() {
       localStorage.setItem("sp-hq-list", "1");
       setRosterView(null);
       renderRaidWindow();
-    } else railGroup(at, e.shiftKey || !!e.target.closest(".rail-add"));
+    } else railGroup(at, e);
   });
   onPanelClick(raidWinEl, ".squad-fold", (b) => {
     const key = b.dataset.fold;
@@ -375,27 +367,19 @@ function initFolds() {
   });
 }
 
-// Клик по группе в полоске (§12.652): выбирает её и открывает состав. Выбрана, но
-// состав закрыт — только открывает: иначе первый клик снял бы выбор вслепую.
-function railGroup(key, add) {
+// Клик по группе в полоске (§12.652) только выбирает её: карта остаётся открытой.
+// Состав открывает и закрывает «»» в углу кнопки, выбора он не трогает; открытый
+// идёт за кликом.
+function railGroup(key, e) {
   const g = homeGroups().find((o) => o.key === key);
   if (!g) return;
-  const open = rosterView?.key === key;
-  if (add || open || !groupAlone(g.n)) pickGroup(g.n, add);
-  const on = groupPicked(g.n);
-  // Не выбирается (автовылазка, все заняты) — состав всё равно показываем.
-  if (on || (!add && !open)) setRosterView({ k: "group", key });
-  else followView(key);
-  renderRaidWindow();
-}
-
-// Группу убрали из выбора — состав рядом с полоской показывает оставшихся.
-function followView(gone = rosterView?.key) {
-  if (rosterView?.k !== "group" || rosterView.key !== gone) return;
-  const groups = homeGroups();
-  if (groups.some((g) => g.key === gone && groupPicked(g.n))) return;
-  const next = groups.find((g) => groupPicked(g.n));
-  setRosterView(next ? { k: "group", key: next.key } : null);
+  const open = rosterView?.k === "group";
+  if (e.target.closest(".rail-open"))
+    setRosterView(open && rosterView.key === key ? null : { k: "group", key });
+  else {
+    if (open) setRosterView({ k: "group", key });
+    pickGroup(g.n, e.shiftKey || !!e.target.closest(".rail-add"));
+  }
   renderRaidWindow();
 }
 

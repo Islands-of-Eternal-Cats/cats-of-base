@@ -145,10 +145,9 @@
 .rail-btn.cats {
   font-size: 15px;
 }
-/* Угол кнопки, наполовину в поле полоски: число силы не закрывает. */
-.rail-add {
+/* Углы кнопки, наполовину в поле полоски: число силы не закрывают. */
+.rail-mark {
   position: absolute;
-  top: -4px;
   right: -7px;
   display: none;
   place-items: center;
@@ -161,10 +160,16 @@
   font-size: 14px;
   line-height: 1;
 }
-.rail-btn:hover .rail-add {
+.rail-add {
+  top: -4px;
+}
+.rail-open {
+  bottom: -4px;
+}
+.rail-btn:hover .rail-mark {
   display: grid;
 }
-.rail-add:hover {
+.rail-mark:hover {
   background: var(--gold);
   color: #11141c;
 }
