@@ -10,7 +10,7 @@ import {
 import { lastSnap, meta, missionsOut, wounded } from "../state.js";
 import { crewBox, crewField, skillChip } from "../ui/crew.js";
 import { portraitHtml } from "../ui/portrait.js";
-import { esc } from "../ui/text.js";
+import { esc, signed } from "../ui/text.js";
 import { gearSlots, roleSlot } from "../windows/slots.js";
 import { catFacts, crewEditButton } from "./roster.js";
 import { squadPicked } from "./pick.js";
@@ -436,7 +436,7 @@ function forceWhy(e) {
   const gear = e.raid.gear ?? 0;
   const adds = [
     ...(skill > 0 ? [`опыт вылазок +${skill}`] : []),
-    ...(gear > 0 ? [`снаряжение +${gear}`] : []),
+    ...(gear ? [`снаряжение ${signed(gear)}`] : []),
   ];
   return (
     `Сила ${e.raid.force ?? 0}: ` +

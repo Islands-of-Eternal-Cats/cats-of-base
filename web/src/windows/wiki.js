@@ -26,7 +26,7 @@ import {
   tileActions,
   tileEverBuilt,
 } from "../labels.js";
-import { esc, plural, spanText } from "../ui/text.js";
+import { esc, plural, signed, spanText } from "../ui/text.js";
 import { costChips, itemGlyph, tileGlyphHtml } from "../ui/glyph.js";
 import { opensOf } from "./science.js";
 import { placeKindOf } from "../hq/places.js";
@@ -239,6 +239,7 @@ function wikiFacts(key) {
     add("Годен", uses.join(" · "));
     if (entry.pockets > 0)
       add(entry.slot === "back" ? "Вмещает" : "Карманы", `ещё ${plural(entry.pockets, "вещь", "вещи", "вещей")} за ходку`);
+    if (entry.force) add("Сила", signed(entry.force));
     // Состояние штуки (§12.317): сколько выходов у новой вещи и на сколько
     // лечений хватает аптечки — спрошено у рулсета, а не переписано в текст.
     if (entry.wear > 0)

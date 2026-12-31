@@ -81,6 +81,8 @@ export function wornLook(gear) {
   return {
     suit: items.some(dress),
     pack: back === undefined ? null : itemColor(back),
+    // Вместительный рюкзак и на карте крупнее (§12.664).
+    bulk: Math.min(1.5, 0.75 + (meta?.items?.[back]?.pockets ?? 0) / 12),
     belt: items.filter((it) => !dress(it) && it.slot !== "back").map((it) => it.color ?? "#8fd6d0"),
   };
 }
@@ -174,11 +176,17 @@ export function drawCat(
   // Рюкзак (§12.663) — за корпусом: сбоку видно, как он выступает за спину, со спины он
   // рисуется поверх (см. ниже).
   const pack = worn?.pack ?? null;
+  const bulk = worn?.bulk ?? 1;
   if (pack !== null && !back) {
-    g.roundRect(-r * 1.72, -r * 0.78, r * 1.2, r * 1.3, r * 0.3).fill(dark);
-    g.roundRect(-r * 1.6, -r * 0.66, r * 1.1, r * 1.06, r * 0.22).fill(pack);
-    g.roundRect(-r * 1.6, -r * 0.66, r * 1.1, r * 0.4, r * 0.2).fill(shade(pack, 0.18));
-    g.rect(-r * 1.6, -r * 0.28, r * 1.1, r * 0.1).fill(shade(pack, -0.4));
+    // Растёт вверх и назад: низ и спина на месте.
+    const h = r * 1.06 * bulk;
+    const w = r * (1.1 * bulk);
+    const x = -r * 0.5 - w;
+    const y = r * 0.4 - h;
+    g.roundRect(x - r * 0.12, y - r * 0.12, w + r * 0.24, h + r * 0.24, r * 0.3).fill(dark);
+    g.roundRect(x, y, w, h, r * 0.22).fill(pack);
+    g.roundRect(x, y, w, h * 0.38, r * 0.2).fill(shade(pack, 0.18));
+    g.rect(x, y + h * 0.36, w, r * 0.1).fill(shade(pack, -0.4));
   }
 
   // Ноги и ботинки. Обводка — тёмная копия шире фигуры (см. корпус).
@@ -268,9 +276,11 @@ export function drawCat(
       g.rect(-r * 0.75, r * 0.3, r * 1.5, r * 0.12).fill(0x5a4a2a);
   }
   if (pack !== null && back) {
-    g.roundRect(-r * 0.6, -r * 0.6, r * 1.2, r * 0.98, r * 0.24).fill(dark);
-    g.roundRect(-r * 0.52, -r * 0.52, r * 1.04, r * 0.82, r * 0.18).fill(pack);
-    g.rect(-r * 0.52, -r * 0.2, r * 1.04, r * 0.09).fill(shade(pack, -0.35));
+    const w = r * 1.04 * bulk;
+    const h = r * 0.82 * bulk;
+    g.roundRect(-w / 2 - r * 0.08, r * 0.22 - h, w + r * 0.16, h + r * 0.16, r * 0.24).fill(dark);
+    g.roundRect(-w / 2, r * 0.3 - h, w, h, r * 0.18).fill(pack);
+    g.rect(-w / 2, -r * 0.2, w, r * 0.09).fill(shade(pack, -0.35));
     g.roundRect(-r * 0.25, -r * 0.04, r * 0.5, r * 0.26, 1.5).fill(shade(pack, -0.2));
   } else if (pack !== null) {
     // Лямка на груди: рюкзак виден и под разгрузкой комбинезона.

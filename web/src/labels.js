@@ -2,7 +2,7 @@
 // чтение `meta` и снимка — ни узлов, ни команд.
 
 import { autoOpen, lastSnap, meta, nodes, stock } from "./state.js";
-import { esc, plural } from "./ui/text.js";
+import { esc, plural, signed } from "./ui/text.js";
 import { mapCells } from "./state.js";
 
 // Есть ли на базе рация, за которой дежурить есть зачем (§12.285): радист
@@ -188,7 +188,7 @@ export function gearLine(e) {
     0,
   );
   return gear.length
-    ? `надето: ${gear.map((i) => esc(itemLabel(i))).join(" · ")} (+${force} к силе)`
+    ? `надето: ${gear.map((i) => esc(itemLabel(i))).join(" · ")} (${signed(force)} к силе)`
     : "не экипирован";
 }
 

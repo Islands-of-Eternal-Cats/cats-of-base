@@ -554,6 +554,41 @@ fn a_backpack_adds_to_the_suit() {
     assert!(worn.contains(&suit) && worn.contains(&bag), "{worn:?}");
 }
 
+/// Большой рюкзак (§12.664): вдвое больше места, минус к силе. Надевается вместо
+/// малого, и сила не уходит ниже нуля — на месте без опасности такой кот берёт всё.
+#[test]
+fn a_big_backpack_trades_force_for_room() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    let small = live.item_index("knapsack").expect("малый");
+    let big = live.item_index("backpack").expect("большой");
+    let cat = live.entity_of("excellent");
+    let items = live.world.resource::<ItemRules>().clone();
+    let carry = live.world.get::<Carry>(cat);
+    let gear = Gear(vec![big]);
+    assert_eq!(items.load_of(carry, Some(&gear)), Some(10));
+    assert_eq!(items.force_of_gear(Some(&gear)), -1);
+
+    live.put_item(4, 3, small, 1);
+    live.put_item(4, 3, big, 1);
+    live.tick();
+    assert!(live.set_outfit("excellent", small, true));
+    live.tick_n(300);
+    assert!(live.set_outfit("excellent", big, true));
+    live.tick_n(300);
+    assert_eq!(live.gear_of("excellent"), vec![big]);
+    assert_eq!(live.item_total(small), 1, "малый остался на базе");
+
+    let (mut sim, def) = dump();
+    let bag = 3;
+    sim.set_pockets(bag, 6);
+    sim.set_force(bag, -1);
+    let cat = sim.entity_of("a");
+    sim.world.entity_mut(cat).insert(Gear(vec![bag]));
+    assert!(sim.launch(def, cats(&["a"])));
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 10, "сила ноль, а ноша полная");
+}
+
 /// Провал сжигает комбинезон, но не рюкзак: вещь без износа — навсегда (§12.663).
 #[test]
 fn a_backpack_outlives_a_failed_raid() {
