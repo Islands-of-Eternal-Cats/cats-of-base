@@ -389,14 +389,16 @@ impl Sim {
             .all(|l| left.contains(&(l.0, l.1 * rule.reserve)));
         let reserves = self.world.resource::<Reserves>();
         let age = reserves.0.get(&at.0).map_or(0, |r| r.age);
+        let count = |rows: &[(usize, i32)]| rows.iter().map(|r| r.1).sum::<i32>();
+        let claimed = count(&left) - count(&self.raid_claims(at, rule, None).rest);
         Some(ReserveSnap {
-            portion: self.raid_portion(at, rule),
             share: (now * 100 / whole.max(1)).max(i32::from(now > 0)),
             next: match !topped {
                 true => rule.regrows.saturating_sub(age),
                 false => 0,
             },
             left,
+            claimed,
         })
     }
 

@@ -54,6 +54,22 @@ fn squads_share_one_reserve_and_never_exceed_it() {
     assert_eq!(sim.item_total(0), 40, "две ходки по двадцать, не больше");
 }
 
+/// Карточка говорит, сколько из лежащего уже обещано (§12.657): отряд собрал
+/// половину своих двадцати — вторая половина ещё лежит, но не ничья.
+#[test]
+fn the_card_tells_what_is_promised_to_a_working_squad() {
+    let (mut sim, near) = quarry(2, 0, 10);
+    let card = |sim: &mut Sim| sim.raid_gates(near).reserve.expect("запас");
+    assert_eq!(card(&mut sim).left, vec![(0, 30)]);
+    assert_eq!(card(&mut sim).claimed, 10);
+    assert!(sim.field_home(GATE.0, GATE.1));
+    assert_eq!(
+        card(&mut sim).claimed,
+        0,
+        "отозванный больше ничего не ждёт"
+    );
+}
+
 /// Вычищенное место исчезает: заказа нет ни в снимке, ни у заявки.
 #[test]
 fn a_cleared_place_is_gone_for_good() {

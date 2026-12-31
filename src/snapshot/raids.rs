@@ -80,10 +80,11 @@ pub(crate) struct RaidSnap {
 /// Сколько ещё лежит на месте (§12.546).
 #[derive(Serialize, Default)]
 pub(crate) struct ReserveSnap {
-    /// Порция следующего выхода при полной доле — до приборов отряда.
-    pub(crate) portion: Vec<(usize, i32)>,
     /// Что ещё лежит, по предметам.
     pub(crate) left: Vec<(usize, i32)>,
+    /// Сколько штук из `left` уже обещано отрядам, которые место разбирают
+    /// или к нему идут (§12.564).
+    pub(crate) claimed: i32,
     /// Осталось от полного запаса, в процентах по штукам, без образцов
     /// (`Reserves::lying`); пока хоть что-то лежит — не меньше одного.
     pub(crate) share: i32,

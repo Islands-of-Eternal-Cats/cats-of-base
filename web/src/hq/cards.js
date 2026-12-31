@@ -245,24 +245,17 @@ export function fieldPlan(fm, i) {
   );
 }
 
-// Чего нет на экране карточки, но знать полезно, — подсказкой у добычи: остаток
-// места (§12.546), можно ли бросить на полпути, что изменит приписанное.
-function lootTip(def, i, node, live, spot) {
-  const items = meta?.items ?? [];
+// Чего нет на экране карточки, но знать полезно, — подсказкой у добычи: можно ли
+// бросить на полпути, что изменит приписанное.
+function lootTip(def, i, node, live) {
   const list = (rows) =>
     rows.map(([k, n]) => `${itemLabel(k)} ${n}`).join(", ");
-  const r = reserveAt(i, spot);
-  const left = (r?.left ?? []).filter(
-    ([k, n]) => n > 0 && (!items[k]?.collected || stock[k]?.seen),
-  );
   const o = node?.orders?.[i];
   const now = new Map(o?.cast.loot ?? []);
   const next = live
     ? (o?.loot_next ?? []).filter(([k, n]) => (now.get(k) ?? 0) !== n)
     : [];
   return [
-    left.length ? `на месте ещё ${list(left)}` : "",
-    r?.next > 0 ? `наберётся ещё ходка через ${spanText(r.next)}` : "",
     def.partial ? "можно бросить на полпути: добыча по отработанному" : "",
     next.length ? `наденут приписанное — станет: ${list(next)}` : "",
   ]
@@ -766,17 +759,14 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
   }
   // Убывающая добыча (§12.349): `loot` у заказа пуст, порцию этого выхода
   // называет ядро (`loot_for`) — числами `counts`.
-  // Место с запасом (§12.546) — полная порция следующего выхода из ядра; у
-  // идущей вылазки она уже своя (`counts`).
+  // С места с запасом (§12.546) сюда приходит только идущая вылазка, порция у неё
+  // своя (`counts`); до отправки его показывает `haulFacts`.
   const depleting = (def.yields ?? []).length || (def.floor ?? []).length;
   const reserve = reserveAt(i, t.spot);
-  // Ноша отряда меньше ходки или больше (§12.650) — порция у него своя.
-  const laden = !sent && t.load != null;
-  const named = reserve && !sent && !laden ? reserve.portion : counts;
   // Место идущей вылазки (§12.631) — по его ступени, её знает ядро.
   const all =
     depleting || reserve || (targetId(def, "place") && sent)
-      ? (named ?? [])
+      ? (counts ?? [])
           .filter(([, n]) => !reserve || n > 0)
           .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
       : def.loot instanceof Map
@@ -801,13 +791,7 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
     return i >= 0 && !!(stock[i] ?? {}).seen;
   };
   const plain = all.filter(([id]) => !collected(id));
-  const gathered = (
-    laden && !take?.samples
-      ? (reserve?.portion ?? [])
-          .filter(([, n]) => n > 0)
-          .map(([i, n]) => [(meta?.items ?? [])[i]?.id, n])
-      : all
-  ).filter(([id]) => collected(id));
+  const gathered = all.filter(([id]) => collected(id));
   // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
   const loot = costChips(new Map(plain.map(([id, n]) => [id, cut(n)])), !placeKindOf(def)?.look?.named);
   // Образцы — своей строкой (§12.264): ради них заказы и ходят в поле с
@@ -819,7 +803,6 @@ function missionLoot({ i, def, take, sent = false, ...t }) {
       .map(([id, n]) => [id, countOf(id, n), n])
       .filter(([, c]) => c > 0);
     const less = gathered.some(([id, n]) => countOf(id, n) < cut(n));
-    // По ноше берут столько, сколько унесут: сравнивать недобор не с чем.
     if (chips.length)
       gather1 =
         costChips(new Map(chips.map(([id, c]) => [id, c]))) +
@@ -881,20 +864,20 @@ function drainWarns(crew) {
 //   `stay` — сколько простоят на месте;
 //   `roadToll` — бодрость за дорогу; нет — цена решения уже принята;
 //   `toll`, `harm` — плата и раны по ноше отряда;
-//   `wait` — сколько ждать у прохода, `load` — сколько штук унесут (§12.650);
+//   `wait` — сколько ждать у прохода, `load` — сколько штук влезет (§12.650);
 //   `take`, `lootShare`, `lootTip`, `sent` — добыча (`missionLoot`), `reap` — какая
 //   её доля достанется;
 //   `standing`, `fame` — уже долей исхода.
 // `rest` — чем карточки и правда различаются: состав, кнопка, предупреждения.
 function taskCard(t, rest) {
   const { def, blank } = t;
-  const got = def ? missionLoot(t) : null;
+  const hauls = def ? reserveAt(t.i, t.spot) : null;
   return cardHtml({
     title: def ? orderTitle(t) : t.title,
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share))
+        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share), !!hauls && (!t.sent || t.work > 0))
         : "",
     facts: [
       def && strengthFact(t),
@@ -919,9 +902,7 @@ function taskCard(t, rest) {
         : []),
       ...(def
         ? [
-            ["Добыча", got.loot, [], t.lootTip],
-            loadFact(t),
-            ["Образцы", got.gather],
+            ...(hauls && !t.sent ? haulFacts(t, hauls) : lootFacts(t)),
             sidesFact(def, t.standing, t.fame),
           ]
         : []),
@@ -930,16 +911,56 @@ function taskCard(t, rest) {
   });
 }
 
-// Сколько отряд унесёт с места с запасом (§12.650); осталось там меньше — так и сказано.
-function loadFact({ blank, load, take, sent }) {
-  if (blank || sent || load == null) return null;
-  const got = (take?.loot ?? []).reduce((sum, [, n]) => sum + n, 0);
+function lootFacts(t) {
+  const got = missionLoot(t);
   return [
-    "Унесут",
-    `${Math.min(got, load)} шт.`,
-    [got < load ? `могли бы ${load}, но больше брать нечего` : ""],
-    "Несут все, кто пришёл, а не только работающие. В карманы комбинезона влезает ещё",
+    ["Добыча", got.loot, [], t.lootTip],
+    ["Образцы", got.gather],
   ];
+}
+
+// Место с запасом до отправки (§12.657): что унесёт этот отряд и что там лежит —
+// двумя строками с фишками в одном порядке. «Лежит» от выбора отряда не зависит.
+function haulFacts({ def, blank, failed, load, take, lootTip }, reserve) {
+  const items = meta?.items ?? [];
+  const known = ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples;
+  // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
+  const veiled = !placeKindOf(def)?.look?.named;
+  const some = (rows) => (rows ?? []).filter((r) => r[1] > 0 && known(r));
+  const chips = (rows) =>
+    costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), veiled);
+  const left = some(reserve.left);
+  const facts = [];
+  if (!blank) {
+    const mine = failed ? [] : some(take?.loot);
+    const got = mine.reduce((sum, [, n]) => sum + n, 0);
+    const all =
+      got > 0 && left.every(([k, n]) => mine.some(([m, c]) => m === k && c >= n));
+    facts.push([
+      "Унесут",
+      got ? chips(mine) : "ничего",
+      [
+        all && "заберут всё, что лежит",
+        // У одного предмета сумма повторила бы фишку.
+        mine.length > 1 && `${got} шт.`,
+        got && got < load && `влезло бы ещё ${load - got}`,
+        // Не достанется — причина словом (§12.53).
+        !take?.samples &&
+          left.some(([k]) => items[k]?.collected) &&
+          "образцы не возьмут: нет прибора сбора",
+      ],
+      lootTip,
+    ]);
+  }
+  facts.push([
+    "Лежит",
+    left.length ? chips(left) : "пусто",
+    [
+      reserve.claimed > 0 && `из них ${reserve.claimed} шт. уже обещано отрядам`,
+      reserve.next > 0 && `прибавится через ${spanText(reserve.next)}`,
+    ],
+  ]);
+  return facts;
 }
 
 // Справка о заказе — щелчком по названию: знака «i» в карточке нет (§12.556).
@@ -1104,7 +1125,7 @@ function raidCard(i, node) {
             load: cast.load,
           }),
       take,
-      lootTip: lootTip(def, i, node, !blank && !live && !hit, aim),
+      lootTip: lootTip(def, i, node, !blank && !live && !hit),
       standing: part((blank ? null : cast.standing) ?? def.standing ?? 0),
       fame: part(take?.fame ?? def.fame ?? 0),
     },

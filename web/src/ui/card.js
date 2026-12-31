@@ -95,11 +95,12 @@ export const cardWarn = (text, tip = "") =>
     ? `<div class="card-warn"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(text)}</div>`
     : "";
 
-export const verdictHtml = (failed, share) =>
+// `hauls` — место с запасом: силы хватает, а сколько там останется, скажет «Лежит».
+export const verdictHtml = (failed, share, hauls = false) =>
   failed
     ? '<div class="card-verdict bad">Провал</div>'
     : share >= 100
-      ? '<div class="card-verdict">Вся добыча</div>'
+      ? `<div class="card-verdict">${hauls ? "Справятся" : "Вся добыча"}</div>`
       : `<div class="card-verdict bad">${share} % добычи</div>`;
 
 // Бодрость и раны: дорогу и работу порознь называет подсказка. `toll` и `harm` —
