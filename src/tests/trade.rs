@@ -1119,22 +1119,58 @@ fn the_rule_ships_one_container_at_a_time() {
     assert_eq!(sim.deals_open(), 1, "второй сделке некуда лечь");
 }
 
-/// Второй пост — это второй контейнер, то есть **вдвое больше товара за то же
+/// Ещё один пост — ещё один контейнер, то есть **вдвое больше товара за то же
 /// время**. Ради этого предел и заведён: строить посты должно быть зачем.
+/// Последний свободный правило оставляет игроку (§12.655), поэтому постов три.
 #[test]
-fn a_second_post_doubles_what_the_rule_can_ship() {
+fn another_post_doubles_what_the_rule_can_ship() {
     let (mut sim, f) = sim_with_market();
     sim.set_lot(2, 25);
-    sim.force_tile(4, 1, 2); // второй пост
+    sim.force_tile(4, 1, 2);
+    sim.force_tile(2, 1, 2);
     sim.put_scrap(6, 1, 100);
 
     assert!(sim.set_sale(f, 0, 4));
-    sim.tick_n(2); // по сделке за тик: правило берёт по свободной ячейке
+    sim.tick_n(5); // по сделке за тик: правило берёт по свободной ячейке
     assert_eq!(
         sim.sales(),
         vec![(f, 0, 25), (f, 0, 25)],
-        "две ячейки — два контейнера",
+        "два контейнера, третий пост свободен",
     );
+    sim.set_money(1000);
+    assert!(sim.trade(f, 0, 1, true), "и покупка в него проходит");
+}
+
+/// Мелочь копится, пока едет предыдущая сделка (§12.655): по посту на каждую
+/// лишнюю штуку автопродажа не занимает, но и полного контейнера первая штука
+/// не ждёт.
+#[test]
+fn the_rule_gathers_small_surplus_into_one_deal() {
+    let (mut sim, f) = sim_with_market();
+    sim.set_lot(2, 25);
+    sim.force_tile(4, 1, 2);
+    sim.force_tile(2, 1, 2);
+    sim.put_scrap(6, 1, 5);
+
+    assert!(sim.set_sale(f, 0, 4));
+    sim.tick();
+    assert_eq!(sim.sales(), vec![(f, 0, 1)], "первая штука уходит сразу");
+
+    sim.put_scrap(6, 1, 3);
+    let mut largest = 0;
+    for _ in 0..400 {
+        sim.tick();
+        let open = sim.sales();
+        assert!(open.len() <= 1, "вторая сделка ради мелочи: {open:?}");
+        largest = open
+            .iter()
+            .map(|&(_, _, n)| n)
+            .max()
+            .unwrap_or(0)
+            .max(largest);
+    }
+    assert_eq!(largest, 3, "накопленное ушло одной партией");
+    assert_eq!(sim.item_total(0), 4, "и ничего лишнего не застряло");
 }
 
 /// Без предела (ноль) всё как было: синтетические схемы о контейнере не знают,
