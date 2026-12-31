@@ -400,7 +400,10 @@ fn the_shipped_ruleset_leads_its_scientist_to_samples() {
         rule.loot.iter().any(|&(i, n)| i == sample && n > 0),
         "вылазка приносит образцы",
     );
-    assert!(rule.once, "урок проходят один раз");
+    assert!(
+        rule.reserve == 1 && rule.regrows == 0 && !rule.once,
+        "урок кончается с запасом (§12.668)"
+    );
     let items = sim.world.resource::<ItemRules>();
     let antenna = sim
         .world
@@ -421,6 +424,36 @@ fn the_shipped_ruleset_leads_its_scientist_to_samples() {
         Some(rule.abilities),
         "образец просит ту же возможность, что и урок",
     );
+}
+
+/// **Боевой рулсет**: одна Антенна уносит с калибровки свои четыре вещи, а не всё, что
+/// там лежит (§12.668). Остаток ждёт её, а сбор освоен с первой же ходки.
+#[test]
+fn the_shipped_ruleset_calibrates_by_the_load() {
+    let mut sim = shipped();
+    sim.without_timeline();
+    sim.set_tech("field_methods");
+    let m = sim.mission_index("sampling").expect("вылазка");
+    let sample = sim.item_index("sample").expect("образец");
+    let analyzer = sim.item_index("analyzer").expect("анализатор");
+    sim.add_squad();
+    let scout = "sp2".to_string();
+    sim.put_gear(&scout, &[analyzer]);
+    let left = |sim: &Sim| sim.reserve_left(m).iter().map(|l| l.1).sum::<i32>();
+    assert_eq!(left(&sim), 12);
+    for trip in 1..=3 {
+        assert!(sim.raid_gates(m).possible, "ходка {trip}");
+        sim.set_energy(&scout, 36_000);
+        assert!(sim.launch(m, all(&[&scout])), "ходка {trip}");
+        depart(&mut sim, &scout);
+        while sim.is_away(&scout) {
+            sim.tick_n(1);
+        }
+        assert_eq!(left(&sim), 12 - 4 * trip);
+        assert_ne!(sim.abilities_active(), 0, "сбор освоен");
+        assert!(sim.seen(sample));
+    }
+    assert!(!sim.raid_gates(m).possible, "вынесли всё");
 }
 
 /// Тема, ждущая образца, называет вылазку, которая его привезёт (§12.263):

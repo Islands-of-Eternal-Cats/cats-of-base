@@ -1,6 +1,7 @@
 // Список слева: группы, свободные, специалисты и полоска свёрнутого списка.
 
 import {
+  goAim,
   nearBase,
 } from "./places.js";
 import {
@@ -212,11 +213,19 @@ export function settleRosterView() {
 // это место снова — выбор его, и здесь он не снимается.
 let placeHeld = null;
 
+// Выбранное место, на котором при этом выборе уже видели отряд в деле. Дел там не
+// осталось — отпускаем, кто бы ни был выбран (§12.670): гекс пуст, и карточка звала
+// бы «Дойти сюда». Провал и отмена заказ оставляют — место тоже.
+let placeWorked = "";
+
 export function settleTripPlace() {
   const m = leadTrip();
   const held =
     m && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
-  if (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`) {
+  if (placeWorked !== placeKey()) placeWorked = "";
+  if (pickedHex && missionsOut.some(tripPicked)) placeWorked = placeKey();
+  const spent = placeWorked && !atHome() && goAim();
+  if (spent || (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`)) {
     setPickedHex(null);
     setRosterView(null);
     setViewPlace(placeKey());

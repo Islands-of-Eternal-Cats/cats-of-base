@@ -943,6 +943,44 @@ fn the_shipped_ruleset_lets_the_first_squad_answer_a_fresh_blight() {
     );
 }
 
+/// **Боевой рулсет**: с очага уносят по ноше (§12.669) — двое без одежды берут восемь
+/// вещей из четырнадцати, и образцы среди них все. Лом вперёд — по слову игрока.
+#[test]
+fn the_shipped_ruleset_packs_samples_off_a_blight() {
+    let mut sim = Sim::new(include_str!("../../assets/rulesets/core.yaml")).expect("рулсет");
+    sim = opened(sim);
+    sim.add_squad();
+    let purge = sim.mission_index("purge").expect("зачистка");
+    let lesson = sim.mission_index("sampling").expect("калибровка");
+    let item = |sim: &Sim, id: &str| sim.item_index(id).expect("предмет");
+    let (sample, scrap) = (item(&sim, "sample"), item(&sim, "scrap"));
+    let analyzer = item(&sim, "analyzer");
+    sim.world.resource_mut::<Raids>().0.push(lesson);
+    let gate = sim.node_cells_of()[0];
+    for cat in ["excellent", "sp2"] {
+        sim.put_gear(cat, &[]);
+        assert!(sim.enlist(cat, gate.0, gate.1));
+    }
+    sim.put_gear("sp2", &[analyzer]);
+    sim.set_stay_pick(vec!["sp3".into()]);
+    // Меряем ношу, а не силу: двое новичков берут свежий очаг не целиком.
+    for cat in ["excellent", "sp2"] {
+        sim.set_skill_level(cat, "raid", 3);
+    }
+    sim.seed_blight(0, 0);
+    let take = |sim: &mut Sim| {
+        let aims = sim.node_aims(gate.0, gate.1);
+        let aim = aims.into_iter().find(|a| a.def == purge).expect("очаг");
+        assert_eq!(aim.share, 100, "по силам");
+        assert_eq!(aim.load, Some(8), "двое с пустыми карманами");
+        let count = |i: usize| aim.loot.iter().find(|l| l.0 == i).map_or(0, |l| l.1);
+        (count(sample), count(scrap))
+    };
+    assert_eq!(take(&mut sim), (6, 2));
+    sim.set_loot_first(purge, scrap as i32);
+    assert_eq!(take(&mut sim), (0, 8));
+}
+
 // --- дальность на карте: гексы (§12.292, §12.491) ---------------------------
 
 /// Дорога участка — шаги по гексам (§12.491): прямая от базы до `at` плюс
