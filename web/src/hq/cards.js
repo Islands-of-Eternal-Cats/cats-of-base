@@ -925,8 +925,12 @@ function taskCard(t, rest) {
 
 function lootFacts(t) {
   const got = missionLoot(t);
+  // У порога ношу не меряют (§12.671): без слова об этом один кот с дюжиной вещей
+  // читается ошибкой. На круге пола по одной вещи, объяснять там нечего.
+  const near =
+    nearBase(t.def) && !t.sent && !t.blank && !t.failed && got.loot && !raids[t.i]?.circle?.length;
   return [
-    ["Добыча", got.loot, [], t.lootTip],
+    ["Добыча", got.loot, near ? ["база рядом: унесут всё, хоть в несколько заходов"] : [], t.lootTip],
     ["Образцы", got.gather],
   ];
 }
