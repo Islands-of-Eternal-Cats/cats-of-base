@@ -53,7 +53,6 @@ import {
   tripWhere,
   untrustedRaid,
 } from "./raids.js";
-import { isSpare } from "./pick.js";
 import {
   blightIndexOf,
   blightWord,
@@ -153,10 +152,7 @@ const RAID_WHY = {
       (m.away ? ` — вернутся через ${m.eta}` : ` — ${tripPhase(m)}`)
     );
   },
-  auto: ({ node }) =>
-    node.auto >= 0
-      ? `группа ходит сама на «${esc(missionLabel(node.auto))}» — снимите правило ×`
-      : FIELD_WHY.auto,
+  auto: () => FIELD_WHY.auto,
   notable: () => "дальним вылазкам нужен хотя бы один стол брифинга на базе",
   tables: () => tablesBusyWhy(),
   alone: ({ def }) => `приходи один: пойти может только ${esc(def.alone)}, и один`,
@@ -175,6 +171,18 @@ const RAID_WHY = {
   meter: ({ o }) =>
     o.short?.length ? fieldShortText(o.short) : FIELD_WHY.meter,
 };
+
+const refusal = (tag, about) => RAID_WHY[tag]?.(about) ?? FIELD_WHY[tag] ?? tag;
+
+// Почему группа не берётся за свою обязанность (`DutySnap::why`, §12.673).
+export function dutyWhy(i, node, tag) {
+  if (tag === "weak") return "не по силам целиком";
+  if (tag === "dry") return "брать пока нечего";
+  const def = meta.missions[i];
+  const o = node.orders?.[i] ?? {};
+  const [need, most] = squadBounds(def);
+  return refusal(tag, { i, def, node, o, hands: o.cast?.workers?.length ?? 0, need, most });
+}
 
 // Пойдёт ли этот отряд по этому заказу — и если нет, то почему словом. Решает
 // ядро, здесь только подбирается слово. `aim` — выбранная цель зачистки, логова
@@ -210,10 +218,7 @@ export function raidGate(i, node, aim = null) {
     : (node.aims?.find((a) => a.def === i && a.spot === aim)?.why ??
       o.why ??
       "closed");
-  const word = RAID_WHY[tag];
-  const reason = tag
-    ? (word?.({ i, def, node, o, hands, need, most }) ?? FIELD_WHY[tag] ?? tag)
-    : "";
+  const reason = tag ? refusal(tag, { i, def, node, o, hands, need, most }) : "";
   return {
     ready: tag === "",
     reason,
@@ -269,7 +274,7 @@ function trustLines(node, here) {
   const factions = meta?.factions ?? [];
   const byFaction = new Map();
   (meta?.missions ?? []).forEach((def, i) => {
-    if (hiddenRaid(i) || !untrustedRaid(i) || node.auto === i || !here(i))
+    if (hiddenRaid(i) || !untrustedRaid(i) || !here(i))
       return;
     const needs = def.needs;
     const entries =
@@ -302,7 +307,7 @@ const FIELD_WHY = {
   tables: "все столы брифинга заняты — выйти не с чего",
   notable: "нужен стол брифинга — без него далеко не уходят",
   same: "отряд уже занят этим заказом",
-  auto: "группа на автоправиле — снимите правило",
+  auto: "у группы свои обязанности — снимите их (×)",
   story: "этот заказ отряду снаружи не взять",
   closed: "заказ сейчас закрыт",
   base: "за этим ходят только с базы",
@@ -522,7 +527,9 @@ function tripAct(m, none = "") {
 }
 
 const turnedWarn = (m) =>
-  m.field?.turned && m.field.goal === "home"
+  m.outgrown
+    ? cardWarn("Повернули домой: цель выросла и группе уже не по силам")
+    : m.field?.turned && m.field.goal === "home"
     ? cardWarn("Повернули домой: кончается запас")
     : "";
 
@@ -1176,14 +1183,15 @@ function raidCard(i, node) {
         cls,
         data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
       });
-  // Правило автовылазки (§12.67) — на весь собранный отряд (§12.525); остаток
-  // группы на правило не ставят (§12.616).
+  // Обязанность (§12.673) — только постоянной группе целиком: ни смеси, ни
+  // свободным котам, ни остатку группы.
   const auto =
-    fm || autoGateHint("raids") || node.loose || [...nearbyPick].some(isSpare) || !(node.crew ?? []).length
+    fm || autoGateHint("raids") || !raids[i]?.duty || node.loose || node.mixed || node.nearby ||
+    nearbyPick.size || !(node.crew ?? []).length
       ? ""
       : `<button class="tool raid-icon raid-auto"` +
         ` data-key="auto${i}@${ax},${ay}" data-def="${i}" data-x="${ax}" data-y="${ay}"` +
-        ` data-tip="Повторять этим отрядом: ходят сами, как только все готовы${nearBase(def) ? "" : ", и стол держат за собой"}">↻</button>`;
+        ` data-tip="Поручить группе: будет ездить сюда сама, всем составом${nearBase(def) ? "" : ", и стол держать за собой"}. Добавить другие дела — ↻ у группы">↻</button>`;
   return taskCard(
     {
       i,

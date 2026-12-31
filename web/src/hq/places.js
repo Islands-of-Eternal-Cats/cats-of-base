@@ -19,7 +19,6 @@ import {
   hiddenRaid,
   onTask,
   raidKey,
-  ruledByOther,
   sceneRaid,
   shownRaid,
 } from "./raids.js";
@@ -234,7 +233,6 @@ export function openOrders(hex, node, trip) {
       (i) =>
         raidHere(i, hex, trip) &&
         shownRaid(i) &&
-        !ruledByOther(i, node) &&
         (!raidTaken(i, hex) || (joins && sharedAt(i, targetAt(i, hex)))),
     );
 }

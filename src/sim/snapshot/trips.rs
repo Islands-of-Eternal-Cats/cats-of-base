@@ -140,6 +140,7 @@ impl Sim {
             let ids = |cats: &[&Member]| cats.iter().map(|c| c.id.clone()).collect();
             missions.push(MissionSnap {
                 field,
+                outgrown: m.outgrown,
                 def: i32::try_from(m.def).unwrap_or(-1),
                 // Ключ вылазки (§12.469): ведущий отряд, а без отрядов — стол.
                 // По нему вид узнаёт вылазку отряда и радиста на брифинге.

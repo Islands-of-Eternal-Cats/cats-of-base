@@ -221,7 +221,7 @@ impl Sim {
         let free_ids = self.free_cats();
         let outskirts = self.outskirts_snap();
         let combo = self.combo_snap();
-        let rules_out = self.rule_snaps();
+        let rules_out = self.rule_snaps(&nodes);
         let go = self.go_snap();
         let reach = self.go_reach();
         let recruits = self.recruit_snaps(&stock);

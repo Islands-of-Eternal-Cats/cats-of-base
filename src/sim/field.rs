@@ -265,20 +265,17 @@ impl Sim {
         self.go_fit(&crew, pace, from, to).0.why
     }
 
-    /// Отряд вылазки на автоправиле (§12.400): он расписан, полевых приказов
+    /// Отряд группы с обязанностями (§12.400): он расписан, полевых приказов
     /// ему нет.
     fn field_ruled(&mut self, mission_e: Entity) -> bool {
         let Some(m) = self.world.get::<Mission>(mission_e) else {
             return false;
         };
-        // Правило держит вылазку, у кого бы из её отрядов оно ни стояло; отряд
-        // без групп узнаётся по своему столу (§12.525).
         let auto = self.world.resource::<AutoRaids>();
-        !m.solo && auto.holds(m.node)
-            || m.crew
-                .into_iter()
-                .chain(m.joined.iter().copied())
-                .any(|(x, y)| auto.of(x, y).is_some())
+        m.crew
+            .into_iter()
+            .chain(m.joined.iter().copied())
+            .any(|(x, y)| auto.runs(x, y))
     }
 
     /// Ворота приказа «иди и выполни заказ» (§12.498) и срок звена — дорога
@@ -586,6 +583,9 @@ impl Sim {
             m.spot = spot;
             m.workers = workers;
             m.first = first;
+            // Рискует игрок своим приказом, а не группа (§12.673).
+            m.sure = false;
+            m.outgrown = false;
             take_order(
                 &mut m,
                 &field,
@@ -647,11 +647,7 @@ impl Sim {
                 return false;
             };
             if !self.node_is_free(key.0, key.1)
-                || self
-                    .world
-                    .resource::<AutoRaids>()
-                    .of(key.0, key.1)
-                    .is_some()
+                || self.world.resource::<AutoRaids>().runs(key.0, key.1)
             {
                 return false;
             }
@@ -749,6 +745,8 @@ impl Sim {
                     route,
                     ..Field::default()
                 },
+                sure: false,
+                outgrown: false,
             })
             .id();
         self.muster_crew(mission_e, crew, &ready);
@@ -862,7 +860,7 @@ impl Sim {
             "empty"
         } else if teams
             .iter()
-            .any(|&(x, y)| self.world.resource::<AutoRaids>().of(x, y).is_some())
+            .any(|&(x, y)| self.world.resource::<AutoRaids>().runs(x, y))
         {
             "auto"
         } else if teams.iter().any(|&(x, y)| !self.node_is_free(x, y)) {

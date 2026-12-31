@@ -63,7 +63,7 @@ impl Sim {
             .node_cells_of()
             .into_iter()
             .filter(|cell| !taken.contains(cell))
-            // Стол отряда на автоповторе занят и между вылазками (§12.525).
+            // Стол группы с обязанностями занят и между вылазками (§12.525).
             .filter(|&cell| !self.world.resource::<AutoRaids>().holds(cell))
             .collect();
         let Some(from) = from else {
@@ -127,11 +127,7 @@ impl Sim {
                     .query::<&Enlisted>()
                     .iter(&self.world)
                     .any(|e| e.spot == cell)
-                || self
-                    .world
-                    .resource::<AutoRaids>()
-                    .of(cell.0, cell.1)
-                    .is_some();
+                || self.world.resource::<AutoRaids>().runs(cell.0, cell.1);
             if !held {
                 continue;
             }
@@ -172,8 +168,8 @@ impl Sim {
                 }
             }
             for r in self.world.resource_mut::<AutoRaids>().0.iter_mut() {
-                for t in r.teams.iter_mut().filter(|t| **t == cell) {
-                    *t = key;
+                if r.team == cell {
+                    r.team = key;
                 }
             }
         }
@@ -267,8 +263,8 @@ impl Sim {
     }
 
     /// Остатки ушедших групп (§12.616): группа в деле, а кот дома. На одну
-    /// вылазку он свободен, из группы при этом не выходит. Группа на автоповторе
-    /// не в счёт: её отряд расписан целиком (§12.525).
+    /// вылазку он свободен, из группы при этом не выходит. Группа с
+    /// обязанностями не в счёт: она расписана целиком (§12.673).
     fn spare_cats(&mut self) -> Vec<String> {
         let out: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
@@ -279,7 +275,7 @@ impl Sim {
         let rules = self.world.resource::<AutoRaids>();
         let out: Vec<_> = out
             .into_iter()
-            .filter(|&(x, y)| rules.of(x, y).is_none())
+            .filter(|&(x, y)| !rules.runs(x, y))
             .collect();
         let mut q = self
             .world
@@ -370,13 +366,7 @@ impl Sim {
             .collect();
         // Специалист в списке есть (§12.480): на одну вылазку его берёт явный
         // выбор игрока. Не берёт его автоматика — `run_auto_outings`.
-        // Кот отряда на автоповторе занят им и дома (§12.525).
-        let rules = self.world.resource::<AutoRaids>();
-        let mut ids: Vec<String> = cats
-            .into_iter()
-            .map(|(_, id)| id)
-            .filter(|id| !rules.has_unit(id))
-            .collect();
+        let mut ids: Vec<String> = cats.into_iter().map(|(_, id)| id).collect();
         ids.sort_unstable();
         ids
     }
@@ -479,7 +469,7 @@ impl Sim {
             .list
             .retain(|t| Teams::key(t.serial) != key);
         self.drop_orphan_crews();
-        // Отряд на автоповторе идёт дальше без этой группы (§12.525).
+        // Группы нет — нет и её обязанностей (§12.673).
         self.settle_rules();
         true
     }
@@ -513,18 +503,9 @@ impl Sim {
         true
     }
 
-    /// Свободный кот, которого зачислили в группу, из отряда на автоповторе
-    /// выходит (§12.525): решение игрока свежее.
-    fn leave_rule(&mut self, cat_e: Entity) {
-        if let Some(id) = self.world.get::<UnitId>(cat_e).map(|u| u.0.clone()) {
-            self.world.resource_mut::<AutoRaids>().drop_unit(&id);
-        }
-    }
-
     /// Зачислить кота в отряд по ключу — одно выражение на `enlist` и
     /// `new_squad_of`.
     fn enlist_cat(&mut self, cat_e: Entity, key: (i32, i32)) {
-        self.leave_rule(cat_e);
         // Специалиста зачисляют тоже (§12.484): отряд — явный выбор игрока, и
         // он сильнее роли. Роль сохраняется: вычеркнутый снова специалист.
         // Боец не сидит у рации (§12.278): зачисление снимает его с дежурства.

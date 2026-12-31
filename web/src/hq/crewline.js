@@ -19,7 +19,6 @@ import {
   jobLabel,
   missionHolds,
   relayLevel,
-  ruleOfNode,
   squadRuled,
   takesOrders,
 } from "./raids.js";
@@ -138,7 +137,7 @@ function crewStand(e, { x, y, node, raid, unfit }) {
     // называет причину на самом коте.
     idle: !e.away && unfit.has(e.id),
     // Остаётся дома (§12.524): его сняли с вылазки.
-    stay: crewStay.has(e.id) || !!ruleOfNode(node)?.home.includes(e.id),
+    stay: crewStay.has(e.id),
     taken: !node?.busy && squadPicked(x, y),
   };
 }

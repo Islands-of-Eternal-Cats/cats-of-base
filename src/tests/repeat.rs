@@ -1,5 +1,5 @@
-//! Автоповтор всем отрядом (§12.525): группы и свободные коты вместе, стол
-//! остаётся за отрядом, пока правило стоит.
+//! Обязанности групп (§12.673): что группа берёт сама, как выбирает цель и чей
+//! стол держит (§12.525).
 
 use super::*;
 
@@ -55,177 +55,146 @@ impl Sim {
     }
 }
 
-/// Смесь ходит кругами целиком: группы и свободный кот.
+/// Группа со всеми названными котами и обязанностью `def`.
+fn on_duty(sim: &mut Sim, cats: &[&str], def: usize) -> (i32, i32) {
+    let team = key(sim.new_squad_of(ids(cats)));
+    assert!(sim.set_duty(def, team.0, team.1, true));
+    team
+}
+
+/// Почему группа не берётся за каждую свою обязанность.
+fn reasons(sim: &mut Sim) -> Vec<String> {
+    let nodes = sim.team_snaps();
+    let rule = sim.rule_snaps(&nodes).remove(0);
+    rule.duties.into_iter().map(|d| d.why).collect()
+}
+
+/// Группа ходит кругами целиком: разовый выбор «кто остаётся» ей не указ.
 #[test]
-fn a_mixed_squad_repeats_whole() {
+fn a_group_on_duty_goes_whole_again_and_again() {
     let (mut sim, m, _) = world(1);
-    let one = key(sim.new_squad_of(ids(&["a"])));
-    let two = key(sim.new_squad_of(ids(&["b"])));
-    assert!(sim.set_auto_squad(m, vec![one.0, one.1, two.0, two.1], ids(&["c"])));
+    on_duty(&mut sim, &["a", "b"], m);
+    sim.set_stay_pick(ids(&["b"]));
     for _ in 0..2 {
-        sim.until_out("c");
-        assert!(["a", "b", "c"].iter().all(|c| sim.in_squad(c)));
-        assert!(!sim.in_squad("d"));
+        sim.until_out("b");
+        assert!(sim.in_squad("a") && !sim.in_squad("c"));
         sim.until_back();
     }
-    assert_eq!(sim.rules_now().len(), 1, "правило стоит");
+    assert_eq!(sim.rules_now().len(), 1, "обязанность стоит");
 }
 
-/// Одни свободные коты — тоже отряд: правило стоит на них без группы.
+/// Из нескольких обязанностей группа берёт посильную: тяжёлая не держит её дома.
 #[test]
-fn free_cats_repeat_without_a_group() {
-    let (mut sim, m, _) = world(1);
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a", "b"])));
-    sim.until_out("a");
-    sim.until_back();
-    sim.until_out("b");
-}
-
-/// Отряд не распускается: дома его свободный кот не свободен ни для кого.
-#[test]
-fn a_free_cat_on_a_rule_is_taken() {
-    let (mut sim, m, other) = world(2);
-    sim.set_health_rules(100, 30, 0);
-    sim.set_health("b", 10); // сбор стоит, и отряд дома
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a", "b"])));
+fn a_hard_duty_does_not_hold_the_group() {
+    let (mut sim, hard, easy) = world(1);
+    let team = on_duty(&mut sim, &["a"], hard);
+    sim.world.resource_mut::<MissionRules>().0[hard].danger = 90;
     sim.tick_n(3);
-    assert!(!sim.in_squad("a"), "правило ждёт раненого");
-    assert!(!sim.free_cats().contains(&"a".to_string()));
-    assert!(!sim.launch_nodes(other, vec![], ids(&["a"]), -1));
-    assert!(!sim.scavenge(other, ids(&["a"]), -1));
-    assert!(!sim.sortie(vec![], ids(&["a"]), -1));
-    assert!(
-        sim.launch_nodes(other, vec![], ids(&["c"]), -1),
-        "второй стол цел"
-    );
+    assert_eq!(sim.raid_count(), 0, "не по силам");
+    assert_eq!(reasons(&mut sim), ["weak"]);
+    assert!(sim.set_duty(easy, team.0, team.1, true));
+    sim.until_out("a");
+    assert!(sim.mission_of(easy).is_some());
 }
 
-/// Стол занят и между вылазками: разовой вылазке нужен второй.
+/// Среди равных — ближайшая.
 #[test]
-fn the_rule_keeps_its_table() {
+fn the_group_takes_the_nearest_duty() {
+    let (mut sim, far, near) = world(1);
+    sim.world.resource_mut::<MissionRules>().0[far].travel = 80;
+    let team = on_duty(&mut sim, &["a"], far);
+    sim.drop_duties(team.0, team.1);
+    for def in [far, near] {
+        assert!(sim.set_duty(def, team.0, team.1, true));
+    }
+    // Первую обязанность группа могла взять тем же тиком — спрашиваем выбор.
+    let nodes = sim.team_snaps();
+    assert_eq!(sim.rule_snaps(&nodes)[0].next, near as i32);
+}
+
+/// Снятая обязанность уходит одна; последняя уносит правило и отдаёт стол.
+#[test]
+fn the_last_duty_frees_the_table() {
     let (mut sim, m, other) = world(1);
     sim.set_health_rules(100, 30, 0);
-    sim.set_health("a", 10);
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a"])));
-    assert_eq!(sim.raid_count(), 0);
-    assert!(
-        !sim.launch_nodes(other, vec![], ids(&["c"]), -1),
-        "стол занят"
-    );
-    let id = sim.rules_now()[0].id;
-    assert!(sim.drop_auto_squad(id));
-    assert!(
-        sim.launch_nodes(other, vec![], ids(&["c"]), -1),
-        "стол отдан"
-    );
+    sim.set_health("a", 10); // сбор стоит, и группа дома
+    let team = on_duty(&mut sim, &["a"], m);
+    assert!(sim.set_duty(other, team.0, team.1, true));
+    assert!(!sim.launch_nodes(m, vec![], ids(&["c"]), -1), "стол занят");
+    assert!(sim.set_duty(m, team.0, team.1, false));
+    assert_eq!(sim.rules_now()[0].orders, [other]);
+    assert!(sim.rules_now()[0].table.is_some());
+    assert!(sim.set_duty(other, team.0, team.1, false));
+    assert!(sim.rules_now().is_empty());
+    assert!(sim.launch_nodes(m, vec![], ids(&["c"]), -1), "стол отдан");
 }
 
-/// Второму правилу стола не хватает — оно ждёт и берёт первый свободный.
+/// Второй группе стола не хватает — она ждёт и берёт первый свободный.
 #[test]
-fn a_second_rule_waits_for_a_table() {
+fn a_second_group_waits_for_a_table() {
     let (mut sim, m, other) = world(1);
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a"])));
-    assert!(sim.set_auto_squad(other, vec![], ids(&["c"])));
+    on_duty(&mut sim, &["a"], m);
+    on_duty(&mut sim, &["c"], other);
     let tables: Vec<bool> = sim.rules_now().iter().map(|r| r.table.is_some()).collect();
     assert_eq!(tables, [true, false]);
     sim.until_out("a");
     sim.until_back();
-    assert!(!sim.in_squad("c"), "стол держит первый и дома");
+    assert!(!sim.in_squad("c"), "стол держит первая и дома");
     sim.force_tile(TWO.0, TWO.1, 1);
     sim.until_out("c");
 }
 
-/// Кого оставили дома, правило помнит: повторяется собранный отряд (§12.524).
+/// Удалённая группа уносит обязанности с собой.
 #[test]
-fn the_rule_remembers_who_stays() {
+fn a_deleted_group_drops_its_duties() {
     let (mut sim, m, _) = world(1);
-    let one = key(sim.new_squad_of(ids(&["a", "b"])));
-    sim.set_stay_pick(ids(&["b"]));
-    assert!(sim.set_auto_squad(m, vec![one.0, one.1], vec![]));
-    for _ in 0..2 {
-        sim.until_out("a");
-        assert!(!sim.in_squad("b"));
-        sim.until_back();
+    let team = on_duty(&mut sim, &["a"], m);
+    assert!(sim.delete_squad(team.0, team.1));
+    sim.tick();
+    assert!(sim.rules_now().is_empty());
+}
+
+/// Разовые, сюжетные и вылазка за своим в обязанности не годятся.
+#[test]
+fn one_off_orders_are_not_duties() {
+    let (mut sim, m, _) = world(1);
+    let team = key(sim.new_squad_of(ids(&["a"])));
+    let rule = sim.world.resource::<MissionRules>().0[m].clone();
+    let odd = [
+        MissionRule {
+            once: true,
+            ..rule.clone()
+        },
+        MissionRule {
+            alone: Some("a".into()),
+            ..rule.clone()
+        },
+        MissionRule {
+            target: Target::Captive,
+            ..rule
+        },
+    ];
+    for bad in odd {
+        sim.world.resource_mut::<MissionRules>().0[m] = bad;
+        assert!(!sim.set_duty(m, team.0, team.1, true));
     }
 }
 
-/// Зачисленный в группу свободный из отряда выходит; пустой отряд снимается.
+/// Обязанности и стол переживают сохранение.
 #[test]
-fn enlisting_a_cat_takes_it_off_the_rule() {
-    let (mut sim, m, _) = world(1);
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a", "b"])));
-    sim.new_squad_of(ids(&["a"]));
-    // `a` не свободен, но на базе и не в группе: команда игрока сильнее.
-    assert_eq!(sim.rules_now()[0].units, ["b"]);
-    sim.new_squad_of(ids(&["b"]));
-    assert!(sim.rules_now().is_empty());
-}
-
-/// Удалённая группа выпадает, остальные ходят дальше.
-#[test]
-fn a_deleted_group_leaves_the_squad() {
-    let (mut sim, m, _) = world(1);
-    let one = key(sim.new_squad_of(ids(&["a"])));
-    assert!(sim.set_auto_squad(m, vec![one.0, one.1], ids(&["c"])));
-    assert!(sim.delete_squad(one.0, one.1));
-    sim.until_out("c");
-    assert!(!sim.in_squad("a"));
-}
-
-/// Отзыв снимает правило и у отряда без групп (§12.440).
-#[test]
-fn recalling_a_loose_auto_squad_lifts_the_rule() {
-    let (mut sim, m, _) = world(1);
-    assert!(sim.set_auto_squad(m, vec![], ids(&["c"])));
-    sim.tick();
-    assert!(sim.in_squad("c") && !sim.is_away("c"));
-    assert!(sim.cancel_mission(m));
-    assert!(sim.rules_now().is_empty());
-}
-
-/// Выполненный навсегда заказ стола не держит.
-#[test]
-fn a_spent_order_frees_the_table() {
-    let (mut sim, m, _) = world(1);
-    sim.world.resource_mut::<MissionRules>().0[m].once = true;
-    assert!(sim.set_auto_squad(m, vec![], ids(&["a"])));
-    sim.until_out("a");
-    sim.until_back();
-    sim.tick();
-    assert!(sim.rules_now().is_empty());
-}
-
-/// Правило, его состав и стол переживают сохранение.
-#[test]
-fn an_auto_squad_survives_a_save() {
+fn duties_survive_a_save() {
     let yaml = include_str!("../../assets/rulesets/core.yaml");
     let mut sim = opened(Sim::new(yaml).expect("рулсет"));
     sim.add_squad();
     sim.set_tech("callsigns");
-    sim.dismiss("sp3");
-    let one = sim.squad_keys()[0];
-    sim.set_stay_pick(ids(&["sp2"]));
-    assert!(sim.set_auto_squad(0, vec![one.0, one.1], ids(&["sp3"])));
+    let team = sim.squad_keys()[0];
+    for id in ["vein", "purge"] {
+        let def = sim.mission_index(id).expect("заказ");
+        assert!(sim.set_duty(def, team.0, team.1, true));
+    }
     let rules = sim.rules_now();
+    assert_eq!(rules[0].orders.len(), 2);
     assert!(rules[0].table.is_some());
     let back = Sim::load_from(yaml, &sim.save().expect("снимок")).expect("загрузка");
     assert_eq!(back.rules_now(), rules);
-}
-
-/// Правило, поставленное отряду в поле, повторяет его состав: свободный — с
-/// ним, оставшийся дома — дома.
-#[test]
-fn a_rule_set_in_the_field_repeats_that_squad() {
-    let (mut sim, m, _) = world(1);
-    let one = key(sim.new_squad_of(ids(&["a", "b"])));
-    sim.set_stay_pick(ids(&["b"]));
-    assert!(sim.launch_nodes(m, vec![one.0, one.1], ids(&["c"]), -1));
-    sim.until_out("a");
-    assert!(sim.set_auto_squad(m, vec![one.0, one.1], vec![]));
-    let rule = sim.rules_now().remove(0);
-    assert_eq!((rule.units, rule.home), (ids(&["c"]), ids(&["b"])));
-    assert_eq!(rule.table, Some(ONE), "стол тот же");
-    sim.until_back();
-    sim.until_out("c");
-    assert!(sim.in_squad("a") && !sim.in_squad("b"));
 }

@@ -26,7 +26,6 @@ import {
   NEARBY_Y,
   nearbyPick,
   pickedHex,
-  raidShared,
 } from "./state.js";
 import {
   homeHex,
@@ -272,7 +271,7 @@ export function raidHead(m) {
     some: first && !more && went < all ? `${went} из ${all}` : "",
     x: lead ? lead.x : NEARBY_X,
     y: lead ? lead.y : NEARBY_Y,
-    auto: ruleOfRaid(m)?.def ?? -1,
+    ruled: !!ruleOfRaid(m),
     crew: m.squad ?? [],
   };
 }
@@ -306,14 +305,11 @@ export function mapUnmet() {
   return lastSnap?.home_met === false || (autoOutSeen?.size ?? 0) > 0;
 }
 
-// Отряд на работающем правиле автовылазки (§12.400, §12.438) — расписан, а не
-// свободен: в штабе он не выбирается вовсе. Выбрать отряд значит собраться
-// его куда-то отправить, а на чужой заказ ядро его не отпустит
-// (`AutoRaids::of`); свой заказ правило водит само. Либо правило, либо
-// ручная отправка: вернуть отряд в руки — × в его строке правила (паузы у
-// правила с §12.440 нет).
+// Группа с обязанностями (§12.673) расписана, а не свободна: в штабе она не
+// выбирается вовсе. Выбрать группу значит собраться её куда-то отправить, а на
+// чужой заказ ядро её не отпустит. Вернуть её в руки — × у обязанностей.
 export function squadRuled(n) {
-  return !!n && n.auto >= 0;
+  return !!n && !!n.ruled;
 }
 
 // Слушает ли вылазка приказы (§12.531, §12.596): и собирается, и в пути, и на
@@ -324,47 +320,30 @@ export const ORDERS_TIP =
 
 export const takesOrders = (m) => !!m?.field;
 
-// Отряды на автоповторе (§12.525) — список ядра. Ищут правило по группе, по
-// свободному коту и по идущей вылазке: у отряда без групп другого адреса нет.
+// Группы с обязанностями (§12.673) — список ядра.
 export const rulesOf = () => lastSnap?.rules ?? [];
 
 export function ruleOfNode(n) {
   return n
-    ? rulesOf().find((r) => r.teams.some(([x, y]) => x === n.x && y === n.y))
+    ? rulesOf().find((r) => r.team[0] === n.x && r.team[1] === n.y)
     : undefined;
 }
 
-export const ruleOfCat = (id) => rulesOf().find((r) => r.units.includes(id));
-
-export function ruleOfRaid(m) {
-  return rulesOf().find(
-    (r) =>
-      r.teams.some(([x, y]) => missionHolds(m, x, y)) ||
-      r.units.some((id) => m.squad.includes(id)),
-  );
-}
-
-// Расписан ли заказ чужим правилом. Зачистка и логова не в счёт — целей у них
-// несколько (§12.315).
-export const ruledByOther = (i, node) =>
-  !aimedRaid(i) &&
-  !raidShared(i) &&
-  rulesOf().some((r) => r.def === i && r !== ruleOfNode(node));
-
-// Имя отряда правила — как у вылазки (§12.524): первая группа и число прочих.
-export function ruleName(r) {
-  const first = r.teams.length ? nodeAt(...r.teams[0]) : null;
-  if (!first) return r.units.join(", ");
-  const all = new Set(r.units);
-  for (const [x, y] of r.teams)
-    for (const id of nodeAt(x, y)?.crew ?? []) all.add(id);
-  for (const id of [...first.crew, ...r.home]) all.delete(id);
-  return first.name + (all.size ? ` +${all.size}` : "");
-}
+export const ruleOfRaid = (m) =>
+  rulesOf().find((r) => missionHolds(m, ...r.team));
 
 export const RULED_TIP =
-  "Группа на автомиссии: её отряд водит правило, вручную его не отправить. " +
-  "Чтобы выбрать группу, снимите правило (×)";
+  "У группы есть обязанности: она выезжает сама, вручную её не отправить. " +
+  "Чтобы выбрать группу, снимите их (×)";
+
+// Чем группа вообще может заниматься сама: заказы, которые ядро берёт в
+// обязанности, — из тех, о которых база уже знает.
+export const dutyDefs = () =>
+  (meta?.missions ?? [])
+    .map((_, i) => i)
+    .filter(
+      (i) => raids[i]?.duty && (raids[i].met || (raids[i].unlocked && raids[i].welcome)),
+    );
 
 // Вилка состава заказа: `squad` в рулсете — либо число (минимум = предел), либо
 // пара `[минимум, предел]` (§12.70). Одно место чтения на весь вид: разобрать
@@ -412,10 +391,10 @@ export function gateHint(tableless = false) {
 // только когда стол открыт в палитре — звать к кнопке, которой нет, нельзя
 // (§12.126); имя — то, что стоит в палитре (штамп, §12.358).
 export function tablesBusyWhy() {
-  // Стол отряда на автоповторе сам не освободится (§12.525).
+  // Стол группы с обязанностями сам не освободится (§12.525).
   const wait =
     "все столы брифинга заняты — дождитесь, пока закончится вылазка" +
-    (rulesOf().some((r) => r.table) ? ", снимите автоповтор (×)" : "");
+    (rulesOf().length ? ", снимите с группы обязанности (×)" : "");
   const table = (meta?.palette ?? []).findIndex((d) => d?.muster);
   if (table < 0 || (lastSnap?.tiles_open ?? [])[table] === false) return wait;
   const st = structOfTile(table);
@@ -524,7 +503,7 @@ export function looseNode(m) {
     crew: m.squad ?? [],
     busy: true,
     loose: true,
-    auto: -1,
+    ruled: false,
   };
 }
 
@@ -563,7 +542,7 @@ export function outskirtsNode() {
     y: NEARBY_Y,
     name: "Окрестности",
     nearby: true,
-    auto: -1,
+    ruled: false,
   };
 }
 

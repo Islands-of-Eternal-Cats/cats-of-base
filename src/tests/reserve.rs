@@ -414,14 +414,21 @@ fn the_rule_waits_for_a_full_load() {
     for regrows in [0, 150] {
         let (mut sim, near) = quarry(1, regrows, 10);
         until_home(&mut sim);
-        assert!(sim.set_auto_squad(near, vec![], cats(&["a", "b"])) || regrows == 0);
+        let team = sim.new_squad_of(cats(&["a", "b"]));
+        // Вычищенное навсегда не поручить, а поручённое раньше снимается само.
+        assert_eq!(sim.set_duty(near, team[0], team[1], true), regrows > 0);
+        if regrows == 0 {
+            let mut rules = sim.world.resource_mut::<AutoRaids>();
+            rules.set((team[0], team[1]), near, true);
+        }
         sim.tick();
-        let rules = sim.rule_snaps();
+        let nodes = sim.team_snaps();
+        let rules = sim.rule_snaps(&nodes);
         if regrows == 0 {
             assert!(rules.is_empty(), "места нет — и правила нет");
             continue;
         }
-        assert!(rules[0].dry);
+        assert_eq!(rules[0].duties[0].why, "dry");
         assert_eq!(sim.raid_count(), 0, "ждут");
         sim.tick_n(200);
         assert!(sim.item_total(0) >= 20 && sim.raid_count() + sim.tally_of(near) >= 2);

@@ -500,28 +500,21 @@ fn a_tableless_group_waits_for_its_sleeper() {
     assert!(sim.is_resting("b") && !sim.is_away("a"), "ждёт спящего");
 }
 
-/// Автоповтор рядом с базой стола не держит и без него не стоит (§12.541) —
-/// у группы и у свободных котов; отзыв снимает правило у обоих.
+/// Обязанность рядом с базой стола не держит и без него не стоит (§12.541);
+/// отзыв её снимает.
 #[test]
 fn a_nearby_rule_holds_no_table() {
-    for grouped in [true, false] {
-        let (mut sim, def) = yard();
-        let (cells, units) = if grouped {
-            assert!(!sim.new_squad_of(vec!["a".into()]).is_empty());
-            let (x, y) = sim.enlisted_at("a").expect("группа");
-            (vec![x, y], vec![])
-        } else {
-            (vec![], vec!["a".to_string()])
-        };
-        assert!(sim.set_auto_squad(def, cells.clone(), units.clone()));
-        sim.tick_n(1);
-        assert!(sim.in_squad("a") && !sim.is_away("a"), "ещё на базе");
-        assert!(sim.cancel_mission(def));
-        let rules = |s: &Sim| s.world.resource::<AutoRaids>().0.clone();
-        assert!(rules(&sim).is_empty(), "отзыв снял правило: {grouped}");
-        assert!(sim.set_auto_squad(def, cells, units));
-        assert!(finishes(&mut sim, def, 300), "сходили сами: {grouped}");
-        assert!(finishes(&mut sim, def, 300), "и ещё раз: {grouped}");
-        assert_eq!(rules(&sim)[0].table, None);
-    }
+    let (mut sim, def) = yard();
+    assert!(!sim.new_squad_of(vec!["a".into()]).is_empty());
+    let (x, y) = sim.enlisted_at("a").expect("группа");
+    assert!(sim.set_duty(def, x, y, true));
+    sim.tick_n(1);
+    assert!(sim.in_squad("a") && !sim.is_away("a"), "ещё на базе");
+    assert!(sim.cancel_mission(def));
+    let rules = |s: &Sim| s.world.resource::<AutoRaids>().0.clone();
+    assert!(rules(&sim).is_empty(), "отзыв снял обязанности");
+    assert!(sim.set_duty(def, x, y, true));
+    assert!(finishes(&mut sim, def, 300), "сходили сами");
+    assert!(finishes(&mut sim, def, 300), "и ещё раз");
+    assert_eq!(rules(&sim)[0].table, None);
 }

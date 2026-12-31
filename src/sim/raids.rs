@@ -30,6 +30,8 @@ pub(super) struct Sortie {
     joined: Vec<(i32, i32)>,
     /// Ведёт правило: разовых выборов игрока такая заявка не тратит.
     pub(super) ruled: bool,
+    /// Идёт наверняка (`Mission::sure`): выбрала сама группа, а не игрок.
+    pub(super) sure: bool,
     party: Party,
 }
 
@@ -58,7 +60,7 @@ impl Sim {
         q.iter(&self.world).map(Mission::slots).sum()
     }
 
-    /// Сколько столов занято: вылазками и отрядами на автоповторе, которые
+    /// Сколько столов занято: вылазками и группами с обязанностями, которые
     /// держат стол и дома (§12.525).
     pub(super) fn tables_busy(&mut self) -> usize {
         let raids = self.raids_running();
@@ -1058,6 +1060,7 @@ impl Sim {
             key: self.crew_key,
             joined: Vec::new(),
             ruled: false,
+            sure: false,
             party,
         })
     }
@@ -1080,7 +1083,7 @@ impl Sim {
         // нужен он и сюжетному одиночке (§12.367).
         let alone = teams.is_empty() && rule.free_may_go(units);
         let table = if rule.needs_table() && !alone {
-            // Отряд на автоповторе садится за свой стол, прочие — за свободный.
+            // Группа с обязанностями садится за свой стол, прочие — за свободный.
             let from = self.node_crew(units).first().map(|&(_, at)| at);
             match table.or_else(|| self.free_node_cell(from)) {
                 Some(table) => Some(table),
@@ -1122,14 +1125,13 @@ impl Sim {
             let units = self.roster_of(x, y);
             return self.crew_plan(def, &units, &[(x, y)], aim, None);
         };
-        // Отряд на автомиссии расписан (§12.400): на **другой** заказ его не
-        // отпускают, пока игрок сам не снял правило. Свой заказ правила не
-        // держит: группа уходит со своим отрядом и своим столом (§12.525) —
-        // «сходите прямо сейчас» состава не меняет.
-        if auto.def != def {
+        // Группа с обязанностями расписана (§12.400): на **чужой** ей заказ её не
+        // отпускают, пока игрок сам их не снял. Свой уходит сразу, со своим
+        // столом (§12.525).
+        if !auto.orders.contains(&def) {
             return Err("auto");
         }
-        self.rule_plan(&auto, aim)
+        self.rule_plan(&auto, def, aim)
     }
 
     /// Ворота общей заявки (`launch_nodes`).
@@ -1167,7 +1169,7 @@ impl Sim {
         // Отряд на автомиссии в общую вылазку не берут (§12.400), как и в
         // одиночную.
         let rules = self.world.resource::<AutoRaids>();
-        if cells.iter().any(|&(x, y)| rules.of(x, y).is_some()) {
+        if cells.iter().any(|&(x, y)| rules.runs(x, y)) {
             return Err("auto");
         }
         let mut units = self.rosters_of(&cells);
@@ -1234,6 +1236,7 @@ impl Sim {
             key: lead,
             joined,
             ruled,
+            sure,
             party:
                 Party {
                     crew,
@@ -1287,6 +1290,8 @@ impl Sim {
             due: 0,
             rest: Vec::new(),
             field: Field::default(),
+            sure,
+            outgrown: false,
         });
         let mission_e = mission_e.id();
         // Приборы и ноша — с первого же тика: по ним делят остаток места (§12.650).
@@ -1430,24 +1435,15 @@ impl Sim {
         if self.crew_of(mission_e).iter().any(|&(_, away)| away) {
             return false;
         }
-        // Отзыв автоотряда снимает правило (§12.440, до него — усыплял,
+        // Отзыв снимает с группы обязанности (§12.440, до него — усыплял,
         // §12.77): оставленное, оно завело бы заявку заново тем же тиком.
         if let Some(m) = self.world.get::<Mission>(mission_e) {
             let teams: Vec<(i32, i32)> =
                 m.crew.into_iter().chain(m.joined.iter().copied()).collect();
-            let table = (!m.solo).then_some(m.node);
-            // Отряд правила без групп и без стола (§12.541) узнаётся по котам.
-            let cats: Vec<Entity> = self
-                .crew_of(mission_e)
-                .into_iter()
-                .map(|(e, _)| e)
-                .collect();
-            let names = self.names_of(&cats);
-            self.world.resource_mut::<AutoRaids>().0.retain(|r| {
-                !(table.is_some() && r.table == table)
-                    && !r.teams.iter().any(|t| teams.contains(t))
-                    && !r.units.iter().any(|u| names.contains(u))
-            });
+            let mut rules = self.world.resource_mut::<AutoRaids>();
+            for team in teams {
+                rules.clear(team);
+            }
         }
         self.disband(mission_e);
         true

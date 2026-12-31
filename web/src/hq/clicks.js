@@ -51,6 +51,7 @@ import {
   setFold,
   setSquadDelArmed,
   squadDelArmed,
+  toggleDutyList,
   tripFold,
 } from "./roster.js";
 import {
@@ -521,25 +522,31 @@ function initField() {
     setPickedHex(null);
     renderRaidWindow();
   });
-  // «↻» — повторять **этим** отрядом (§12.525): группы, взятые в вылазку, и
-  // отмеченные свободные. Кто из групп остаётся дома, ядро уже знает (`setStay`).
+  // Обязанности группы (§12.673): «↻» карточки поручает заказ выбранной группе,
+  // «↻» группы раскрывает весь список, × снимает всё.
   onPanelClick(raidWinEl, ".raid-auto", (b) => {
-    if (b.classList.contains("off")) return;
-    if (b.dataset.rule != null) {
-      sendAction({ type: "dropAutoSquad", id: Number(b.dataset.rule) });
-      return;
+    const at = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
+    if (b.dataset.off) sendAction({ type: "dropDuties", ...at });
+    else {
+      sendAction({ type: "setDuty", mission: Number(b.dataset.def), ...at, on: true });
+      dropPicks();
     }
-    const x = Number(b.dataset.x);
-    const y = Number(b.dataset.y);
-    sendAction({
-      type: "setAutoSquad",
-      mission: Number(b.dataset.def),
-      cells: x === NEARBY_X ? [] : [x, y, ...joinedCells(x, y)],
-      units: pickedFree(),
-    });
-    dropPicks();
     renderRaidWindow();
   });
+  onPanelClick(raidWinEl, ".squad-duty", (b) => {
+    if (b.classList.contains("off")) return;
+    toggleDutyList(`${b.dataset.x},${b.dataset.y}`);
+    renderRaidWindow();
+  });
+  onPanelClick(raidWinEl, ".duty-pick", (b) =>
+    sendAction({
+      type: "setDuty",
+      mission: Number(b.dataset.def),
+      x: Number(b.dataset.x),
+      y: Number(b.dataset.y),
+      on: !b.classList.contains("on"),
+    }),
+  );
 }
 
 // Закрыть окно и список слота.

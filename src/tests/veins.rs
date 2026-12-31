@@ -509,3 +509,66 @@ fn the_shipped_metals_are_only_for_sale() {
         assert!(rs.recipes.iter().all(|r| !r.cost.contains_key(id)));
     }
 }
+
+// --- обязанность (§12.673) ------------------------------------------------------
+
+/// Жила легла — группа выехала сама; до того стоит и говорит, что ехать некуда.
+#[test]
+fn a_group_on_duty_goes_for_a_vein_when_it_appears() {
+    let (mut sim, m) = vein_world();
+    sim.put_veins(&[]);
+    let team = sim.new_squad_of(cats(&["a", "b"]));
+    assert!(sim.set_duty(m, team[0], team[1], true));
+    sim.tick_n(5);
+    assert_eq!(sim.raid_count(), 0);
+    let nodes = sim.team_snaps();
+    assert_eq!(sim.rule_snaps(&nodes)[0].duties[0].why, "none");
+    sim.put_veins(&[(NEAR, 1)]);
+    sim.tick();
+    let mission = sim.only_mission();
+    assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(NEAR));
+}
+
+/// Из двух жил берут ближнюю, даже если дальняя беднее: порядок ядра здесь —
+/// от слабой к сильной, а группа меряет дорогу.
+#[test]
+fn a_group_on_duty_takes_the_nearest_vein() {
+    let (mut sim, m) = vein_world();
+    sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[1].danger = 1;
+    sim.put_veins(&[(FAR, 1), (NEAR, 2)]);
+    let team = sim.new_squad_of(cats(&["a", "b"]));
+    assert!(sim.set_duty(m, team[0], team[1], true));
+    sim.tick();
+    let mission = sim.only_mission();
+    assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(NEAR));
+}
+
+/// Тяжёлая жила под носом не мешает взять посильную подальше.
+#[test]
+fn a_group_on_duty_passes_a_vein_it_cannot_take_whole() {
+    let (mut sim, m) = vein_world();
+    sim.put_veins(&[(NEAR, 2), (FAR, 1)]);
+    let team = sim.new_squad_of(cats(&["a", "b"]));
+    assert!(sim.set_duty(m, team[0], team[1], true));
+    sim.tick();
+    let mission = sim.only_mission();
+    assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(FAR));
+}
+
+/// Появившееся на карте берут раньше постоянного места, хоть оно и ближе.
+#[test]
+fn a_vein_comes_before_a_standing_order() {
+    let (mut sim, vein) = vein_world();
+    let yard = sim.set_mission(1, 2, &[(0, 1)]);
+    sim.put_veins(&[(FAR, 1)]);
+    let team = sim.new_squad_of(cats(&["a", "b"]));
+    // Раненый держит сбор, пока раздают обязанности.
+    sim.set_health_rules(100, 30, 0);
+    sim.set_health("a", 10);
+    assert!(sim.set_duty(yard, team[0], team[1], true));
+    assert!(sim.set_duty(vein, team[0], team[1], true));
+    sim.set_health("a", 100);
+    sim.tick();
+    let mission = sim.only_mission();
+    assert_eq!(sim.world.get::<Mission>(mission).unwrap().def, vein);
+}

@@ -124,6 +124,8 @@ pub(crate) fn drop_order(field: &mut Field, mission: &mut Mission) {
     mission.site = None;
     mission.spot = None;
     mission.workers.clear();
+    mission.sure = false;
+    mission.outgrown = false;
     mission.verdict = None;
     mission.span = 0;
     mission.drained = 0;
@@ -428,6 +430,13 @@ fn walk_on(
             field.goal = Goal::Stand;
             drop_order(field, mission);
         }
+        return false;
+    }
+    // Очаг и логово растут, пока отряд в дороге. Группа, выбравшая цель сама,
+    // берётся только наверняка (§12.673): прогноз уже не полный — домой.
+    if mission.sure && out.is_some_and(|o| o.failed || o.share < 100) {
+        turn_home(field, mission, ctx.sites, pace);
+        mission.outgrown = true;
         return false;
     }
     if field.work_span > 0 {

@@ -78,11 +78,6 @@ impl Sim {
             .get::<Role>(cat)
             .is_none_or(|r| r.0 == Spec::Radio)
             && self.world.get::<Enlisted>(cat).is_none()
-            // Кот отряда на автоповторе — боец (§12.525).
-            && !self
-                .world
-                .get::<UnitId>(cat)
-                .is_some_and(|id| self.world.resource::<AutoRaids>().has_unit(&id.0))
     }
 
     /// Есть ли на базе рация, за которой дежурство что-то даёт: без неё

@@ -1,18 +1,14 @@
 // Список слева: группы, свободные, специалисты и полоска свёрнутого списка.
 
-import {
-  goAim,
-  nearBase,
-} from "./places.js";
+import { goAim } from "./places.js";
 import {
   lastSnap,
   meta,
   missionsOut,
   nodes,
-  raids,
   wounded,
 } from "../state.js";
-import { missionLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
+import { autoGateHint, missionLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
 import {
   crewDrag,
   crewEdit,
@@ -33,6 +29,7 @@ import {
 import {
   apartRaid,
   atHome,
+  dutyDefs,
   fieldOfNode,
   gateHint,
   jobLabel,
@@ -45,12 +42,9 @@ import {
   ORDERS_TIP,
   raidHead,
   raidName,
-  raidOpen,
   RULED_TIP,
-  ruleOfCat,
   ruleOfNode,
   ruleOfRaid,
-  rulesOf,
   sceneRaid,
   squadRuled,
   takesOrders,
@@ -79,6 +73,7 @@ import { crewBox } from "../ui/crew.js";
 import { portraitHtml } from "../ui/portrait.js";
 import { gearSlots, roleLabel, roleSlot } from "../windows/slots.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
+import { dutyWhy } from "./cards.js";
 
 /// Полные характеристики кота словами, без единой шкалы (§12.53): подсказка на
 /// портрете в штабе. Набирая отряд, игрок решает не «кто сильнее в поле» — на
@@ -503,14 +498,8 @@ function crewGroups(sel) {
   // раньше, тот выше. Ещё не ушедшим остаток — весь срок.
   const idle = [];
   const busy = [];
-  // Отряды на автомиссии (§12.400) — своей группой между свободными и ушедшими:
-  // правило расписало их, на чужой заказ они не идут, — и дома, и в поле.
-  //
-  // Отряд правила (§12.525) — один блок: строка правила или полоса вылазки, под
-  // ней его группы и свободные коты.
-  const ruleBlocks = new Map(
-    rulesOf().map((r) => [r.id, { r, teams: [], cats: [] }]),
-  );
+  // Группы с обязанностями (§12.673) — ниже тех, кого можно отправить.
+  const ruled = [];
   // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
   // встают строками под составом этого отряда, а не своей группой с той же
   // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.
@@ -527,7 +516,7 @@ function crewGroups(sel) {
   };
   // Остатки ушедших групп: строки у них — как у свободных, `rowOf` ниже.
   const rests = [];
-  const acc = { idle, ruleBlocks, blockOf, rests };
+  const acc = { idle, ruled, blockOf, rests };
   for (const n of nodes) nodeGroups(n, sel, acc);
   // Свободные (§12.353, §12.359): клик по коту отмечает его идти без отряда;
   // в отряд зачисляет «+», который стоит только в правке состава.
@@ -556,9 +545,7 @@ function crewGroups(sel) {
   const raidRows = new Map();
   for (const e of cats) {
     const m = outOf(e);
-    const rule = ruleOfCat(e.id);
-    if (rule) ruleBlocks.get(rule.id).cats.push(rowOf(e));
-    else if (!m) {
+    if (!m) {
       const spec = e.role && !e.away;
       (spec ? duty : rows).push(rowOf(e));
       if (spec) dutyCats.push(e);
@@ -607,7 +594,6 @@ function crewGroups(sel) {
     const teams = [...b.lead, ...b.rest];
     busy.push({ eta: m.eta, groups: raidPlate(m, teams, b.free) });
   }
-  const ruled = ruledGroups(ruleBlocks, busy);
   busy.sort((a, b) => a.eta - b.eta);
   // Сверху те, кто на вылазке, ниже база (§12.556).
   const out = [];
@@ -616,7 +602,7 @@ function crewGroups(sel) {
       { key: "sec-out", head: "На вылазке", section: true, rows: [] },
       ...busy.flatMap((b) => b.groups.map((g) => ({ ...g, out: true }))),
     );
-  const home = [...idle.flat(), ...ruled];
+  const home = [...idle.flat(), ...ruled.flat()];
   if (home.length && busy.length)
     out.push({ key: "sec-home", head: "На базе", section: true, rows: [] });
   out.push(...home);
@@ -628,7 +614,8 @@ function crewGroups(sel) {
 // свободных котов в неё ни вошло, и одна и та же на сборе и в поле: сила и
 // значки — итог по всем. Под ней состав: группы подписаны именем, когда в
 // отряде есть кто-то ещё, а сворачивается он целиком.
-function raidPlate(m, teams, free, ruled = false) {
+function raidPlate(m, teams, free) {
+  const rule = ruleOfRaid(m);
   const lead = nodeAt(m.x, m.y) ?? teams[0].n;
   const foldKey = tripFold(m);
   const folded = rosterFolded(foldKey);
@@ -645,17 +632,18 @@ function raidPlate(m, teams, free, ruled = false) {
       // акцентом, как у группы дома: клик по гексу и «Отправить» адресованы
       // ему.
       field: takesOrders(m),
-      ruled,
+      ruled: !!rule,
       foldKey,
       folded,
       tint: tripTag(m).tint,
-      rule: ruled ? ruleOfRaid(m) : null,
+      rule,
       html: squadHeadHtml(esc(raidHead(m).name), m, lead),
     },
     rows: [],
   };
   if (folded) return [plate];
   const named = teams.flatMap(({ groups }) => groups);
+  if (rule) named.unshift(dutyGroup(lead, rule, true));
   if (free?.length)
     named.push({ key: `${key}:free`, head: "", inner: true, rows: free });
   return [plate, ...named];
@@ -663,7 +651,7 @@ function raidPlate(m, teams, free, ruled = false) {
 
 // То же для отряда из одних свободных котов (§12.542). Ключ свёртки — состав,
 // а не стол: стол достанется следующей вылазке, и та приехала бы свёрнутой.
-function freePlate(m, rows, ruled = false) {
+function freePlate(m, rows) {
   const loose = looseNode(m);
   const foldKey = tripFold(m);
   const folded = rosterFolded(foldKey);
@@ -676,13 +664,11 @@ function freePlate(m, rows, ruled = false) {
       busy: true,
       loose: true,
       field: takesOrders(m),
-      ruled,
       // Без стола приказов снаружи не берут — выбирать такой отряд незачем.
       still: m.solo,
       foldKey,
       folded,
       tint: tripTag(m).tint,
-      rule: ruled ? ruleOfRaid(m) : null,
       html: squadHeadHtml(esc(raidHead(m).name), m, loose),
     },
     rows: [],
@@ -700,11 +686,10 @@ function nodeGroups(n, sel, acc) {
     sel === n || (!!sel && !sel.busy && squadJoin.has(`${n.x},${n.y}`));
   const raid = missionsOut.find((m) => missionHolds(m, n.x, n.y));
   const rule = ruleOfNode(n);
-  if (rule) acc.ruleBlocks.get(rule.id).teams.push({ n, groups });
-  else if (raid) {
+  if (raid) {
     const b = acc.blockOf(raid);
     (raid.x === n.x && raid.y === n.y ? b.lead : b.rest).push({ n, groups });
-  } else acc.idle.push(groups);
+  } else (rule ? acc.ruled : acc.idle).push(groups);
   // Своя шапка — только у группы дома: в деле плашка одна на отряд
   // (`raidPlate`), и сворачивается он весь.
   const folded = !raid && rosterFolded(`${n.x},${n.y}`);
@@ -721,6 +706,7 @@ function nodeGroups(n, sel, acc) {
     },
     rows: [],
   });
+  if (!raid && (dutyListOpen(n) || (rule && !folded))) groups.push(dutyGroup(n, rule, false));
   if (folded) return;
   const list = crewList(lastSnap, n.x, n.y);
   if (list.length) nodeRows(n, list, raid, groups, acc);
@@ -867,8 +853,8 @@ function looseTip(e, { can, on, keeps, home, note, sel }) {
       : sel && !sel.busy
         ? `Отметить: пойдёт вместе с выбранными группами${keeps}`
         : `Отметить: пойдёт без группы${keeps}`
-    : ruleOfCat(e.id) || (home && squadRuled(home))
-      ? "На автомиссии: его водит правило. Вернуть в руки — снять правило (×)"
+    : home && squadRuled(home)
+      ? RULED_TIP
       : `Не пойдёт: ${note || "занят"}`;
 }
 
@@ -911,31 +897,104 @@ function looseBox(e, { on, can, trip, home }) {
       );
 }
 
-// Отряды на автомиссии: ушедшие — к вылазкам (`busy`), прочие — своей группой.
-function ruledGroups(ruleBlocks, busy) {
-  const ruled = [];
-  for (const { r, teams, cats: own } of ruleBlocks.values()) {
-    // Ведущая первой: по ней отряд и назван.
-    const at = ({ n }) => r.teams.findIndex(([x, y]) => x === n.x && y === n.y);
-    teams.sort((a, b) => at(a) - at(b));
-    const raid = missionsOut.find((m) => ruleOfRaid(m) === r);
-    // В деле — такая же плашка среди вылазок, дома — полоса правила над группами.
-    if (raid) {
-      busy.push({
-        eta: raid.eta,
-        groups: teams.length
-          ? raidPlate(raid, teams, own, true)
-          : freePlate(raid, own, true),
-      });
-      continue;
-    }
-    ruled.push(
-      { key: `rule${r.id}`, head: "", bare: true, rule: r, rows: [] },
-      ...teams.flatMap((t) => t.groups),
+// Обязанности под шапкой группы (§12.673): раскрытый список с галочками или
+// строка состояния. `out` — группа в деле: спрашивать её не о чем.
+function dutyGroup(n, rule, out) {
+  const key = `${n.x},${n.y}`;
+  return {
+    key: `duty${key}`,
+    head: "",
+    inner: true,
+    rows: [],
+    duty: dutyListOpen(n) ? dutyListHtml(n, rule) : dutyStateHtml(n, rule, out),
+  };
+}
+
+// Чей список обязанностей раскрыт — ключ группы; раскрыт один.
+let dutyOpen = null;
+const dutyListOpen = (n) => dutyOpen === `${n.x},${n.y}`;
+
+export function toggleDutyList(key) {
+  dutyOpen = dutyOpen === key ? null : key;
+}
+
+function dutyListHtml(n, rule) {
+  const on = new Map((rule?.duties ?? []).map((d) => [d.def, d.why]));
+  const rows = dutyDefs().map(
+    (i) =>
+      `<button class="tool duty-pick${on.has(i) ? " on" : ""}" data-key="duty${i}@${n.x},${n.y}"` +
+      ` data-def="${i}" data-x="${n.x}" data-y="${n.y}"><i class="duty-tick">${on.has(i) ? "✓" : ""}</i>` +
+      `<span>${esc(missionLabel(i))}</span></button>`,
+  );
+  return (
+    '<div class="cat-sub">Ездит сама — отметьте, на что:</div>' +
+    rows.join("")
+  );
+}
+
+// Простой группы целиком (§12.116): причины те же и в том же порядке, что в
+// `Sim::run_auto_raids`. Пусто — дело за целью, и причину называет обязанность.
+function dutyHold(n, rule) {
+  if (!n.crew.length) return ["состав не набран", "В группе никого нет: ездить некому"];
+  const nogate = gateHint(false);
+  if (nogate) return ["выйти некуда", nogate];
+  if (rule.unfit.length)
+    return [
+      "ждёт сбора",
+      `${rule.unfit.join(", ")}: спит, устал, ранен или ещё не вернулся. ` +
+        "Группа уезжает только целиком и дождётся сама",
+    ];
+  if (n.undressed.length)
+    return [
+      "нечего надеть",
+      `${n.undressed.join(", ")}: по приписке нужна вещь, которой нет на базе. ` +
+        "Группа ждёт, пока она появится, — или снимите приписку в «Личном деле»",
+    ];
+  if (n.teaching.length)
+    return ["ждёт конца урока", `${n.teaching.join(", ")} ведёт урок. Группа дождётся его конца`];
+  return null;
+}
+
+function dutyStateHtml(n, rule, out) {
+  const hold = out ? null : dutyHold(n, rule);
+  const state = out
+    ? "ездит сама"
+    : hold
+      ? `<span class="bad" data-tip="${esc(hold[1])}">${hold[0]}</span>`
+      : rule.next >= 0
+        ? `выезжает: ${esc(missionLabel(rule.next))}`
+        : "ждёт дела";
+  const rows = rule.duties.map(({ def, why }) => {
+    // Пока группа не в сборе или в деле, цель ей не ищут.
+    const word = !out && !hold && why ? dutyWhy(def, n, why) : "";
+    const calm = why === "none" || why === "dry";
+    return (
+      `<div class="duty-row"><span>${esc(missionLabel(def))}</span>` +
+      (word ? `<span class="${calm ? "cat-sub" : "bad"}">${word}</span>` : "") +
+      "</div>"
     );
-    if (own.length) ruled.push({ key: `rulec${r.id}`, head: "", rows: own });
-  }
-  return ruled;
+  });
+  return (
+    `<div class="duty-row duty-state"><span>↻ ${state}</span>` +
+    `${out ? "" : ruleButtons(rule)}</div>` +
+    rows.join("")
+  );
+}
+
+// «↻» в шапке группы — раскрыть список обязанностей.
+function dutyButton(mk, g) {
+  const b = mk(`duty:${g.key}`, "tool squad-duty", "button");
+  const { x, y } = g.sel;
+  const gate = autoGateHint("raids");
+  b.dataset.key = `duty@${x},${y}`;
+  b.dataset.x = x;
+  b.dataset.y = y;
+  b.hidden = !!gate && !g.sel.ruled;
+  b.classList.toggle("on", dutyOpen === `${x},${y}`);
+  if (b.textContent !== "↻") b.textContent = "↻";
+  const tip = "Обязанности: на какие вылазки группа ездит сама";
+  if (b.dataset.tip !== tip) b.dataset.tip = tip;
+  return b;
 }
 
 // Кого не хватает на службе базы (§12.556): радиста красным — без него отряды
@@ -1043,7 +1102,7 @@ export function syncCrewRows(sel) {
       b.classList.toggle("on", g.sel.on);
       b.classList.toggle("away", !!g.sel.busy);
       b.classList.toggle("field", !!g.sel.field);
-      // Отряд на автомиссии не выбирается (§12.438) — гасим классом, а не
+      // Группа с обязанностями не выбирается (§12.438) — гасим классом, а не
       // `disabled` (§12.121), чтобы подсказка с дорогой назад показывалась.
       b.classList.toggle("ruled", !!g.sel.ruled || !!g.sel.still);
       const stip = g.sel.ruled
@@ -1082,6 +1141,7 @@ export function syncCrewRows(sel) {
       if (g.sel.raid || g.sel.loose) {
         const tools = mk(`tools:${g.key}`, "squad-tools");
         const kids = [add, fold];
+        if (g.sel.rule) kids.unshift(dutyButton(mk, g));
         if (g.sel.rule) {
           const off = mk(`off:${g.key}`, "squad-off", "span");
           setHtml(off, ruleButtons(g.sel.rule));
@@ -1106,7 +1166,7 @@ export function syncCrewRows(sel) {
       const etip = g.sel.busy
         ? "Группа в деле — состав заморожен до возвращения"
         : g.sel.ruled
-          ? "Группа на автомиссии — чтобы править её, снимите правило (×)"
+          ? "У группы есть обязанности — чтобы править её, снимите их (×)"
           : editing
             ? "Закончить правку состава (Escape)"
             : "Изменить группу: состав, радист, имя";
@@ -1139,13 +1199,14 @@ export function syncCrewRows(sel) {
         del.innerHTML = dhtml;
       }
       const dtip = armed
-        ? "Ещё клик — удалить: коты станут свободными, радист — дежурным, правило снимется"
+        ? "Ещё клик — удалить: коты станут свободными, радист — дежурным, обязанности снимутся"
         : "Удалить группу";
       if (del.dataset.tip !== dtip) del.dataset.tip = dtip;
       // Стрелка, карандаш и крестик — одним рядом в правом верхнем углу:
       // ширина «Готово» и «удалить отряд?» меняется, и ряд раздвигается сам.
       const tools = mk(`tools:${g.key}`, "squad-tools");
-      orderChildren(tools, [add, del, edit, fold]);
+      const duty = dutyButton(mk, g);
+      orderChildren(tools, [add, del, edit, duty, fold]);
       orderChildren(head, [b, tools, ...extra]);
       order.push(head);
       continue;
@@ -1162,27 +1223,11 @@ export function syncCrewRows(sel) {
       setHtml(head, esc(g.head) + (g.gaps ?? ""));
       order.push(head);
     }
-    if (g.rule) {
-      // Круг правила и его кнопка — одной строкой: подпись слева, ×
-      // справа, как у полосы вылазки.
-      // Правило стоит не по воле игрока (отряд великоват, ждёт сбора, прогноз
-      // слабый…) — причина красным в той же строке, объяснение в подсказке:
-      // иначе отряд в «Автомиссиях» выглядит исправным и молча не ходит.
-      const rs = ruleState(g.rule);
-      // Имя заказа режется многоточием, а причина — нет: она и есть новость.
-      const name =
-        `<span class="crew-rule-label">↻ ${rs.label}</span>` +
-        (rs.stuck
-          ? `<span class="bad"${rs.hold ? ` data-tip="${esc(rs.hold)}"` : rs.blocked ? ' data-tip="Заказ сейчас недоступен — почему, написано у его карточки"' : ""}>${rs.state}</span>`
-          : "");
-      const btns = ruleButtons(g.rule);
-      const trip = mk(`trip:${g.key}`, "crew-trip crew-rule");
-      setHtml(
-        trip,
-        `<div class="crew-trip-what cat-sub crew-rule-name">${name}</div>` +
-          (btns ? `<div class="crew-trip-act">${btns}</div>` : ""),
-      );
-      order.push(trip);
+    if (g.duty) {
+      const box = mk(`duties:${g.key}`, "crew-trip crew-duty");
+      setHtml(box, g.duty);
+      order.push(box);
+      continue;
     }
     if (g.section || g.bare) continue;
     const list = mk(`list:${g.key}`, "crew-list");
@@ -1210,14 +1255,14 @@ export function syncCrewRows(sel) {
   }
 }
 
-// × правила автовылазки отряда (§12.67). Стоит у отряда с правилом всегда — и
-// в поле, и дома (§12.400). Паузы у правила нет (§12.440): снятое правило
-// возвращает отряд в руки, а вернуть круг — «↻» в карточке заказа.
+// × обязанностей группы (§12.673): снять все и вернуть группу в руки. Паузы у
+// них нет (§12.440).
 export function ruleButtons(rule) {
+  const [x, y] = rule.team;
   return (
-    `<button class="tool raid-icon raid-auto" data-key="off@${rule.id}"` +
-    ` data-rule="${rule.id}"` +
-    ` data-tip="Отряд ходит на «${esc(missionLabel(rule.def))}» сам и держит за собой стол — снять правило, распустить отряд и отдать стол">×</button>`
+    `<button class="tool raid-icon raid-auto" data-key="off@${x},${y}" data-off="1"` +
+    ` data-x="${x}" data-y="${y}"` +
+    ` data-tip="Снять с группы все обязанности: она отдаст стол, и отправлять её снова будете вы">×</button>`
   );
 }
 
@@ -1230,148 +1275,6 @@ export function ruleButtons(rule) {
 function commsLost(raid) {
   if ((raid.boost ?? 0) > 0) return [];
   return raid.comms > 0 ? ["связь оборвалась"] : [];
-}
-
-// Карточка узла, у которого уже есть вылазка. До этого здесь стояла строка
-// «Пока он не вернётся, новую отсюда не отправить» и отсылка в панель справа —
-// то есть окно, открытое ради решений об отряде, на время вылазки переставало
-// показывать сам отряд и не давало ни одного решения о нём. Здесь их два, и оба
-// касаются именно этого узла: отозвать ещё не ушедших и снять повтор.
-/// Строка правила автовылазки в штабе (§12.77). Раздела тулбара, для которого
-/// она была вторым потребителем, больше нет (§12.166).
-///
-/// Кнопок в ней больше нет: «Пауза» и «Снять» уехали значками в карточку того
-/// самого заказа, на который правило и поставлено, — там же, где стоит тумблер
-/// `↻`, которым его завели. Строка над колонкой повторяла имя заказа, уже
-/// написанное в карточке, и занимала целый ярус ради двух кнопок. Осталась она
-/// ответом на «что сейчас с правилом» словом: активно, на паузе, ждёт сбора,
-/// прогноз слаб (§12.116).
-// Почему правило автовылазки стоит — слово и объяснение (§12.116, §12.117).
-// Одно выражение на строку правила справа  и на строку круга над
-// отрядом слева (§12.400): разойдись они, и слева отряд выглядел бы
-// исправным, пока справа написано «отряд великоват».
-function ruleState(rule) {
-  const node = rule.node;
-  const label = esc(missionLabel(rule.def));
-  // Правило живо, а заказ закрылся: репутация упала, известность ещё не дошла,
-  // спасать стало некого. Отряд молча стоит, а строка до §12.78 говорила
-  // «автовылазка» — это ровно та тишина, которую игрок читает как поломку.
-  // Ворота спрашиваем у ядра (`raids[def]`, §12.24, §12.43), причину словом
-  // здесь не пишем: она уже написана в штабе, у самой карточки заказа, и
-  // второй её экземпляр в тулбаре однажды разойдётся с первым.
-  // Закрытость заказа от паузы не зависит: усыплённое правило будят, чтобы
-  // отряд пошёл, — и «Возобновить», после которого ничего не происходит,
-  // читается как поломка ровно так же. Поэтому и слово одно на оба случая:
-  // «недоступно» вытесняет и «автовылазка», и «пауза». Разница между
-  // жёлтым «пауза» и красным «пауза» — это разница, которую игрок
-  // читает как оттенок, а не как новость.
-  const blocked = !raidOpen(rule.def);
-  // Шлюза нет — правило стоит у всех узлов разом, и чинится это стройкой
-  // (§12.53). Старше прочих причин простоя: без двери наружу не уйдёт никто.
-  const nogate = gateHint(nearBase(meta.missions?.[rule.def]));
-  // Правило живо и заказ открыт, а отряд стоит — и до §12.116 строка про это
-  // молчала. Причин две, и они **разные**: «не в сборе» чинится временем (кто-
-  // то спит, ранен или ещё в поле), а слабый прогноз — решением игрока (взять
-  // ещё кота, одеть отряд, подучить «Вылазки»). Обе считает ядро (`fit`,
-  // `auto_share`/`auto_fail`), и числа для слова приезжают оттуда же: считать
-  // исход в JS запрещает инвариант 14 — это то же выражение, по которому
-  // правило решает, идти ли (§12.117).
-  //
-  // Пока отряд в поле, спрашивать не о чем: `busy` вытесняет обе причины.
-  const holding = !blocked && !node.busy;
-  //
-  // ⚠️ Порядок этих двух **тот же, что в `run_auto_raids`**: сбор спрашивается
-  // до прогноза. Прогноз ядро считает по **готовым** лапам (`ready_roster_of`),
-  // поэтому у отряда, который весь спит, он всегда «провал» — и строка,
-  // спросившая прогноз первым, называла следствие вместо причины: игрок читал
-  // «прогноз: провал» там, где правило просто ждёт, пока коты выспятся, и шёл
-  // чинить состав, который чинить не нужно.
-  // Стола нет (§12.525): его держат другие отряды. Спрашивается первым, как в
-  // `run_auto_raids`.
-  const tableless = holding && !rule.seated;
-  const gathering = holding && !tableless && node.fit === false;
-  // Приписанной вещи нет на базе (§12.270): правило ждёт её, а не прогноза —
-  // ядро спрашивает это тоже до `auto_outcome_full`.
-  const undressed = node.undressed || [];
-  const naked = holding && !tableless && !gathering && undressed.length > 0;
-  // Кто-то из отряда ведёт урок (§12.346): правило ждёт конца урока. В ядре
-  // спрашивается тоже после снаряжения и до прогноза (`teaching_of`).
-  const teachers = node.teaching || [];
-  const lesson =
-    holding && !tableless && !gathering && !naked && teachers.length > 0;
-  const weak =
-    holding &&
-    !tableless &&
-    !gathering &&
-    !naked &&
-    !lesson &&
-    (node.auto_fail || node.auto_share < 100);
-  // Нести нечего (§12.546): последней, как в `run_auto_raids`.
-  const dry =
-    holding &&
-    !tableless &&
-    !gathering &&
-    !naked &&
-    !lesson &&
-    !weak &&
-    rule.dry;
-  const state = nogate
-    ? "выйти некуда"
-    : blocked
-      ? "недоступно"
-      : tableless
-        ? "ждёт стола"
-        : gathering
-          ? "ждёт сбора"
-          : naked
-            ? "нечего надеть"
-            : lesson
-              ? "ждёт конца урока"
-              : weak
-                ? node.auto_fail
-                  ? "прогноз: провал"
-                  : `прогноз: ${node.auto_share} %`
-                : dry
-                  ? "брать нечего"
-                  : "автовылазка";
-  const hold = nogate
-    ? nogate
-    : tableless
-      ? (lastSnap?.tables ?? 0)
-        ? "Все столы брифинга заняты другими отрядами. Освободится стол или " +
-          "встанет новый — отряд сядет за него сам"
-        : "На базе нет стола брифинга — отряду негде собраться"
-      : gathering
-        ? "Кто-то из отряда спит, ранен или ещё не вернулся. Правило уводит " +
-          "всех разом, поэтому ждёт — само, без вашего участия"
-        : naked
-          ? `${undressed.join(", ")}: по приписке нужна вещь, которой нет на ` +
-            `базе. Правило ждёт, пока она появится, — или снимите приписку ` +
-            `в «Личном деле». Отправить как есть можно вручную, сняв правило (×)`
-          : lesson
-            ? `${teachers.join(", ")} ведёт урок. Правило дождётся его конца, ` +
-              `а не оборвёт посередине. Отправить сейчас можно вручную, ` +
-              `сняв правило (×): учитель встанет с кафедры`
-            : weak
-              ? `Правило уводит отряд только на полной доле, а сейчас ` +
-                `${
-                  node.auto_fail
-                    ? "прогноз — провал"
-                    : `с добычи возьмут ${node.auto_share} %`
-                }. Возьмите ещё кота, оденьте отряд или подучите «Вылазки» — ` +
-                `и правило пойдёт само. Отправить как есть можно вручную, ` +
-                `сняв правило (×)`
-              : dry
-                ? raids[rule.def]?.reserve?.next > 0
-                  ? "Место разобрано. Правило ждёт, пока там наберётся целая " +
-                    "ходка. Сходить за остатком можно вручную, сняв правило (×)"
-                  : "Всё, что этот отряд умеет унести, с места уже вынесли. " +
-                    "За образцами нужен прибор сбора"
-                : "";
-  // Слово — причина простоя, а не обычное состояние: его стоит показать
-  // и у отряда в списке.
-  const stuck = !!nogate || blocked || (!!hold && !node.busy);
-  return { label, state, hold, blocked, nogate, stuck };
 }
 
 export function setSquadDelArmed(v) {

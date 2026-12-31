@@ -614,7 +614,8 @@
   color: var(--gold);
   font-size: 18px;
 }
-.squad-tools .squad-edit.on {
+.squad-tools .squad-edit.on,
+.squad-tools .squad-duty.on {
   color: var(--gold);
 }
 .squad-tools .tool.off {
@@ -636,33 +637,53 @@
   color: var(--ink);
   font-size: 15px;
 }
-/* Полоса правила над группами, что ходят сами. */
-.crew-rule {
+/* Обязанности группы под её шапкой: состояние, список дел, галочки. */
+.crew-duty {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 8px 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.duty-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
-  padding-left: 8px;
-  color: var(--dim);
-  font-size: 13px;
 }
-.crew-rule-name {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  white-space: nowrap;
+.duty-state {
+  color: var(--ink);
 }
-.crew-rule-name .bad {
+.duty-row > :last-child:not(:first-child) {
+  text-align: right;
+}
+.crew-duty .bad {
   color: var(--red);
 }
-.crew-rule .tool {
+.crew-duty .raid-auto {
   width: 24px;
   height: 24px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--dim);
+}
+.crew-duty .duty-pick {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  text-align: left;
+  font-size: 13px;
+}
+.duty-pick.on {
+  border-color: var(--gold);
+}
+.duty-tick {
+  width: 12px;
+  color: var(--gold);
+  font-style: normal;
 }
 .crew-list {
   gap: 0;

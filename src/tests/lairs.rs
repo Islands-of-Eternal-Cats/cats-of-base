@@ -879,3 +879,44 @@ fn the_shipped_ruleset_pays_more_for_a_fatter_lair() {
         (rank.danger, rank.fame, rank.standing, &rank.loot)
     );
 }
+
+/// Логово выросло, пока группа шла: сама она работу не начинает и возвращается
+/// целой (§12.673). Тот же поход по приказу игрока доводят до конца.
+#[test]
+fn a_group_on_duty_turns_back_from_an_outgrown_lair() {
+    for own in [true, false] {
+        let (mut sim, m) = lair_world();
+        sim.lair_rules().grows = 0;
+        sim.put_lair(CAMPS[0], 1, true);
+        let team = sim.new_squad_of(cats(&["a", "b"]));
+        if own {
+            assert!(sim.set_duty(m, team[0], team[1], true));
+        } else {
+            assert!(sim.launch_node(m, team[0], team[1], -1));
+        }
+        for _ in 0..200 {
+            if sim.is_away("a") && sim.is_away("b") {
+                break;
+            }
+            sim.tick();
+        }
+        assert!(sim.is_away("a"), "вышли: {own}");
+        let mission = sim.only_mission();
+        let mut places = sim.world.resource_mut::<MapPlaces>();
+        places.at_mut(CAMPS[0]).expect("логово").rank = 3;
+        let (mut turned, mut worked) = (false, false);
+        for _ in 0..500 {
+            sim.tick();
+            let Some(m) = sim.world.get::<Mission>(mission) else {
+                break;
+            };
+            turned |= m.outgrown;
+            worked |= m.field.working();
+        }
+        assert_eq!((turned, worked), (own, !own));
+        if own {
+            assert_eq!(sim.lairs_now(), [(CAMPS[0], 3)], "логово не тронули");
+            assert!(!sim.is_away("a") && !sim.is_away("b"), "дома оба");
+        }
+    }
+}

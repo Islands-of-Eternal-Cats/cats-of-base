@@ -711,35 +711,21 @@ impl Sim {
         plan: &OutfitPlan,
     ) -> NodeSnap {
         let (x, y) = self.alias(x, y);
-        // Отряду на автоправиле работников ставит ядро (§12.522), а кто из
-        // группы остаётся дома, помнит само правило (§12.524, §12.525): разовый
-        // выбор игрока его прогноза не касается.
-        let home = self.world.resource::<AutoRaids>().rule(x, y);
-        if let Some(home) = home.map(|r| r.home.clone())
-            && !(self.worker_pick.is_empty() && self.loot_pick.is_empty() && self.stay_pick == home)
+        // Обязанности берёт вся группа, а работников ей ставит ядро (§12.522,
+        // §12.673): разовый выбор игрока её прогноза не касается.
+        let ruled = self.world.resource::<AutoRaids>().runs(x, y);
+        if ruled
+            && !(self.worker_pick.is_empty()
+                && self.loot_pick.is_empty()
+                && self.stay_pick.is_empty())
         {
-            let pick = std::mem::take(&mut self.worker_pick);
-            let loot = std::mem::take(&mut self.loot_pick);
-            let stay = std::mem::replace(&mut self.stay_pick, home);
-            let snap = self.node_snap(x, y, name, named, plan);
-            self.worker_pick = pick;
-            self.loot_pick = loot;
-            self.stay_pick = stay;
-            return snap;
+            return self.rule_view(|s| s.node_snap(x, y, name, named, plan));
         }
         let force = self.node_forces_by(x, y, None).iter().sum();
         let (shares, fails) = self.node_outcomes(x, y);
         // «Станет», когда отряд доберёт приписанное (§12.293).
         let force_next = self.node_forces_by(x, y, Some(plan)).iter().sum();
-        // Почему правило стоит (§12.116). Два разных ответа, и
-        // считает их ядро теми же выражениями, что и сам
-        // `run_auto_raids`: «состав не в сборе» чинится временем,
-        // «людей меньше минимума» — решением игрока.
-        let auto = self.world.resource::<AutoRaids>().of(x, y);
-        let (auto_share, auto_fail) = auto.map_or((0, false), |def| self.auto_forecast(x, y, def));
-        // Собран ли отряд целиком (§12.148). Ворота у кнопки и у
-        // правила одни, поэтому и поле одно — `auto_fit` разошёлся
-        // бы с кнопкой на первом же спящем.
+        // Собран ли отряд целиком (§12.148).
         let fit = self.squad_is_fit(x, y);
         let (roads, works) = self.node_terms(x, y);
         let (road_spans, back_spans) = self.node_road_spans(x, y);
@@ -843,9 +829,7 @@ impl Sim {
             // заказ (§12.261): неосвоенный прибор цены не берёт.
             samples: node_traits.fielded(0, active).work_toll,
             busy: !self.node_is_free(x, y),
-            auto: auto.map_or(-1, |def| def as i32),
-            auto_share,
-            auto_fail,
+            ruled,
             fit,
             unfit: self.unfit_of(x, y),
             operator: self.operator_of(x, y),

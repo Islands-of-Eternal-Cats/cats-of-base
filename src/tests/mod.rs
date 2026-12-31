@@ -173,7 +173,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     // тестах `plan_craft` не заводит ничего (§12.65). Включает `set_stock`.
     world.insert_resource(Stocking::default());
     // Автовылазок тоже нет: узел ходит сам только по правилу игрока (§12.67).
-    // Включает `set_auto_raid`.
+    // Включает `set_duty`.
     world.insert_resource(AutoRaids::default());
     world.insert_resource(Teams::default());
     // Наборов у ящиков нет: пустой список — это «все клетки принимают всё»
@@ -3896,7 +3896,14 @@ impl Sim {
     /// Правило автовылазки на этой клетке, если оно есть (§12.67).
     fn auto_raid_at(&mut self, x: i32, y: i32) -> Option<usize> {
         let (x, y) = self.alias(x, y);
-        self.world.resource::<AutoRaids>().of(x, y)
+        let rule = self.world.resource::<AutoRaids>().rule(x, y)?;
+        rule.orders.first().copied()
+    }
+
+    /// Одна обязанность вместо всех прежних; `def < 0` — снять все (§12.673).
+    fn set_auto_raid(&mut self, def: i32, x: i32, y: i32) -> bool {
+        self.drop_duties(x, y);
+        def < 0 || self.set_duty(def as usize, x, y, true)
     }
 
     /// Почему правило узла стоит (§12.116, §12.117) — ровно теми выражениями,
@@ -3904,8 +3911,8 @@ impl Sim {
     /// Снапшот на хосте не собрать, а панель говорит именно это.
     fn auto_hold_at(&mut self, x: i32, y: i32) -> (i32, bool, bool) {
         let def = self.auto_raid_at(x, y).expect("правило стоит");
-        let (share, failed) = self.auto_forecast(x, y, def);
-        (share, failed, self.squad_is_fit(x, y))
+        let (shares, fails) = self.node_outcomes(x, y);
+        (shares[def], fails[def], self.squad_is_fit(x, y))
     }
 
     /// Кто из состава узла держит сбор (§12.184) — тем же выражением, каким

@@ -117,6 +117,7 @@ impl Sim {
             welcome: door.welcome,
             met: self.world.resource::<RaidsMet>().met(def),
             possible: door.possible,
+            duty: self.duty_fits(def),
             reachable: door.reachable,
             targets: door.targets.into_iter().map(spot_code).collect(),
             work_slow: order_time(
@@ -145,15 +146,15 @@ impl Sim {
     }
 
     /// Заказа больше нет и не будет: однократный выполнен (§12.260) или место
-    /// вычищено до дна (§12.546). Спрашивают его автоправило и `raid_is_idle`.
+    /// вычищено до дна (§12.546). Спрашивают его обязанности (`duty_fits`) и `raid_is_idle`.
     pub(crate) fn raid_is_over(&self, def: usize, rule: &MissionRule) -> bool {
         (rule.once && self.world.resource::<Raids>().0.contains(&def))
             || (rule.regrows == 0 && self.raid_is_bare(def, rule))
     }
 
     /// Идти сейчас не за чем: заказа больше нет или место ещё не набралось
-    /// (§12.550). Одно выражение на снимок, заявку и полевой приказ; правило
-    /// автовылазки спрашивает `raid_is_over` — пустое место оно пережидает.
+    /// (§12.550). Одно выражение на снимок, заявку и полевой приказ; обязанность
+    /// спрашивает `raid_is_over` — пустое место оно пережидает.
     pub(super) fn raid_is_idle(&self, def: usize, rule: &MissionRule) -> bool {
         self.raid_is_over(def, rule) || self.raid_is_bare(def, rule)
     }

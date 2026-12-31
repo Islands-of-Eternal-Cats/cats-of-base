@@ -212,6 +212,8 @@ fn gone_mission(node: i32) -> Mission {
         due: 0,
         rest: Vec::new(),
         field: Field::default(),
+        sure: false,
+        outgrown: false,
     }
 }
 

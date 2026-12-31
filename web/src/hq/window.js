@@ -410,11 +410,11 @@ export function renderRaidWindow() {
       ? {
           ...lastSnap.combo,
           name: sel.name,
-          auto: sel.auto,
+          ruled: false,
           x: sel.x,
           y: sel.y,
-          // Сборная (§12.493): правило автовылазки ходит одним отрядом, и
-          // ставить его со смеси карточка не даёт — `raidCard` гасит «↻».
+          // Обязанности бывают только у группы (§12.673): со смесью карточка «↻» не
+          // показывает.
           mixed: true,
         }
       : null;

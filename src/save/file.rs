@@ -62,7 +62,7 @@ pub(crate) struct StateDto {
     /// Пороги автопроизводства по индексу рецепта (§12.65).
     #[serde(default)]
     pub(crate) stocking: Vec<i32>,
-    /// Отряды на автоповторе (§12.67, §12.525).
+    /// Обязанности групп (§12.67, §12.673). `FORMAT` 77.
     #[serde(default)]
     pub(crate) auto_raids: Vec<AutoSquad>,
     /// Отряды (§12.469): номер, имя, стол-псевдоним. Необязательное: старый
@@ -545,6 +545,11 @@ pub(crate) struct MissionDto {
     /// Отряд снаружи (§12.498); с `FORMAT` 66 — у каждой вылазки (§12.530).
     #[serde(default)]
     pub(crate) field: FieldDto,
+    /// Идёт наверняка, и повернул ли поэтому (§12.673). `FORMAT` 77.
+    #[serde(default)]
+    pub(crate) sure: bool,
+    #[serde(default)]
+    pub(crate) outgrown: bool,
 }
 
 /// Отряд снаружи как фигура на карте (§12.498) — `Field` один в один.

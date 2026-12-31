@@ -34,6 +34,8 @@ pub(super) fn mission_dto(m: &Mission) -> MissionDto {
         fame: m.fame,
         got: m.got.clone(),
         field: field_dto(&m.field),
+        sure: m.sure,
+        outgrown: m.outgrown,
     }
 }
 
@@ -70,6 +72,8 @@ pub(super) fn mission_of(m: &MissionDto) -> Mission {
         due: 0,
         rest: Vec::new(),
         field: field_of(&m.field),
+        sure: m.sure,
+        outgrown: m.outgrown,
     }
 }
 

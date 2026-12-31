@@ -47,11 +47,11 @@ import {
   siteLine,
   targetId,
 } from "./places.js";
+import { nodeAt } from "../labels.js";
 import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
   mapUnmet,
-  ruleName,
   rulesOf,
   shownRaid,
 } from "./raids.js";
@@ -419,16 +419,16 @@ export function syncRaidMap() {
     }
   });
 
-  // Куда ходят правила автовылазки (§12.294): участок заказа правила, по
-  // отряду. Правило живёт на столе и переживает вылазку (§12.175), поэтому
-  // метка стоит и пока отряд в поле. Зачистка места заранее не знает — цель
-  // ей выбирают при отправке (§12.199), — и на карте не метится.
+  // Куда группы ездят сами (§12.294, §12.673): участки их обязанностей, и пока
+  // группа в поле — тоже. Жила и очаг своего участка не имеют и не метятся.
   const ruled = new Map();
   for (const r of rulesOf()) {
-    const site = siteIndexOf(targetId(meta.missions[r.def], "site"));
-    if (site == null || site < 0) continue;
-    if (!ruled.has(site)) ruled.set(site, []);
-    ruled.get(site).push({ def: r.def, name: ruleName(r) });
+    for (const { def } of r.duties) {
+      const site = siteIndexOf(targetId(meta.missions[def], "site"));
+      if (site == null || site < 0) continue;
+      if (!ruled.has(site)) ruled.set(site, []);
+      ruled.get(site).push({ def, name: nodeAt(...r.team)?.name ?? "" });
+    }
   }
 
   // Счёт заказов, ступень очага и остаток места — второй строкой подписи, вблизи
