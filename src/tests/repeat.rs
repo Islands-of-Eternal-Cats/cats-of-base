@@ -200,6 +200,37 @@ fn duties_survive_a_save() {
     assert_eq!(back.rules_now(), rules);
 }
 
+/// Постоянные места берут по очереди: ближнее не заслоняет дальнего навсегда (§12.677).
+#[test]
+fn standing_places_take_turns() {
+    let (mut sim, far, near) = world(1);
+    sim.world.resource_mut::<MissionRules>().0[far].travel = 30;
+    let team = on_duty(&mut sim, &["a"], near);
+    assert!(sim.set_duty(far, team.0, team.1, true));
+    let mut went = Vec::new();
+    for _ in 0..4 {
+        sim.until_out("a");
+        let e = sim.only_mission();
+        went.push(sim.world.get::<Mission>(e).expect("вылазка").def);
+        sim.until_back();
+    }
+    assert_eq!(went, [near, far, near, far]);
+}
+
+/// Чья очередь закрыта, того не ждут: едут к следующему.
+#[test]
+fn a_closed_turn_is_skipped() {
+    let (mut sim, hard, near) = world(1);
+    sim.world.resource_mut::<MissionRules>().0[hard].danger = 90;
+    let team = on_duty(&mut sim, &["a"], near);
+    assert!(sim.set_duty(hard, team.0, team.1, true));
+    for _ in 0..2 {
+        sim.until_out("a");
+        assert!(sim.mission_of(near).is_some());
+        sim.until_back();
+    }
+}
+
 // --- границы репутации (§12.674) -------------------------------------------------
 
 /// Две фракции и два зеркальных заказа по 20: первый злит вторую, второй — первую.

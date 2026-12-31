@@ -497,6 +497,10 @@ pub(crate) struct AutoSquad {
     /// Ездит ли к видимым «?» (§12.675).
     #[serde(default)]
     pub(crate) scout: bool,
+    /// Постоянные места, куда группа уже ездила сама, последнее — в конце (§12.677): их
+    /// берут по очереди.
+    #[serde(default)]
+    pub(crate) rounds: Vec<usize>,
     /// Стол, который держит группа; `None` — свободного пока нет или её заказам он
     /// не нужен (`MissionRule::needs_table`, §12.541).
     pub(crate) table: Option<(i32, i32)>,
@@ -506,6 +510,17 @@ impl AutoSquad {
     /// Обязанностей не осталось: такого правила не бывает.
     pub(crate) fn idle(&self) -> bool {
         self.orders.is_empty() && !self.scout
+    }
+
+    /// Чья очередь: ноль — здесь ещё не были, дальше — чем больше, тем недавнее.
+    pub(crate) fn turn(&self, def: usize) -> usize {
+        (self.rounds.iter().position(|&d| d == def)).map_or(0, |i| i + 1)
+    }
+
+    /// Съездили: место уходит в конец очереди.
+    pub(crate) fn went(&mut self, def: usize) {
+        self.rounds.retain(|&d| d != def);
+        self.rounds.push(def);
     }
 }
 
@@ -537,6 +552,9 @@ impl AutoRaids {
     pub(crate) fn set(&mut self, team: (i32, i32), def: usize, on: bool) {
         let rule = self.rule_mut(team);
         rule.orders.retain(|&d| d != def);
+        if !on {
+            rule.rounds.retain(|&d| d != def);
+        }
         if on {
             rule.orders.push(def);
             rule.orders.sort_unstable();
@@ -550,7 +568,7 @@ impl AutoRaids {
         self.0.retain(|r| !r.idle());
     }
 
-    fn rule_mut(&mut self, team: (i32, i32)) -> &mut AutoSquad {
+    pub(crate) fn rule_mut(&mut self, team: (i32, i32)) -> &mut AutoSquad {
         match self.0.iter().position(|r| r.team == team) {
             Some(i) => &mut self.0[i],
             None => {
@@ -558,6 +576,7 @@ impl AutoRaids {
                     team,
                     orders: Vec::new(),
                     scout: false,
+                    rounds: Vec::new(),
                     table: None,
                 });
                 self.0.last_mut().expect("только что положили")

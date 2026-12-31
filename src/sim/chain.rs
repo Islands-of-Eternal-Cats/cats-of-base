@@ -83,7 +83,7 @@ impl Sim {
         };
         let politics = self.politics();
         let looks = self.field_looks(e, &rule, &field, &politics);
-        match self.duty_pick(&looks, &politics) {
+        match self.duty_pick(&rule, &looks, &politics) {
             Some((Duty::Order(def), spot)) => self.lead_to(e, def, spot, true),
             Some((Duty::Scout, Some(aim))) => {
                 self.walk_to(e, aim);

@@ -460,10 +460,11 @@ impl Sim {
     }
 
     /// Куда группа поедет: сперва то, что появилось на карте, «?» тоже, потом постоянные
-    /// места, среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
+    /// места по очереди (§12.677), среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
     /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674).
     pub(super) fn duty_pick(
         &self,
+        rule: &AutoSquad,
         looks: &[DutyLook],
         politics: &Politics,
     ) -> Option<(Duty, Option<Hex>)> {
@@ -475,7 +476,11 @@ impl Sim {
                     Duty::Order(def) => (politics.lifts(&missions[def]), missions[def].targeted()),
                     Duty::Scout => (false, true),
                 };
-                (!lifts, !fresh, l.road, l.duty)
+                let turn = match l.duty {
+                    Duty::Order(def) if !fresh => rule.turn(def),
+                    _ => 0,
+                };
+                (!lifts, !fresh, turn, l.road, l.duty)
             })
             .map(|l| (l.duty, l.spot))
     }
@@ -518,7 +523,7 @@ impl Sim {
                 Some(RuleSnap {
                     team: r.team,
                     next: self
-                        .duty_pick(&looks, &politics)
+                        .duty_pick(&r, &looks, &politics)
                         .map(|(duty, _)| duty.code()),
                     unfit: self.rule_unfit(r.team),
                     duties: (looks.into_iter())
@@ -570,11 +575,15 @@ impl Sim {
             // На каждую группу заново: ушедшая перед ней уже отнимет своё.
             let politics = self.politics();
             let looks = self.duty_looks(&rule, &node, &politics);
-            match self.duty_pick(&looks, &politics) {
+            match self.duty_pick(&rule, &looks, &politics) {
                 Some((Duty::Order(def), spot)) => {
                     if let Ok(mut plan) = self.rule_plan(&rule, def, spot) {
                         plan.sure = true;
                         self.commit_crew(plan);
+                        if spot.is_none() {
+                            let mut rules = self.world.resource_mut::<AutoRaids>();
+                            rules.rule_mut(rule.team).went(def);
+                        }
                     }
                 }
                 Some((Duty::Scout, Some(aim))) => self.send_scouts(&rule, aim),
