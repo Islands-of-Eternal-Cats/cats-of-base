@@ -9,15 +9,33 @@ use crate::snapshot::{DutySnap, FloorSnap, NodeSnap, RuleSnap};
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
-/// Обязанность глазами группы: лучшая цель заказа или причина, почему не едут.
+/// Чем группа занимается сама.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Duty {
+    Order(usize),
+    /// К видимым «?» (§12.675).
+    Scout,
+}
+
+impl Duty {
+    /// Номер для снимка: заказ палитры или `DutySnap::SCOUT`.
+    fn code(self) -> i32 {
+        match self {
+            Duty::Order(def) => def as i32,
+            Duty::Scout => DutySnap::SCOUT,
+        }
+    }
+}
+
+/// Обязанность глазами группы: лучшая цель или причина, почему не едут.
 struct DutyLook {
-    def: usize,
+    duty: Duty,
     spot: Option<Hex>,
     /// Дорога туда, в тиках.
     road: i32,
     /// Пусто — ехать можно; иначе тег: отказ заявки (`Sim::node_gate`), `weak` —
     /// прогноз не полный, `dry` — брать нечего, `floor` и `clash` — граница
-    /// репутации (`Politics::bars`).
+    /// репутации (`Politics::bars`); у разведки — `ScoutLook::why`.
     why: String,
 }
 
@@ -133,6 +151,25 @@ impl Sim {
         true
     }
 
+    /// Поручить группе `(x, y)` разведку видимых «?» или снять её (§12.675). Ворота и
+    /// смысл — как у `set_duty`.
+    pub fn set_scout(&mut self, x: i32, y: i32, on: bool) -> bool {
+        note(&mut self.world, format!("scout {x} {y} {on}"));
+        let Some(team) = self.squad_at(x, y, on) else {
+            return false;
+        };
+        let open = self
+            .world
+            .resource::<AutoRules>()
+            .raids_open(self.world.resource::<Techs>());
+        if on && !open {
+            return false;
+        }
+        self.world.resource_mut::<AutoRaids>().set_scout(team, on);
+        self.settle_rules();
+        true
+    }
+
     /// Снять с группы все обязанности: она отдаёт стол и снова в руках игрока.
     pub fn drop_duties(&mut self, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("drop_duties {x} {y}"));
@@ -175,7 +212,7 @@ impl Sim {
                 .map(|(def, r)| (self.duty_fits(def), r.needs_table()))
                 .unzip()
         };
-        let sits = |r: &AutoSquad| r.orders.iter().any(|&d| seated[d]);
+        let sits = |r: &AutoSquad| r.scout || r.orders.iter().any(|&d| seated[d]);
         {
             let mut rules = self.world.resource_mut::<AutoRaids>();
             for r in &mut rules.0 {
@@ -183,9 +220,7 @@ impl Sim {
                 // Заказы рядом с базой стола не держат (§12.541).
                 r.table = r.table.filter(|t| tables.contains(t) && sits(r));
             }
-            rules
-                .0
-                .retain(|r| keys.contains(&r.team) && !r.orders.is_empty());
+            rules.0.retain(|r| keys.contains(&r.team) && !r.idle());
         }
         for rule in self.rules_in_order() {
             if rule.table.is_some() || !sits(&rule) {
@@ -325,8 +360,27 @@ impl Sim {
     /// без кубика, поэтому это «наверняка», а недобор — разовое решение игрока.
     ///
     /// Из целей одного заказа — ближайшая посильная; нет такой — ближайшая, и
-    /// причина о ней.
-    fn duty_looks(&self, rule: &AutoSquad, node: &NodeSnap, politics: &Politics) -> Vec<DutyLook> {
+    /// причина о ней. Последней — разведка.
+    fn duty_looks(
+        &mut self,
+        rule: &AutoSquad,
+        node: &NodeSnap,
+        politics: &Politics,
+    ) -> Vec<DutyLook> {
+        let mut looks = self.order_looks(rule, node, politics);
+        if rule.scout {
+            let scout = self.scout_look(rule);
+            looks.push(DutyLook {
+                duty: Duty::Scout,
+                spot: scout.aim,
+                road: scout.road,
+                why: scout.why.to_string(),
+            });
+        }
+        looks
+    }
+
+    fn order_looks(&self, rule: &AutoSquad, node: &NodeSnap, politics: &Politics) -> Vec<DutyLook> {
         let missions = &self.world.resource::<MissionRules>().0;
         let judge = |def: usize, why: &str, (share, failed, moved), loot: &[(usize, i32)], load| {
             // Пустое место заявка зовёт «идти не за чем»: группе это «ждём, пока
@@ -354,7 +408,7 @@ impl Sim {
                 if !missions.get(def)?.targeted() {
                     let odds = (c.share, c.failed, c.standing);
                     return Some(DutyLook {
-                        def,
+                        duty: Duty::Order(def),
                         spot: None,
                         road: c.road,
                         why: judge(def, &order.why, odds, &c.loot, c.load),
@@ -363,7 +417,7 @@ impl Sim {
                 let aims = node.aims.iter().filter(|a| a.def == def);
                 let best = aims
                     .map(|a| DutyLook {
-                        def,
+                        duty: Duty::Order(def),
                         spot: spot_of(a.spot),
                         road: a.road,
                         why: judge(
@@ -376,7 +430,7 @@ impl Sim {
                     })
                     .min_by_key(|l| (!l.why.is_empty(), l.road, l.spot));
                 Some(best.unwrap_or_else(|| DutyLook {
-                    def,
+                    duty: Duty::Order(def),
                     spot: None,
                     road: 0,
                     why: match order.why.is_empty() {
@@ -388,18 +442,21 @@ impl Sim {
             .collect()
     }
 
-    /// Куда группа поедет: сперва то, что появилось на карте, потом постоянные
+    /// Куда группа поедет: сперва то, что появилось на карте, «?» тоже, потом постоянные
     /// места, среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
     /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674).
-    fn duty_pick(&self, looks: &[DutyLook], politics: &Politics) -> Option<(usize, Option<Hex>)> {
+    fn duty_pick(&self, looks: &[DutyLook], politics: &Politics) -> Option<(Duty, Option<Hex>)> {
         let missions = &self.world.resource::<MissionRules>().0;
         (looks.iter())
             .filter(|l| l.why.is_empty())
             .min_by_key(|l| {
-                let rule = &missions[l.def];
-                (!politics.lifts(rule), !rule.targeted(), l.road, l.def)
+                let (lifts, fresh) = match l.duty {
+                    Duty::Order(def) => (politics.lifts(&missions[def]), missions[def].targeted()),
+                    Duty::Scout => (false, true),
+                };
+                (!lifts, !fresh, l.road, l.duty)
             })
-            .map(|l| (l.def, l.spot))
+            .map(|l| (l.duty, l.spot))
     }
 
     /// Ворота заявки группы с обязанностями — и для кнопки, и для правила: вся
@@ -441,11 +498,11 @@ impl Sim {
                     team: r.team,
                     next: self
                         .duty_pick(&looks, &politics)
-                        .map_or(-1, |(def, _)| def as i32),
+                        .map(|(duty, _)| duty.code()),
                     unfit: self.rule_unfit(r.team),
                     duties: (looks.into_iter())
                         .map(|l| DutySnap {
-                            def: l.def,
+                            def: l.duty.code(),
                             why: l.why,
                         })
                         .collect(),
@@ -467,6 +524,7 @@ impl Sim {
     /// заявка правила, поданная над спящим, заняла бы стол на всё время его сна.
     pub(super) fn run_auto_raids(&mut self) {
         self.settle_rules();
+        self.recall_scouts();
         for rule in self.rules_in_order() {
             let (x, y) = rule.team;
             if self.rule_mission(&rule).is_some()
@@ -491,11 +549,15 @@ impl Sim {
             // На каждую группу заново: ушедшая перед ней уже отнимет своё.
             let politics = self.politics();
             let looks = self.duty_looks(&rule, &node, &politics);
-            if let Some((def, spot)) = self.duty_pick(&looks, &politics)
-                && let Ok(mut plan) = self.rule_plan(&rule, def, spot)
-            {
-                plan.sure = true;
-                self.commit_crew(plan);
+            match self.duty_pick(&looks, &politics) {
+                Some((Duty::Order(def), spot)) => {
+                    if let Ok(mut plan) = self.rule_plan(&rule, def, spot) {
+                        plan.sure = true;
+                        self.commit_crew(plan);
+                    }
+                }
+                Some((Duty::Scout, Some(aim))) => self.send_scouts(&rule, aim),
+                _ => {}
             }
         }
     }

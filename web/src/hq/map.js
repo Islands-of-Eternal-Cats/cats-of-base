@@ -47,7 +47,7 @@ import {
   siteLine,
   targetId,
 } from "./places.js";
-import { nodeAt } from "../labels.js";
+import { SCOUT, nodeAt } from "../labels.js";
 import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
@@ -424,6 +424,7 @@ export function syncRaidMap() {
   const ruled = new Map();
   for (const r of rulesOf()) {
     for (const { def } of r.duties) {
+      if (def === SCOUT) continue;
       const site = siteIndexOf(targetId(meta.missions[def], "site"));
       if (site == null || site < 0) continue;
       if (!ruled.has(site)) ruled.set(site, []);

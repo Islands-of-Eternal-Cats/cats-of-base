@@ -15,7 +15,7 @@ import {
   tripGains,
   tripMark,
 } from "../hq/raids.js";
-import { itemName, missionLabel } from "../labels.js";
+import { dutyLabel, itemName } from "../labels.js";
 import { barHtml } from "../ui/bars.js";
 
 const missionEl = document.getElementById("mission");
@@ -179,7 +179,7 @@ function squadRow(node, m) {
   const job = m
     ? (rule ? "↻ " : "") + esc(def?.label || def?.id || "Вылазка")
     : rule
-      ? `↻ ${rule.duties.map((d) => esc(missionLabel(d.def))).join(", ")}`
+      ? `↻ ${rule.duties.map((d) => esc(dutyLabel(d.def))).join(", ")}`
       : homeState(node);
   const waiting =
     m && !m.away && m.resting

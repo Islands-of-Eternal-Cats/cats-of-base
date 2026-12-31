@@ -17,6 +17,7 @@ import {
   factionName,
   itemLabel,
   itemName,
+  SCOUT,
   missionLabel,
 } from "../labels.js";
 import { trustGap } from "../market.js";
@@ -185,8 +186,12 @@ function floorWhy(def, tag) {
     : `${name(def.against)} упадёт ниже ${signed(floor)}`;
 }
 
+// У разведки (§12.675) свои слова там, где заказ говорит о цели.
+const SCOUT_WHY = { none: "всё разведано", taken: "к «?» уже едут" };
+
 // Почему группа не берётся за свою обязанность (`DutySnap::why`, §12.673).
 export function dutyWhy(i, node, tag) {
+  if (i === SCOUT) return SCOUT_WHY[tag] ?? refusal(tag, { i, def: {}, node, o: {} });
   if (tag === "weak") return "не по силам целиком";
   if (tag === "dry") return "брать пока нечего";
   const def = meta.missions[i];

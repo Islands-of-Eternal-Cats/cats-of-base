@@ -677,6 +677,9 @@
   text-align: left;
   font-size: 13px;
 }
+.duty-pick .cat-sub {
+  margin-left: auto;
+}
 .duty-pick.on {
   border-color: var(--gold);
 }

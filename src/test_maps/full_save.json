@@ -7,7 +7,7 @@
     "state": {
         "tick": 101, "auto_tidy": true, "auto_rest": true, "stocking": [0, 3],
         "auto_raids": [{
-            "team": [-7, 1], "orders": [2, 5], "table": [3, 4]
+            "team": [-7, 1], "orders": [2, 5], "scout": true, "table": [3, 4]
         }],
         "floors": [null, -50],
         "teams": [[1, "Первые", [5, 6]]], "teams_issued": 9,

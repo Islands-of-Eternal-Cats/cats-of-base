@@ -21,7 +21,7 @@ import {
 } from "./state.js";
 import { onPanelClick } from "../ui/dom.js";
 import { endHomeReport } from "./map.js";
-import { nodeAt } from "../labels.js";
+import { SCOUT, nodeAt } from "../labels.js";
 import {
   crewAdd,
   crewEditing,
@@ -548,15 +548,15 @@ function initField() {
   onPanelClick(raidWinEl, ".floor-drop", (b) =>
     sendAction({ type: "dropFloor", faction: Number(b.dataset.f) }),
   );
-  onPanelClick(raidWinEl, ".duty-pick", (b) =>
+  onPanelClick(raidWinEl, ".duty-pick", (b) => {
+    const def = Number(b.dataset.def);
     sendAction({
-      type: "setDuty",
-      mission: Number(b.dataset.def),
+      ...(def === SCOUT ? { type: "setScout" } : { type: "setDuty", mission: def }),
       x: Number(b.dataset.x),
       y: Number(b.dataset.y),
       on: !b.classList.contains("on"),
-    }),
-  );
+    });
+  });
 }
 
 // Закрыть окно и список слота.

@@ -19,11 +19,11 @@ use wasm_bindgen::prelude::*;
 
 /// План «дойти до гекса и встать» (§12.509): ворота тегом, кто не тянет,
 /// дорога туда и домой и сколько отряд простоит на месте.
-struct GoPlan {
-    why: &'static str,
+pub(super) struct GoPlan {
+    pub(super) why: &'static str,
     shorts: Vec<FieldShort>,
     sleeps: Vec<String>,
-    road: i32,
+    pub(super) road: i32,
     back: i32,
     stay: i32,
 }
@@ -464,7 +464,7 @@ impl Sim {
     /// Где встанет отряд, посланный на гекс `to` (§12.554): у логова — рядом.
     /// `from` пуст — идут от базы. Одно выражение на оба приказа, подсветку
     /// досягаемого и карточку «Дойти сюда» (инвариант 14).
-    fn go_stop(&self, from: Option<(&Field, i32)>, to: Hex) -> Hex {
+    pub(super) fn go_stop(&self, from: Option<(&Field, i32)>, to: Hex) -> Hex {
         let places = self.world.resource::<MapPlaces>();
         if places.at(to).is_none() {
             return to;
@@ -496,7 +496,7 @@ impl Sim {
             return self.heading(mission_e) != Some(to)
                 && self.field_go_gate(mission_e, to).is_empty()
                 && self.reassign(mission_e, |sim, units, teams, table| {
-                    sim.march_out(&units, &teams, Some(to), table)
+                    sim.march_out(&units, &teams, Some(to), table).is_some()
                 });
         }
         let pace = self.mission_pace(mission_e);
@@ -666,25 +666,25 @@ impl Sim {
         all.extend(units);
         all.sort_unstable();
         all.dedup();
-        self.march_out(&all, &teams, spot_of(code), None)
+        self.march_out(&all, &teams, spot_of(code), None).is_some()
     }
 
-    /// Вывести этих котов наружу без заказа — одно на `sortie` и на новый приказ
-    /// ещё не вышедшему отряду. `table` — стол, который у них уже есть.
-    fn march_out(
+    /// Вывести этих котов наружу без заказа — одно на `sortie`, на новый приказ
+    /// ещё не вышедшему отряду и на разведку групп (§12.675). `table` — стол, который у
+    /// них уже есть.
+    pub(super) fn march_out(
         &mut self,
         all: &[String],
         teams: &[(i32, i32)],
         to: Option<Hex>,
         table: Option<(i32, i32)>,
-    ) -> bool {
-        if !self.table_lack().is_empty() {
-            return false;
+    ) -> Option<Entity> {
+        // Свой стол занят ими же: ворота про ещё один его бы не увидели.
+        if table.is_none() && !self.table_lack().is_empty() {
+            return None;
         }
         let crew = self.node_crew(all);
-        let Some(&(_, first)) = crew.first() else {
-            return false;
-        };
+        let &(_, first) = crew.first()?;
         let ready: Vec<Entity> = self.ready_crew(all).iter().map(|&(e, _)| e).collect();
         // «Дойти сюда» с базы (§12.509): тот же запас, что у приказа снаружи, —
         // иначе отряд повернул бы домой, не дойдя.
@@ -692,12 +692,10 @@ impl Sim {
         if let Some(to) = to {
             let cats: Vec<Entity> = crew.iter().map(|&(e, _)| e).collect();
             if !self.go_plan(&cats, None, to).why.is_empty() {
-                return false;
+                return None;
             }
         }
-        let Some(node) = table.or_else(|| self.free_node_cell(Some(first))) else {
-            return false;
-        };
+        let node = table.or_else(|| self.free_node_cell(Some(first)))?;
         let sites = self.world.resource::<SiteRules>();
         let home = sites.1;
         let route = to.map_or_else(Vec::new, |to| field_route(&sites.2, home, to));
@@ -752,7 +750,7 @@ impl Sim {
         self.muster_crew(mission_e, crew, &ready);
         self.stay_pick.clear();
         let _ = self.world.run_system_once(gather_squad);
-        true
+        Some(mission_e)
     }
 
     /// Кому «Дойти сюда» (§12.509) и на какой гекс — состояние вида, мир не
@@ -766,7 +764,7 @@ impl Sim {
     /// `from` (`None` — отряд дома, идёт от базы). Ворота, кто не тянет и
     /// сколько простоят — **одним `field_lack`**, как у автоповорота
     /// (инвариант 14).
-    fn go_plan(&mut self, cats: &[Entity], from: Option<&Field>, to: Hex) -> GoPlan {
+    pub(super) fn go_plan(&mut self, cats: &[Entity], from: Option<&Field>, to: Hex) -> GoPlan {
         let pace = self.hex_pace(cats);
         let crew = self.stamina_of_cats(cats);
         let (mut plan, crew) = self.go_fit(&crew, pace, from, to);

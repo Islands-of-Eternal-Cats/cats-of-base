@@ -9,6 +9,7 @@ use crate::hex::{hex_distance, spot_code};
 use crate::missions::Outcome;
 use crate::places::{next_place, open_places, place_step_in};
 use crate::ruleset::{PartialEnd, PlaceDef, Ruleset};
+use crate::snapshot::DutySnap;
 
 const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
 const GATE: (i32, i32) = (3, 1);
@@ -919,4 +920,152 @@ fn a_group_on_duty_turns_back_from_an_outgrown_lair() {
             assert!(!sim.is_away("a") && !sim.is_away("b"), "дома оба");
         }
     }
+}
+
+// --- разведка группой (§12.675) --------------------------------------------
+
+impl Sim {
+    fn scouts(&mut self, units: &[&str]) -> (i32, i32) {
+        let team = self.new_squad_of(cats(units));
+        assert!(self.set_scout(team[0], team[1], true));
+        (team[0], team[1])
+    }
+
+    /// Почему первая группа не едет на разведку.
+    fn scout_why(&mut self) -> String {
+        let nodes = self.team_snaps();
+        let rule = self.rule_snaps(&nodes).remove(0);
+        let duty = rule.duties.into_iter().find(|d| d.def == DutySnap::SCOUT);
+        duty.expect("разведка поручена").why
+    }
+
+    fn until_scouted(&mut self) {
+        for _ in 0..500 {
+            self.tick();
+            if self.raid_count() == 0 {
+                return;
+            }
+        }
+        panic!("разведчики не вернулись");
+    }
+}
+
+/// Группа сама доходит до метки, раскрывает её и сразу едет домой.
+#[test]
+fn a_scouting_group_reveals_a_mark_and_comes_home() {
+    let (mut sim, m) = lair_world();
+    sim.lair_rules().grows = 0;
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.tick();
+    sim.scouts(&["a", "b"]);
+    sim.tick();
+    assert_eq!(sim.raid_count(), 1, "выехали");
+    sim.until_scouted();
+    let lair = sim.lair(CAMPS[0]).expect("логово не тронули");
+    assert_eq!((lair.known, lair.by), (true, Some(Found::Squad)));
+    assert!(sim.raid_gates(m).possible);
+    sim.tick_n(5);
+    assert_eq!(sim.raid_count(), 0, "разведывать больше нечего");
+    assert_eq!(sim.scout_why(), "none");
+}
+
+/// До неразведанного участка доходят вплотную.
+#[test]
+fn a_scouting_group_reaches_an_unknown_site() {
+    let (mut sim, _) = lair_world();
+    let site = sim.set_site("Отстойник", (2, 0));
+    sim.scouts(&["a"]);
+    sim.tick();
+    assert_eq!(sim.raid_count(), 1);
+    sim.until_scouted();
+    assert!(sim.site_met(site));
+}
+
+/// До открытия заказа о рейдерах молчит и разведка.
+#[test]
+fn a_sleeping_mark_is_not_scouted() {
+    let (mut sim, m) = lair_world();
+    sim.world.resource_mut::<MissionRules>().0[m].requires = 60;
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.scouts(&["a"]);
+    sim.tick_n(5);
+    assert_eq!(sim.raid_count(), 0);
+    assert_eq!(sim.scout_why(), "none");
+}
+
+/// К одному «?» второй отряд не едет, даже если первый послал игрок.
+#[test]
+fn a_mark_is_scouted_by_one_squad() {
+    let (mut sim, _) = lair_world();
+    sim.lair_rules().grows = 0;
+    sim.put_lair(CAMPS[0], 1, false);
+    sim.tick();
+    assert!(sim.sortie(Vec::new(), cats(&["a"]), spot_code(CAMPS[0])));
+    sim.scouts(&["b"]);
+    sim.tick_n(3);
+    assert_eq!(sim.raid_count(), 1);
+    assert_eq!(sim.scout_why(), "taken");
+}
+
+/// «?» раскрылся сам, пока группа шла, — она поворачивает: и с дороги, и с порога, где
+/// распустить вылазку значило бы бросить вышедшего снаружи.
+#[test]
+fn a_scouting_group_turns_back_when_the_mark_is_gone() {
+    for walked in [0, 8] {
+        let (mut sim, _) = lair_world();
+        sim.lair_rules().grows = 0;
+        sim.put_lair(CAMPS[1], 1, false);
+        sim.tick();
+        sim.scouts(&["a", "b"]);
+        for _ in 0..100 {
+            sim.tick();
+            if sim.is_away("a") || sim.is_away("b") {
+                break;
+            }
+        }
+        sim.tick_n(walked);
+        let mut places = sim.world.resource_mut::<MapPlaces>();
+        places.at_mut(CAMPS[1]).expect("логово").known = true;
+        sim.tick();
+        if walked > 0 {
+            assert_eq!(sim.field_now().expect("снаружи").goal, Goal::Home);
+        }
+        sim.until_scouted();
+        assert!(!sim.is_away("a") && !sim.is_away("b"), "дома оба");
+        assert!(
+            sim.world
+                .query::<&Squad>()
+                .iter(&sim.world)
+                .next()
+                .is_none()
+        );
+    }
+}
+
+/// Не хватит бодрости на дорогу туда и обратно — группа ждёт.
+#[test]
+fn a_mark_too_far_keeps_the_group_home() {
+    let (mut sim, _) = lair_world();
+    // Своих меток на карту не сажаем: группа поехала бы к ближней.
+    sim.lair_rules().keeps = 0;
+    sim.set_needs(100, 0, 0);
+    sim.set_site("Дальний", (15, 0));
+    sim.scouts(&["a"]);
+    sim.tick_n(3);
+    assert_eq!(sim.raid_count(), 0);
+    assert_eq!(sim.scout_why(), "tired");
+}
+
+/// Разведка — такая же обязанность: держит стол, а снятая последней уносит правило.
+#[test]
+fn scouting_holds_the_table_like_any_duty() {
+    let (mut sim, m) = lair_world();
+    let (x, y) = sim.scouts(&["a"]);
+    assert!(sim.set_duty(m, x, y, true));
+    assert!(sim.set_duty(m, x, y, false));
+    let rule = sim.world.resource::<AutoRaids>().rule(x, y).cloned();
+    let rule = rule.expect("разведка осталась");
+    assert!(rule.scout && rule.table.is_some());
+    assert!(sim.set_scout(x, y, false));
+    assert!(!sim.world.resource::<AutoRaids>().runs(x, y));
 }

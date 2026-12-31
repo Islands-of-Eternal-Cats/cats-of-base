@@ -51,6 +51,7 @@ mod raids;
 mod relay;
 mod repeat;
 mod science;
+mod scout;
 mod snapshot;
 mod squads;
 mod stock;

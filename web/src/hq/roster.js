@@ -9,7 +9,7 @@ import {
   standing,
   wounded,
 } from "../state.js";
-import { autoGateHint, missionLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
+import { SCOUT, autoGateHint, dutyLabel, nodeAt, perkLabel, radioOnBase } from "../labels.js";
 import {
   crewDrag,
   crewEdit,
@@ -921,11 +921,12 @@ export function toggleDutyList(key) {
 
 function dutyListHtml(n, rule) {
   const on = new Map((rule?.duties ?? []).map((d) => [d.def, d.why]));
-  const rows = dutyDefs().map(
+  const rows = [SCOUT, ...dutyDefs()].map(
     (i) =>
       `<button class="tool duty-pick${on.has(i) ? " on" : ""}" data-key="duty${i}@${n.x},${n.y}"` +
       ` data-def="${i}" data-x="${n.x}" data-y="${n.y}"><i class="duty-tick">${on.has(i) ? "✓" : ""}</i>` +
-      `<span>${esc(missionLabel(i))}</span></button>`,
+      `<span>${esc(dutyLabel(i))}</span>` +
+      `${i === SCOUT ? '<span class="cat-sub">раскрывать «?» на карте</span>' : ""}</button>`,
   );
   return (
     '<div class="cat-sub">Ездит сама — отметьте, на что:</div>' +
@@ -992,15 +993,15 @@ function dutyStateHtml(n, rule, out) {
     ? "ездит сама"
     : hold
       ? `<span class="bad" data-tip="${esc(hold[1])}">${hold[0]}</span>`
-      : rule.next >= 0
-        ? `выезжает: ${esc(missionLabel(rule.next))}`
+      : rule.next != null
+        ? `выезжает: ${esc(dutyLabel(rule.next))}`
         : "ждёт дела";
   const rows = rule.duties.map(({ def, why }) => {
     // Пока группа не в сборе или в деле, цель ей не ищут.
     const word = !out && !hold && why ? dutyWhy(def, n, why) : "";
-    const calm = ["none", "dry", "floor"].includes(why);
+    const calm = ["none", "dry", "floor", "taken"].includes(why);
     return (
-      `<div class="duty-row"><span>${esc(missionLabel(def))}</span>` +
+      `<div class="duty-row"><span>${esc(dutyLabel(def))}</span>` +
       (word ? `<span class="${calm ? "cat-sub" : "bad"}">${word}</span>` : "") +
       "</div>"
     );

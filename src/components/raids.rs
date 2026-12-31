@@ -142,7 +142,8 @@ pub(crate) struct Mission {
     /// здесь путь, с которым отряд выйдет наружу (`Sim::sortie`).
     pub(crate) field: Field,
     /// Идёт наверняка (§12.673): отряд ведут обязанности группы, и работу он не
-    /// начнёт, если на месте прогноз уже не полный.
+    /// начнёт, если на месте прогноз уже не полный. Без заказа — это разведка
+    /// (§12.675): раскрыл «?» и сразу домой.
     pub(crate) sure: bool,
     /// Поэтому и повернул: цель выросла, пока шли.
     pub(crate) outgrown: bool,
@@ -486,11 +487,21 @@ impl RaidsMet {
 pub(crate) struct AutoSquad {
     /// Группа по ключу: правило у неё одно.
     pub(crate) team: (i32, i32),
-    /// Заказы, по индексу палитры; пустым список не бывает.
+    /// Заказы, по индексу палитры.
     pub(crate) orders: Vec<usize>,
+    /// Ездит ли к видимым «?» (§12.675).
+    #[serde(default)]
+    pub(crate) scout: bool,
     /// Стол, который держит группа; `None` — свободного пока нет или её заказам он
     /// не нужен (`MissionRule::needs_table`, §12.541).
     pub(crate) table: Option<(i32, i32)>,
+}
+
+impl AutoSquad {
+    /// Обязанностей не осталось: такого правила не бывает.
+    pub(crate) fn idle(&self) -> bool {
+        self.orders.is_empty() && !self.scout
+    }
 }
 
 /// Группы с обязанностями.
@@ -519,23 +530,34 @@ impl AutoRaids {
 
     /// Дать группе обязанность или снять её; последняя уносит и правило.
     pub(crate) fn set(&mut self, team: (i32, i32), def: usize, on: bool) {
-        let rule = match self.0.iter().position(|r| r.team == team) {
-            Some(i) => &mut self.0[i],
-            None => {
-                self.0.push(AutoSquad {
-                    team,
-                    orders: Vec::new(),
-                    table: None,
-                });
-                self.0.last_mut().expect("только что положили")
-            }
-        };
+        let rule = self.rule_mut(team);
         rule.orders.retain(|&d| d != def);
         if on {
             rule.orders.push(def);
             rule.orders.sort_unstable();
         }
-        self.0.retain(|r| !r.orders.is_empty());
+        self.0.retain(|r| !r.idle());
+    }
+
+    /// То же для разведки (§12.675).
+    pub(crate) fn set_scout(&mut self, team: (i32, i32), on: bool) {
+        self.rule_mut(team).scout = on;
+        self.0.retain(|r| !r.idle());
+    }
+
+    fn rule_mut(&mut self, team: (i32, i32)) -> &mut AutoSquad {
+        match self.0.iter().position(|r| r.team == team) {
+            Some(i) => &mut self.0[i],
+            None => {
+                self.0.push(AutoSquad {
+                    team,
+                    orders: Vec::new(),
+                    scout: false,
+                    table: None,
+                });
+                self.0.last_mut().expect("только что положили")
+            }
+        }
     }
 
     /// Снять с группы все обязанности.

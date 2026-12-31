@@ -78,6 +78,7 @@ const KEEPS_CELL = new Set([
   "cancelResearch",
   // Обязанности группы и границы репутации (§12.673, §12.674) — тоже из штаба.
   "setDuty",
+  "setScout",
   "dropDuties",
   "moveFloor",
   "dropFloor",

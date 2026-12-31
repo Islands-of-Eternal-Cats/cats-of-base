@@ -109,7 +109,7 @@ fn the_group_takes_the_nearest_duty() {
     }
     // Первую обязанность группа могла взять тем же тиком — спрашиваем выбор.
     let nodes = sim.team_snaps();
-    assert_eq!(sim.rule_snaps(&nodes)[0].next, near as i32);
+    assert_eq!(sim.rule_snaps(&nodes)[0].next, Some(near as i32));
 }
 
 /// Снятая обязанность уходит одна; последняя уносит правило и отдаёт стол.
@@ -192,8 +192,9 @@ fn duties_survive_a_save() {
         let def = sim.mission_index(id).expect("заказ");
         assert!(sim.set_duty(def, team.0, team.1, true));
     }
+    assert!(sim.set_scout(team.0, team.1, true));
     let rules = sim.rules_now();
-    assert_eq!(rules[0].orders.len(), 2);
+    assert_eq!((rules[0].orders.len(), rules[0].scout), (2, true));
     assert!(rules[0].table.is_some());
     let back = Sim::load_from(yaml, &sim.save().expect("снимок")).expect("загрузка");
     assert_eq!(back.rules_now(), rules);
@@ -290,11 +291,11 @@ fn a_faction_below_its_floor_comes_first() {
         let nodes = sim.team_snaps();
         sim.rule_snaps(&nodes)[0].next
     };
-    assert_eq!(next(&mut sim), order as i32);
+    assert_eq!(next(&mut sim), Some(order as i32));
     sim.world
         .resource_mut::<StandingFloors>()
         .set(friend, Some(10));
-    assert_eq!(next(&mut sim), lift as i32);
+    assert_eq!(next(&mut sim), Some(lift as i32));
 }
 
 /// Границы, которые не выполнить разом, группа называет спором, а не молчит.

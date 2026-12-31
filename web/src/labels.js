@@ -227,6 +227,11 @@ export function pawsLine(e) {
 
 // Название вылазки по индексу палитры — панели узла и миссии говорят о ней
 // одним и тем же словом.
+// Разведка — обязанность без заказа (`DutySnap::SCOUT`, §12.675).
+export const SCOUT = -1;
+export const dutyLabel = (def) =>
+  def === SCOUT ? "Разведка" : missionLabel(def);
+
 export function missionLabel(def) {
   // Полевой отряд без заказа (§12.498): `def` −1.
   if (def < 0) return "снаружи";

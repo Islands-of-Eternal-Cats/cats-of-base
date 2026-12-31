@@ -175,8 +175,8 @@ pub(crate) struct RuleSnap {
     pub(crate) team: (i32, i32),
     /// Каждая обязанность и почему за неё не берутся.
     pub(crate) duties: Vec<DutySnap>,
-    /// Заказ, за который группа взялась бы сейчас; `-1` — подходящего нет.
-    pub(crate) next: i32,
+    /// За что группа взялась бы сейчас (`DutySnap::def`); `None` — дела нет.
+    pub(crate) next: Option<i32>,
     /// Кто держит сбор, по `id`: не готов (`NodeSnap::unfit`) или ушёл остатком
     /// группы (§12.616).
     pub(crate) unfit: Vec<String>,
@@ -184,10 +184,16 @@ pub(crate) struct RuleSnap {
 
 #[derive(Serialize)]
 pub(crate) struct DutySnap {
-    pub(crate) def: usize,
+    /// Заказ палитры или `SCOUT`.
+    pub(crate) def: i32,
     /// Пусто — есть куда ехать; иначе тег: отказ заявки (`Sim::node_gate`), `weak`,
     /// `dry`, `floor` или `clash` (`Sim::duty_looks`).
     pub(crate) why: String,
+}
+
+impl DutySnap {
+    /// Разведка (§12.675): заказа в палитре у неё нет.
+    pub(crate) const SCOUT: i32 = -1;
 }
 
 /// Граница репутации фракции (§12.674).
