@@ -192,20 +192,20 @@ export function gearLine(e) {
     : "не экипирован";
 }
 
-// Груз по местам (§12.660): лапы и карманы раскладывает ядро (`load.held`,
-// `load.stuffed`), здесь только слова. Карманов нет — нет и строки.
+// Груз по местам (§12.660): лапы и карманы каждой вещи раскладывает ядро (`load.held`,
+// `load.stuffed`), здесь только слова: рюкзак зовётся собой, карманы одежды — карманами.
 export function loadPlaces(e) {
-  const { max, paws, held = [], stuffed = [] } = e.load;
+  const { paws, held = [], stuffed = [] } = e.load;
   const sum = (list) => list.reduce((n, [, c]) => n + c, 0);
-  const out = [{ label: "Лапы", list: held, n: sum(held), max: paws }];
-  if (max > paws)
-    out.push({
-      label: "Карманы",
-      list: stuffed,
-      n: sum(stuffed),
-      max: max - paws,
-    });
-  return out;
+  return [
+    { label: "Лапы", list: held, n: sum(held), max: paws },
+    ...stuffed.map(([item, max, list]) => ({
+      label: meta.items?.[item]?.slot === "back" ? "Рюкзак" : "Карманы",
+      list,
+      n: sum(list),
+      max,
+    })),
+  ];
 }
 
 // Что в лапах и карманах одной строкой. Строка остаётся в панели, и `jobLabel` её не заменяет: «несёт

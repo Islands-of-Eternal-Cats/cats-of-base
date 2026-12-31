@@ -152,7 +152,7 @@ export function syncUnits(snap) {
     // Дремлет (§12.52: задачи нет, а место для сна под лапами) — глаза
     // полуприкрыты: не спит, но и не работает. Ключ `nap` даёт ядро (`Busy`).
     const drowsy = e.job === "nap" && !e.moving;
-    const look = `${!!worn?.suit}|${worn?.belt.join(",") ?? ""}|${napping}|${drowsy}|${facingAway}`;
+    const look = `${!!worn?.suit}|${worn?.pack ?? ""}|${worn?.belt.join(",") ?? ""}|${napping}|${drowsy}|${facingAway}`;
     if (look !== c.look) {
       c.look = look;
       c.body.clear();

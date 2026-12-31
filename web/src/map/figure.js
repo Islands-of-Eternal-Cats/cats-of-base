@@ -1,6 +1,6 @@
 // Фигурка кота: силуэт, одежда, инструмент в руке.
 
-import { TILE, shade } from "./const.js";
+import { TILE, itemColor, shade } from "./const.js";
 import { meta } from "../state.js";
 
 // Силуэт кота (§12.109): уши, корпус, хвост — и жилет, когда кот экипирован.
@@ -73,13 +73,15 @@ export function drawLens(g) {
   return g;
 }
 
-// Что видно на силуэте: одежда и приборы на поясе (цветами предметов).
+// Что видно на силуэте: одежда, рюкзак и приборы на поясе (цветами предметов).
 export function wornLook(gear) {
   const items = (gear ?? []).map((i) => meta?.items?.[i]).filter(Boolean);
   const dress = (it) => (it.force ?? 0) > 0;
+  const back = (gear ?? []).find((i) => meta?.items?.[i]?.slot === "back");
   return {
     suit: items.some(dress),
-    belt: items.filter((it) => !dress(it)).map((it) => it.color ?? "#8fd6d0"),
+    pack: back === undefined ? null : itemColor(back),
+    belt: items.filter((it) => !dress(it) && it.slot !== "back").map((it) => it.color ?? "#8fd6d0"),
   };
 }
 
@@ -169,6 +171,16 @@ export function drawCat(
   if (!back)
     tail([-r * 0.4, r * 0.55], [-r * 1.4, r * 0.9], [-r * 1.35, -r * 0.1]);
 
+  // Рюкзак (§12.663) — за корпусом: сбоку видно, как он выступает за спину, со спины он
+  // рисуется поверх (см. ниже).
+  const pack = worn?.pack ?? null;
+  if (pack !== null && !back) {
+    g.roundRect(-r * 1.72, -r * 0.78, r * 1.2, r * 1.3, r * 0.3).fill(dark);
+    g.roundRect(-r * 1.6, -r * 0.66, r * 1.1, r * 1.06, r * 0.22).fill(pack);
+    g.roundRect(-r * 1.6, -r * 0.66, r * 1.1, r * 0.4, r * 0.2).fill(shade(pack, 0.18));
+    g.rect(-r * 1.6, -r * 0.28, r * 1.1, r * 0.1).fill(shade(pack, -0.4));
+  }
+
   // Ноги и ботинки. Обводка — тёмная копия шире фигуры (см. корпус).
   for (const [k, col] of [
     [1, dark],
@@ -254,6 +266,15 @@ export function drawCat(
     // Прибор без комбинезона держится на простом ремне.
     if (belt.length)
       g.rect(-r * 0.75, r * 0.3, r * 1.5, r * 0.12).fill(0x5a4a2a);
+  }
+  if (pack !== null && back) {
+    g.roundRect(-r * 0.6, -r * 0.6, r * 1.2, r * 0.98, r * 0.24).fill(dark);
+    g.roundRect(-r * 0.52, -r * 0.52, r * 1.04, r * 0.82, r * 0.18).fill(pack);
+    g.rect(-r * 0.52, -r * 0.2, r * 1.04, r * 0.09).fill(shade(pack, -0.35));
+    g.roundRect(-r * 0.25, -r * 0.04, r * 0.5, r * 0.26, 1.5).fill(shade(pack, -0.2));
+  } else if (pack !== null) {
+    // Лямка на груди: рюкзак виден и под разгрузкой комбинезона.
+    g.rect(-r * 0.46, -r * 0.5, r * 0.13, r * 0.78).fill(shade(pack, -0.2));
   }
   // Приборы на поясе — коробочки цвета предмета с огоньком, по ходу взгляда.
   belt.forEach((col, k) => {

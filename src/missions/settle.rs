@@ -251,7 +251,7 @@ fn wear_gear(
     for &cat_e in hands {
         if let Ok((.., Some(gear), _, _, _, _)) = crew.get(cat_e) {
             let kept: Vec<usize> = match out.failed {
-                true => gear.items().filter(|&i| items.personal(i)).collect(),
+                true => gear.items().filter(|&i| items.survives(i)).collect(),
                 false => crate::gear::worn_after(items, gear, cat_e, worn_things, out.share),
             };
             match kept.is_empty() {

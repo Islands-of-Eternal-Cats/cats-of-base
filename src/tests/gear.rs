@@ -254,6 +254,7 @@ fn gear_adds_strength_to_the_squad() {
 #[test]
 fn a_failed_raid_destroys_the_gear() {
     let mut sim = sim_with_store_and_gate();
+    sim.set_wear(SUIT, 6);
     sim.put_item(5, 1, SUIT, 2);
     sim.tick_n(15);
     // Сложность 10 против силы 2×(1+1): вдвое меньше нужного — провал.
@@ -286,6 +287,7 @@ fn a_successful_raid_keeps_the_gear() {
 #[test]
 fn a_stripped_cat_is_re_equipped() {
     let mut sim = sim_with_store_and_gate();
+    sim.set_wear(SUIT, 6);
     sim.put_item(5, 1, SUIT, 2); // ровно на двоих: запаса не остаётся
     sim.tick_n(15);
     let m = sim.set_risky_mission(2, 10, 10, 0, &[]);
@@ -725,7 +727,7 @@ fn the_shipped_antenna_keeps_her_analyzer() {
 }
 
 /// Слоты на боевом рулсете (§12.293): у каждой надеваемой вещи слот есть и он
-/// из двух известных виду (`body`, `belt`), а приборы сбора делят **один** —
+/// из известных виду (`body`, `belt`, `back`), а приборы сбора делят **один** —
 /// на этом стоит правило «второй прибор ни к чему» (§12.256). Вещь без слота
 /// ни с чем не спорит, и кот надел бы два комбинезона разом.
 #[test]
@@ -739,7 +741,7 @@ fn the_shipped_ruleset_puts_every_wearable_in_a_slot() {
             continue;
         }
         assert!(
-            r.slot == "body" || r.slot == "belt",
+            ["body", "belt", "back"].contains(&r.slot.as_str()),
             "предмет {i}: слот «{}» вид не знает",
             r.slot
         );

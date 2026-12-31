@@ -469,6 +469,17 @@ impl ItemRules {
         })
     }
 
+    /// Карманы надетого по вещам: `(вещь, сколько влезает)`, по порядку палитры (§12.663).
+    pub(crate) fn pockets_by_item(&self, gear: Option<&Gear>) -> Vec<(usize, i32)> {
+        let mut out: Vec<(usize, i32)> = gear
+            .into_iter()
+            .flat_map(|g| g.items())
+            .filter_map(|i| Some((i, self.0.get(i)?.pockets)).filter(|p| p.1 > 0))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// Сколько штук кот уносит за ходку: лапы и карманы надетого. **Одно место** на
     /// базу и вылазку (§12.656). `None` — предела нет (§12.17); без предела лап карманы
     /// не считают.
@@ -539,6 +550,12 @@ impl ItemRules {
         })
     }
 
+    /// Переживает ли вещь провал вылазки: личная (§12.256) и та, что не изнашивается
+    /// вовсе (§12.663).
+    pub(crate) fn survives(&self, item: usize) -> bool {
+        self.personal(item) || self.wear_of(item) <= 0
+    }
+
     /// Личная ли вещь (§12.256): провал её не ломает.
     pub(crate) fn personal(&self, item: usize) -> bool {
         self.0.get(item).is_some_and(|r| r.personal)
@@ -562,12 +579,12 @@ impl ItemRules {
             .is_some_and(|r| r.slot == crate::gear::BELT_SLOT)
     }
 
-    /// Надеваемая ли вещь вообще: у неё есть сила или она прибор (§12.268).
+    /// Надеваемая ли вещь вообще: у неё есть сила, карманы или она прибор (§12.268).
     /// Этим списком говорит окно «Личное дело».
     pub(crate) fn equippable(&self, item: usize) -> bool {
         self.0
             .get(item)
-            .is_some_and(|r| r.force > 0 || r.collects > 0 || r.grants != 0)
+            .is_some_and(|r| r.force > 0 || r.collects > 0 || r.grants != 0 || r.pockets > 0)
     }
 
     /// Сколько выходов выдерживает вещь; ноль — не изнашивается (§12.268).

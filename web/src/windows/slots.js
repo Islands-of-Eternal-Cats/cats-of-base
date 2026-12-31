@@ -128,12 +128,13 @@ function wearLeft(e, item) {
   return k < 0 ? 0 : ((e.outfit.left ?? [])[k] ?? 0);
 }
 
-// Надевается ли вещь вообще — по свойствам из `meta`: сила, сбор, возможность.
+// Надевается ли вещь вообще — по свойствам из `meta`: сила, сбор, карманы, возможность.
 // Одно выражение на «Личное дело» и фишки штаба.
 export function wearable(def) {
   return (
     (def.force ?? 0) > 0 ||
     (def.collects ?? 0) > 0 ||
+    (def.pockets ?? 0) > 0 ||
     (def.grants ?? []).length > 0
   );
 }
@@ -158,16 +159,18 @@ export function gearState(e, i) {
 }
 
 // Слоты на коте (§12.293): одежда и прибор на поясе (§12.660). Какая вещь в какой слот,
-// говорит рулсет (`slot` у предмета); здесь только порядок и слово.
+// говорит рулсет (`slot` у предмета); здесь только порядок и слово. Рюкзак — §12.663.
 const SLOTS = [
   { id: "body", label: "Одежда" },
+  { id: "back", label: "За спиной" },
   { id: "belt", label: "На поясе" },
 ];
 
-// Контур пустого слота: силуэт рубашки и пояс с пряжкой. Не глиф вещи — тот назвал бы
+// Контур пустого слота: силуэт рубашки, лямки и пояс с пряжкой. Не глиф вещи — тот назвал бы
 // предмет, которого база, может быть, ещё не видела (§12.131).
 const SLOT_ICON = {
   body: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 4 6l2 4 2-1v11h8V9l2 1 2-4-5-3c-.6 1.6-1.8 2.5-3 2.5S9.6 4.6 9 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path></svg>',
+  back: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 6V4.5a3 3 0 0 1 6 0V6"></path><rect x="5.5" y="6" width="13" height="15" rx="3"></rect><path d="M5.5 12h13M10 12v3h4v-3"></path></g></svg>',
   belt: '<svg class="slot-icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 9h6M16 9h6M2 15h6M16 15h6"></path><rect x="8" y="7" width="8" height="10" rx="1.5"></rect><path d="M12 12h6"></path></g></svg>',
 };
 
@@ -244,7 +247,7 @@ export function dossierSlotHtml(e, id, label) {
   const gives = def
     ? [
         (def.force ?? 0) > 0 ? `+${def.force} к силе` : "",
-        (def.pockets ?? 0) > 0 ? `карманы на ${def.pockets}` : "",
+        (def.pockets ?? 0) > 0 ? `+${def.pockets} к грузу` : "",
         (def.collects ?? 0) > 0 ? "сбор образцов" : "",
       ].filter(Boolean)
     : [];
@@ -341,7 +344,7 @@ export function syncSlotPop(host) {
     const have = (st?.stored ?? 0) + (st?.loose ?? 0);
     const gives = [
       (def.force ?? 0) > 0 ? `+${def.force} сила` : "",
-      (def.pockets ?? 0) > 0 ? `карманы на ${def.pockets}` : "",
+      (def.pockets ?? 0) > 0 ? `+${def.pockets} к грузу` : "",
       (def.collects ?? 0) > 0 ? "сбор образцов" : "",
     ].filter(Boolean);
     rows.push(

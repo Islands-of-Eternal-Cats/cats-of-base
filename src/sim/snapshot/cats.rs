@@ -378,11 +378,19 @@ fn load_snap(cat: EntityRef, facts: &CatFacts, ctx: &CatRules) -> LoadSnap {
         (None, Some(c)) => vec![(c.item, c.count)],
         (None, None) => Vec::new(),
     };
-    let (held, stuffed) = crate::missions::stow(&mine, paws);
+    let gear = cat.get::<Gear>();
+    let pockets = ctx.items.pockets_by_item(gear);
+    let mut places = crate::missions::stow(&mine, paws, &pockets).into_iter();
+    let held = places.next().unwrap_or_default();
+    let stuffed = pockets
+        .iter()
+        .zip(places)
+        .map(|(&(item, max), load)| (item, max, load))
+        .collect();
     LoadSnap {
         count: load.map_or(0, |c| c.count),
         item: load.map_or(-1, |c| c.item as i32),
-        max: (ctx.items.load_of(carry, cat.get::<Gear>())).unwrap_or(0),
+        max: (ctx.items.load_of(carry, gear)).unwrap_or(0),
         paws,
         held,
         stuffed,

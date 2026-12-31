@@ -259,7 +259,7 @@ function buildDossier(roster) {
   ui.needs.className = "dos-needs";
   right.appendChild(ui.needs);
 
-  // Груз (§12.660): лапы и карманы строкой на место.
+  // Груз (§12.660): лапы, карманы и рюкзак строкой на место.
   const loadHead = document.createElement("div");
   loadHead.className = "cat-row";
   loadHead.innerHTML = "<span>Груз</span>";
@@ -512,7 +512,7 @@ function loadHtml(e) {
   const spare = e.load.spare ?? [];
   if (spare.length)
     rows.push(
-      `<div class="dos-load-row" data-tip="Не влезло в лапы и карманы: несут всем отрядом"><b>Сообща</b>${goods(spare)}</div>`,
+      `<div class="dos-load-row" data-tip="Каждому столько не унести: несут всем отрядом"><b>Сообща</b>${goods(spare)}</div>`,
     );
   return rows.join("");
 }

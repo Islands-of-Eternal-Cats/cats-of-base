@@ -432,11 +432,11 @@ fn the_squad_load_is_shared_out() {
     assert!(share_out(&[(0, 9)], &[]).is_empty());
 
     assert_eq!(
-        stow(&[(0, 3), (1, 3)], 4),
-        (vec![(0, 3), (1, 1)], vec![(1, 2)]),
-        "сперва лапы, потом карманы"
+        stow(&[(0, 3), (1, 6)], 4, &[(3, 4), (9, 3)]),
+        vec![vec![(0, 3), (1, 1)], vec![(1, 4)], vec![(1, 1)]],
+        "сперва лапы, потом карманы, потом рюкзак"
     );
-    assert_eq!(stow(&[(0, 9)], 0), (vec![(0, 9)], vec![]));
+    assert_eq!(stow(&[(0, 9)], 0, &[]), vec![vec![(0, 9)]]);
 }
 
 // --- ноша без запаса (§12.662) -------------------------------------------------
@@ -527,4 +527,48 @@ fn the_caravan_forecast_comes_true() {
     assert!(sim.launch(def, cats(&["a", "b"])));
     sim.tick_until_home();
     assert_eq!(brought(&mut sim).to_vec(), said);
+}
+
+/// Рюкзак (§12.663): надевается поверх комбинезона, места складываются, и носить его
+/// можно, хотя силы он не даёт.
+#[test]
+fn a_backpack_adds_to_the_suit() {
+    let mut live = opened(Sim::new(CORE).expect("рулсет"));
+    let suit = live.item_index("suit").expect("комбинезон");
+    let bag = live.item_index("knapsack").expect("рюкзак");
+    let cat = live.entity_of("excellent");
+    let load = |live: &Sim, gear: Vec<usize>| {
+        let items = live.world.resource::<ItemRules>();
+        items.load_of(live.world.get::<Carry>(cat), Some(&Gear(gear)))
+    };
+    assert_eq!(load(&live, vec![bag]), Some(7));
+    assert_eq!(load(&live, vec![suit, bag]), Some(11));
+
+    live.put_item(4, 3, suit, 1);
+    live.put_item(4, 3, bag, 1);
+    live.tick();
+    assert!(live.set_outfit("excellent", suit, true));
+    assert!(live.set_outfit("excellent", bag, true));
+    live.tick_n(600);
+    let worn = &live.world.get::<Gear>(cat).expect("одет").0;
+    assert!(worn.contains(&suit) && worn.contains(&bag), "{worn:?}");
+}
+
+/// Провал сжигает комбинезон, но не рюкзак: вещь без износа — навсегда (§12.663).
+#[test]
+fn a_backpack_outlives_a_failed_raid() {
+    let (mut sim, def) = dump();
+    let bag = 3;
+    sim.set_pockets(bag, 3);
+    sim.set_force(SUIT, 1);
+    sim.set_wear(SUIT, 6);
+    let cat = sim.entity_of("a");
+    sim.world.entity_mut(cat).insert(Gear(vec![SUIT, bag]));
+    sim.world.resource_mut::<MissionRules>().0[def].danger = 100;
+    assert!(sim.launch(def, cats(&["a"])));
+    sim.tick_until_home();
+    assert_eq!(
+        sim.world.get::<Gear>(cat).map(|g| g.0.clone()),
+        Some(vec![bag])
+    );
 }

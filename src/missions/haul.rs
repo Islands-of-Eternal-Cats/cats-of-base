@@ -318,23 +318,32 @@ pub(crate) fn share_out(carried: &[(usize, i32)], loads: &[Option<i32>]) -> Vec<
     out
 }
 
-/// Груз кота по местам (§12.660): сперва лапы, остальное — карманы. `paws` ноль — предела
-/// нет, и карманов не считают.
-pub(crate) fn stow(load: &[(usize, i32)], paws: i32) -> (Vec<(usize, i32)>, Vec<(usize, i32)>) {
+/// Груз кота по местам (§12.660): сперва лапы, дальше — карманы надетого по порядку
+/// `pockets` (`ItemRules::pockets_by_item`). Первым в ответе идут лапы. `paws` ноль —
+/// предела нет, и карманов не считают.
+pub(crate) fn stow(
+    load: &[(usize, i32)],
+    paws: i32,
+    pockets: &[(usize, i32)],
+) -> Vec<Vec<(usize, i32)>> {
+    let mut out = vec![Vec::new(); pockets.len() + 1];
     if paws <= 0 {
-        return (load.to_vec(), Vec::new());
+        out[0] = load.to_vec();
+        return out;
     }
-    let mut room = paws;
-    let (mut held, mut stuffed) = (Vec::new(), Vec::new());
+    let mut room: Vec<i32> = std::iter::once(paws)
+        .chain(pockets.iter().map(|p| p.1))
+        .collect();
     for &(item, n) in load {
-        let up = n.min(room);
-        room -= up;
-        if up > 0 {
-            held.push((item, up));
-        }
-        if n > up {
-            stuffed.push((item, n - up));
+        let mut left = n;
+        for (place, room) in out.iter_mut().zip(&mut room) {
+            let put = left.min(*room);
+            if put > 0 {
+                place.push((item, put));
+                *room -= put;
+                left -= put;
+            }
         }
     }
-    (held, stuffed)
+    out
 }

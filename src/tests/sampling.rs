@@ -202,6 +202,8 @@ fn a_failed_raid_keeps_personal_gear() {
     let m = sim.set_risky_mission(1, 10, 100, 0, &[]);
     sim.set_item_traits(COLLECTOR, 10, true, false);
     sim.set_force(SUIT, 1);
+    sim.set_wear(COLLECTOR, 4);
+    sim.set_wear(SUIT, 6);
     sim.put_gear("a", &[COLLECTOR, SUIT]);
     assert!(sim.launch(m, all(&["a"])));
     sim.tick_n(40);
