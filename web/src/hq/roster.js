@@ -205,29 +205,19 @@ export function settleRosterView() {
     setRosterView(null);
 }
 
-// Выбранный отряд кончил работу на выбранном месте или бросил её — место
-// отпускаем (§12.562): держал его заказ, а отряд уже в пути. Кликнул игрок в
-// это место снова — выбор его, и здесь он не снимается.
-let placeHeld = null;
-
 // Выбранное место, на котором при этом выборе уже видели отряд в деле. Дел там не
 // осталось — отпускаем, кто бы ни был выбран (§12.670): гекс пуст, и карточка звала
 // бы «Дойти сюда». Провал и отмена заказ оставляют — место тоже.
 let placeWorked = "";
 
 export function settleTripPlace() {
-  const m = leadTrip();
-  const held =
-    m && tripPicked(m) ? `${tripFold(m)} ${placeKey()}` : null;
   if (placeWorked !== placeKey()) placeWorked = "";
   if (pickedHex && missionsOut.some(tripPicked)) placeWorked = placeKey();
-  const spent = placeWorked && !atHome() && goAim();
-  if (spent || (m && !held && placeHeld === `${tripFold(m)} ${placeKey()}`)) {
+  if (placeWorked && !atHome() && goAim()) {
     setPickedHex(null);
     setRosterView(null);
     setViewPlace(placeKey());
   }
-  placeHeld = held;
 }
 
 // Отмеченные без группы: в полоске их строк нет, а на вылазку они пойдут.

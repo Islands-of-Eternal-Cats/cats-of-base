@@ -22,6 +22,7 @@ import {
   homeReport,
   NEARBY_X,
   NEARBY_Y,
+  lead,
   nearbyPick,
   pickedHex,
   raidSeenDefs,
@@ -49,8 +50,8 @@ import { settleRush, syncGoAim } from "./aim.js";
 import {
   applyJoinFocus,
   crewEditing,
+  dropAway,
   firstLead,
-  setAwayTeams,
   setSoloSeen,
   setSoloSquadSeen,
   settleLead,
@@ -129,7 +130,7 @@ export function openRaidWindow(x, y, pick = null, aim = null) {
   // окно не открыто на чём-то другом (клик по шлюзу, строка отряда).
   const squad = soloFreeSquad();
   setSoloSquadSeen(squad);
-  setAwayTeams(null);
+  dropAway();
   if (pick == null && x == null && squad) {
     [x, y] = squad.split(",").map(Number);
   }
@@ -314,7 +315,8 @@ export function renderRaidWindow() {
   const squad = soloFreeSquad();
   if (squad !== soloSquadSeen) {
     setSoloSquadSeen(squad);
-    if (squad && !nearbyPick.size && !crewEdit) {
+    // Выбран другой — он в деле, и вернувшийся выбора у него не отнимает (§12.684).
+    if (squad && !lead && !nearbyPick.size && !crewEdit) {
       const [x, y] = squad.split(",").map(Number);
       setLead({ x, y });
     }

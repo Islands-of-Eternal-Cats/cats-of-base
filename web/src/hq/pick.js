@@ -183,15 +183,13 @@ export function pickTrip(m) {
   if (sceneRaid(m)) return;
   const key = tripFold(m);
   const off = leadTrip() === m && !pickedHex;
-  const n = pickAt(m.x, m.y);
   setPickedHex(null);
   setRosterView(null);
   setViewPlace(placeKey());
   setCrewEdit(null);
-  pickLead(off ? null : n, true);
-  if (!off) {
-    // Приказать ему нельзя (автоповтор, «Пошарить рядом») — только смотреть.
-    if (!leadNode()) setLead({ trip: key });
+  if (off) pickLead(null, true);
+  else {
+    leadTo(m);
     setTripReveal(tripPoint(m));
   }
   renderRaidWindow();
@@ -235,25 +233,24 @@ export function soloFreeSquad() {
 // Каким `soloFreeSquad` был в прошлый раз — по той же причине, что `soloSeen`.
 export let soloSquadSeen = null;
 
-// Отряды смешанной вылазки, на ведущем которой стоит выбор (§12.505): ключи
-// «x,y», ведущий первым. Пока вылазка в деле, её блок рисует ведущего первым,
-// а дома отряды стоят порядком `nodes` — и выбор, переживший возвращение,
-// оказывался на отряде, который вдруг съехал вниз. На возвращении выбор
-// переходит к верхнему из вернувшихся.
-export let awayTeams = null;
+// Состав выбранного отряда, пока он в деле (§12.684): `teams` — его группы, ключи
+// «x,y», ведущая первой; `cats` — все, кто ушёл. Вернулся — выбранными остаются
+// они же, и отряд можно послать снова.
+let away = null;
 
-// Кого только что послали с базы (§12.653): `{x, y}` ведущей группы или `ids`
+// Кого только что послали с базы (§12.684): `{x, y}` ведущей группы или `ids`
 // котов без групп. `hex` — ключ пустого гекса из «Дойти сюда»: карточки похода на
-// нём нет, и он снимается вместе с выбором.
+// нём нет, и он снимается.
 let sent = null;
 
 export function noteSent(who) {
   sent = { ...who, tick: lastSnap?.tick ?? 0 };
 }
 
-// Отряд ушёл с базы — выбор снят, место на карте остаётся: следующий клик по
-// карте не должен перенаправить ушедших. Ждём снимка, а не клика: отказало ядро —
-// набранный состав цел. Игрок успел выбрать другого — его выбор не трогаем.
+// Отряд ушёл с базы — выбранным остаётся он же. Группа держит выбор сама, а
+// отметки котов без групп с уходом гаснут: вместо них выбираем их вылазку. Ждём
+// снимка, а не клика: отказало ядро — набранный состав цел. Игрок успел выбрать
+// другого — его выбор не трогаем.
 export function settleSent() {
   if (!sent) return;
   const { x, y, ids, hex, tick } = sent;
@@ -269,41 +266,50 @@ export function settleSent() {
   if (ids) {
     for (const id of ids) nearbyPick.delete(id);
     syncNearbyPick();
-  } else if (lead?.x === x && lead?.y === y) pickLead(null, true);
-  // Остался дома кто-то один — сам он не выбирается (§12.390): только что
-  // послали другого, и приказ достался бы ему не глядя.
-  soloSeen = soloFreeCat();
-  soloSquadSeen = soloFreeSquad();
+    const m = missionsOut.find((o) => ids.some((id) => o.squad.includes(id)));
+    if (m && !sceneRaid(m) && !lead && !nearbyPick.size) leadTo(m);
+  }
+}
+
+// Выбрать вылазку. Приказать ей нельзя (автоповтор, «Пошарить рядом») — только
+// смотреть.
+function leadTo(m) {
+  pickLead(pickAt(m.x, m.y), true);
+  if (!leadNode()) setLead({ trip: tripFold(m) });
 }
 
 // Сверить выбор со снимком: кадр за кадром выбранный отряд уходит, возвращается
 // или пропадает. Пропал или встал на правило (§12.438) — не выбран никто:
 // другого отряда вид за игрока не берёт (§12.584).
 export function settleLead() {
-  if (!lead) awayTeams = null;
-  if (!lead || (lead.trip != null && leadTrip())) return;
+  const m = lead && leadTrip();
   const at = leadNode();
-  if (!at) {
-    setLead(null);
-    awayTeams = null;
-    return;
-  }
   // Группа, ушедшая в составе чужого отряда, отдаёт выбор ему (§12.540).
-  setLead({ x: at.x, y: at.y });
-  if (at.busy) {
-    const m = leadTrip();
-    awayTeams = m?.joined?.length
-      ? [[m.x, m.y], ...m.joined].map(([x, y]) => `${x},${y}`)
-      : null;
+  if (at) setLead({ x: at.x, y: at.y });
+  if (m) {
+    away = {
+      teams: [[m.x, m.y], ...(m.joined ?? [])]
+        .filter(([x, y]) => nodeAt(x, y))
+        .map(([x, y]) => `${x},${y}`),
+      cats: m.squad,
+    };
     return;
   }
-  const teams = awayTeams;
-  awayTeams = null;
-  if (!teams?.includes(`${at.x},${at.y}`)) return;
-  const top = nodes.find(
-    (n) => !n.busy && !squadRuled(n) && teams.includes(`${n.x},${n.y}`),
+  const back = away;
+  away = null;
+  if (!at) setLead(null);
+  if (!back || (at ? !back.teams.includes(`${at.x},${at.y}`) : back.teams.length))
+    return;
+  // Вернулись: ведёт верхняя из групп — дома они стоят порядком `nodes`, и выбор
+  // иначе оказался бы на съехавшей вниз (§12.505). Остальные взяты вместе с ней.
+  const [top, ...rest] = nodes.filter(
+    (n) => !n.busy && !squadRuled(n) && back.teams.includes(`${n.x},${n.y}`),
   );
   if (top) setLead({ x: top.x, y: top.y });
+  for (const n of rest) squadJoin.add(`${n.x},${n.y}`);
+  const cats = back.cats.filter((id) => (lastSnap.free ?? []).includes(id));
+  for (const id of cats) nearbyPick.add(id);
+  if (cats.length) syncNearbyPick();
 }
 
 // Кого выбрать, когда окно открыли, не назвав отряда (дверь тулбара): первый
@@ -461,8 +467,8 @@ export function setSoloSquadSeen(v) {
   soloSquadSeen = v;
 }
 
-export function setAwayTeams(v) {
-  awayTeams = v;
+export function dropAway() {
+  away = null;
 }
 
 export function setSoloSeen(v) {
