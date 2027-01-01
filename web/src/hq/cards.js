@@ -486,6 +486,14 @@ function quitWarn(m) {
   );
 }
 
+// «Отнести домой» стоит в карточке чужого для отряда места: что он бросит начатое,
+// отсюда не видно, поэтому сказано и без штрафа (§12.697).
+const dropWarn = (m) =>
+  quitWarn(m) ||
+  (m.phase === "work" && m.def >= 0
+    ? cardWarn(`Бросят «${missionLabel(m.def)}»`)
+    : "");
+
 // Насколько связь ускоряет дорогу, словом — одно на все карточки.
 const linkNote = (boost, who = "") =>
   `дорога быстрее на ${roadCut(boost)} %: связь${who ? `, ${who}` : ""}`;
@@ -515,6 +523,16 @@ const tripReserve = (m) =>
 
 const canGoHome = (m) => m.away && !!m.field && m.phase !== "back";
 
+// «Домой» отряду снаружи — одна кнопка на карточку отряда и на отказ «лапы заняты».
+// Тихая: с «Отправить» её путать нельзя (§12.697).
+const homeButton = (m, label = "Домой", why = "") =>
+  cardButton({
+    label,
+    cls: "quiet field-home",
+    tip: [why, HOME_TIP].filter(Boolean).join(". "),
+    data: { key: `home@${m.x},${m.y}`, x: m.x, y: m.y },
+  });
+
 // Чем распорядиться вылазкой: одно и в карточке отряда, и в карточке задания.
 function tripAct(m, none = "") {
   const at = { x: m.x, y: m.y };
@@ -532,12 +550,7 @@ function tripAct(m, none = "") {
         },
       })
     : canGoHome(m)
-      ? cardButton({
-          label: "Домой",
-          cls: "quiet field-home",
-          tip: HOME_TIP,
-          data: { key: `home@${m.x},${m.y}`, ...at },
-        })
+      ? homeButton(m)
       : none;
   return act + (rule ? ruleButtons(rule) : "");
 }
@@ -1194,17 +1207,21 @@ function raidCard(i, node) {
         : g.reason;
   const [ax, ay] = fm ? [fm.x, fm.y] : [node.x, node.y];
   const cls = fm ? "field-order" : node.nearby ? "nearby-go" : "raid-go";
+  // Лапы полны — дело за тем же отрядом, и чинит это одна команда (§12.697).
+  const unload = !ready && !blocked && tag === "full" && canGoHome(fm);
   const go = g.distrust
     ? cardStop(capital(g.reason))
-    : sendButton({
-        why,
-        long: fm || blocked ? why : g.title,
-        label: `Отправить: ${goersName(node)}`,
-        shorts: fm && !blocked ? fieldShortText(plan.short) : "",
-        sleeps: fm ? [] : g.sleeps,
-        cls,
-        data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
-      });
+    : unload
+      ? homeButton(fm, "Отнести домой", capital(FIELD_WHY.full))
+      : sendButton({
+          why,
+          long: fm || blocked ? why : g.title,
+          label: `Отправить: ${goersName(node)}`,
+          shorts: fm && !blocked ? fieldShortText(plan.short) : "",
+          sleeps: fm ? [] : g.sleeps,
+          cls,
+          data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
+        });
   // Обязанность (§12.673) — только постоянной группе целиком: ни смеси, ни
   // свободным котам, ни остатку группы.
   const auto =
@@ -1265,7 +1282,7 @@ function raidCard(i, node) {
           ? ""
           : drainWarns(node.crew?.length ? node.crew : node.ready)) +
         cardWarn(lost && `Закроет найм: ${lost}`),
-      price: fm && ready ? quitWarn(fm) : "",
+      price: unload ? dropWarn(fm) : fm && ready ? quitWarn(fm) : "",
       act: go + auto,
     },
   );
