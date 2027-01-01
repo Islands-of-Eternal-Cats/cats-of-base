@@ -39,20 +39,14 @@ impl Sim {
             actions: self.actions.clone(),
             places: self.places.clone(),
             amounts: eye.amounts.clone(),
-            lies: orders
-                .iter()
-                .map(|r| match r.reserve > 0 && r.by_eye() {
-                    true => eye.by_eye(
-                        &r.loot
-                            .iter()
-                            .map(|l| (l.0, l.1 * r.reserve))
-                            .collect::<Vec<_>>(),
-                    ),
-                    false => Vec::new(),
+            lies: (orders.iter())
+                .map(|r| match r.reserve > 0 {
+                    true => eye.by_eye(&r.loot, r.reserve),
+                    false => Default::default(),
                 })
                 .collect(),
             place_lies: (self.world.resource::<PlaceRules>().0.iter())
-                .map(|k| k.ranks.iter().map(|r| eye.by_eye(&r.loot)).collect())
+                .map(|k| k.ranks.iter().map(|r| eye.by_eye(&r.loot, 1)).collect())
                 .collect(),
             abilities: self.abilities.clone(),
             items: self.items.clone(),

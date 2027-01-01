@@ -15,10 +15,33 @@ fn a_word_covers_its_range_to_the_edge() {
     };
     let words = [0, 1, 4, 5, 8, 9, 20, 21, 40, 41, 500].map(|n| rules.amount(n));
     assert_eq!(words, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
+}
+
+/// Редкое вперёд, и порядок держится, пока место разбирают: мерят его полным запасом.
+#[test]
+fn the_shipped_places_name_the_rarest_first() {
+    let mut sim = opened(Sim::new(CORE).expect("рулсет"));
+    let def = sim.mission_index("junkyard").expect("свалка");
+    let names = |sim: &mut Sim| -> Vec<String> {
+        let left = sim.raid_gates(def).reserve.expect("запас").left;
+        left.iter().map(|&i| sim.items[i].id.clone()).collect()
+    };
+    assert_eq!(names(&mut sim), ["part", "sample", "ration", "scrap"]);
+    let scrap = sim.items.iter().position(|i| i.id == "scrap").expect("лом");
+    let part = sim
+        .items
+        .iter()
+        .position(|i| i.id == "part")
+        .expect("деталь");
+    let mut take = |rows: &[(usize, i32)]| {
+        sim.world.resource_mut::<Reserves>().take(def, rows);
+        names(&mut sim)
+    };
+    assert_eq!(take(&[(scrap, 119)]), ["part", "sample", "ration", "scrap"]);
     assert_eq!(
-        rules.by_eye(&[(3, 0), (1, 9)]),
-        [(1, 3)],
-        "чего нет — не названо"
+        take(&[(part, 10)]),
+        ["sample", "ration", "scrap"],
+        "кончилось"
     );
 }
 
@@ -91,7 +114,7 @@ fn a_lair_is_seen_by_eye_too() {
     sim.put_lair(CAMPS[0], 2, true);
     let (places, _) = sim.place_snaps(0);
     let lies = places[0].reserve.as_ref().expect("логово");
-    assert_eq!((lies.left.clone(), lies.size), (vec![(0, 2)], 2));
+    assert_eq!((lies.left.clone(), lies.size), (vec![0], 2));
 }
 
 /// Ни один прогноз места «на глаз» не выдаёт счёт, а плата каравана остаётся числом.

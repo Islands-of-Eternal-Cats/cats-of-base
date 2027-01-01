@@ -20,7 +20,6 @@ import {
   SCOUT,
   missionLabel,
   amountLegend,
-  amountWord,
   haulWords,
 } from "../labels.js";
 import { trustGap } from "../market.js";
@@ -1030,9 +1029,9 @@ function haulFacts({ def, blank, failed, share, load, stint, take, lootTip }, re
   const items = meta?.items ?? [];
   const kind = placeKindOf(def);
   const left = (reserve.left ?? []).filter(
-    ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples,
+    (k) => !items[k]?.collected || stock[k]?.seen || take?.samples,
   );
-  const samples = left.some(([k]) => items[k]?.collected);
+  const samples = left.some((k) => items[k]?.collected);
   const facts = [];
   if (!blank) {
     const { all, most } = (!failed && take?.haul) || {};
@@ -1063,9 +1062,8 @@ function haulFacts({ def, blank, failed, share, load, stint, take, lootTip }, re
   facts.push([
     "Лежит",
     // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
-    left.length ? amountChips(left, !kind?.look?.named) : "пусто",
+    left.length ? amountChips(reserve.size, left, !kind?.look?.named) : "пусто",
     [
-      left.length > 1 && `всего — ${amountWord(reserve.size)}`,
       reserve.claimed && "часть уже обещана отрядам",
       reserve.next > 0 && `прибавится через ${hoursText(reserve.next)}`,
     ],

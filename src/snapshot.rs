@@ -70,9 +70,9 @@ pub(crate) struct MapMeta {
     /// слово выбирает ядро.
     pub(crate) amounts: Vec<i32>,
     /// Сколько лежит на полном месте, на глаз: по заказам и по ступеням видов мест —
-    /// справочнику. Пусто — добычу называют числом.
-    pub(crate) lies: Vec<Vec<(usize, usize)>>,
-    pub(crate) place_lies: Vec<Vec<Vec<(usize, usize)>>>,
+    /// справочнику (`UnitRules::by_eye`). Ноль — добычу называют числом.
+    pub(crate) lies: Vec<(usize, Vec<usize>)>,
+    pub(crate) place_lies: Vec<Vec<(usize, Vec<usize>)>>,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
     /// (`lacks` у узла, `abilities` у кота), слово — отсюда.
     pub(crate) abilities: Vec<AbilityDef>,

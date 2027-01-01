@@ -399,9 +399,10 @@ impl Sim {
         let eye = self.world.resource::<UnitRules>();
         let count = |rows: &[(usize, i32)]| rows.iter().map(|r| r.1).sum::<i32>();
         if rule.reserve <= 0 {
+            let (size, left) = eye.by_eye(&rule.loot, 1);
             return Some(ReserveSnap {
-                left: eye.by_eye(&rule.loot),
-                size: eye.amount(count(&rule.loot)),
+                left,
+                size,
                 ..ReserveSnap::default()
             });
         }
@@ -421,7 +422,10 @@ impl Sim {
                 true => rule.regrows.saturating_sub(age),
                 false => 0,
             },
-            left: eye.by_eye(&left),
+            left: rarest_first(&rule.loot)
+                .into_iter()
+                .filter(|i| left.iter().any(|l| l.0 == *i && l.1 > 0))
+                .collect(),
         })
     }
 

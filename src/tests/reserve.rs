@@ -60,7 +60,7 @@ fn squads_share_one_reserve_and_never_exceed_it() {
 fn the_card_tells_what_is_promised_to_a_working_squad() {
     let (mut sim, near) = quarry(2, 0, 10);
     let card = |sim: &mut Sim| sim.raid_gates(near).reserve.expect("запас");
-    assert_eq!(card(&mut sim).left, vec![(0, 1)], "словом, а не числом");
+    assert_eq!(card(&mut sim).left, vec![0], "что лежит, но не сколько");
     assert!(card(&mut sim).claimed);
     assert!(sim.field_home(GATE.0, GATE.1));
     assert!(!card(&mut sim).claimed, "отозванный больше ничего не ждёт");

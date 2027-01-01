@@ -119,22 +119,17 @@ export function costChips(cost, veiled = false) {
   return `<span class="cost">${chips}</span>`;
 }
 
-// Что лежит на месте, на глаз (§12.698): строки ядра `[предмет, номер слова]`. Слово одно на
-// все предметы, которых столько же, — иначе пять пар не помещаются в строку.
-export function amountChips(rows, veiled = false) {
-  const levels = [...new Set(rows.map(([, k]) => k))].sort((a, b) => b - a);
-  const marks = (k) =>
-    rows
-      .filter((r) => r[1] === k)
-      .map(([i]) =>
-        !veiled || (stock[i] ?? {}).seen
-          ? itemGlyph(i)
-          : `<i class="chip veiled" data-tip="Что это — узнаете, когда принесут">??</i>`,
-      )
-      .join("");
-  return `<span class="cost amounts">${levels
-    .map((k) => `<span class="amount">${amountWord(k)} ${marks(k)}</span>`)
-    .join(" ")}</span>`;
+// Что лежит на месте, на глаз (§12.698): слово на всё место и за ним сами предметы, без
+// счёта. Порядок — ядра, редкое вперёд.
+export function amountChips(size, left, veiled = false) {
+  const marks = left
+    .map((i) =>
+      !veiled || (stock[i] ?? {}).seen
+        ? itemGlyph(i)
+        : `<i class="chip veiled" data-tip="Что это — узнаете, когда принесут">??</i>`,
+    )
+    .join("");
+  return `<span class="cost amounts">${amountWord(size)} <span class="amount-items">${marks}</span></span>`;
 }
 
 // Дверь рейки (§12.311, §12.316): глиф и подпись (её прячет узкая рейка). Имя едет в `data-door`, его первой

@@ -324,12 +324,20 @@ impl UnitRules {
         }
     }
 
-    /// То же по предметам; чего нет — того в списке нет.
-    pub(crate) fn by_eye(&self, rows: &[(usize, i32)]) -> Vec<(usize, usize)> {
-        (rows.iter().filter(|r| r.1 > 0))
-            .map(|&(item, n)| (item, self.amount(n)))
-            .collect()
+    /// Полная добыча места на глаз: сколько всего и что именно, редкое вперёд (§12.698).
+    pub(crate) fn by_eye(&self, loot: &[(usize, i32)], times: i32) -> (usize, Vec<usize>) {
+        let all: i32 = loot.iter().map(|l| l.1 * times).sum();
+        (self.amount(all), rarest_first(loot))
     }
+}
+
+/// Предметы добычи от редкого к частому: чего на полном месте меньше, то и реже. Ничья —
+/// по палитре. Мерят полным местом, а не остатком: иначе порядок прыгал бы по ходу работы и
+/// выдавал, чего сколько осталось.
+pub(crate) fn rarest_first(loot: &[(usize, i32)]) -> Vec<usize> {
+    let mut rows: Vec<_> = loot.iter().filter(|l| l.1 > 0).collect();
+    rows.sort_unstable_by_key(|l| (l.1, l.0));
+    rows.into_iter().map(|l| l.0).collect()
 }
 
 /// Правила усталости из рулсета. `max = 0` — механика выключена целиком.
