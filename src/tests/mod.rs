@@ -3902,10 +3902,18 @@ impl Sim {
         rule.orders.first().copied()
     }
 
+    /// Поручить группе заказ, который игрок уже прошёл сам (§12.695).
+    fn take_duty(&mut self, def: usize, x: i32, y: i32) -> bool {
+        if !self.duty_proven(def) {
+            self.world.resource_mut::<Raids>().0.push(def);
+        }
+        self.set_duty(def, x, y, true)
+    }
+
     /// Одна обязанность вместо всех прежних; `def < 0` — снять все (§12.673).
     fn set_auto_raid(&mut self, def: i32, x: i32, y: i32) -> bool {
         self.drop_duties(x, y);
-        def < 0 || self.set_duty(def as usize, x, y, true)
+        def < 0 || self.take_duty(def as usize, x, y)
     }
 
     /// Почему правило узла стоит (§12.116, §12.117) — ровно теми выражениями,

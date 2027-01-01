@@ -1121,11 +1121,10 @@ fn the_rule_sends_the_squad_out_again_after_it_returns() {
     sim.set_auto_raid(def as i32, 1, 2);
 
     sim.tick_n(200);
-    // Журнал `Raids` помнит заказ, а не число ходок (§12.58), поэтому «сходил не
-    // раз» читается парой: первая вылазка уже закрыта журналом, а прямо сейчас
-    // идёт следующая — и увёл в неё отряд не игрок.
+    // Первая вылазка уже засчитана, а прямо сейчас идёт следующая — и увёл в неё
+    // отряд не игрок.
     assert!(
-        sim.raids_done().contains(&def),
+        sim.world.resource::<RaidTally>().of(def) > 0,
         "первая вылазка кончилась успехом",
     );
     assert_eq!(sim.raid_count(), 1, "и следующая уже идёт");
@@ -1209,7 +1208,8 @@ fn clearing_the_rule_stops_the_next_raid_but_not_the_running_one() {
 
     sim.tick_n(200);
     assert_eq!(sim.raid_count(), 0, "а новой правило больше не заводит");
-    assert_eq!(sim.raids_done().len(), 1, "сходили ровно раз");
+    let times = sim.world.resource::<RaidTally>().of(def);
+    assert_eq!(times, 1, "сходили ровно раз");
 }
 
 /// Правило живёт на отряде, а не на столе (§12.469): снесли единственный стол —
@@ -1270,12 +1270,13 @@ fn a_group_on_duty_obeys_the_player_first() {
     assert_eq!(sim.auto_raid_at(1, 2), Some(usual), "правило на месте");
     for _ in 0..400 {
         sim.tick();
-        if sim.raids_done().contains(&usual) {
+        if sim.world.resource::<RaidTally>().of(usual) > 0 {
             break;
         }
     }
-    assert!(sim.raids_done().contains(&other), "сперва приказ");
-    assert!(sim.raids_done().contains(&usual), "потом своё");
+    let tally = sim.world.resource::<RaidTally>();
+    assert!(tally.of(other) > 0, "сперва приказ");
+    assert!(tally.of(usual) > 0, "потом своё");
 }
 
 /// Отмена приказа обязанностей не снимает (§12.686), а отмена поездки по ним — снимает.

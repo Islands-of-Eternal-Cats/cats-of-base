@@ -525,6 +525,7 @@ function initField() {
   // Обязанности группы (§12.673): «↻» карточки поручает заказ выбранной группе,
   // «↻» группы раскрывает весь список, × снимает всё.
   onPanelClick(raidWinEl, ".raid-auto", (b) => {
+    if (b.classList.contains("off")) return;
     const at = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
     if (b.dataset.off) sendAction({ type: "dropDuties", ...at });
     else {
@@ -549,6 +550,7 @@ function initField() {
     sendAction({ type: "dropFloor", faction: Number(b.dataset.f) }),
   );
   onPanelClick(raidWinEl, ".duty-pick", (b) => {
+    if (b.classList.contains("off")) return;
     const def = Number(b.dataset.def);
     sendAction({
       ...(def === SCOUT ? { type: "setScout" } : { type: "setDuty", mission: def }),

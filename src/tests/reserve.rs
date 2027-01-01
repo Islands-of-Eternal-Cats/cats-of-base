@@ -416,7 +416,7 @@ fn the_rule_waits_at_an_empty_place() {
         until_home(&mut sim);
         let team = sim.new_squad_of(cats(&["a", "b"]));
         // Вычищенное навсегда не поручить, а поручённое раньше снимается само.
-        assert_eq!(sim.set_duty(near, team[0], team[1], true), regrows > 0);
+        assert_eq!(sim.take_duty(near, team[0], team[1]), regrows > 0);
         if regrows == 0 {
             let mut rules = sim.world.resource_mut::<AutoRaids>();
             rules.set((team[0], team[1]), near, true);
@@ -449,10 +449,10 @@ fn a_scant_rest_waits_for_an_idle_group() {
         }
         assert_eq!(left(&sim), 3);
         let team = sim.new_squad_of(cats(&["a", "b"]));
-        assert!(sim.set_duty(near, team[0], team[1], true));
+        assert!(sim.take_duty(near, team[0], team[1]));
         let other = busy.then(|| sim.set_mission(1, 10, &[(0, 1)]));
         if let Some(other) = other {
-            assert!(sim.set_duty(other, team[0], team[1], true));
+            assert!(sim.take_duty(other, team[0], team[1]));
         }
         sim.tick_n(300);
         match other {

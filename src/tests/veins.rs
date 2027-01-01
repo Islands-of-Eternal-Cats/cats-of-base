@@ -578,7 +578,7 @@ fn a_group_on_duty_goes_for_a_vein_when_it_appears() {
     let (mut sim, m) = vein_world();
     sim.put_veins(&[]);
     let team = sim.new_squad_of(cats(&["a", "b"]));
-    assert!(sim.set_duty(m, team[0], team[1], true));
+    assert!(sim.take_duty(m, team[0], team[1]));
     sim.tick_n(5);
     assert_eq!(sim.raid_count(), 0);
     let nodes = sim.team_snaps();
@@ -597,7 +597,7 @@ fn a_group_on_duty_takes_the_nearest_vein() {
     sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks[1].danger = 1;
     sim.put_veins(&[(FAR, 1), (NEAR, 2)]);
     let team = sim.new_squad_of(cats(&["a", "b"]));
-    assert!(sim.set_duty(m, team[0], team[1], true));
+    assert!(sim.take_duty(m, team[0], team[1]));
     sim.tick();
     let mission = sim.only_mission();
     assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(NEAR));
@@ -609,7 +609,7 @@ fn a_group_on_duty_passes_a_vein_it_cannot_take_whole() {
     let (mut sim, m) = vein_world();
     sim.put_veins(&[(NEAR, 2), (FAR, 1)]);
     let team = sim.new_squad_of(cats(&["a", "b"]));
-    assert!(sim.set_duty(m, team[0], team[1], true));
+    assert!(sim.take_duty(m, team[0], team[1]));
     sim.tick();
     let mission = sim.only_mission();
     assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(FAR));
@@ -635,7 +635,7 @@ fn a_group_on_duty_takes_part_of_a_deposit() {
         };
         let (loot, harm, failed) = said(&mut sim);
         assert_eq!((harm == 0, failed), (goes, !goes));
-        assert!(sim.set_duty(m, team[0], team[1], true));
+        assert!(sim.take_duty(m, team[0], team[1]));
         sim.tick();
         assert_eq!(sim.raid_count() > 0, goes, "сложность {danger}");
         if !goes {
@@ -660,8 +660,8 @@ fn a_vein_comes_before_a_standing_order() {
     // Раненый держит сбор, пока раздают обязанности.
     sim.set_health_rules(100, 30, 0);
     sim.set_health("a", 10);
-    assert!(sim.set_duty(yard, team[0], team[1], true));
-    assert!(sim.set_duty(vein, team[0], team[1], true));
+    assert!(sim.take_duty(yard, team[0], team[1]));
+    assert!(sim.take_duty(vein, team[0], team[1]));
     sim.set_health("a", 100);
     sim.tick();
     let mission = sim.only_mission();

@@ -31,6 +31,7 @@ import {
   apartRaid,
   atHome,
   dutyDefs,
+  dutyLock,
   fieldOfNode,
   gateHint,
   jobLabel,
@@ -941,13 +942,16 @@ export function toggleDutyList(key) {
 
 function dutyListHtml(n, rule) {
   const on = new Map((rule?.duties ?? []).map((d) => [d.def, d.why]));
-  const rows = [SCOUT, ...dutyDefs()].map(
-    (i) =>
-      `<button class="tool duty-pick${on.has(i) ? " on" : ""}" data-key="duty${i}@${n.x},${n.y}"` +
+  const rows = [SCOUT, ...dutyDefs()].map((i) => {
+    const lock = dutyLock(i);
+    const note = i === SCOUT ? "раскрывать «?» на карте" : lock && "сначала сами";
+    return (
+      `<button class="tool duty-pick${on.has(i) ? " on" : ""}${lock ? " off" : ""}"${lock ? ` data-tip="${lock}"` : ""} data-key="duty${i}@${n.x},${n.y}"` +
       ` data-def="${i}" data-x="${n.x}" data-y="${n.y}"><i class="duty-tick">${on.has(i) ? "✓" : ""}</i>` +
       `<span>${esc(dutyLabel(i))}</span>` +
-      `${i === SCOUT ? '<span class="cat-sub">раскрывать «?» на карте</span>' : ""}</button>`,
-  );
+      `${note ? `<span class="cat-sub">${note}</span>` : ""}</button>`
+    );
+  });
   return (
     '<div class="cat-sub">Ездит сама — отметьте, на что:</div>' +
     rows.join("") +

@@ -33,6 +33,7 @@ import {
 import {
   aimedRaid,
   atHome,
+  dutyLock,
   fieldOfNode,
   gateHint,
   goersName,
@@ -1210,9 +1211,12 @@ function raidCard(i, node) {
     fm || autoGateHint("raids") || !raids[i]?.duty || node.loose || node.mixed || node.nearby ||
     nearbyPick.size || !(node.crew ?? []).length
       ? ""
-      : `<button class="tool raid-icon raid-auto"` +
+      : `<button class="tool raid-icon raid-auto${dutyLock(i) ? " off" : ""}"` +
         ` data-key="auto${i}@${ax},${ay}" data-def="${i}" data-x="${ax}" data-y="${ay}"` +
-        ` data-tip="Поручить группе: будет ездить сюда сама, всем составом${nearBase(def) ? "" : ", и стол держать за собой"}. Добавить другие дела — ↻ у группы">↻</button>`;
+        ` data-tip="${
+          dutyLock(i) ||
+          `Поручить группе: будет ездить сюда сама, всем составом${nearBase(def) ? "" : ", и стол держать за собой"}. Добавить другие дела — ↻ у группы`
+        }">↻</button>`;
   return taskCard(
     {
       i,

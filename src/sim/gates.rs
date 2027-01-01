@@ -118,6 +118,7 @@ impl Sim {
             met: self.world.resource::<RaidsMet>().met(def),
             possible: door.possible,
             duty: self.duty_fits(def),
+            proven: self.duty_proven(def),
             reachable: door.reachable,
             targets: door.targets.into_iter().map(spot_code).collect(),
             work_slow: order_time(

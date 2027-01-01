@@ -145,8 +145,8 @@ impl Sim {
     /// поле группу отправляет `run_auto_raids`, каждым тиком, пока обязанность
     /// стоит. Снятая новых вылазок не заводит, но **идущую не отзывает** (§12.22).
     ///
-    /// Вернёт false, если технология не изучена, группы нет или заказ в
-    /// обязанности не годится (`MissionRule::duty`). Группа не в сборе, закрытые
+    /// Вернёт false, если технология не изучена, группы нет, заказ в
+    /// обязанности не годится (`MissionRule::duty`) или ни разу не выполнен (§12.695). Группа не в сборе, закрытые
     /// ворота и пустая карта отказом **не** являются: правило ждёт (§12.30).
     pub fn set_duty(&mut self, def: usize, x: i32, y: i32, on: bool) -> bool {
         note(&mut self.world, format!("duty {def} {x} {y} {on}"));
@@ -158,7 +158,7 @@ impl Sim {
             .world
             .resource::<AutoRules>()
             .raids_open(self.world.resource::<Techs>());
-        if on && !(open && self.duty_fits(def)) {
+        if on && !(open && self.duty_open(def)) {
             return false;
         }
         self.world.resource_mut::<AutoRaids>().set(team, def, on);
@@ -199,10 +199,22 @@ impl Sim {
 
 impl Sim {
     /// Годится ли заказ в обязанности: повторяется, и место не вычищено навсегда.
-    /// Одно выражение на команду, уборку правил и список в штабе.
+    /// Одно выражение на команду, уборку правил и список в штабе; пройден ли он —
+    /// отдельно (`duty_proven`): такой в списке стоит погашенным.
     pub(crate) fn duty_fits(&self, def: usize) -> bool {
         let rule = self.world.resource::<MissionRules>().0.get(def);
         rule.is_some_and(|r| r.duty() && !self.raid_is_over(def, r))
+    }
+
+    /// Выполнен ли заказ хоть раз (§12.695). Без обязанностей его отправляет только
+    /// игрок, поэтому первый раз — всегда его. Провал выполнением не считается.
+    pub(crate) fn duty_proven(&self, def: usize) -> bool {
+        self.world.resource::<Raids>().0.contains(&def)
+    }
+
+    /// Можно ли поручить заказ группе сейчас: годится и уже пройден.
+    fn duty_open(&self, def: usize) -> bool {
+        self.duty_fits(def) && self.duty_proven(def)
     }
 
     /// Правила в порядке очереди: по номеру группы (§12.284).
@@ -212,8 +224,8 @@ impl Sim {
         rules
     }
 
-    /// Прибрать правила и раздать им столы (§12.525): удалённая группа и
-    /// навсегда выполненный заказ выпадают, снесённый стол заменяется свободным.
+    /// Прибрать правила и раздать им столы (§12.525): удалённая группа,
+    /// навсегда выполненный и ни разу не пройденный заказ выпадают, снесённый стол заменяется свободным.
     pub(super) fn settle_rules(&mut self) {
         if self.world.resource::<AutoRaids>().0.is_empty() {
             return;
@@ -222,7 +234,7 @@ impl Sim {
         let keys = self.squad_keys();
         // Что из палитры ещё годится в обязанности.
         let defs = self.world.resource::<MissionRules>().0.len();
-        let alive: Vec<bool> = (0..defs).map(|def| self.duty_fits(def)).collect();
+        let alive: Vec<bool> = (0..defs).map(|def| self.duty_open(def)).collect();
         {
             let mut rules = self.world.resource_mut::<AutoRaids>();
             for r in &mut rules.0 {

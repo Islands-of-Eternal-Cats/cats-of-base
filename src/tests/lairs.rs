@@ -891,7 +891,7 @@ fn a_group_on_duty_turns_back_from_an_outgrown_lair() {
         sim.put_lair(CAMPS[0], 1, true);
         let team = sim.new_squad_of(cats(&["a", "b"]));
         if own {
-            assert!(sim.set_duty(m, team[0], team[1], true));
+            assert!(sim.take_duty(m, team[0], team[1]));
         } else {
             assert!(sim.launch_node(m, team[0], team[1], -1));
         }
@@ -1061,7 +1061,7 @@ fn a_mark_too_far_keeps_the_group_home() {
 fn scouting_holds_the_table_like_any_duty() {
     let (mut sim, m) = lair_world();
     let (x, y) = sim.scouts(&["a"]);
-    assert!(sim.set_duty(m, x, y, true));
+    assert!(sim.take_duty(m, x, y));
     assert!(sim.set_duty(m, x, y, false));
     let rule = sim.world.resource::<AutoRaids>().rule(x, y).cloned();
     let rule = rule.expect("разведка осталась");

@@ -15,7 +15,7 @@ fn still_world() -> (Sim, usize) {
 impl Sim {
     fn on_duty_for(&mut self, units: &[&str], def: usize) -> (i32, i32) {
         let team = self.new_squad_of(cats(units));
-        assert!(self.set_duty(def, team[0], team[1], true));
+        assert!(self.take_duty(def, team[0], team[1]));
         (team[0], team[1])
     }
 
@@ -73,7 +73,7 @@ fn a_standing_order_waits_for_the_next_trip() {
     let dump = sim.set_mission(1, 10, &[(0, 1)]);
     sim.put_lair(CAMPS[0], 1, true);
     let (x, y) = sim.on_duty_for(&["a", "b"], m);
-    assert!(sim.set_duty(dump, x, y, true));
+    assert!(sim.take_duty(dump, x, y));
     let trip = sim.until_outside();
     while sim.world.get::<Mission>(trip).is_some() {
         assert!(sim.world.get::<Mission>(trip).expect("жива").def != dump);
@@ -91,7 +91,7 @@ fn a_scouting_group_takes_what_it_found() {
     sim.put_lair(CAMPS[0], 1, false);
     sim.tick();
     let (x, y) = sim.scouts(&["a", "b"]);
-    assert!(sim.set_duty(m, x, y, true));
+    assert!(sim.take_duty(m, x, y));
     let trip = sim.until_outside();
     sim.until_trip_ends(trip);
     assert!(sim.lairs_now().is_empty(), "одним выездом");

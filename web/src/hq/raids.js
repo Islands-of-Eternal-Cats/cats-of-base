@@ -11,6 +11,7 @@ import {
   wounded,
 } from "../state.js";
 import {
+  SCOUT,
   actionWord,
   itemLabel,
   missionLabel,
@@ -326,6 +327,12 @@ export function ruleOfNode(n) {
 
 export const ruleOfRaid = (m) =>
   rulesOf().find((r) => missionHolds(m, ...r.team));
+
+// Почему заказ ещё не поручить группе (§12.695); пусто — можно.
+export const dutyLock = (i) =>
+  i === SCOUT || raids[i]?.proven
+    ? ""
+    : "Сначала выполните этот заказ сами — потом его можно поручить группе";
 
 // Чем группа вообще может заниматься сама: заказы, которые ядро берёт в
 // обязанности, — из тех, о которых база уже знает.

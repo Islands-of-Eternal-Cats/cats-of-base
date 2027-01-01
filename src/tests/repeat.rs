@@ -58,7 +58,7 @@ impl Sim {
 /// Группа со всеми названными котами и обязанностью `def`.
 fn on_duty(sim: &mut Sim, cats: &[&str], def: usize) -> (i32, i32) {
     let team = key(sim.new_squad_of(ids(cats)));
-    assert!(sim.set_duty(def, team.0, team.1, true));
+    assert!(sim.take_duty(def, team.0, team.1));
     team
 }
 
@@ -92,7 +92,7 @@ fn a_hard_duty_does_not_hold_the_group() {
     sim.tick_n(3);
     assert_eq!(sim.raid_count(), 0, "не по силам");
     assert_eq!(reasons(&mut sim), ["weak"]);
-    assert!(sim.set_duty(easy, team.0, team.1, true));
+    assert!(sim.take_duty(easy, team.0, team.1));
     sim.until_out("a");
     assert!(sim.mission_of(easy).is_some());
 }
@@ -105,7 +105,7 @@ fn the_group_takes_the_nearest_duty() {
     let team = on_duty(&mut sim, &["a"], far);
     sim.drop_duties(team.0, team.1);
     for def in [far, near] {
-        assert!(sim.set_duty(def, team.0, team.1, true));
+        assert!(sim.take_duty(def, team.0, team.1));
     }
     // Первую обязанность группа могла взять тем же тиком — спрашиваем выбор.
     let nodes = sim.team_snaps();
@@ -137,7 +137,7 @@ fn the_last_duty_frees_the_table() {
     sim.set_health_rules(100, 30, 0);
     sim.set_health("a", 10); // сбор стоит, и группа дома
     let team = on_duty(&mut sim, &["a"], m);
-    assert!(sim.set_duty(other, team.0, team.1, true));
+    assert!(sim.take_duty(other, team.0, team.1));
     assert!(!sim.launch_nodes(m, vec![], ids(&["c"]), -1), "стол занят");
     assert!(sim.set_duty(m, team.0, team.1, false));
     assert_eq!(sim.rules_now()[0].orders, [other]);
@@ -208,7 +208,7 @@ fn duties_survive_a_save() {
     let team = sim.squad_keys()[0];
     for id in ["vein", "purge"] {
         let def = sim.mission_index(id).expect("заказ");
-        assert!(sim.set_duty(def, team.0, team.1, true));
+        assert!(sim.take_duty(def, team.0, team.1));
     }
     assert!(sim.set_scout(team.0, team.1, true));
     let rules = sim.rules_now();
@@ -224,7 +224,7 @@ fn standing_places_take_turns() {
     let (mut sim, far, near) = world(1);
     sim.world.resource_mut::<MissionRules>().0[far].travel = 30;
     let team = on_duty(&mut sim, &["a"], near);
-    assert!(sim.set_duty(far, team.0, team.1, true));
+    assert!(sim.take_duty(far, team.0, team.1));
     let mut went = Vec::new();
     for _ in 0..4 {
         sim.until_out("a");
@@ -241,7 +241,7 @@ fn a_closed_turn_is_skipped() {
     let (mut sim, hard, near) = world(1);
     sim.world.resource_mut::<MissionRules>().0[hard].danger = 90;
     let team = on_duty(&mut sim, &["a"], near);
-    assert!(sim.set_duty(hard, team.0, team.1, true));
+    assert!(sim.take_duty(hard, team.0, team.1));
     for _ in 0..2 {
         sim.until_out("a");
         assert!(sim.mission_of(near).is_some());
@@ -283,7 +283,7 @@ fn a_group_on_duty_stops_at_the_floor() {
         .resource_mut::<StandingFloors>()
         .set(foe, Some(-40));
     let team = sim.new_squad_of(vec!["a".into()]);
-    assert!(sim.set_duty(order, team[0], team[1], true));
+    assert!(sim.take_duty(order, team[0], team[1]));
     for _ in 0..600 {
         sim.tick();
         assert!(sim.standing(foe) >= -40, "граница пробита");
@@ -298,7 +298,7 @@ fn a_group_on_duty_stops_at_the_floor() {
 fn without_a_floor_duties_ignore_politics() {
     let (mut sim, [_, foe], [order, _]) = torn_world();
     let team = sim.new_squad_of(vec!["a".into()]);
-    assert!(sim.set_duty(order, team[0], team[1], true));
+    assert!(sim.take_duty(order, team[0], team[1]));
     sim.tick_n(600);
     assert!(sim.standing(foe) <= -60);
 }
@@ -314,7 +314,7 @@ fn groups_in_the_field_share_one_floor() {
         .set(foe, Some(-20));
     for (cat, def) in [("a", order), ("b", twin)] {
         let team = sim.new_squad_of(vec![cat.into()]);
-        assert!(sim.set_duty(def, team[0], team[1], true));
+        assert!(sim.take_duty(def, team[0], team[1]));
     }
     let mut most = 0;
     for _ in 0..300 {
@@ -334,8 +334,8 @@ fn a_faction_below_its_floor_comes_first() {
     let lift = sim.set_mission(1, 10, &[(0, 1)]);
     sim.set_mission_factions(lift, Some(friend), None, 20);
     let team = sim.new_squad_of(vec!["a".into()]);
-    assert!(sim.set_duty(order, team[0], team[1], true));
-    assert!(sim.set_duty(lift, team[0], team[1], true));
+    assert!(sim.take_duty(order, team[0], team[1]));
+    assert!(sim.take_duty(lift, team[0], team[1]));
     let next = |sim: &mut Sim| {
         let nodes = sim.team_snaps();
         sim.rule_snaps(&nodes)[0].next
@@ -355,7 +355,7 @@ fn two_floors_at_odds_are_reported() {
     floors.set(friend, Some(20));
     floors.set(foe, Some(0));
     let team = sim.new_squad_of(vec!["a".into()]);
-    assert!(sim.set_duty(order, team[0], team[1], true));
+    assert!(sim.take_duty(order, team[0], team[1]));
     sim.tick();
     assert_eq!(sim.raid_count(), 0);
     assert_eq!(duty_whys(&mut sim), ["clash"]);
@@ -387,4 +387,38 @@ fn a_floor_moves_by_steps_within_the_span() {
     assert!(sim.drop_floor(side) && !sim.drop_floor(side));
     assert_eq!(floor(&sim), None);
     assert!(!sim.move_floor(9, true), "такой фракции нет");
+}
+
+/// Первый раз на заказ идут по приказу игрока (§12.695): до этого его не поручить,
+/// а поручённое прежде выпадает. Пройденный открыт любой группе.
+#[test]
+fn an_order_is_proven_by_hand_first() {
+    let (mut sim, m, other) = world(1);
+    let team = key(sim.new_squad_of(ids(&["a"])));
+    assert!(sim.duty_fits(m) && !sim.set_duty(m, team.0, team.1, true));
+    sim.world
+        .resource_mut::<crate::components::AutoRaids>()
+        .set(team, m, true);
+    sim.tick();
+    assert!(sim.rules_now().is_empty(), "не пройден — не обязанность");
+    assert_eq!(sim.raid_count(), 0);
+
+    assert!(sim.launch_node(m, team.0, team.1, -1));
+    sim.until_out("a");
+    sim.until_back();
+    assert!(sim.set_duty(m, team.0, team.1, true));
+    assert!(!sim.set_duty(other, team.0, team.1, true), "у каждого свой");
+    sim.until_out("a");
+}
+
+/// Провал заказа не открывает.
+#[test]
+fn a_failed_order_is_not_proven() {
+    let (mut sim, m, _) = world(1);
+    sim.world.resource_mut::<MissionRules>().0[m].danger = 1000;
+    let team = key(sim.new_squad_of(ids(&["a"])));
+    assert!(sim.launch_node(m, team.0, team.1, -1));
+    sim.until_out("a");
+    sim.until_back();
+    assert!(!sim.set_duty(m, team.0, team.1, true));
 }
