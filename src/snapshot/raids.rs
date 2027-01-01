@@ -88,7 +88,7 @@ pub(crate) struct RaidSnap {
 /// спрятано.
 #[derive(Serialize, Default)]
 pub(crate) struct ReserveSnap {
-    /// Какие предметы ещё лежат, редкое вперёд (`rarest_first`).
+    /// Какие предметы ещё лежат, частое вперёд (`commonest_first`).
     pub(crate) left: Vec<usize>,
     /// Часть уже обещана отрядам, которые место разбирают или к нему идут (§12.564).
     pub(crate) claimed: bool,

@@ -1092,8 +1092,10 @@
   width: 18px;
   height: 18px;
 }
+/* Значки — своей строкой под словом (§12.698): рядом слово читалось бы только про первый. */
 .hq .card-facts .amounts {
-  gap: 4px 8px;
+  flex-direction: column;
+  align-items: flex-start;
 }
 .loot-rare {
   margin-left: 10px;

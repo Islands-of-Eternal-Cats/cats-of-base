@@ -422,7 +422,7 @@ impl Sim {
                 true => rule.regrows.saturating_sub(age),
                 false => 0,
             },
-            left: rarest_first(&rule.loot)
+            left: commonest_first(&rule.loot)
                 .into_iter()
                 .filter(|i| left.iter().any(|l| l.0 == *i && l.1 > 0))
                 .collect(),

@@ -120,7 +120,7 @@ export function costChips(cost, veiled = false) {
 }
 
 // Что лежит на месте, на глаз (§12.698): слово на всё место и за ним сами предметы, без
-// счёта. Порядок — ядра, редкое вперёд.
+// счёта. Порядок — ядра, частое вперёд: первый значок читается вместе со словом.
 export function amountChips(size, left, veiled = false) {
   const marks = left
     .map((i) =>

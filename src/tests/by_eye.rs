@@ -17,16 +17,16 @@ fn a_word_covers_its_range_to_the_edge() {
     assert_eq!(words, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
 }
 
-/// Редкое вперёд, и порядок держится, пока место разбирают: мерят его полным запасом.
+/// Частое вперёд, и порядок держится, пока место разбирают: мерят его полным запасом.
 #[test]
-fn the_shipped_places_name_the_rarest_first() {
+fn the_shipped_places_name_the_commonest_first() {
     let mut sim = opened(Sim::new(CORE).expect("рулсет"));
     let def = sim.mission_index("junkyard").expect("свалка");
     let names = |sim: &mut Sim| -> Vec<String> {
         let left = sim.raid_gates(def).reserve.expect("запас").left;
         left.iter().map(|&i| sim.items[i].id.clone()).collect()
     };
-    assert_eq!(names(&mut sim), ["part", "sample", "ration", "scrap"]);
+    assert_eq!(names(&mut sim), ["scrap", "ration", "part", "sample"]);
     let scrap = sim.items.iter().position(|i| i.id == "scrap").expect("лом");
     let part = sim
         .items
@@ -37,10 +37,10 @@ fn the_shipped_places_name_the_rarest_first() {
         sim.world.resource_mut::<Reserves>().take(def, rows);
         names(&mut sim)
     };
-    assert_eq!(take(&[(scrap, 119)]), ["part", "sample", "ration", "scrap"]);
+    assert_eq!(take(&[(scrap, 119)]), ["scrap", "ration", "part", "sample"]);
     assert_eq!(
         take(&[(part, 10)]),
-        ["sample", "ration", "scrap"],
+        ["scrap", "ration", "sample"],
         "кончилось"
     );
 }
