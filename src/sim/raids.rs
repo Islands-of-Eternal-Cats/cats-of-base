@@ -1085,7 +1085,8 @@ impl Sim {
         let table = if rule.needs_table() && !alone {
             // Группа с обязанностями садится за свой стол, прочие — за свободный.
             let from = self.node_crew(units).first().map(|&(_, at)| at);
-            match table.or_else(|| self.free_node_cell(from)) {
+            let own = table.or_else(|| self.own_table(teams));
+            match own.or_else(|| self.free_node_cell(from)) {
                 Some(table) => Some(table),
                 None if self.node_count() == 0 => return Err("notable"),
                 None => return Err("tables"),
@@ -1121,17 +1122,9 @@ impl Sim {
         // §12.148): неготовый кот не отменяет решение игрока, а откладывает
         // уход. Правило автовылазки ждёт готовности по-прежнему (`squad_is_fit`):
         // оно решает без присмотра и занимало бы слот на всё время сна.
-        let Some(auto) = self.world.resource::<AutoRaids>().rule(x, y).cloned() else {
-            let units = self.roster_of(x, y);
-            return self.crew_plan(def, &units, &[(x, y)], aim, None);
-        };
-        // Группа с обязанностями расписана (§12.400): на **чужой** ей заказ её не
-        // отпускают, пока игрок сам их не снял. Свой уходит сразу, со своим
-        // столом (§12.525).
-        if !auto.orders.contains(&def) {
-            return Err("auto");
-        }
-        self.rule_plan(&auto, def, aim)
+        // Обязанности приказу не мешают (§12.686): игрок старше правила.
+        let units = self.roster_of(x, y);
+        self.crew_plan(def, &units, &[(x, y)], aim, None)
     }
 
     /// Ворота общей заявки (`launch_nodes`).
@@ -1166,12 +1159,6 @@ impl Sim {
         if extra.len() != units.len() || cells.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
             return Err("busy");
         }
-        // Отряд на автомиссии в общую вылазку не берут (§12.400), как и в
-        // одиночную.
-        let rules = self.world.resource::<AutoRaids>();
-        if cells.iter().any(|&(x, y)| rules.runs(x, y)) {
-            return Err("auto");
-        }
         let mut units = self.rosters_of(&cells);
         units.extend(extra);
         units.sort_unstable();
@@ -1197,7 +1184,7 @@ impl Sim {
     /// пойдёт. Те же ворота, что у `launch_node` (инвариант 14).
     ///
     /// Теги по старшинству — сперва то, что чинит решение игрока (§12.116):
-    /// `trust` · `blight` · `fame` · `none` (идти не за чем) · `busy` · `auto` ·
+    /// `trust` · `blight` · `fame` · `none` (идти не за чем) · `busy` ·
     /// `notable` · `tables` · `alone` · `exit` · `room` · `taken` · `empty` ·
     /// `rest` · `few` · `lacks` · `tired` · `meter`.
     pub(crate) fn node_gate(&mut self, def: usize, x: i32, y: i32, aim: Option<Hex>) -> Refusal {
@@ -1437,9 +1424,9 @@ impl Sim {
         if self.crew_of(mission_e).iter().any(|&(_, away)| away) {
             return false;
         }
-        // Отзыв снимает с группы обязанности (§12.440, до него — усыплял,
-        // §12.77): оставленное, оно завело бы заявку заново тем же тиком.
-        if let Some(m) = self.world.get::<Mission>(mission_e) {
+        // Отзыв поездки по обязанностям снимает их (§12.440): оставленные, они завели
+        // бы заявку заново тем же тиком. Отмена приказа игрока их не трогает (§12.686).
+        if let Some(m) = self.world.get::<Mission>(mission_e).filter(|m| m.sure) {
             let teams: Vec<(i32, i32)> =
                 m.crew.into_iter().chain(m.joined.iter().copied()).collect();
             let mut rules = self.world.resource_mut::<AutoRaids>();

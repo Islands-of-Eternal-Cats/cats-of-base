@@ -483,8 +483,7 @@ impl Sim {
             .map(|l| (l.duty, l.spot))
     }
 
-    /// Ворота заявки группы с обязанностями — и для кнопки, и для правила: вся
-    /// группа, свой стол.
+    /// Ворота заявки по обязанностям: вся группа, свой стол.
     pub(super) fn rule_plan(
         &mut self,
         rule: &AutoSquad,
@@ -513,10 +512,27 @@ impl Sim {
     /// (`team_snaps`).
     pub(crate) fn rule_snaps(&mut self, nodes: &[NodeSnap]) -> Vec<RuleSnap> {
         let politics = self.politics();
+        // Игрок выбирает, кто пойдёт и что взять, — обязанности этого не видят, и
+        // прогноз им нужен свой.
+        let picked = !(self.worker_pick.is_empty()
+            && self.loot_pick.is_empty()
+            && self.stay_pick.is_empty());
+        let plan = picked.then(|| self.outfit_plan());
         self.rules_in_order()
             .into_iter()
             .filter_map(|r| {
-                let node = nodes.iter().find(|n| (n.x, n.y) == r.team)?;
+                let (x, y) = r.team;
+                let own = plan.as_ref().map(|plan| {
+                    self.rule_view(|s| {
+                        let mut node = s.node_snap(x, y, String::new(), false, plan);
+                        s.name_refusals(&mut node, |s, def, aim| s.node_gate(def, x, y, aim));
+                        node
+                    })
+                });
+                let node = match &own {
+                    Some(node) => node,
+                    None => nodes.iter().find(|n| (n.x, n.y) == r.team)?,
+                };
                 let looks = self.duty_looks(&r, node, &politics);
                 Some(RuleSnap {
                     team: r.team,
@@ -558,7 +574,7 @@ impl Sim {
                 continue;
             }
             let plan = self.outfit_plan();
-            let mut node = self.node_snap(x, y, String::new(), false, &plan);
+            let mut node = self.rule_view(|s| s.node_snap(x, y, String::new(), false, &plan));
             // Приписанной вещи нет на базе (§12.270) или кто-то ведёт урок
             // (§12.346) — правило ждёт: оно решает без присмотра.
             if !node.undressed.is_empty() || !node.teaching.is_empty() {

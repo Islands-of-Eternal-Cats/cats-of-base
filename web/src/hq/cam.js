@@ -3,7 +3,7 @@
 import {
   sites,
 } from "../state.js";
-import { siteCam } from "../sitecam.js";
+import { VIEW, siteCam } from "../sitecam.js";
 import { terrainTexture } from "../terrain.js";
 import { topWindow } from "../windows/manager.js";
 import {
@@ -128,8 +128,10 @@ function drawSiteMini(ctx, world) {
       world.h,
     );
   }
+  // Толщина и точки — в размере мини-карты, сколько бы поля в неё ни вошло.
+  const unit = world.w / VIEW.w;
   ctx.strokeStyle = "rgba(240, 164, 93, 0.6)";
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 8 * unit;
   for (const [el, line] of siteRoads) {
     if (el.style.display === "none") continue;
     ctx.beginPath();
@@ -139,7 +141,7 @@ function drawSiteMini(ctx, world) {
   const dot = ([x, y], color) => {
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(x, y, 20, 0, 7);
+    ctx.arc(x, y, 20 * unit, 0, 7);
     ctx.fill();
   };
   raidUi?.marks.forEach((g, i) => {

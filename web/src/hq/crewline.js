@@ -19,7 +19,6 @@ import {
   jobLabel,
   missionHolds,
   relayLevel,
-  squadRuled,
   takesOrders,
 } from "./raids.js";
 import { STAT_GLYPHS } from "../glyphs.js";
@@ -194,7 +193,7 @@ function crewRow(e, party) {
         e.id,
         `crew@${e.id}`,
         st.taken && !st.stay,
-        st.off || !!node?.busy || (node && squadRuled(node)),
+        st.off || !!node?.busy,
         ` data-x="${x}" data-y="${y}"`,
       );
   return crewPick(e, party, st) + kit + edit;

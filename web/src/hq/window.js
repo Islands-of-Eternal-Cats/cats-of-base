@@ -84,7 +84,6 @@ import {
   leadTrip,
   mapUnmet,
   outskirtsNode,
-  squadRuled,
 } from "./raids.js";
 import { nodeAt } from "../labels.js";
 import { liveTitle } from "../ui/livetip.js";
@@ -388,7 +387,7 @@ export function renderRaidWindow() {
         .map((k) => k.split(",").map(Number))
         .filter(([x, y]) => {
           const n = nodeAt(x, y);
-          return n && !n.busy && !squadRuled(n) && n !== sel;
+          return n && !n.busy && n !== sel;
         })
     : [];
   // «+ Отряд» по выбору (§12.504).

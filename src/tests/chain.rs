@@ -135,15 +135,29 @@ fn a_group_outside_obeys_and_returns_to_its_duties() {
     sim.until_trip_ends(trip);
 }
 
-/// Пока группа собирается, она расписана: приказов не берёт.
+/// Группа ещё собирается по своим делам — приказ игрока перебивает и это (§12.686):
+/// сходит, куда послали, и вернётся к обязанностям.
 #[test]
-fn a_group_still_at_home_refuses_orders() {
+fn a_gathering_group_takes_the_order_first() {
     let (mut sim, m) = still_world();
     sim.put_lair(CAMPS[0], 1, true);
     let (x, y) = sim.on_duty_for(&["a", "b"], m);
     sim.tick();
     assert_eq!(sim.raid_count(), 1);
-    assert!(!sim.field_go(x, y, spot_code([0, 2])));
+    assert!(sim.field_go(x, y, spot_code([0, 2])));
+    assert_eq!(sim.raid_count(), 1, "заявка сменилась, а не прибавилась");
+    let mut stood = false;
+    for _ in 0..400 {
+        sim.tick();
+        stood |= sim.field_now().is_some_and(|f| f.at == [0, 2]);
+        if sim.lairs_now().is_empty() {
+            break;
+        }
+    }
+    assert!(
+        stood && sim.lairs_now().is_empty(),
+        "сперва приказ, потом своё"
+    );
 }
 
 /// Обязанности сняли в пути — начатое доводят и едут домой, а не стоят в поле.

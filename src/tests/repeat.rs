@@ -112,6 +112,24 @@ fn the_group_takes_the_nearest_duty() {
     assert_eq!(sim.rule_snaps(&nodes)[0].next, Some(near as i32));
 }
 
+/// Игрок посылает часть группы (§12.686): остальные свободны, как у любой, а обязанности
+/// ждут, пока соберутся все. Прогноз обязанностей выбора «кто остаётся» не видит.
+#[test]
+fn a_part_of_a_group_on_duty_goes_by_order() {
+    let (mut sim, m, other) = world(1);
+    let (x, y) = on_duty(&mut sim, &["a", "b"], m);
+    let before = reasons(&mut sim);
+    sim.set_stay_pick(ids(&["b"]));
+    assert_eq!(reasons(&mut sim), before);
+    assert!(sim.launch_node(other, x, y, -1));
+    sim.until_out("a");
+    assert!(!sim.in_squad("b"));
+    assert!(sim.free_cats().contains(&"b".to_string()));
+    sim.until_back();
+    sim.until_out("b");
+    assert!(sim.in_squad("a"), "дальше снова вся группа");
+}
+
 /// Снятая обязанность уходит одна; последняя уносит правило и отдаёт стол.
 #[test]
 fn the_last_duty_frees_the_table() {

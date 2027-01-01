@@ -48,10 +48,11 @@ impl Sim {
     fn at_crossroads(&mut self) -> Vec<(Entity, (i32, i32))> {
         let mut q = self.world.query::<(Entity, &Mission)>();
         let marks = self.marks();
+        let whole = self.whole_groups();
         let auto = self.world.resource::<AutoRaids>();
         let mut out: Vec<(Entity, (i32, i32))> = (q.iter(&self.world))
             .filter(|(_, m)| !m.field.camp)
-            .filter(|(_, m)| {
+            .filter(|(e, m)| {
                 if m.done() {
                     return m.sure;
                 }
@@ -62,13 +63,33 @@ impl Sim {
                 if m.sure {
                     arrived || !marks.iter().any(|mark| mark.seen_from(stop))
                 } else {
-                    arrived && m.teams().any(|(x, y)| auto.runs(x, y))
+                    arrived && whole.contains(e) && m.teams().any(|(x, y)| auto.runs(x, y))
                 }
             })
             .map(|(e, m)| (e, m.node))
             .collect();
         out.sort_by_key(|&(_, node)| node);
         out
+    }
+
+    /// Вылазки, где идёт одна группа целиком и никого больше. Прочими после приказа
+    /// распоряжается игрок: обязанности не уводят ни чужих котов, ни половину группы.
+    fn whole_groups(&mut self) -> Vec<Entity> {
+        let mut q = self.world.query::<(Option<&Squad>, Option<&Enlisted>)>();
+        let cats: Vec<_> = (q.iter(&self.world))
+            .map(|(squad, team)| (squad.map(|s| s.0), team.map(|t| t.spot)))
+            .filter(|(squad, team)| squad.is_some() || team.is_some())
+            .collect();
+        let mut q = self.world.query::<(Entity, &Mission)>();
+        (q.iter(&self.world))
+            .filter(|(_, m)| m.joined.is_empty())
+            .filter(|&(e, m)| {
+                m.crew.is_some_and(|team| {
+                    (cats.iter()).all(|&(squad, of)| (squad == Some(e)) == (of == Some(team)))
+                })
+            })
+            .map(|(e, _)| e)
+            .collect()
     }
 
     /// Взять следующее дело, если оно есть.

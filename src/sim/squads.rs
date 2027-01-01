@@ -78,6 +78,16 @@ impl Sim {
             .map(|(_, &c)| c)
     }
 
+    /// Стол, который эти группы уже держат обязанностями (§12.525): по приказу игрока
+    /// едут из-за него же, свободный им не нужен (§12.686).
+    pub(super) fn own_table(&mut self, teams: &[(i32, i32)]) -> Option<(i32, i32)> {
+        let rules = self.world.resource::<AutoRaids>();
+        let held: Vec<(i32, i32)> = (teams.iter())
+            .filter_map(|&(x, y)| rules.rule(x, y)?.table)
+            .collect();
+        held.into_iter().find(|&(x, y)| self.node_is_free(x, y))
+    }
+
     /// Ключи отрядов по номерам (§12.469).
     pub(crate) fn squad_keys(&mut self) -> Vec<(i32, i32)> {
         self.world.resource::<Teams>().keys()
@@ -263,8 +273,7 @@ impl Sim {
     }
 
     /// Остатки ушедших групп (§12.616): группа в деле, а кот дома. На одну
-    /// вылазку он свободен, из группы при этом не выходит. Группа с
-    /// обязанностями не в счёт: она расписана целиком (§12.673).
+    /// вылазку он свободен, из группы при этом не выходит.
     fn spare_cats(&mut self) -> Vec<String> {
         let out: Vec<(i32, i32)> = {
             let mut q = self.world.query::<&Mission>();
@@ -272,11 +281,6 @@ impl Sim {
                 .flat_map(|m| m.crew.into_iter().chain(m.joined.iter().copied()))
                 .collect()
         };
-        let rules = self.world.resource::<AutoRaids>();
-        let out: Vec<_> = out
-            .into_iter()
-            .filter(|&(x, y)| !rules.runs(x, y))
-            .collect();
         let mut q = self
             .world
             .query_filtered::<(&UnitId, &Enlisted), (Without<Squad>, Without<Away>, Without<Posted>)>();

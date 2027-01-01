@@ -519,10 +519,10 @@
   color: inherit;
   text-align: left;
 }
-.squad-sel.ruled {
+.squad-sel.still {
   cursor: default;
 }
-.squad-sel.away.ruled {
+.squad-sel.away.still {
   cursor: pointer;
 }
 .squad-force {

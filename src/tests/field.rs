@@ -626,13 +626,20 @@ fn two_squads_go_outside_together() {
     assert_eq!(sim.roster_at(SECOND.0, SECOND.1), cats(&["b"]));
 }
 
-/// Отряд на автоправиле наружу не берут ни ведущим, ни вторым (§12.400).
+/// Группу с обязанностями берут и в сборную (§12.686), а чужих котов обязанности не
+/// уводят: дошли — стоят и ждут приказа.
 #[test]
-fn a_ruled_squad_does_not_go_outside_with_others() {
+fn a_ruled_squad_goes_outside_with_others() {
     let (mut sim, near) = two_squad_world();
     assert!(sim.set_auto_raid(near as i32, SECOND.0, SECOND.1));
     let cells = vec![GATE.0, GATE.1, SECOND.0, SECOND.1];
-    assert!(!sim.sortie(cells, vec![], -1));
+    assert!(sim.sortie(cells, vec![], spot_code([1, 0])));
+    assert_eq!(sim.missions_now(), 1);
+    sim.tick_until_away("a");
+    sim.tick_until_away("b");
+    sim.tick_n(60);
+    assert!(sim.is_away("a") && sim.is_away("b"));
+    assert_eq!(sim.field_now().expect("снаружи").at, [1, 0]);
 }
 
 /// Сборная на обычной вылазке получает полевые приказы (§12.523).
@@ -1378,14 +1385,14 @@ fn a_squad_stays_on_the_board() {
     let (mut sim, ..) = field_world();
     assert!(sim.enlist("a", GATE.0, GATE.1));
     let sortie = |sim: &mut Sim, q| sim.sortie(vec![GATE.0, GATE.1], Vec::new(), spot_code([q, 0]));
-    assert!(!sortie(&mut sim, -12), "за край с базы");
-    assert!(sortie(&mut sim, -11), "на самый край — можно");
+    assert!(!sortie(&mut sim, -23), "за край с базы");
+    assert!(sortie(&mut sim, -22), "на самый край — можно");
     sim.tick_until_away("a");
-    sim.tick_n(11 * PACE as usize + 5);
-    assert_eq!(sim.field_now().expect("снаружи").at, [-11, 0]);
+    sim.tick_n(22 * PACE as usize + 5);
+    assert_eq!(sim.field_now().expect("снаружи").at, [-22, 0]);
 
-    assert!(!sim.field_go(GATE.0, GATE.1, spot_code([-12, 0])));
-    sim.set_go_aim(GATE.0, GATE.1, -12, 0);
+    assert!(!sim.field_go(GATE.0, GATE.1, spot_code([-23, 0])));
+    sim.set_go_aim(GATE.0, GATE.1, -23, 0);
     assert_eq!(sim.go_snap().expect("карточка").why, "edge");
     let reach = sim.go_reach();
     assert!(!reach.is_empty());

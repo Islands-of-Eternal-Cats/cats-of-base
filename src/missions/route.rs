@@ -173,34 +173,21 @@ pub(crate) fn field_way(
     let mut out = field.clone();
     out.spur = spur;
     out.led = 0;
-    let dist = |from: Hex| priced(len, ground.dist(from, to));
-    let (left, walked) = match field.route.first() {
-        Some(&next) => {
-            let was = edge(ground, len, field, 0);
-            let now = priced(len, ground.price(field.at, next));
-            let left = field.step.clamp(0, was);
-            let left = (i64::from(left) * i64::from(now) / i64::from(was)) as i32;
-            (left, now - left)
+    match turn(ground, len, field, to) {
+        Some((true, next, step)) => {
+            out.route = std::iter::once(next)
+                .chain(field_route(ground, next, to))
+                .collect();
+            out.step = step;
         }
-        None => (0, 0),
-    };
-    match field.route.first() {
-        // С подхода ещё не сошли — шаг по гексам не начат.
-        Some(&next) if walked > 0 && field.off == 0 => {
-            if left + dist(next) <= walked + dist(field.at) {
-                out.route = std::iter::once(next)
-                    .chain(field_route(ground, next, to))
-                    .collect();
-                out.step = left;
-            } else {
-                out.at = next;
-                out.route = std::iter::once(field.at)
-                    .chain(field_route(ground, field.at, to))
-                    .collect();
-                out.step = walked;
-            }
+        Some((false, next, step)) => {
+            out.at = next;
+            out.route = std::iter::once(field.at)
+                .chain(field_route(ground, field.at, to))
+                .collect();
+            out.step = step;
         }
-        _ => {
+        None => {
             out.route = field_route(ground, field.at, to);
             out.step = match out.route.is_empty() {
                 true => 0,
@@ -208,8 +195,37 @@ pub(crate) fn field_way(
             };
         }
     }
-    let ticks = walk_ticks(units_left(ground, len, &out));
-    (out, ticks)
+    (out, field_ticks(ground, len, field, to, spur))
+}
+
+/// Сколько тиков займёт `field_way`, не строя самого пути: подсветка спрашивает
+/// это у каждого гекса карты на каждом снимке (§12.685).
+pub(crate) fn field_ticks(ground: &Ground, len: i32, field: &Field, to: Hex, spur: i32) -> i32 {
+    let dist = |from: Hex| priced(len, ground.dist(from, to));
+    walk_ticks(match turn(ground, len, field, to) {
+        Some((true, next, step)) => step + dist(next) + spur,
+        Some((false, _, step)) => step + dist(field.at) + spur,
+        None if field.at == to => (spur - field.off).abs(),
+        None => field.off + dist(field.at) + spur,
+    })
+}
+
+/// С какого конца ребра начнёт путь к `to` отряд, стоящий на нём: вперёд ли,
+/// гекс впереди и сколько до выбранного конца. `None` — шаг по гексам не начат.
+fn turn(ground: &Ground, len: i32, field: &Field, to: Hex) -> Option<(bool, Hex, i32)> {
+    let &next = field.route.first()?;
+    let was = edge(ground, len, field, 0);
+    let now = priced(len, ground.price(field.at, next));
+    let left = field.step.clamp(0, was);
+    let left = (i64::from(left) * i64::from(now) / i64::from(was)) as i32;
+    let walked = now - left;
+    // С подхода ещё не сошли — шаг по гексам не начат.
+    if walked <= 0 || field.off != 0 {
+        return None;
+    }
+    let dist = |from: Hex| priced(len, ground.dist(from, to));
+    let on = left + dist(next) <= walked + dist(field.at);
+    Some((on, next, if on { left } else { walked }))
 }
 
 /// Заказ, нацеленный на гекс (§12.508). У зачистки своего места нет, и дорога

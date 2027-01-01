@@ -44,11 +44,9 @@ import {
   raidHead,
   raidName,
   DUTY_ORDERS_TIP,
-  RULED_TIP,
   ruleOfNode,
   ruleOfRaid,
   sceneRaid,
-  squadRuled,
   takesOrders,
   tripPhase,
   tripWhere,
@@ -609,6 +607,9 @@ function crewGroups(sel) {
 function raidPlate(m, teams, free) {
   const rule = ruleOfRaid(m);
   const lead = nodeAt(m.x, m.y) ?? teams[0].n;
+  // Чьи обязанности показать: раскрытые, иначе той группы, у кого они есть.
+  const open = teams.map(({ n }) => n).find(dutyListOpen);
+  const duty = open ?? (rule && nodeAt(...rule.team));
   const foldKey = tripFold(m);
   const folded = rosterFolded(foldKey);
   const key = `sq${lead.x},${lead.y}`;
@@ -624,18 +625,21 @@ function raidPlate(m, teams, free) {
       // акцентом, как у группы дома: клик по гексу и «Отправить» адресованы
       // ему.
       field: takesOrders(m),
-      ruled: !!rule && !takesOrders(m),
       foldKey,
       folded,
       tint: tripTag(m).tint,
       rule,
+      duty,
       html: squadHeadHtml(esc(raidHead(m).name), m, lead),
     },
     rows: [],
   };
-  if (folded) return [plate];
+  // Раскрытый список не закрывается ни от выезда, ни от свёрнутой плашки, ни от
+  // последней снятой галочки (§12.686): закрывает его игрок.
+  const duties = duty ? [dutyGroup(duty, ruleOfNode(duty), true)] : [];
+  if (folded) return open ? [plate, ...duties] : [plate];
   const named = teams.flatMap(({ groups }) => groups);
-  if (rule) named.unshift(dutyGroup(lead, rule, true));
+  named.unshift(...duties);
   if (free?.length)
     named.push({ key: `${key}:free`, head: "", inner: true, rows: free });
   return [plate, ...named];
@@ -692,7 +696,8 @@ function nodeGroups(n, sel, acc) {
       y: n.y,
       on,
       busy: n.busy,
-      ruled: squadRuled(n),
+      rule,
+      duty: n,
       folded,
       html: squadHeadHtml(esc(n.name), null, n, on),
     },
@@ -838,16 +843,14 @@ function looseRow(e, { sel, free, led, guide, unfit }) {
   };
 }
 
-function looseTip(e, { can, on, keeps, home, note, sel }) {
+function looseTip(e, { can, on, keeps, note, sel }) {
   return can
     ? on
       ? "Не пойдёт: клик"
       : sel && !sel.busy
         ? `Отметить: пойдёт вместе с выбранными группами${keeps}`
         : `Отметить: пойдёт без группы${keeps}`
-    : home && squadRuled(home)
-      ? RULED_TIP
-      : `Не пойдёт: ${note || "занят"}`;
+    : `Не пойдёт: ${note || "занят"}`;
 }
 
 function looseNote(e, { stranded, unready, duty, trip, home, note }) {
@@ -1007,12 +1010,12 @@ function dutyStateHtml(n, rule, out) {
 // «↻» в шапке группы — раскрыть список обязанностей.
 function dutyButton(mk, g) {
   const b = mk(`duty:${g.key}`, "tool squad-duty", "button");
-  const { x, y } = g.sel;
+  const { x, y } = g.sel.duty;
   const gate = autoGateHint("raids");
   b.dataset.key = `duty@${x},${y}`;
   b.dataset.x = x;
   b.dataset.y = y;
-  b.hidden = !!gate && !g.sel.ruled;
+  b.hidden = !!gate && !g.sel.rule;
   b.classList.toggle("on", dutyOpen === `${x},${y}`);
   if (b.textContent !== "↻") b.textContent = "↻";
   const tip = "Обязанности: на какие вылазки группа ездит сама";
@@ -1125,18 +1128,15 @@ export function syncCrewRows(sel) {
       b.classList.toggle("on", g.sel.on);
       b.classList.toggle("away", !!g.sel.busy);
       b.classList.toggle("field", !!g.sel.field);
-      // Группа с обязанностями не выбирается (§12.438) — гасим классом, а не
-      // `disabled` (§12.121), чтобы подсказка с дорогой назад показывалась.
-      b.classList.toggle("ruled", !!g.sel.ruled || !!g.sel.still);
-      const stip = g.sel.ruled
-        ? RULED_TIP
-        : g.sel.still
+      // Гасим классом, а не `disabled` (§12.121), чтобы подсказка показывалась.
+      b.classList.toggle("still", !!g.sel.still);
+      const stip = g.sel.still
           ? g.sel.tint
             ? "Ушли без стола: приказов снаружи не берут, вернутся сами"
             : "Остались дома: сейчас на вылазку никто не свободен"
           : g.sel.rest
             ? "Остались дома: клик — послать отдельным отрядом"
-            : g.sel.rule && g.sel.field
+            : g.sel.rule && (g.sel.field || !g.sel.busy)
               ? DUTY_ORDERS_TIP
               : "";
       if ((b.dataset.tip ?? "") !== stip) {
@@ -1166,7 +1166,7 @@ export function syncCrewRows(sel) {
       if (g.sel.raid || g.sel.loose) {
         const tools = mk(`tools:${g.key}`, "squad-tools");
         const kids = [add, fold];
-        if (g.sel.rule) kids.unshift(dutyButton(mk, g));
+        if (g.sel.duty) kids.unshift(dutyButton(mk, g));
         if (g.sel.rule) {
           const off = mk(`off:${g.key}`, "squad-off", "span");
           setHtml(off, ruleButtons(g.sel.rule));
@@ -1186,11 +1186,11 @@ export function syncCrewRows(sel) {
       edit.dataset.y = g.sel.y;
       const editing = crewEditing(g.sel.x, g.sel.y);
       edit.classList.toggle("on", editing);
-      edit.classList.toggle("off", !!g.sel.busy || !!g.sel.ruled);
+      edit.classList.toggle("off", !!g.sel.busy || !!g.sel.rule);
       head.classList.toggle("editing", editing);
       const etip = g.sel.busy
         ? "Группа в деле — состав заморожен до возвращения"
-        : g.sel.ruled
+        : g.sel.rule
           ? "У группы есть обязанности — чтобы править её, снимите их (×)"
           : editing
             ? "Закончить правку состава (Escape)"
@@ -1287,7 +1287,7 @@ export function ruleButtons(rule) {
   return (
     `<button class="tool raid-icon raid-auto" data-key="off@${x},${y}" data-off="1"` +
     ` data-x="${x}" data-y="${y}"` +
-    ` data-tip="Снять с группы все обязанности: она отдаст стол, и отправлять её снова будете вы">×</button>`
+    ` data-tip="Снять с группы все обязанности: она отдаст стол и сама больше не поедет">×</button>`
   );
 }
 

@@ -1255,39 +1255,47 @@ fn the_rule_waits_until_the_odds_are_full() {
     assert!(sim.is_away("a") && sim.is_away("b"), "вдвоём ушли");
 }
 
-/// Отряд на автомиссии расписан (§12.400, отменяет автопаузу §12.72): приказ
-/// на **другой** заказ отклоняется, правило не трогается. Прервать рутину —
-/// решение игрока, и принимается оно снятием правила (паузы с §12.440 нет), а
-/// не побочным эффектом клика по чужой карточке.
+/// Приказ игрока старше обязанностей (§12.686): группу шлют на любой заказ прямо с
+/// базы, хотя единственный стол держит она сама. Правило на месте, и, вернувшись,
+/// она ездит по нему дальше.
 #[test]
-fn an_auto_squad_refuses_a_launch_elsewhere_until_the_rule_is_lifted() {
+fn a_group_on_duty_obeys_the_player_first() {
     let mut sim = sim_with_nodes(1);
     let usual = sim.set_mission(1, 30, &[(0, 5)]);
     let other = sim.set_mission(1, 30, &[(0, 5)]);
-    // Тиков нет: правило подаст заявку только в первом тике.
     sim.enlist("c", 1, 2);
     sim.set_auto_raid(usual as i32, 1, 2);
 
-    assert!(
-        !sim.launch_node(other, 1, 2, -1),
-        "на чужой заказ не пускают"
-    );
+    assert!(sim.launch_node(other, 1, 2, -1), "чужой заказ");
     assert_eq!(sim.auto_raid_at(1, 2), Some(usual), "правило на месте");
-    assert!(
-        !sim.launch_nodes(other, vec![1, 2], vec![], -1),
-        "и в общую вылазку тоже",
-    );
-
-    assert!(sim.set_auto_raid(-1, 1, 2), "игрок снял правило");
-    assert!(sim.launch_node(other, 1, 2, -1), "и теперь отряд свободен");
-
-    // Вернувшись, отряд остаётся дома: правила больше нет.
-    sim.tick_n(200);
-    assert!(sim.raids_done().contains(&other), "ручная вылазка сходила");
-    assert_eq!(sim.raid_count(), 0, "а новую заводить больше некому");
+    for _ in 0..400 {
+        sim.tick();
+        if sim.raids_done().contains(&usual) {
+            break;
+        }
+    }
+    assert!(sim.raids_done().contains(&other), "сперва приказ");
+    assert!(sim.raids_done().contains(&usual), "потом своё");
 }
 
-/// Свой заказ правило не держит (§12.400): «сходите прямо сейчас» на тот же
+/// Отмена приказа обязанностей не снимает (§12.686), а отмена поездки по ним — снимает.
+#[test]
+fn recalling_an_order_keeps_the_duties() {
+    let mut sim = sim_with_nodes(1);
+    let usual = sim.set_mission(1, 30, &[(0, 5)]);
+    let other = sim.set_mission(1, 30, &[(0, 5)]);
+    sim.enlist("c", 1, 2);
+    sim.set_auto_raid(usual as i32, 1, 2);
+    assert!(sim.launch_node(other, 1, 2, -1));
+    assert!(sim.cancel_mission_at(1, 2));
+    assert_eq!(sim.auto_raid_at(1, 2), Some(usual));
+    sim.tick();
+    assert_eq!(sim.raid_count(), 1, "вернулась к своему");
+    assert!(sim.cancel_mission_at(1, 2));
+    assert_eq!(sim.auto_raid_at(1, 2), None);
+}
+
+/// И на свой же заказ (§12.686): «сходите прямо сейчас» на тот же
 /// заказ решения не меняет, и правило остаётся работать.
 #[test]
 fn an_auto_squad_may_be_sent_on_its_own_order() {

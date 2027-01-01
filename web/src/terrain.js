@@ -43,6 +43,30 @@ function makeNoise(seed) {
     15;
 }
 
+// Шаг сетки, по которой считают шум, в точках текстуры: самая мелкая октава
+// впятеро длиннее, и между узлами довольно прямой (§12.685).
+const STEP = 4;
+
+// Тот же шум, но посчитанный в узлах сетки: `(x, y)` — точка текстуры.
+function sampled(w, h, at) {
+  const cols = Math.ceil(w / STEP) + 1;
+  const rows = Math.ceil(h / STEP) + 1;
+  const grid = new Float32Array(cols * rows);
+  for (let j = 0, o = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++, o++)
+      grid[o] = at((i * STEP) / SCALE, (j * STEP) / SCALE);
+  return (x, y) => {
+    const i = (x / STEP) | 0;
+    const j = (y / STEP) | 0;
+    const f = x / STEP - i;
+    const g = y / STEP - j;
+    const o = j * cols + i;
+    const top = grid[o] + (grid[o + 1] - grid[o]) * f;
+    const low = grid[o + cols] + (grid[o + cols + 1] - grid[o + cols]) * f;
+    return top + (low - top) * g;
+  };
+}
+
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 
 // Местность карты штаба — та, что в макете (§12.556): низины и нагорья, пятна
@@ -60,14 +84,21 @@ export function terrainTexture(w, h) {
   canvas.height = Math.round(h * SCALE);
   const ctx = canvas.getContext("2d");
   const noise = makeNoise(SEED);
+  const field = (size, du, dv) =>
+    sampled(canvas.width, canvas.height, (u, v) =>
+      noise(u / size + du, v / size + dv),
+    );
+  const [relief, woods, flows] = [
+    field(190, 7, 3),
+    field(120, 60, 40),
+    field(330, 90, 20),
+  ];
   const img = ctx.createImageData(canvas.width, canvas.height);
   for (let y = 0, o = 0; y < canvas.height; y++) {
     for (let x = 0; x < canvas.width; x++, o += 4) {
-      const u = x / SCALE;
-      const v = y / SCALE;
-      const height = noise(u / 190 + 7, v / 190 + 3);
-      const wood = noise(u / 120 + 60, v / 120 + 40) > 0.55 ? 1 : 0;
-      const flow = Math.abs(noise(u / 330 + 90, v / 330 + 20) - 0.5);
+      const height = relief(x, y);
+      const wood = woods(x, y) > 0.55 ? 1 : 0;
+      const flow = Math.abs(flows(x, y) - 0.5);
       const river = Math.max(0, 1 - flow / 0.006);
       const band = Math.floor(height * 16) % 2 ? 1.5 : 0;
       const t = clamp01((height - 0.3) / 0.4);

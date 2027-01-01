@@ -7,7 +7,7 @@ use crate::components::*;
 use super::crew::{Crew, crew_traits};
 use super::haul::{has_passage, reaped, toilers, too_hard, wounds};
 use super::loot::{Earned, Quit, collect, frozen, order_fame, quit_work};
-use super::route::{advance, field_way, hex_len, order_way};
+use super::route::{advance, field_ticks, field_way, hex_len, order_way};
 use super::run::CrewQuery;
 use super::stamina::{field_lack, idle_toll, road_toll, stamina_of, stay_toll, use_pack};
 use super::time::{field_work, gather};
@@ -488,7 +488,7 @@ fn must_turn(
     crew: &CrewQuery,
     pace: i32,
 ) -> bool {
-    let back = field_way(&ctx.sites.2, pace, field, ctx.sites.1, 0).1;
+    let back = field_ticks(&ctx.sites.2, pace, field, ctx.sites.1, 0);
     let (stay, toll) = match (field.goal, rule) {
         (Goal::Work, Some(rule)) if field.work > 0 => {
             (field.work, (rule.toll - mission.drained).max(0))

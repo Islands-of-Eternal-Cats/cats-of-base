@@ -753,16 +753,7 @@ impl Sim {
         plan: &OutfitPlan,
     ) -> NodeSnap {
         let (x, y) = self.alias(x, y);
-        // Обязанности берёт вся группа, а работников ей ставит ядро (§12.522,
-        // §12.673): разовый выбор игрока её прогноза не касается.
         let ruled = self.world.resource::<AutoRaids>().runs(x, y);
-        if ruled
-            && !(self.worker_pick.is_empty()
-                && self.loot_pick.is_empty()
-                && self.stay_pick.is_empty())
-        {
-            return self.rule_view(|s| s.node_snap(x, y, name, named, plan));
-        }
         let force = self.node_forces_by(x, y, None).iter().sum();
         let (shares, fails) = self.node_outcomes(x, y);
         // «Станет», когда отряд доберёт приписанное (§12.293).

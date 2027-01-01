@@ -10,6 +10,9 @@
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const TAP = 5; // px: дальше — протяжка, а не клик
 const GAP = 200; // мс тишины — и жест колеса опознаётся заново
+// Кадр, от которого отсчитан масштаб, в единицах поля: 27 столбцов на 21 ряд
+// (§12.685). Поле больше него, и крупность гекса от размера карты не зависит.
+export const VIEW = { w: 1540, h: 1035 };
 const EDGE = 24; // полоса у края карты
 const EDGE_WAIT = 180; // мс: мышь по пути к кнопкам карту не дёргает
 const MOVE_KEYS = {
@@ -50,8 +53,10 @@ export function siteCam({
     el.addEventListener(type, fn, { signal: life.signal, ...opts });
 
   const zmin = () => Math.max(W / world.w, H / world.h) || 1;
-  const zmax = () => zmin() * 3.4;
-  const levels = () => [zmin(), zmin() * 1.75, zmin() * 3];
+  const zbase = () => Math.max(zmin(), W / VIEW.w, H / VIEW.h);
+  const zmax = () => zbase() * 3.4;
+  // Вся карта, обычный кадр и два крупнее.
+  const levels = () => [zmin(), zbase(), zbase() * 1.75, zbase() * 3];
   const nextLevel = (d) =>
     d > 0
       ? levels().find((v) => v > goal * 1.04)
@@ -84,7 +89,7 @@ export function siteCam({
     fly = { x0: cam.x, y0: cam.y, z0: cam.z, x, y, z, t: calm ? 1 : 0 };
   };
   // Кадр вписывается в место между панелями, а не в центр окна.
-  const frame = (pts, max = zmax()) => {
+  const frame = (pts, max = zmax(), min = zmin()) => {
     if (!pts.length || !W) return;
     const p = panels();
     const [L, R, T, B] = [p.left + 34, p.right - 34, 60, H - 150];
@@ -94,8 +99,8 @@ export function siteCam({
     const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
     const z = clamp(
       Math.min((R - L) / (x1 - x0 + 170), (B - T) / (y1 - y0 + 150)),
-      zmin(),
-      Math.max(zmin(), max),
+      min,
+      Math.max(min, max),
     );
     flyTo(
       (x0 + x1) / 2 - ((L + R) / 2 - W / 2) / z,
@@ -296,7 +301,7 @@ export function siteCam({
     ctx.setTransform(kx, 0, 0, ky, -world.x * kx, -world.y * ky);
     drawMini(ctx);
     ctx.strokeStyle = "#e6e8ee";
-    ctx.lineWidth = 9;
+    ctx.lineWidth = (9 * world.w) / VIEW.w;
     // Рамка — внутри мини-карты целиком, всеми четырьмя гранями.
     const e = ctx.lineWidth / 2;
     const [hw, hh] = [W / 2 / cam.z, H / 2 / cam.z];
@@ -349,7 +354,7 @@ export function siteCam({
     mouse = null;
     if (!first) return;
     first = false;
-    cam.z = goal = zmin();
+    cam.z = goal = zbase();
     api.all();
     if (fly) fly.t = 1;
   });
@@ -357,11 +362,11 @@ export function siteCam({
 
   const api = {
     points: [],
-    all: () => frame(api.points),
+    all: () => frame(api.points, zmax(), zbase()),
     frame,
     reveal,
     // «Показать дорогу»: не ближе второго уровня с небольшим.
-    lead: (pts) => frame(pts, zmin() * 2.2),
+    lead: (pts) => frame(pts, zbase() * 2.2),
     step,
     key,
     mini: () => (miniDirty = true),
@@ -431,7 +436,7 @@ export function siteCam({
           svg.style.setProperty("--px", px);
           svg.style.setProperty("--nm", Math.max(0.79, 1 / cam.z).toFixed(3));
         }
-        const r = cam.z / zmin();
+        const r = cam.z / zbase();
         const lod = r < 1.35 ? "far" : r < 2.4 ? "mid" : "near";
         for (const c of ["far", "mid", "near"])
           svg.classList.toggle(c, c === lod);

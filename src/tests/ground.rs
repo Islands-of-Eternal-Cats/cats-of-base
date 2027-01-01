@@ -5,7 +5,8 @@ use super::*;
 use crate::ground::{Ground, PLAIN_STEP};
 use crate::hex::{Hex, board, hex_adjacent, hex_distance, hex_line};
 use crate::missions::{
-    Crew, STRIDE, advance, hex_len, on_road, order_time, order_way, road_there, task_left,
+    Crew, STRIDE, advance, field_ticks, field_way, hex_len, on_road, order_time, order_way,
+    road_there, task_left, walk_ticks,
 };
 
 const PACE: i32 = 4;
@@ -243,4 +244,39 @@ fn a_convoy_walks_the_road_at_plain_pace() {
         "домой начинают по дороге: {home:?}"
     );
     assert!(back < pace * PLAIN_STEP * hex_distance(end, sites.1));
+}
+
+/// Срок без пути (`field_ticks`) — ровно длина пути, который построит `field_way`:
+/// стоя, посреди шага и на подходе, с тропами и без.
+#[test]
+fn the_time_of_a_way_is_the_length_of_the_way() {
+    let ground = with_road();
+    let starts = [(0, 0), (1, 0), (1, 2), (3, 0), (0, 7)];
+    for cut in [0, 25] {
+        let len = hex_len(PACE, cut);
+        for next in [[3, 1], [2, 2], [1, 2]] {
+            for (part, off) in starts {
+                let field = Field {
+                    at: [2, 1],
+                    route: if part > 0 { vec![next] } else { Vec::new() },
+                    step: ground.price([2, 1], next) * (len / PLAIN_STEP) * part / 3,
+                    off,
+                    ..Field::default()
+                };
+                for to in board([0, 0]).into_iter().step_by(3) {
+                    let (way, ticks) = field_way(&ground, len, &field, to, 5);
+                    let hexes = [&[way.at], &way.route[..]].concat();
+                    let units = match way.route.len() {
+                        0 => (way.spur - way.off).abs(),
+                        _ => {
+                            let rest = len / PLAIN_STEP * price(&ground, &hexes[1..]);
+                            way.off + way.step + rest + way.spur
+                        }
+                    };
+                    assert_eq!(ticks, walk_ticks(units), "{field:?} — {to:?}");
+                    assert_eq!(ticks, field_ticks(&ground, len, &field, to, 5));
+                }
+            }
+        }
+    }
 }

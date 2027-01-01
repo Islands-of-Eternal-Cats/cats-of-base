@@ -14,7 +14,7 @@ use super::field::{FieldCtx, FieldStep, field_step};
 use super::gathering::{Party, muster};
 use super::haul::{Passage, fit_work, hauled, on_shift, toilers};
 use super::loot::{Claims, Earned, claims, frozen};
-use super::route::{field_way, hex_len};
+use super::route::{field_ticks, hex_len};
 use super::settle::{Roll, settle_work};
 use super::stamina::stint_of;
 use super::verdict::{Outcome, crew_danger, crew_force, guide_of, outcome};
@@ -480,7 +480,7 @@ fn tire_the_waiting(
             .collect();
         let sites = &raid_rules.sites;
         let pace = hex_len(raid_rules.field.step(), m.cut);
-        let back = field_way(&sites.2, pace, &m.field, sites.1, 0).1;
+        let back = field_ticks(&sites.2, pace, &m.field, sites.1, 0);
         // Этот тик они тоже простоят.
         let now = stint_of(raid_rules, crew, frozen(&m), &whole, &cats, back, Some(1));
         m.stint = now.map(|n| n.min(had));

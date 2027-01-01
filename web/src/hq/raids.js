@@ -271,7 +271,6 @@ export function raidHead(m) {
     some: first && !more && went < all ? `${went} из ${all}` : "",
     x: lead ? lead.x : NEARBY_X,
     y: lead ? lead.y : NEARBY_Y,
-    ruled: !!ruleOfRaid(m) && !takesOrders(m),
     crew: m.squad ?? [],
   };
 }
@@ -305,19 +304,11 @@ export function mapUnmet() {
   return lastSnap?.home_met === false || (autoOutSeen?.size ?? 0) > 0;
 }
 
-// Группа с обязанностями (§12.673) дома расписана, а не свободна: выбрать её значит
-// собраться куда-то отправить, а на чужой заказ ядро её не отпустит. Вернуть её в руки
-// — × у обязанностей. Снаружи она приказы слышит (§12.676) и выбирается, как любой отряд.
-export function squadRuled(n) {
-  if (!n?.ruled) return false;
-  return !takesOrders(missionsOut.find((m) => missionHolds(m, n.x, n.y)));
-}
-
 // Слушает ли вылазка приказы (§12.531, §12.596): и собирается, и в пути, и на
-// дороге домой. Решает ядро: на автоправиле и у ушедших «Пошарить рядом» поля
+// дороге домой. Решает ядро: у ушедших «Пошарить рядом» поля
 // нет (`MissionSnap::field`).
 export const DUTY_ORDERS_TIP =
-  "Группа ездит сама, но приказ в поле выполнит и вернётся к своим делам: " +
+  "Группа ездит сама, но ваш приказ важнее: выполнит его и вернётся к своим делам. " +
   "клик — выбрать, дальше гекс или участок на карте";
 export const ORDERS_TIP =
   "Отряд слушает приказы: клик — выбрать, дальше гекс или участок на карте";
@@ -335,10 +326,6 @@ export function ruleOfNode(n) {
 
 export const ruleOfRaid = (m) =>
   rulesOf().find((r) => missionHolds(m, ...r.team));
-
-export const RULED_TIP =
-  "У группы есть обязанности: с базы она выезжает сама, вручную её не отправить. " +
-  "Приказать ей можно в поле, а чтобы послать отсюда, снимите их (×)";
 
 // Чем группа вообще может заниматься сама: заказы, которые ядро берёт в
 // обязанности, — из тех, о которых база уже знает.
@@ -521,10 +508,9 @@ export function pickAt(x, y) {
 }
 
 // Кем командуют в штабе (§12.584): узел выбранной группы или вылазки; `null` —
-// никем. Отряд на автомиссии не в счёт: его водит правило (§12.438).
+// никем.
 export function leadNode() {
-  const n = lead?.x == null ? null : pickAt(lead.x, lead.y);
-  return n && !squadRuled(n) ? n : null;
+  return lead?.x == null ? null : pickAt(lead.x, lead.y) || null;
 }
 
 // Вылазка выбранного отряда; `null` — он дома или не выбран.

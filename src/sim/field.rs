@@ -6,8 +6,8 @@ use crate::components::*;
 use crate::hex::{Hex, board, on_board, spot_code, spot_of};
 use crate::missions::{
     FIELD_STAY_MAX, Readiness, Stamina, crew_danger, crew_force, drop_order, field_hexes,
-    field_road, field_route, field_stay, field_way, field_work, gather_squad, on_road, order_way,
-    outcome, readiness, stamina_of, take_order, turn_home,
+    field_road, field_route, field_stay, field_ticks, field_way, field_work, gather_squad, on_road,
+    order_way, outcome, readiness, stamina_of, take_order, turn_home,
 };
 use crate::save::note;
 use crate::sites::{aim_of, spot_danger};
@@ -183,7 +183,13 @@ impl Sim {
     /// уходят только рядом с базой (§12.541).
     fn seat_lack(&mut self, mission_e: Entity) -> &'static str {
         match self.world.get::<Mission>(mission_e) {
-            Some(m) if !m.gone && m.solo => self.table_lack(),
+            Some(m) if !m.gone && m.solo => {
+                let teams: Vec<_> = m.teams().collect();
+                match self.own_table(&teams) {
+                    Some(_) => "",
+                    None => self.table_lack(),
+                }
+            }
             _ => "",
         }
     }
@@ -336,9 +342,6 @@ impl Sim {
             Ok(f) => f,
             Err(t) => return t,
         };
-        if self.field_ruled(mission_e) {
-            return "auto";
-        }
         let lack = self.seat_lack(mission_e);
         if !lack.is_empty() {
             return lack;
@@ -354,23 +357,10 @@ impl Sim {
         self.go_fit(&crew, pace, from, to).0.why
     }
 
-    /// Собирается ли это группа с обязанностями: до выхода она расписана (§12.400).
-    /// Снаружи приказ она слышит, а исполнив, возвращается к своим делам (§12.676).
-    fn field_ruled(&mut self, mission_e: Entity) -> bool {
-        if !self.at_home(mission_e) {
-            return false;
-        }
-        let Some(m) = self.world.get::<Mission>(mission_e) else {
-            return false;
-        };
-        let auto = self.world.resource::<AutoRaids>();
-        m.teams().any(|(x, y)| auto.runs(x, y))
-    }
-
     /// Ворота приказа «иди и выполни заказ» (§12.498) и срок звена — дорога
     /// до места плюс работа. Пусто — можно; иначе тег: `home` · `same`
     /// (этот заказ отряд сейчас и делает: приказ начал бы работу заново) ·
-    /// `auto` · `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
+    /// `story` (сюжетный заказ или «Расчистить вход») · `base` (заказ
     /// рядом с базой берут только с базы, §12.559) · `closed` (ворота заказа:
     /// известность, репутация, технология, место) · `taken` · `lacks` · `full` (лапы заняты добычей, §12.650) · `hurt` · `tired` · `hungry` · `meter`.
     ///
@@ -445,9 +435,6 @@ impl Sim {
         asked: Option<Hex>,
     ) -> Result<(i32, i32, i32, i32, Vec<String>, Vec<String>), &'static str> {
         let field = self.field_of(mission_e)?;
-        if self.field_ruled(mission_e) {
-            return Err("auto");
-        }
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() else {
             return Err("closed");
         };
@@ -633,7 +620,7 @@ impl Sim {
         let Some(mission_e) = self.mission_at(x, y) else {
             return false;
         };
-        if self.field_ruled(mission_e) || self.at_home(mission_e) {
+        if self.at_home(mission_e) {
             return false;
         }
         let Ok(mut field) = self.field_of(mission_e) else {
@@ -671,9 +658,7 @@ impl Sim {
             let Some(key) = self.squad_at(x, y, true) else {
                 return false;
             };
-            if !self.node_is_free(key.0, key.1)
-                || self.world.resource::<AutoRaids>().runs(key.0, key.1)
-            {
+            if !self.node_is_free(key.0, key.1) {
                 return false;
             }
             // Пустой отряд вести некого — как в `combo_of`.
@@ -704,6 +689,7 @@ impl Sim {
         to: Option<Hex>,
         table: Option<(i32, i32)>,
     ) -> Option<Entity> {
+        let table = table.or_else(|| self.own_table(teams));
         // Свой стол занят ими же: ворота про ещё один его бы не увидели.
         if table.is_none() && !self.table_lack().is_empty() {
             return None;
@@ -822,7 +808,7 @@ impl Sim {
         // автоповорота: шага запаса нет, автоповорот точен.
         let road = from.map_or_else(
             || field_road(ground, pace, home, to),
-            |f| field_way(ground, pace, f, to, 0).1,
+            |f| field_ticks(ground, pace, f, to, 0),
         );
         let back = field_road(ground, pace, home, to);
         let walk = road + back;
@@ -882,14 +868,11 @@ impl Sim {
         let cats: Vec<Entity> = self.node_crew(&all).into_iter().map(|(e, _)| e).collect();
         let why = if cats.is_empty() {
             "empty"
-        } else if teams
-            .iter()
-            .any(|&(x, y)| self.world.resource::<AutoRaids>().runs(x, y))
-        {
-            "auto"
         } else if teams.iter().any(|&(x, y)| !self.node_is_free(x, y)) {
             // Взят в пару отряд, который уже в деле.
             "gathering"
+        } else if self.own_table(&teams).is_some() {
+            ""
         } else {
             self.table_lack()
         };
@@ -906,10 +889,7 @@ impl Sim {
         let (field, why) = match self.field_of(mission_e) {
             Ok(f) => {
                 let out = (!self.at_home(mission_e)).then_some(f);
-                match self.field_ruled(mission_e) {
-                    true => (out, "auto"),
-                    false => (out, self.seat_lack(mission_e)),
-                }
+                (out, self.seat_lack(mission_e))
             }
             Err(_) => return None,
         };
@@ -1261,9 +1241,6 @@ impl Sim {
     /// каждому заказу — тем же `field_gate`, что примет приказ (инвариант 14).
     pub(super) fn field_snap(&mut self, mission_e: Entity) -> Option<FieldSnap> {
         let field = self.field_of(mission_e).ok()?;
-        if self.field_ruled(mission_e) {
-            return None;
-        }
         // Отряд с приказом «выполни и вернись» штаб показывает вылазкой.
         // Ещё не вышедший — тоже.
         let live = !field.back && !self.at_home(mission_e);
@@ -1284,7 +1261,7 @@ impl Sim {
         };
         let orders = self.field_orders(mission_e, &field);
         let quit = self.field_quit(mission_e).unwrap_or_default();
-        let way = field_way(&self.world.resource::<SiteRules>().2, pace, &field, home, 0).1;
+        let way = field_ticks(&self.world.resource::<SiteRules>().2, pace, &field, home, 0);
         let boost = self.trip_boost(mission_e);
         Some(FieldSnap {
             live,

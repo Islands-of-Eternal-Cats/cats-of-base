@@ -25,7 +25,6 @@ import {
   missionHolds,
   pickAt,
   sceneRaid,
-  squadRuled,
   takesOrders,
 } from "./raids.js";
 import { renderRaidWindow } from "./window.js";
@@ -98,7 +97,7 @@ export function groupAlone(n) {
 // выбранным, `−` — убрать, пусто — добавлять не к чему. Одно выражение на
 // полоску и список.
 export function groupMark(n) {
-  if (crewEdit || squadRuled(n) || (n.busy && !restCats(n).length)) return "";
+  if (crewEdit || (n.busy && !restCats(n).length)) return "";
   if (groupPicked(n)) return groupAlone(n) ? "" : "−";
   const now = leadNode();
   return (now && !now.busy) || nearbyPick.size ? "+" : "";
@@ -116,8 +115,7 @@ export const markTip = (mark) =>
 // состава любая смена выбора снимает (§12.359).
 export function pickSquad(x, y, add = false) {
   const n = pickAt(x, y);
-  // Отряд правила не выбирается (§12.438): причина — в подсказке шапки.
-  if (!n || squadRuled(n)) return;
+  if (!n) return;
   ({ x, y } = n);
   const key = `${x},${y}`;
   const now = leadNode();
@@ -158,7 +156,7 @@ export function syncStay() {
   for (const id of crewStay) {
     const e = cats.find((c) => c.id === id);
     const n = e && nodeAt(e.crew.x, e.crew.y);
-    if (!n || n.busy || squadRuled(n) || !squadPicked(n.x, n.y))
+    if (!n || n.busy || !squadPicked(n.x, n.y))
       crewStay.delete(id);
   }
   const key = [...crewStay].join(",");
@@ -205,7 +203,7 @@ export function joinedCells(x, y) {
     .map((k) => k.split(",").map(Number))
     .filter(([jx, jy]) => {
       const n = nodeAt(jx, jy);
-      return n && !n.busy && !squadRuled(n) && !(jx === x && jy === y);
+      return n && !n.busy && !(jx === x && jy === y);
     })
     .flat();
 }
@@ -224,8 +222,8 @@ export function soloFreeCat() {
 // ни другого отряда дома, ни свободного кота на базе. Ключ — клетка стола,
 // а не узел: узлы снимка пересоздаются каждым кадром.
 export function soloFreeSquad() {
-  // Отряд правила не в счёт (§12.438): он не выбирается.
-  const home = nodes.filter((n) => !n.busy && !squadRuled(n));
+  // Группа с обязанностями не в счёт: она ездит сама, и выбирает её только игрок.
+  const home = nodes.filter((n) => !n.busy && !n.ruled);
   if (home.length !== 1) return null;
   return anyLooseCat() ? null : `${home[0].x},${home[0].y}`;
 }
@@ -271,7 +269,7 @@ export function settleSent() {
   }
 }
 
-// Выбрать вылазку. Приказать ей нельзя (автоповтор, «Пошарить рядом») — только
+// Выбрать вылазку. Приказать ей нельзя («Пошарить рядом») — только
 // смотреть.
 function leadTo(m) {
   pickLead(pickAt(m.x, m.y), true);
@@ -279,7 +277,7 @@ function leadTo(m) {
 }
 
 // Сверить выбор со снимком: кадр за кадром выбранный отряд уходит, возвращается
-// или пропадает. Пропал или встал на правило (§12.438) — не выбран никто:
+// или пропадает. Пропал — не выбран никто:
 // другого отряда вид за игрока не берёт (§12.584).
 export function settleLead() {
   const m = lead && leadTrip();
@@ -303,7 +301,7 @@ export function settleLead() {
   // Вернулись: ведёт верхняя из групп — дома они стоят порядком `nodes`, и выбор
   // иначе оказался бы на съехавшей вниз (§12.505). Остальные взяты вместе с ней.
   const [top, ...rest] = nodes.filter(
-    (n) => !n.busy && !squadRuled(n) && back.teams.includes(`${n.x},${n.y}`),
+    (n) => !n.busy && back.teams.includes(`${n.x},${n.y}`),
   );
   if (top) setLead({ x: top.x, y: top.y });
   for (const n of rest) squadJoin.add(`${n.x},${n.y}`);
@@ -313,10 +311,11 @@ export function settleLead() {
 }
 
 // Кого выбрать, когда окно открыли, не назвав отряда (дверь тулбара): первый
-// свободный, иначе первый по порядку.
+// свободный, лучше без обязанностей, иначе первый по порядку.
 export const firstLead = () =>
-  nodes.find((n) => !n.busy && !squadRuled(n)) ??
-  nodes.find((n) => !squadRuled(n)) ??
+  nodes.find((n) => !n.busy && !n.ruled) ??
+  nodes.find((n) => !n.busy) ??
+  nodes[0] ??
   null;
 
 // Кот ушёл в отряд (§12.412): `{id, x, y, tick}` — чего ждём от ядра. Когда
@@ -361,7 +360,7 @@ export function applyJoinFocus() {
     f.y = e.crew.y;
   }
   const n = nodeAt(f.x, f.y);
-  if (!n || squadRuled(n)) return;
+  if (!n) return;
   if (f.fresh) {
     setCrewEdit(`${f.x},${f.y}`);
     setRenameDue({ x: f.x, y: f.y });
@@ -430,7 +429,7 @@ export function squadNewPlan() {
   const sel = named && !named.busy ? named : null;
   const joins = [...squadJoin].filter((k) => {
     const n = nodeAt(...k.split(",").map(Number));
-    return n && !n.busy && !squadRuled(n) && n !== sel;
+    return n && !n.busy && n !== sel;
   });
   const squads = sel ? 1 + joins.length : 0;
   if (squads > 1)
@@ -438,6 +437,12 @@ export function squadNewPlan() {
       mode: "off",
       label: "+ Группа",
       tip: "Выбрано несколько групп — группы не сливаются. Чтобы перевести котов, перетащите их",
+    };
+  if (sel?.ruled)
+    return {
+      mode: "off",
+      label: "+ Группа",
+      tip: `У «${sel.name}» есть обязанности — чтобы менять состав, снимите их (×)`,
     };
   if (!cats.length)
     return {
