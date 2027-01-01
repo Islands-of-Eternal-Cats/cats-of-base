@@ -34,6 +34,8 @@ pub(super) struct DutyLook {
     pub(super) spot: Option<Hex>,
     /// Дорога туда, в тиках.
     pub(super) road: i32,
+    /// Лежит меньше ноши (`Sim::raid_is_scant`): едут, когда больше некуда.
+    pub(super) scant: bool,
     /// Пусто — ехать можно; иначе тег: отказ заявки (`Sim::node_gate`), `weak` —
     /// прогноз не полный, `dry` — брать нечего, `floor` и `clash` — граница
     /// репутации (`Politics::bars`); у разведки — `ScoutLook::why`.
@@ -46,6 +48,7 @@ impl From<ScoutLook> for DutyLook {
             duty: Duty::Scout,
             spot: scout.aim,
             road: scout.road,
+            scant: false,
             why: scout.why.to_string(),
         }
     }
@@ -301,24 +304,19 @@ impl Sim {
         unfit
     }
 
-    /// Нечего нести с места заказа (§12.546). Место, которое набирается само,
-    /// ждут до целой ходки — иначе группа ходила бы за крохами каждый круг; то,
-    /// что не наберётся, добирают, пока она уносит хоть штуку.
+    /// Не набралась ли на месте и ноша (§12.681): место с `regrows`, где лежит меньше ноши и
+    /// меньше целой ходки, группа берёт, только когда других дел нет.
     /// `load` — сколько штук отряд берёт за раз (`calm_load`).
-    fn raid_is_dry(&self, def: usize, loot: &[(usize, i32)], load: Option<i32>) -> bool {
+    fn raid_is_scant(&self, def: usize, loot: &[(usize, i32)], load: Option<i32>) -> bool {
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def) else {
             return false;
         };
-        if rule.reserve <= 0 {
+        if rule.reserve <= 0 || rule.regrows == 0 {
             return false;
         }
         let got: i32 = loot.iter().map(|l| l.1).sum();
-        if rule.regrows > 0 {
-            // Отряду с малой ношей ходки ждать незачем: набралась ноша — пора (§12.650).
-            let loaded = load.is_some_and(|load| got >= load);
-            return !loaded && self.raid_portion((def, None), rule) != rule.loot;
-        }
-        got == 0
+        let loaded = load.is_some_and(|load| got >= load);
+        !loaded && self.raid_portion((def, None), rule) != rule.loot
     }
 
     /// Репутация и её границы — одно на выбор цели и на снимок.
@@ -395,12 +393,11 @@ impl Sim {
         why: &str,
         (share, failed, moved): (i32, bool, i32),
         loot: &[(usize, i32)],
-        load: Option<i32>,
         politics: &Politics,
     ) -> String {
         let rule = &self.world.resource::<MissionRules>().0[def];
         // Пустое место заявка зовёт «идти не за чем»: группе это «ждём, пока
-        // наберётся».
+        // прибавится».
         let bare = why == "none" && rule.reserve > 0;
         let tag = if !why.is_empty() && !bare {
             why
@@ -408,11 +405,7 @@ impl Sim {
             "dry"
         } else if crate::missions::too_hard(rule, share, failed) {
             "weak"
-        } else if self.raid_is_dry(
-            def,
-            loot,
-            load.map(|l| crate::missions::calm_load(l, share)),
-        ) {
+        } else if rule.reserve > 0 && loot.iter().all(|l| l.1 == 0) {
             "dry"
         } else {
             politics.bars(rule, moved).unwrap_or_default()
@@ -428,11 +421,13 @@ impl Sim {
                 let c = &order.cast;
                 if !missions.get(def)?.targeted() {
                     let odds = (c.share, c.failed, c.standing);
+                    let load = c.load.map(|l| crate::missions::calm_load(l, c.share));
                     return Some(DutyLook {
                         duty: Duty::Order(def),
                         spot: None,
                         road: c.road,
-                        why: self.duty_why(def, &order.why, odds, &c.loot, c.load, politics),
+                        scant: self.raid_is_scant(def, &c.loot, load),
+                        why: self.duty_why(def, &order.why, odds, &c.loot, politics),
                     });
                 }
                 let aims = node.aims.iter().filter(|a| a.def == def);
@@ -441,12 +436,12 @@ impl Sim {
                         duty: Duty::Order(def),
                         spot: spot_of(a.spot),
                         road: a.road,
+                        scant: false,
                         why: self.duty_why(
                             def,
                             &a.why,
                             (a.share, a.failed, a.standing),
                             &a.loot,
-                            a.load,
                             politics,
                         ),
                     })
@@ -455,6 +450,7 @@ impl Sim {
                     duty: Duty::Order(def),
                     spot: None,
                     road: 0,
+                    scant: false,
                     why: match order.why.is_empty() {
                         true => "none".to_string(),
                         false => order.why.clone(),
@@ -466,7 +462,8 @@ impl Sim {
 
     /// Куда группа поедет: сперва то, что появилось на карте, «?» тоже, потом постоянные
     /// места по очереди (§12.677), среди равных — ближайшее (§12.673). Иначе «Свалка» у порога навсегда
-    /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674).
+    /// заслонила бы жилу. Раньше всех — то, что вернёт фракцию к границе (§12.674), а
+    /// место, где не набралась и ноша, — после всех (§12.681).
     pub(super) fn duty_pick(
         &self,
         rule: &AutoSquad,
@@ -485,7 +482,7 @@ impl Sim {
                     Duty::Order(def) if !fresh => rule.turn(def),
                     _ => 0,
                 };
-                (!lifts, !fresh, turn, l.road, l.duty)
+                (l.scant, !lifts, !fresh, turn, l.road, l.duty)
             })
             .map(|l| (l.duty, l.spot))
     }

@@ -139,7 +139,6 @@ impl Sim {
                     gate,
                     (cast.share, cast.failed, cast.standing),
                     &cast.loot,
-                    cast.load,
                     politics,
                 ),
             };
@@ -147,6 +146,8 @@ impl Sim {
                 duty: Duty::Order(def),
                 spot: Some(at),
                 road: cast.road,
+                // Набираются заново только постоянные места, а их тут нет.
+                scant: false,
                 why,
             });
         }

@@ -407,10 +407,10 @@ fn the_reserve_survives_a_save() {
     assert_eq!(next(&mut back), next(&mut live));
 }
 
-/// Правило ждёт, пока место с `regrows` наберёт целую ходку, а исчезнувший
+/// У пустого места с `regrows` правило ждёт, пока прибавится, а исчезнувший
 /// заказ правило снимает.
 #[test]
-fn the_rule_waits_for_a_full_load() {
+fn the_rule_waits_at_an_empty_place() {
     for regrows in [0, 150] {
         let (mut sim, near) = quarry(1, regrows, 10);
         until_home(&mut sim);
@@ -432,6 +432,37 @@ fn the_rule_waits_for_a_full_load() {
         assert_eq!(sim.raid_count(), 0, "ждут");
         sim.tick_n(200);
         assert!(sim.item_total(0) >= 20 && sim.raid_count() + sim.tally_of(near) >= 2);
+    }
+}
+
+/// За остатком меньше ноши группа едет, только когда других дел нет (§12.681).
+#[test]
+fn a_scant_rest_waits_for_an_idle_group() {
+    for busy in [false, true] {
+        let (mut sim, near) = quarry(1, 100_000, 10);
+        until_home(&mut sim);
+        // Из двадцати осталось три, а вдвоём уносят больше.
+        let left = |s: &Sim| s.reserve_left(near)[0].1;
+        {
+            let mut reserves = sim.world.resource_mut::<Reserves>();
+            reserves.0.get_mut(&near).expect("место тронуто").taken = vec![(0, 17)];
+        }
+        assert_eq!(left(&sim), 3);
+        let team = sim.new_squad_of(cats(&["a", "b"]));
+        assert!(sim.set_duty(near, team[0], team[1], true));
+        let other = busy.then(|| sim.set_mission(1, 10, &[(0, 1)]));
+        if let Some(other) = other {
+            assert!(sim.set_duty(other, team[0], team[1], true));
+        }
+        sim.tick_n(300);
+        match other {
+            // Другое дело есть всегда — до остатка очередь не доходит.
+            Some(other) => {
+                assert!(sim.tally_of(other) >= 2);
+                assert_eq!(left(&sim), 3);
+            }
+            None => assert_eq!(left(&sim), 0, "остаток вывезен"),
+        }
     }
 }
 
