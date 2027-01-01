@@ -118,47 +118,39 @@ const jk0 = (s) => `${s.x},${s.y}`;
 // Свёрнутые отряды штаба (§12.353): ключ — адрес группы «x,y», у отряда из
 // одних свободных котов — его состав (§12.542). Это вид, а не
 // мир, поэтому живёт в `localStorage` рядом с прочими настройками вида.
-// Раскрытый отряд в деле (`out:`) туда не идёт: он раскрыт на одну вылазку (§12.699).
+// Свёртка у группы одна — дома, на вылазке и у тех, кто остался: отправка и
+// возвращение её не меняют (§12.699).
 const squadFolds = new Set(
   (() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("sp-squad-fold") ?? "[]");
-      return saved.filter((k) => !k.startsWith("out:"));
+      return JSON.parse(localStorage.getItem("sp-squad-fold") ?? "[]");
     } catch {
       return [];
     }
   })(),
 );
 
-// Отряд в деле свёрнут, пока его не раскрыли (§12.556): его состав не меняют.
+// Отряд из одних свободных котов (`out:`) свёрнут, пока его не раскрыли (§12.556):
+// дома у него плашки нет, и помнить нечего.
 const isFolded = (key) => squadFolds.has(key) !== key.startsWith("out:");
 
 // Свернул или раскрыл игрок — больше некому (§12.561).
 export function setFold(key, folded) {
   if (folded !== key.startsWith("out:")) squadFolds.add(key);
   else squadFolds.delete(key);
-  const kept = [...squadFolds].filter((k) => !k.startsWith("out:"));
-  localStorage.setItem("sp-squad-fold", JSON.stringify(kept));
-}
-
-// Вылазка кончилась — её раскрытый состав забыт, и следующая уходит свёрнутой
-// (§12.699). Зовут каждым снимком: отряд возвращается и при закрытом штабе.
-export function dropTripFolds() {
-  const live = new Set(missionsOut.map(tripFold));
-  for (const key of squadFolds)
-    if (key.startsWith("out:") && !live.has(key)) squadFolds.delete(key);
+  localStorage.setItem("sp-squad-fold", JSON.stringify([...squadFolds]));
 }
 
 export function rosterFolded(key) {
   // Состав правят развёрнутым: «−» стоит на строках.
-  if (crewEdit && (key === crewEdit || key === `out:${crewEdit}`)) return false;
+  if (crewEdit && key === crewEdit) return false;
   // Состав, открытый из полоски, раскрыт всегда: стрелка его закрывает.
   if (rosterOnly()?.k === "group") return false;
   return isFolded(key);
 }
 
-// Адрес отряда в деле — он же ключ его свёртки: по ведущей группе, а без групп
-// по составу (§12.542).
+// Адрес отряда в деле: по ведущей группе, а без групп по составу (§12.542) — тогда
+// он же и ключ свёртки.
 export function tripFold(m) {
   const lead =
     nodeAt(m.x, m.y) ?? nodes.find((n) => missionHolds(m, n.x, n.y));
@@ -489,7 +481,8 @@ function homeRest(n, stays, rows) {
     trails: Math.max(0, ...roads),
   };
   const key = `home${n.x},${n.y}`;
-  const folded = rosterFolded(key);
+  const foldKey = `${n.x},${n.y}`;
+  const folded = rosterFolded(foldKey);
   const head = {
     key,
     sel: {
@@ -499,7 +492,8 @@ function homeRest(n, stays, rows) {
       raid: true,
       rest: true,
       still: !stays.some(isSpare),
-      foldKey: key,
+      at: key,
+      foldKey,
       folded,
       html: squadHeadHtml(esc(n.name), null, node, on),
     },
@@ -647,7 +641,7 @@ function raidPlate(m, teams, free) {
   // Чьи обязанности показать: раскрытые, иначе той группы, у кого они есть.
   const open = teams.map(({ n }) => n).find(dutyListOpen);
   const duty = open ?? (rule && nodeAt(...rule.team));
-  const foldKey = tripFold(m);
+  const foldKey = `${lead.x},${lead.y}`;
   const folded = rosterFolded(foldKey);
   const key = `sq${lead.x},${lead.y}`;
   const plate = {
@@ -662,6 +656,7 @@ function raidPlate(m, teams, free) {
       // акцентом, как у группы дома: клик по гексу и «Отправить» адресованы
       // ему.
       field: takesOrders(m),
+      at: tripFold(m),
       foldKey,
       folded,
       tint: tripTag(m).tint,
@@ -702,6 +697,7 @@ function freePlate(m, rows) {
       field: takesOrders(m),
       // Без стола приказов снаружи не берут — выбирать такой отряд незачем.
       still: m.solo,
+      at: foldKey,
       foldKey,
       folded,
       tint: tripTag(m).tint,
@@ -1123,7 +1119,7 @@ function rosterCut(groups, only) {
   }
   let mine = false;
   return groups.filter((g) => {
-    if (g.sel) mine = (g.sel.foldKey ?? `${g.sel.x},${g.sel.y}`) === only.key;
+    if (g.sel) mine = (g.sel.at ?? `${g.sel.x},${g.sel.y}`) === only.key;
     else if (!g.inner) mine = false;
     return mine;
   });
@@ -1163,7 +1159,7 @@ export function syncCrewRows(sel) {
         box._tint = g.sel.tint;
         box.style.setProperty("--t", g.sel.tint);
       }
-      const trip = g.sel.tint ? g.sel.foldKey : "";
+      const trip = g.sel.tint ? g.sel.at : "";
       if ((box.dataset.trip ?? "") !== trip) box.dataset.trip = trip;
       const drop = g.sel.loose ? "" : `${g.sel.x},${g.sel.y}`;
       if ((box.dataset.drop ?? "") !== drop) box.dataset.drop = drop;

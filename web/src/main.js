@@ -214,7 +214,6 @@ import { initHqCam } from "./hq/cam.js";
 import { initHqClicks } from "./hq/clicks.js";
 import { initHqMap } from "./hq/map.js";
 import { onSquadRenamed } from "./hq/rename.js";
-import { dropTripFolds } from "./hq/roster.js";
 import {
   lead,
   raidWinOpen,
@@ -506,7 +505,6 @@ function renderSnapshot(snap) {
   }
 
   takeRaids(snap);
-  dropTripFolds();
 
   updateSelectionOverlay();
   renderCatPanel(snap.entities);
