@@ -220,25 +220,19 @@ impl Sim {
         }
         let tables = self.node_cells_of();
         let keys = self.squad_keys();
-        // Что из палитры ещё годится в обязанности и что из этого просит стол.
-        let (alive, seated): (Vec<bool>, Vec<bool>) = {
-            let rules = &self.world.resource::<MissionRules>().0;
-            (rules.iter().enumerate())
-                .map(|(def, r)| (self.duty_fits(def), r.needs_table()))
-                .unzip()
-        };
-        let sits = |r: &AutoSquad| r.scout || r.orders.iter().any(|&d| seated[d]);
+        // Что из палитры ещё годится в обязанности.
+        let defs = self.world.resource::<MissionRules>().0.len();
+        let alive: Vec<bool> = (0..defs).map(|def| self.duty_fits(def)).collect();
         {
             let mut rules = self.world.resource_mut::<AutoRaids>();
             for r in &mut rules.0 {
                 r.orders.retain(|&d| alive.get(d).copied().unwrap_or(false));
-                // Заказы рядом с базой стола не держат (§12.541).
-                r.table = r.table.filter(|t| tables.contains(t) && sits(r));
+                r.table = r.table.filter(|t| tables.contains(t));
             }
             rules.0.retain(|r| keys.contains(&r.team) && !r.idle());
         }
         for rule in self.rules_in_order() {
-            if rule.table.is_some() || !sits(&rule) {
+            if rule.table.is_some() {
                 continue;
             }
             // Группа уже в деле — стол у неё есть (если это не вылазка без

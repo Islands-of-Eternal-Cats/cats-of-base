@@ -500,21 +500,24 @@ fn a_tableless_group_waits_for_its_sleeper() {
     assert!(sim.is_resting("b") && !sim.is_away("a"), "ждёт спящего");
 }
 
-/// Обязанность рядом с базой стола не держит и без него не стоит (§12.541);
-/// отзыв её снимает.
+/// Заказ рядом с базой в обязанности не берут (§12.683), а руками группу на него
+/// посылают по-прежнему. Отмеченное до запрета выпадает само.
 #[test]
-fn a_nearby_rule_holds_no_table() {
+fn a_nearby_order_is_no_duty() {
     let (mut sim, def) = yard();
     assert!(!sim.new_squad_of(vec!["a".into()]).is_empty());
     let (x, y) = sim.enlisted_at("a").expect("группа");
-    assert!(sim.set_duty(def, x, y, true));
+    assert!(!sim.duty_fits(def));
+    assert!(!sim.set_duty(def, x, y, true));
+    sim.world.resource_mut::<AutoRaids>().0.push(AutoSquad {
+        team: (x, y),
+        orders: vec![def],
+        scout: false,
+        rounds: vec![],
+        table: None,
+    });
     sim.tick_n(1);
-    assert!(sim.in_squad("a") && !sim.is_away("a"), "ещё на базе");
-    assert!(sim.cancel_mission(def));
-    let rules = |s: &Sim| s.world.resource::<AutoRaids>().0.clone();
-    assert!(rules(&sim).is_empty(), "отзыв снял обязанности");
-    assert!(sim.set_duty(def, x, y, true));
-    assert!(finishes(&mut sim, def, 300), "сходили сами");
-    assert!(finishes(&mut sim, def, 300), "и ещё раз");
-    assert_eq!(rules(&sim)[0].table, None);
+    assert!(sim.world.resource::<AutoRaids>().0.is_empty());
+    assert!(!sim.in_squad("a"), "сама не ушла");
+    assert!(sim.launch_node(def, x, y, -1));
 }

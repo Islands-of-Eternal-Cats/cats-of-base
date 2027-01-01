@@ -504,8 +504,7 @@ pub(crate) struct AutoSquad {
     /// берут по очереди.
     #[serde(default)]
     pub(crate) rounds: Vec<usize>,
-    /// Стол, который держит группа; `None` — свободного пока нет или её заказам он
-    /// не нужен (`MissionRule::needs_table`, §12.541).
+    /// Стол, который держит группа; `None` — свободного пока нет.
     pub(crate) table: Option<(i32, i32)>,
 }
 
@@ -858,9 +857,10 @@ impl MissionRule {
     }
 
     /// Годится ли заказ в обязанности группы (§12.673): любой, что повторяется.
-    /// Разовые, сюжетные и вылазка за своим — решения игрока.
+    /// Разовые, сюжетные, вылазка за своим и заказы у базы (§12.683) — решения
+    /// игрока.
     pub(crate) fn duty(&self) -> bool {
-        !self.once && !self.auto && self.alone.is_none() && !self.for_captive()
+        !self.once && !self.auto && self.alone.is_none() && !self.for_captive() && !self.nearby()
     }
 
     /// Нужен ли отряду с группами стол брифинга (§12.541): рядом с базой —
