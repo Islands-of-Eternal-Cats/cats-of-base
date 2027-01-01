@@ -308,6 +308,34 @@ export function syncGoMark() {
     ` d="${siteHex(r)}"/>`;
 }
 
+// Сетка поля — кусками по `GRID_CHUNK` гексов, а не одним контуром (§12.688): браузер
+// рисует карту плитками и обводит на каждой весь контур, который её задел. Ребро у
+// соседей общее и рисуется раз: полупрозрачное, дважды оно вышло бы ярче.
+const GRID_CHUNK = 6;
+
+function gridLines(centers) {
+  const size = GRID_CHUNK * SITE_STEP;
+  const [w, h] = [SITE_STEP / 2, HEX_R / 2];
+  const corners = [[0, -HEX_R], [w, -h], [w, h], [0, HEX_R], [-w, h], [-w, -h]];
+  const seen = new Set();
+  const chunks = new Map();
+  for (const [x, y] of centers) {
+    let d = "";
+    corners.forEach(([ax, ay], i) => {
+      const [bx, by] = corners[(i + 1) % 6];
+      const edge = `${Math.round(2 * x + ax + bx)},${Math.round(2 * y + ay + by)}`;
+      if (seen.has(edge)) return;
+      seen.add(edge);
+      d += `M${(x + ax).toFixed(1)} ${(y + ay).toFixed(1)}L${(x + bx).toFixed(1)} ${(y + by).toFixed(1)}`;
+    });
+    const key = `${Math.floor(x / size)},${Math.floor(y / size)}`;
+    chunks.set(key, (chunks.get(key) ?? "") + d);
+  }
+  return [...chunks.values()]
+    .map((d) => `<path class="map-gridline" pointer-events="none" d="${d}"/>`)
+    .join("");
+}
+
 // Точка экрана, где курсор стоит над картой; `null` — не над ней.
 let pointer = null;
 
@@ -659,7 +687,7 @@ export function buildSiteGraph(holder) {
     `<rect class="map-field" ${fieldBox}/>` +
     // Местность — между полем и сеткой (§12.305): клетки масштаба читаются поверх.
     `<image class="map-terrain" href="${terrainTexture(...SITE_LAND)}" ${fieldBox} preserveAspectRatio="xMidYMid slice" pointer-events="none"/>` +
-    `<path class="map-gridline" pointer-events="none" d="${board.map((p) => siteHex(HEX_R, p)).join(" ")}"/>`;
+    gridLines(board);
   holder.innerHTML =
     `<svg class="map-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">` +
     field +
