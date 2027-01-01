@@ -10,6 +10,7 @@ mod actions;
 mod addons;
 mod bins;
 mod blights;
+mod by_eye;
 mod captivity;
 mod chain;
 mod combined;

@@ -31,6 +31,25 @@ export const AUTO_LABEL = {
   tidy: "автоуборка",
 };
 
+// Сколько лежит на глаз (§12.698): номер слова даёт ядро (`UnitRules::amount`).
+const AMOUNT_WORDS = ["пусто", "единицы", "мало", "средне", "много", "очень много"];
+export const amountWord = (k) =>
+  AMOUNT_WORDS[Math.min(k ?? 0, AMOUNT_WORDS.length - 1)];
+
+// Границы слов — для подсказки и справочника.
+export function amountLegend() {
+  const tops = meta?.amounts ?? [];
+  if (!tops.length) return "";
+  return [
+    ...tops.map((n, k) => `${amountWord(k + 1)} — до ${n}`),
+    `${amountWord(tops.length + 1)} — больше ${tops[tops.length - 1]}`,
+  ].join(", ");
+}
+
+// Что отряд унесёт оттуда, где добычу видно на глаз (`missions::Grab`).
+export const haulWords = (h) =>
+  h?.all ? "всё, что лежит" : h?.most > 0 ? `до ${h.most} шт.` : "ничего";
+
 // Ключ правила по индексу палитры. ⚠️ **Порядок приезжает из ядра**
 // (`AutoRules::gates`, §12.202) и здесь не переписан: по нему же считается
 // `def` новости, и второй список из трёх строк увёл бы клик не в ту дверь.

@@ -3,9 +3,9 @@
 use crate::components::*;
 use crate::hex::spot_code;
 use crate::missions::{
-    Crew, crew_danger, crew_force, crew_traits, duration, field_phase, field_road, field_work,
-    guide_of, guide_value, hex_len, led_time, linked_span, outcome, road_left, squad_label, trail,
-    trip_left,
+    Crew, Grab, crew_danger, crew_force, crew_traits, duration, field_phase, field_road,
+    field_work, guide_of, guide_value, hex_len, led_time, linked_span, outcome, road_left,
+    squad_label, trail, trip_left,
 };
 use crate::relay::road_boost;
 use crate::sim::Sim;
@@ -134,7 +134,7 @@ impl Sim {
                 }
                 _ => 0,
             };
-            let (fame, (loot, offer)) = self.trip_take(m, rule, party.traits, reap);
+            let (fame, (loot, offer), haul) = self.trip_take(m, rule, party.traits, reap);
             let away = party.all.iter().any(|c| c.away);
             let on_air = || manned.iter().filter(|(key, ..)| *key == m.key());
             let ids = |cats: &[&Member]| cats.iter().map(|c| c.id.clone()).collect();
@@ -220,6 +220,7 @@ impl Sim {
                 loot,
                 kept: m.got.clone(),
                 offer,
+                haul,
             });
         }
         missions
@@ -276,12 +277,12 @@ impl Sim {
         rule: Option<&MissionRule>,
         traits: Crew,
         share: i32,
-    ) -> (i32, (Vec<(usize, i32)>, Vec<(usize, i32)>)) {
+    ) -> (i32, (Vec<(usize, i32)>, Vec<(usize, i32)>), Option<Grab>) {
         let Some(r) = rule else {
             return Default::default();
         };
         if m.verdict.is_some() {
-            return (m.fame, (m.field.carried.clone(), Vec::new()));
+            return (m.fame, (m.field.carried.clone(), Vec::new()), None);
         }
         let items = self.world.resource::<ItemRules>();
         let portion = self.mission_portion(m, r);
@@ -293,7 +294,13 @@ impl Sim {
             ..traits
         };
         let took = crate::missions::trip_loot(items, traits, r, &portion, share, m.first);
-        (fame, took)
+        // Свою долю из остатка уже вычли: `rest` — то, что достанется другим.
+        let left = match r.reserve > 0 {
+            true => self.raid_claims(m.pitch(), r, None).rest,
+            false => Vec::new(),
+        };
+        let haul = crate::missions::haul_of(r, traits, (&took.0, &took.1), &left, share);
+        (fame, took, haul)
     }
 
     /// Каков каждый ушедший или собирающийся кот в поле — слагаемые прогноза.

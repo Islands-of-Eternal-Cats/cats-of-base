@@ -15,7 +15,7 @@ import {
   tripGains,
   tripMark,
 } from "../hq/raids.js";
-import { dutyLabel, itemName } from "../labels.js";
+import { dutyLabel, haulWords, itemName } from "../labels.js";
 import { barHtml } from "../ui/bars.js";
 
 const missionEl = document.getElementById("mission");
@@ -267,9 +267,10 @@ function missionGainsText(def, m) {
   if (!def || m.share <= 0) return "";
   if (forCaptive(def)) return "выносят пленного";
   const veiled = raids[m.def]?.circle?.length && m.phase !== "back";
-  const parts = (veiled ? [] : tripGains(m)).map(
-    ([i, n]) => `${itemName(i)} \u00d7${n}`,
-  );
+  // Откуда ещё не взяли, там и сами не знают, сколько унесут (§12.698).
+  const parts = m.haul
+    ? [haulWords(m.haul)]
+    : (veiled ? [] : tripGains(m)).map(([i, n]) => `${itemName(i)} \u00d7${n}`);
   // Известность с долей исхода и остатком места — из ядра (§12.547).
   if (m.fame > 0) parts.push(`известность +${m.fame}`);
   return parts.join(" · ");

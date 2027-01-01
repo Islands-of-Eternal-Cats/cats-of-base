@@ -1,6 +1,7 @@
 //! Отряд в пути: вылазка, приказы в поле и «Дойти сюда».
 
 use super::{FieldShort, Forecast};
+use crate::missions::Grab;
 use serde::Serialize;
 
 /// Миссия: где собирается отряд, кто в нём и сколько осталось идти.
@@ -151,6 +152,9 @@ pub(crate) struct MissionSnap {
     pub(crate) kept: Vec<(usize, i32)>,
     /// Сколько причитается, как `Forecast::offer` (§12.662); у отработавших пусто.
     pub(crate) offer: Vec<(usize, i32)>,
+    /// То же на глаз (§12.698), как `Forecast::haul`; отработали — ноша своя, и считают её
+    /// числом.
+    pub(crate) haul: Option<Grab>,
     /// Известность (§12.547): сколько даст вся работа с этим исходом.
     pub(crate) fame: i32,
     /// Доля запаса образцов в процентах (§12.267), как `Forecast::gather`.
@@ -262,4 +266,17 @@ pub(crate) struct GoSnap {
     pub(crate) shorts: Vec<FieldShort>,
     /// Отряду дома — кому сперва выспаться перед выходом (§12.514).
     pub(crate) sleeps: Vec<String>,
+}
+
+impl MissionSnap {
+    /// Как `NodeSnap::blur`: собранное (`kept`, `field.carried`) остаётся числом.
+    pub(crate) fn blur(&mut self) {
+        if self.haul.is_some() {
+            self.loot.clear();
+            self.offer.clear();
+        }
+        for o in self.field.iter_mut().flat_map(|f| &mut f.orders) {
+            o.cast.blur();
+        }
+    }
 }

@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::missions::Grab;
+
 /// Можно ли взяться за вылазку прямо сейчас — и если нет, то почему.
 ///
 /// Считает ядро по той же причине, что и доступность найма (§12.24): ворота
@@ -81,17 +83,17 @@ pub(crate) struct RaidSnap {
     pub(crate) reserve: Option<ReserveSnap>,
 }
 
-/// Сколько ещё лежит на месте (§12.546).
+/// Сколько ещё лежит на месте (§12.546) — на глаз (§12.698): вместо штук номер слова
+/// (`UnitRules::amount`). Точного числа в снимке нет намеренно: спрятанное в виде не
+/// спрятано.
 #[derive(Serialize, Default)]
 pub(crate) struct ReserveSnap {
     /// Что ещё лежит, по предметам.
-    pub(crate) left: Vec<(usize, i32)>,
-    /// Сколько штук из `left` уже обещано отрядам, которые место разбирают
-    /// или к нему идут (§12.564).
-    pub(crate) claimed: i32,
-    /// Осталось от полного запаса, в процентах по штукам, без образцов
-    /// (`Reserves::lying`); пока хоть что-то лежит — не меньше одного.
-    pub(crate) share: i32,
+    pub(crate) left: Vec<(usize, usize)>,
+    /// Часть уже обещана отрядам, которые место разбирают или к нему идут (§12.564).
+    pub(crate) claimed: bool,
+    /// Сколько лежит всего; ноль — брать нечего (`Stock::empty`).
+    pub(crate) size: usize,
     /// Через сколько тиков наберётся ещё одна ходка; ноль — место полное или
     /// само не набирается.
     pub(crate) next: u32,
@@ -144,6 +146,9 @@ pub(crate) struct AimSnap {
     /// Сколько причитается, если ношу набирают по порядку (`OrderTake::offer`, §12.662);
     /// `loot` тогда — уже с долей исхода.
     pub(crate) offer: Vec<(usize, i32)>,
+    /// То же на глаз (`missions::haul_of`, §12.698): есть оно — `loot` и `offer` наружу не
+    /// едут (`blur`).
+    pub(crate) haul: Option<Grab>,
     /// Что игрок велел взять первым (`Sim::set_loot_first`).
     pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
@@ -322,6 +327,7 @@ pub(crate) struct NodeOrder {
     /// Сила и добыча по приписанному снаряжению (§12.293); в `cast` — по надетому.
     pub(crate) force_next: i32,
     pub(crate) loot_next: Vec<(usize, i32)>,
+    pub(crate) haul_next: Option<Grab>,
     /// Каких возможностей отряду не хватает (§12.260): индексы палитры
     /// `abilities:`, пусто — хватает всех. Тем же `crew_traits`, каким заявка
     /// решит, пускать ли отряд.
@@ -388,6 +394,9 @@ pub(crate) struct Forecast {
     /// Сколько причитается, если ношу набирают по порядку (`OrderTake::offer`, §12.662);
     /// `loot` тогда — уже с долей исхода.
     pub(crate) offer: Vec<(usize, i32)>,
+    /// То же на глаз (`missions::haul_of`, §12.698): есть оно — `loot` и `offer` наружу не
+    /// едут (`blur`).
+    pub(crate) haul: Option<Grab>,
     /// Что игрок велел взять первым (`Sim::set_loot_first`).
     pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
@@ -406,4 +415,30 @@ pub(crate) struct FieldShort {
     pub(crate) meter: Option<usize>,
     /// Недостача в процентах шкалы (бодрости или сытости), вверх; у `hurt` ноль.
     pub(crate) pct: i32,
+}
+
+impl NodeSnap {
+    /// Убрать счёт оттуда, где коты видят добычу на глаз (§12.698). Зовёт только снимок: ядру
+    /// и тестам числа нужны.
+    pub(crate) fn blur(&mut self) {
+        for o in &mut self.orders {
+            o.cast.blur();
+            if o.haul_next.is_some() {
+                o.loot_next.clear();
+            }
+        }
+        for a in self.aims.iter_mut().filter(|a| a.haul.is_some()) {
+            a.loot.clear();
+            a.offer.clear();
+        }
+    }
+}
+
+impl Forecast {
+    pub(crate) fn blur(&mut self) {
+        if self.haul.is_some() {
+            self.loot.clear();
+            self.offer.clear();
+        }
+    }
 }

@@ -25,9 +25,10 @@ import {
   factionName,
   tileActions,
   tileEverBuilt,
+  amountLegend,
 } from "../labels.js";
 import { esc, plural, signed, spanText } from "../ui/text.js";
-import { costChips, itemGlyph, tileGlyphHtml } from "../ui/glyph.js";
+import { amountChips, costChips, itemGlyph, tileGlyphHtml } from "../ui/glyph.js";
 import { opensOf } from "./science.js";
 import { paidAtEnd, placeKindOf } from "../hq/places.js";
 import { portraitHtml } from "../ui/portrait.js";
@@ -292,12 +293,19 @@ function wikiFacts(key) {
     add("Известность", entry.requires > 0 ? `от ${entry.requires}` : "");
     // Добыча под завесой (§12.131): незнакомое называется «??», как в карточке
     // заказа, — тем же `veiled`, а не вторым правилом показа.
-    if (!ranks.length) add(paidAtEnd(entry) ? "Награда" : "Добыча", costChips(entry.loot, true));
-    for (const r of ranks)
+    // Где добычу видно на глаз (§12.698), там и справочник знает не больше.
+    const i = meta.missions.indexOf(entry);
+    const lies = meta.lies?.[i] ?? [];
+    const rankLies = meta.place_lies?.[meta.places.indexOf(place)] ?? [];
+    if (!ranks.length && lies.length) add("Лежит", amountChips(lies, true));
+    else if (!ranks.length) add(paidAtEnd(entry) ? "Награда" : "Добыча", costChips(entry.loot, true));
+    ranks.forEach((r, k) =>
       add(
         r.label || place.label,
-        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${costChips(r.loot, !place.look?.named)}</span>`,
-      );
+        `<span class="wiki-fact-line wiki-rank">сложность ${r.danger} ${amountChips(rankLies[k] ?? [], !place.look?.named)}</span>`,
+      ),
+    );
+    if (lies.length || ranks.length) add("На глаз, штук", amountLegend());
     if (place) {
       const { grows, tips } = place;
       add("Растёт", grows > 0 ? `ступень за ${spanText(grows)}` : "");

@@ -176,7 +176,10 @@ fn insert_rules(world: &mut World, ids: &Ids) {
         pace: rs.outskirts.pace,
         pack: rs.outskirts.pack,
     });
-    world.insert_resource(UnitRules { carry: rs.carry });
+    world.insert_resource(UnitRules {
+        carry: rs.carry,
+        amounts: rs.amounts.clone(),
+    });
     // Ворота автоматики — контент, а не состояние (§12.93): пустое имя
     // технологии значит «правило доступно сразу», и так живут все
     // синтетические миры тестов.

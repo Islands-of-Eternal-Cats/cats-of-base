@@ -1092,6 +1092,9 @@
   width: 18px;
   height: 18px;
 }
+.hq .card-facts .amounts {
+  gap: 4px 12px;
+}
 .loot-rare {
   margin-left: 10px;
   opacity: 0.55;

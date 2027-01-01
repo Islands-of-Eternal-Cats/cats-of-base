@@ -1130,6 +1130,7 @@ impl Sim {
             road_toll: self.walk_rate() * (road + back),
             loot: take.loot,
             offer: take.offer,
+            haul: take.haul,
             first: take.first,
             fame: take.fame,
             gather: take.gather,

@@ -23,7 +23,7 @@ import {
   shownRaid,
 } from "./raids.js";
 import { hoursText, plural, spanText } from "../ui/text.js";
-import { missionLabel } from "../labels.js";
+import { amountWord, missionLabel } from "../labels.js";
 
 // Подпись, координаты и соседей вид берёт из палитры (`meta.sites`), состояние
 // очага — из снимка (`snap.sites`). Прогноз («станет ступенью 3 через 240»,
@@ -361,13 +361,19 @@ export function targetLabel(code) {
 
 // Строка под именем на карте: сколько лежит (§12.651) или ступень, если она меняется.
 export function placeLine(p) {
-  if (p.reserve) return `лежит ${p.reserve.share} %`;
+  if (p.reserve && meta?.missions?.[placeOrder(p.kind)]?.reserve > 0)
+    return `лежит: ${amountWord(p.reserve.size)}`;
   return meta?.places?.[p.kind]?.grows > 0 ? `ступень ${p.rank}` : "";
 }
 
 // Запас места, куда ведёт заказ: у мест карты он у каждого свой (`PlaceSnap::reserve`,
 // §12.651), у прочих — по заказу. `null` — не считается или цель не названа.
-export function reserveAt(i, code) {
+export const reserveAt = (i, code) =>
+  meta?.missions?.[i]?.reserve > 0 ? liesAt(i, code) : null;
+
+// Что там лежит на глаз (§12.698): запас места или добыча логова. `null` — добычу называют
+// числом.
+export function liesAt(i, code) {
   if (!placeKindOf(meta?.missions?.[i])) return raids[i]?.reserve ?? null;
   return (code != null && mapPlaceAt(code)?.reserve) || null;
 }
@@ -462,7 +468,7 @@ function siteAbout(i) {
   if (st.met === false) return "";
   if (st.blight != null) return [blightWords(i), stepWords(i)].filter(Boolean).join(" · ");
   const rest = siteReserve(i);
-  if (rest && !rest.share)
+  if (rest && !rest.size)
     return rest.next > 0 ? `наберётся через ${hoursText(rest.next)}` : "вычищено";
   return "";
 }
@@ -471,7 +477,7 @@ function siteAbout(i) {
 export function siteLine(i) {
   if (sites[i]?.met === false) return "";
   const rest = siteReserve(i);
-  if (sites[i]?.blight == null && rest?.share > 0) return `лежит ${rest.share} %`;
+  if (sites[i]?.blight == null && rest?.size > 0) return `лежит: ${amountWord(rest.size)}`;
   const n = (meta?.missions ?? []).filter(
     (_, k) => shownRaid(k) && raidHere(k, meta.sites[i].at),
   ).length;

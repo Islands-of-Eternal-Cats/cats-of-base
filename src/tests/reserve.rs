@@ -54,20 +54,16 @@ fn squads_share_one_reserve_and_never_exceed_it() {
     assert_eq!(sim.item_total(0), 40, "две ходки по двадцать, не больше");
 }
 
-/// Карточка говорит, сколько из лежащего уже обещано (§12.657): отряд собрал
+/// Карточка говорит, что часть лежащего уже обещана (§12.657): отряд собрал
 /// половину своих двадцати — вторая половина ещё лежит, но не ничья.
 #[test]
 fn the_card_tells_what_is_promised_to_a_working_squad() {
     let (mut sim, near) = quarry(2, 0, 10);
     let card = |sim: &mut Sim| sim.raid_gates(near).reserve.expect("запас");
-    assert_eq!(card(&mut sim).left, vec![(0, 30)]);
-    assert_eq!(card(&mut sim).claimed, 10);
+    assert_eq!(card(&mut sim).left, vec![(0, 1)], "словом, а не числом");
+    assert!(card(&mut sim).claimed);
     assert!(sim.field_home(GATE.0, GATE.1));
-    assert_eq!(
-        card(&mut sim).claimed,
-        0,
-        "отозванный больше ничего не ждёт"
-    );
+    assert!(!card(&mut sim).claimed, "отозванный больше ничего не ждёт");
 }
 
 /// Вычищенное место исчезает: заказа нет ни в снимке, ни у заявки.
@@ -78,7 +74,7 @@ fn a_cleared_place_is_gone_for_good() {
     assert_eq!(sim.reserve_left(near), vec![(0, 0)]);
     let gates = sim.raid_gates(near);
     assert!(!gates.possible);
-    assert_eq!(gates.reserve.expect("запас").share, 0);
+    assert_eq!(gates.reserve.expect("запас").size, 0);
     assert!(!sim.launch(near, cats(&["a", "b"])));
     sim.tick_n(5000);
     assert!(!sim.raid_gates(near).possible, "само не набирается");
@@ -112,13 +108,13 @@ fn the_shipped_junkyard_closes_with_only_samples_left() {
     sim.world.resource_mut::<Reserves>().take(def, &most);
     let gates = sim.raid_gates(def);
     assert!(gates.possible);
-    assert_eq!(gates.reserve.expect("запас").share, 1);
+    assert!(gates.reserve.expect("запас").size > 0);
     sim.world
         .resource_mut::<Reserves>()
         .take(def, &[(bare[0].0, 1)]);
     let gates = sim.raid_gates(def);
     assert!(!gates.possible, "заказа больше нет");
-    assert_eq!(gates.reserve.expect("запас").share, 0);
+    assert_eq!(gates.reserve.expect("запас").size, 0);
 }
 
 /// Вычищенный ангар теряет и образцы (§12.550), пропадает из списка и

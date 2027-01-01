@@ -81,7 +81,7 @@ impl Sim {
     }
 
     /// Места (§12.631) и затишье по видам.
-    pub(super) fn place_snaps(&self, tick: u64) -> (Vec<PlaceSnap>, Vec<u64>) {
+    pub(crate) fn place_snaps(&self, tick: u64) -> (Vec<PlaceSnap>, Vec<u64>) {
         let rules = self.world.resource::<PlaceRules>();
         let places = self.world.resource::<MapPlaces>();
         let blights = self.world.resource::<Blights>();

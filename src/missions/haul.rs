@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 
 use bevy_ecs::prelude::Entity;
+use serde::Serialize;
 
 use crate::components::*;
 
@@ -229,6 +230,51 @@ pub(crate) fn reap(rule: &MissionRule, share: i32, failed: bool) -> i32 {
 pub(crate) fn part_of(rule: &MissionRule, n: i32, reap: i32) -> i32 {
     let up = if rule.hauled.is_some() { 99 } else { 0 };
     (n * reap + up) / 100
+}
+
+/// Что отряд унесёт оттуда, где добычу видно на глаз (§12.698). Едет в снимок вместо
+/// счёта по предметам: по нему остаток вычислили бы.
+#[derive(Serialize, Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Grab {
+    /// Не больше стольких штук; ноль — ничего или `all`.
+    pub(crate) most: i32,
+    /// Заберут всё, что могут взять: сколько именно, коты не знают.
+    pub(crate) all: bool,
+}
+
+/// `Grab` по тому же прогнозу, что `trip_loot`: `loot` и `offer` — его ответ, `left` — что
+/// останется на месте после отряда. `None` — здесь всё называют числом.
+pub(crate) fn haul_of(
+    rule: &MissionRule,
+    crew: Crew,
+    (loot, offer): (&[(usize, i32)], &[(usize, i32)]),
+    left: &[(usize, i32)],
+    reap: i32,
+) -> Option<Grab> {
+    if !rule.by_eye() {
+        return None;
+    }
+    let count = |rows: &[(usize, i32)]| rows.iter().map(|r| r.1).sum::<i32>();
+    let took = count(loot);
+    if took <= 0 || reap <= 0 {
+        return Some(Grab::default());
+    }
+    let room = match (crew.load, crew.stint) {
+        (Some(load), Some(stint)) => Some(load.min(stint)),
+        (load, _) => load,
+    };
+    // Лапы не полны — значит, брать больше нечего.
+    let (all, most) = match offer.is_empty() {
+        true => (room.is_some_and(|r| took < r) || count(left) <= 0, took),
+        false if took < count(offer) => (false, took),
+        // Досталась часть и вся влезла: её размер выдал бы, сколько лежит.
+        false => (true, room.unwrap_or(took)),
+    };
+    let all = all && reap >= 100;
+    Some(Grab {
+        most: if all { 0 } else { most },
+        all,
+    })
 }
 
 /// Чего нехватка силы стоит самим котам, в процентах: этой долей меряют раны и износ. С места

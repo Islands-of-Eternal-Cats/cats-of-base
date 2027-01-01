@@ -66,6 +66,13 @@ pub(crate) struct MapMeta {
     pub(crate) actions: Vec<ActionDef>,
     /// Виды мест (§12.631): имена, сроки и подача для карты и справочника.
     pub(crate) places: Vec<PlaceDef>,
+    /// Границы слов об остатке (`amounts:`, §12.698) — только чтобы назвать их в подсказке:
+    /// слово выбирает ядро.
+    pub(crate) amounts: Vec<i32>,
+    /// Сколько лежит на полном месте, на глаз: по заказам и по ступеням видов мест —
+    /// справочнику. Пусто — добычу называют числом.
+    pub(crate) lies: Vec<Vec<(usize, usize)>>,
+    pub(crate) place_lies: Vec<Vec<Vec<(usize, usize)>>>,
     /// Палитра возможностей отряда (§12.260): в снимке от них остаются индексы
     /// (`lacks` у узла, `abilities` у кота), слово — отсюда.
     pub(crate) abilities: Vec<AbilityDef>,

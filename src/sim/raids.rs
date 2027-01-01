@@ -297,7 +297,7 @@ impl Sim {
 
     /// Кому сколько обещано на месте с запасом (§12.564); `but` — ключ вылазки,
     /// которую не считать.
-    fn raid_claims(
+    pub(super) fn raid_claims(
         &self,
         at @ (def, spot): Pitch,
         rule: &MissionRule,
@@ -390,13 +390,23 @@ impl Sim {
         Stock::of(reserves, places, def, rule, spot)
     }
 
-    /// Запас места для карточки и карты (§12.546).
+    /// Что лежит на месте — для карточки и карты (§12.546), на глаз (§12.698). У логова
+    /// запаса нет: там лежит добыча ступени.
     pub(super) fn reserve_snap(&self, at: Pitch, rule: &MissionRule) -> Option<ReserveSnap> {
-        if rule.reserve <= 0 {
+        if !rule.by_eye() {
             return None;
         }
+        let eye = self.world.resource::<UnitRules>();
+        let count = |rows: &[(usize, i32)]| rows.iter().map(|r| r.1).sum::<i32>();
+        if rule.reserve <= 0 {
+            return Some(ReserveSnap {
+                left: eye.by_eye(&rule.loot),
+                size: eye.amount(count(&rule.loot)),
+                ..ReserveSnap::default()
+            });
+        }
         let stock = self.stock_at(at, rule);
-        let (now, whole) = stock.lying(rule, self.world.resource::<ItemRules>());
+        let empty = stock.empty(rule, self.world.resource::<ItemRules>());
         let left = stock.0;
         let topped = rule
             .loot
@@ -404,16 +414,14 @@ impl Sim {
             .all(|l| left.contains(&(l.0, l.1 * rule.reserve)));
         let reserves = self.world.resource::<Reserves>();
         let age = reserves.0.get(&at.0).map_or(0, |r| r.age);
-        let count = |rows: &[(usize, i32)]| rows.iter().map(|r| r.1).sum::<i32>();
-        let claimed = count(&left) - count(&self.raid_claims(at, rule, None).rest);
         Some(ReserveSnap {
-            share: (now * 100 / whole.max(1)).max(i32::from(now > 0)),
+            size: if empty { 0 } else { eye.amount(count(&left)) },
+            claimed: count(&left) > count(&self.raid_claims(at, rule, None).rest),
             next: match !topped {
                 true => rule.regrows.saturating_sub(age),
                 false => 0,
             },
-            left,
-            claimed,
+            left: eye.by_eye(&left),
         })
     }
 

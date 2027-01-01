@@ -20,6 +20,8 @@ mod work;
 impl Sim {
     /// Размеры и палитра тайлов — отдаём один раз для настройки рендера.
     pub fn map_meta(&self) -> Result<JsValue, JsValue> {
+        let eye = self.world.resource::<UnitRules>();
+        let orders = &self.world.resource::<MissionRules>().0;
         let meta = MapMeta {
             width: self.width,
             height: self.height,
@@ -36,6 +38,22 @@ impl Sim {
             meters: self.meters.clone(),
             actions: self.actions.clone(),
             places: self.places.clone(),
+            amounts: eye.amounts.clone(),
+            lies: orders
+                .iter()
+                .map(|r| match r.reserve > 0 && r.by_eye() {
+                    true => eye.by_eye(
+                        &r.loot
+                            .iter()
+                            .map(|l| (l.0, l.1 * r.reserve))
+                            .collect::<Vec<_>>(),
+                    ),
+                    false => Vec::new(),
+                })
+                .collect(),
+            place_lies: (self.world.resource::<PlaceRules>().0.iter())
+                .map(|k| k.ranks.iter().map(|r| eye.by_eye(&r.loot)).collect())
+                .collect(),
             abilities: self.abilities.clone(),
             items: self.items.clone(),
             skills: self.skills.clone(),
@@ -134,7 +152,7 @@ impl Sim {
         // почему найм отклонён.
         let stock = self.stock();
 
-        let missions = self.mission_snaps();
+        let mut missions = self.mission_snaps();
 
         let raids: Vec<RaidSnap> = {
             let count = self.world.resource::<MissionRules>().0.len();
@@ -213,15 +231,18 @@ impl Sim {
         let home_met = self.home_met();
         let ruins_mute = self.ruins_mute();
         let cells_far = self.cells_far();
-        let nodes = self.team_snaps();
+        let mut nodes = self.team_snaps();
         let tables = self.node_count();
         let tables_busy = self.tables_busy();
         // «Пошарить рядом» и «Окрестности» (§12.349).
         let nearby = self.nearby_snaps();
         let free_ids = self.free_cats();
-        let outskirts = self.outskirts_snap();
-        let combo = self.combo_snap();
+        let mut outskirts = self.outskirts_snap();
+        let mut combo = self.combo_snap();
         let rules_out = self.rule_snaps(&nodes);
+        // Числа остатка наружу не едут (§12.698) — после всех, кто по ним считает.
+        (nodes.iter_mut().chain(&mut combo).chain([&mut outskirts])).for_each(|n| n.blur());
+        missions.iter_mut().for_each(|m| m.blur());
         let floors = self.floor_snaps();
         let go = self.go_snap();
         let reach = self.go_reach();

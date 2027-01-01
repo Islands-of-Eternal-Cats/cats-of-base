@@ -310,6 +310,26 @@ pub(crate) struct FoundCat {
 pub(crate) struct UnitRules {
     /// Базовый объём лап; перк «Носильщик» удваивает. Ноль = предела нет.
     pub(crate) carry: i32,
+    /// Границы слов об остатке места (`amounts:`, §12.698).
+    pub(crate) amounts: Vec<i32>,
+}
+
+impl UnitRules {
+    /// Сколько это на глаз (§12.698): ноль — пусто, дальше номер слова от единицы. Одно
+    /// выражение на карточку, карту и справочник: числа наружу не едут.
+    pub(crate) fn amount(&self, n: i32) -> usize {
+        match n > 0 {
+            true => 1 + self.amounts.iter().filter(|&&most| n > most).count(),
+            false => 0,
+        }
+    }
+
+    /// То же по предметам; чего нет — того в списке нет.
+    pub(crate) fn by_eye(&self, rows: &[(usize, i32)]) -> Vec<(usize, usize)> {
+        (rows.iter().filter(|r| r.1 > 0))
+            .map(|&(item, n)| (item, self.amount(n)))
+            .collect()
+    }
 }
 
 /// Правила усталости из рулсета. `max = 0` — механика выключена целиком.

@@ -3738,6 +3738,17 @@ body.rail-wide #screenbar .door-label {
   align-items: center;
   gap: 6px;
 }
+/* Сколько лежит на глаз (§12.698): слово и все, кого столько, — не разрывать. */
+.amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.amounts {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
 /* Ступень логова (§12.552): добыча стоит сразу за сложностью, а не у края. */
 .wiki-rank .cost {
   margin-left: 0;

@@ -220,7 +220,11 @@ impl Sim {
         let rule = crate::missions::hauled(items, traits, rule.squad_max, rule, &portion);
         let reap = crate::missions::reap(&rule, odds.0, odds.1);
         let first = self.loot_pick.get(&at.0).copied();
-        crate::missions::order_take(items, traits, &rule, &portion, reap, first)
+        let rest = match rule.reserve > 0 {
+            true => self.raid_claims(at, &rule, None).rest,
+            false => Vec::new(),
+        };
+        crate::missions::order_take(items, traits, &rule, &portion, &rest, reap, first)
     }
 
     /// Состав узла для прогноза и работники на каждый заказ палитры (§12.522).
@@ -694,6 +698,7 @@ impl Sim {
                     road_toll: rate * road,
                     loot: take.loot,
                     offer: take.offer,
+                    haul: take.haul,
                     first: take.first,
                     fame: take.fame,
                     gather: take.gather,
@@ -791,6 +796,7 @@ impl Sim {
                 let at = (def, self.spot_now(def));
                 let odds = (shares[def], fails[def]);
                 let take = self.take_of(at, r, order_traits[def], odds);
+                let next = self.take_of(at, r, next_traits[def], odds);
                 let traits = order_traits[def].fielded(r.abilities, active);
                 let mine = self.hauled_order(at, r, traits, cats.len());
                 NodeOrder {
@@ -819,6 +825,7 @@ impl Sim {
                         road_toll: walk_rate * roads[def],
                         loot: take.loot,
                         offer: take.offer,
+                        haul: take.haul,
                         first: take.first,
                         fame: take.fame,
                         gather: take.gather,
@@ -829,7 +836,8 @@ impl Sim {
                     points: works[def],
                     lead: self.guide_among(&workers[def]),
                     force_next: powers_next[def],
-                    loot_next: self.take_of(at, r, next_traits[def], odds).loot,
+                    loot_next: next.loot,
+                    haul_next: next.haul,
                     lacks: bits(r.abilities & !order_traits[def].abilities),
                     sleeps: std::mem::take(&mut sleeps[def]),
                     short: std::mem::take(&mut shorts[def]),

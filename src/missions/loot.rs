@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::Crew;
-use super::haul::{bulk, pack_first, pack_load, part_of, reaped};
+use super::haul::{Grab, bulk, haul_of, pack_first, pack_load, part_of, reaped};
 use super::route::{hex_len, trip_left};
 use super::time::gather;
 use super::verdict::Outcome;
@@ -71,6 +71,8 @@ pub(crate) struct OrderTake {
     /// Сколько причитается с этим исходом там, где ношу набирают по порядку (§12.662);
     /// `loot` тогда — сколько из этого унесут, доля исхода уже вычтена. Иначе пусто.
     pub(crate) offer: Vec<(usize, i32)>,
+    /// То же на глаз (§12.698); `None` — здесь всё называют числом.
+    pub(crate) haul: Option<Grab>,
     /// Что игрок велел взять первым.
     pub(crate) first: Option<usize>,
     pub(crate) fame: i32,
@@ -82,17 +84,23 @@ pub(crate) struct OrderTake {
 
 /// Одно выражение на прогноз группы дома и отряда снаружи (инвариант 14).
 /// `crew` — уже `fielded` под этот заказ, `portion` — что лежит на месте; `reap` — доля
-/// исхода, `first` — что взять первым (§12.662).
+/// исхода, `first` — что взять первым (§12.662), `rest` — что на месте никому не обещано.
 pub(crate) fn order_take(
     items: &ItemRules,
     crew: Crew,
     rule: &MissionRule,
     portion: &[(usize, i32)],
+    rest: &[(usize, i32)],
     reap: i32,
     first: Option<usize>,
 ) -> OrderTake {
     let (loot, offer) = trip_loot(items, crew, rule, portion, reap, first);
+    let took = |item: usize| loot.iter().find(|l| l.0 == item).map_or(0, |l| l.1);
+    let left: Vec<_> = (rest.iter())
+        .map(|&(item, n)| (item, (n - took(item)).max(0)))
+        .collect();
     OrderTake {
+        haul: haul_of(rule, crew, (&loot, &offer), &left, reap),
         loot,
         offer,
         first,

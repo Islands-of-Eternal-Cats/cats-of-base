@@ -19,6 +19,9 @@ import {
   itemName,
   SCOUT,
   missionLabel,
+  amountLegend,
+  amountWord,
+  haulWords,
 } from "../labels.js";
 import { trustGap } from "../market.js";
 import { facePip, fieldShortText, pipLack } from "../ui/portrait.js";
@@ -74,6 +77,7 @@ import {
   placeKindOf,
   raidHere,
   rankedDef,
+  liesAt,
   reserveAt,
   sameHex,
   siteWhy,
@@ -93,7 +97,7 @@ import {
   verdictHtml,
 } from "../ui/card.js";
 import { ruleButtons } from "./roster.js";
-import { costChips, factionGlyph, itemGlyph, statGlyph } from "../ui/glyph.js";
+import { amountChips, costChips, factionGlyph, itemGlyph, statGlyph } from "../ui/glyph.js";
 import { newlyOpen } from "../news.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
 import { tripPicked } from "./aim.js";
@@ -275,6 +279,11 @@ export function fieldPlan(fm, i) {
 // приписанное, когда его наденут.
 function lootTip(i, node, live) {
   const o = node?.orders?.[i];
+  const [grab, then] = [o?.cast.haul, o?.haul_next];
+  if (grab && then)
+    return live && (grab.all !== then.all || grab.most !== then.most)
+      ? `наденут приписанное — унесут ${haulWords(then)}`
+      : "";
   const now = new Map(o?.cast.loot ?? []);
   const next = live
     ? (o?.loot_next ?? []).filter(([k, n]) => (now.get(k) ?? 0) !== n)
@@ -607,9 +616,11 @@ function tripCard(m) {
   // Место разбирают по кускам — в добыче то, что уже в рюкзаках: отозвать могут в
   // любую минуту (§12.672). Прочее платят разом на конце, там остаётся прогноз.
   const got = def?.partial && m.phase === "work" ? (m.kept ?? []) : null;
-  const whole = tripGains(m)
-    .map(([i, n]) => `${placeKindOf(def)?.look?.named ? itemLabel(i) : itemName(i)} ${n}`)
-    .join(", ");
+  const whole = m.haul
+    ? haulWords(m.haul)
+    : tripGains(m)
+        .map(([i, n]) => `${placeKindOf(def)?.look?.named ? itemLabel(i) : itemName(i)} ${n}`)
+        .join(", ");
   return taskCard(
     {
       i: m.def,
@@ -923,17 +934,19 @@ function drainWarns(crew) {
 function taskCard(t, rest) {
   const { def, blank } = t;
   const hauls = def ? reserveAt(t.i, t.spot) : null;
-  const packs = def && !blank && !t.sent && t.take?.offer?.length > 0;
+  // Логово: запаса нет, но добычу видно тоже на глаз (§12.698).
+  const lies = def && !t.sent ? liesAt(t.i, t.spot) : null;
+  const packs = def && !blank && !t.sent && !lies && t.take?.offer?.length > 0;
   return cardHtml({
     title: def ? orderTitle(t) : t.title,
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, (forCaptive(def) || hauls) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)), paidAtEnd(def))
+        ? verdictHtml(t.failed, (forCaptive(def) || hauls) && !t.failed ? 100 : (t.reap ?? t.share), packs || !!lies || (!!hauls && t.work > 0), paidAtEnd(def))
         : "",
     facts: [
       // Ради этих чисел меняют состав — они сразу под ним (§12.657).
-      ...(hauls && !t.sent ? haulFacts(t, hauls) : []),
+      ...(lies ? haulFacts(t, lies) : []),
       ...(packs ? packFacts(t) : []),
       def && strengthFact(t),
       t.work > 0 && [
@@ -958,7 +971,7 @@ function taskCard(t, rest) {
         : []),
       ...(def
         ? [
-            ...((hauls && !t.sent) || packs ? [] : lootFacts(t)),
+            ...(lies || packs ? [] : lootFacts(t)),
             sidesFact(def, t.standing, t.fame),
           ]
         : []),
@@ -991,6 +1004,9 @@ const PAID_TIP = "Отдадут при завершении, в конце до
 
 function lootFacts(t) {
   if (t.got) return gotFacts(t);
+  // Ещё не взяли — сколько, коты не знают (§12.698).
+  if (t.sent && t.take?.haul)
+    return [["Добыча", haulWords(t.take.haul), [], t.lootTip]];
   const got = missionLoot(t);
   // У порога ношу не меряют (§12.671): без слова об этом один кот с дюжиной вещей
   // читается ошибкой. На круге пола по одной вещи, объяснять там нечего.
@@ -1007,67 +1023,68 @@ function lootFacts(t) {
   ];
 }
 
-// Место с запасом до отправки (§12.657): что унесёт этот отряд и что там лежит —
-// двумя строками с фишками в одном порядке. «Лежит» от выбора отряда не зависит.
+// Место, где добычу видно на глаз (§12.698), до отправки: что унесёт этот отряд и что там
+// лежит (§12.657). «Лежит» от выбора отряда не зависит. Своя ноша — числом, остаток —
+// словом; слова и счёт — ядра.
 function haulFacts({ def, blank, failed, share, load, stint, take, lootTip }, reserve) {
   const items = meta?.items ?? [];
-  const known = ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples;
-  // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
-  const veiled = !placeKindOf(def)?.look?.named;
-  const some = (rows) => (rows ?? []).filter((r) => r[1] > 0 && known(r));
-  const chips = (rows) =>
-    costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), veiled);
-  const left = some(reserve.left);
+  const kind = placeKindOf(def);
+  const left = (reserve.left ?? []).filter(
+    ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples,
+  );
+  const samples = left.some(([k]) => items[k]?.collected);
   const facts = [];
   if (!blank) {
-    const mine = failed ? [] : some(take?.loot);
-    const got = mine.reduce((sum, [, n]) => sum + n, 0);
-    const all =
-      got > 0 && left.every(([k, n]) => mine.some(([m, c]) => m === k && c >= n));
+    const { all, most } = (!failed && take?.haul) || {};
+    const some = all || most > 0;
     facts.push([
       "Унесут",
-      got ? chips(mine) : "ничего",
+      all && reserve.claimed ? "всё, что не обещано другим" : haulWords({ all, most }),
       [
-        all && "заберут всё, что лежит",
-        // У одного предмета сумма повторила бы фишку.
-        mine.length > 1 && `${got} шт.`,
         // Что режет добычу — бодрость (§12.682), сила (§12.679) или лапы: чинят их по-разному.
-        got && !all && stint != null && stint < load && got >= stint
+        most > 0 && stint != null && stint < load && most >= stint
           ? "на большее не хватит бодрости: возьмите ещё котов"
-          : got && !all && share < 100
-          ? "сил маловато: возьмут меньше, зато без ран"
-          : got && got < load && `влезло бы ещё ${load - got}`,
+          : some && !all && share < 100
+            ? def.reserve > 0
+              ? "сил маловато: возьмут меньше, зато без ран"
+              : "сил маловато: достанется только часть"
+            : most > 0 && kind?.leaves && "остальное дождётся на месте",
         // Не достанется — причина словом (§12.53).
-        !take?.samples &&
-          left.some(([k]) => items[k]?.collected) &&
-          "образцы не возьмут: нет прибора сбора",
+        samples && !take?.samples && "образцы не возьмут: нет прибора сбора",
+        samples &&
+          take?.samples > 0 &&
+          take.gather < 100 &&
+          "приборов не на всех: часть образцов останется",
       ],
       lootTip,
     ]);
   }
+  const legend = amountLegend();
   facts.push([
     "Лежит",
-    left.length ? chips(left) : "пусто",
+    // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
+    left.length ? amountChips(left, !kind?.look?.named) : "пусто",
     [
-      reserve.claimed > 0 && `из них ${reserve.claimed} шт. уже обещано отрядам`,
+      left.length > 1 && `всего — ${amountWord(reserve.size)}`,
+      reserve.claimed && "часть уже обещана отрядам",
       reserve.next > 0 && `прибавится через ${hoursText(reserve.next)}`,
     ],
+    legend && `На глаз, в штуках: ${legend}`,
   ]);
   return facts;
 }
 
 // Ноша без запаса до отправки (§12.662): что унесут и что не влезет. Там, куда за
 // остатком не вернуться, фишки — кнопки: нажатую возьмут первой. Счёт — ядра.
-function packFacts({ i, def, failed, reap, load, take, lootTip }) {
+function packFacts({ i, def, failed, load, take, lootTip }) {
   const items = meta?.items ?? [];
-  const kind = placeKindOf(def);
   const row = (rows) => rows.filter(([, n]) => n > 0);
   const mine = failed ? [] : row(take.loot);
   const took = new Map(mine);
   const left = failed
     ? []
     : row(take.offer.map(([k, n]) => [k, n - (took.get(k) ?? 0)]));
-  const picks = !kind && left.length > 0;
+  const picks = left.length > 0;
   const chips = (rows) =>
     picks
       ? `<span class="cost">${rows
@@ -1085,7 +1102,6 @@ function packFacts({ i, def, failed, reap, load, take, lootTip }) {
           .join("")}</span>`
       : costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), true);
   const got = mine.reduce((sum, [, n]) => sum + n, 0);
-  const waits = kind?.leaves && reap >= 100;
   const paid = paidAtEnd(def);
   return [
     [
@@ -1104,8 +1120,8 @@ function packFacts({ i, def, failed, reap, load, take, lootTip }) {
     left.length > 0 && [
       "Не влезет",
       chips(left),
-      [waits ? "дождётся на месте" : "пропадёт"],
-      picks && "Нажмите на вещь, чтобы её взяли первой",
+      ["пропадёт"],
+      "Нажмите на вещь, чтобы её взяли первой",
     ],
   ];
 }
