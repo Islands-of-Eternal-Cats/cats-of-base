@@ -2,6 +2,7 @@
 
 import { lastSnap, meta } from "./state.js";
 import { autoKind, structOfTile } from "./labels.js";
+import { placeOfNews } from "./hq/places.js";
 
 // За какой дверью правилом пользуются (§12.202): порог сбыта и порог запаса —
 // полоски в строке предмета в окне «Склад», автовылазка — тумблер «↻» в
@@ -89,8 +90,14 @@ export function markNewsSeen(keys) {
 export function liveNews(list) {
   const last = new Map();
   for (const n of list) last.set(`${n.kind}:${n.def}`, n);
-  return list.filter((n) => last.get(`${n.kind}:${n.def}`) === n);
+  return list.filter(
+    (n) => last.get(`${n.kind}:${n.def}`) === n && !placeGone(n),
+  );
 }
+
+// Места из новости на карте уже нет: звать некуда и назвать нечем (§12.690).
+const placeGone = (n) =>
+  (n.kind === "place" || n.kind === "place_found") && !placeOfNews(n.def);
 
 export function newsPending(kind, defs = null) {
   return liveNews(lastSnap?.news ?? []).filter(

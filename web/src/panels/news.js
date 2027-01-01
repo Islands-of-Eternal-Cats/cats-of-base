@@ -145,7 +145,6 @@ const placeLook = (p) => meta?.places?.[p.kind]?.look ?? {};
 // На карте появилось место (§12.631). Где именно — покажет карта; что именно, у
 // прячущегося вида игроку ещё не известно.
 function placeText(p) {
-  if (!p) return ["на карте штаба", "новое место"];
   const what = meta?.places?.[p.kind]?.hidden ? placeLook(p).seen : placeLabel(p);
   return ["на карте штаба", esc(what || "новое место")];
 }
@@ -153,7 +152,6 @@ function placeText(p) {
 // Место раскрыто (§12.554): кто нашёл — из ядра (`PlaceSnap::by`), что нашли — его
 // ступень: за ней и ходили.
 function placeFoundText(p) {
-  if (!p) return ["обнаружено", "новое место"];
   const look = placeLook(p);
   const what = esc(placeLabel(p));
   if (p.by === "grown") return [esc(look.grown || "теперь не скрыть"), what];
@@ -179,7 +177,7 @@ export function renderNews(snap) {
     // «Видели рейдеров» про логово, которое уже раскрыли, — вчерашнее (§12.554).
     if (n.kind === "place") {
       const p = placeOfNews(n.def);
-      if (p?.known && meta?.places?.[p.kind]?.hidden) return false;
+      if (p.known && meta?.places?.[p.kind]?.hidden) return false;
     }
     // Ту же новость уже сказала выжимка справочника (§12.444).
     if (newsToldByWiki(n)) return false;
