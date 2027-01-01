@@ -438,12 +438,6 @@ export function squadNewPlan() {
       label: "+ Группа",
       tip: "Выбрано несколько групп — группы не сливаются. Чтобы перевести котов, перетащите их",
     };
-  if (sel?.ruled)
-    return {
-      mode: "off",
-      label: "+ Группа",
-      tip: `У «${sel.name}» есть обязанности — чтобы менять состав, снимите их (×)`,
-    };
   if (!cats.length)
     return {
       mode: "off",

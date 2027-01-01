@@ -1340,6 +1340,113 @@ fn a_gathering_squad_takes_a_new_order_and_briefs_again() {
     assert_eq!(sim.missions_now(), 1);
 }
 
+/// Группа `a` на брифинге к ближнему заказу, `b` свободен.
+fn briefed_group() -> (Sim, usize, (i32, i32)) {
+    let (mut sim, near, _) = field_world();
+    sim.set_brief(1, 10);
+    let key = sim.new_squad_of(cats(&["a"]));
+    let key = (key[0], key[1]);
+    assert!(sim.launch_nodes(near, vec![key.0, key.1], Vec::new(), -1));
+    brief_on(&mut sim);
+    (sim, near, key)
+}
+
+/// Дождаться середины брифинга единственной вылазки.
+fn brief_on(sim: &mut Sim) {
+    for _ in 0..100 {
+        if the_trip(sim).brief >= 5 {
+            return;
+        }
+        sim.tick_n(1);
+    }
+    panic!("брифинг не начался");
+}
+
+fn the_trip(sim: &mut Sim) -> &Mission {
+    let e = sim.only_mission();
+    sim.world.get::<Mission>(e).expect("вылазка")
+}
+
+/// Кот, зачисленный в группу на брифинге, едет с ней (§12.694): заказ и стол
+/// прежние, брифинг с начала. Вычеркнули — то же без него.
+#[test]
+fn a_changed_group_briefs_again_for_the_same_order() {
+    let (mut sim, near, key) = briefed_group();
+    let table = the_trip(&mut sim).node;
+
+    assert!(sim.enlist("b", key.0, key.1));
+    let m = the_trip(&mut sim);
+    assert_eq!((m.def, m.node, m.crew), (near, table, Some(key)));
+    assert!(m.brief <= 1, "брифинг сначала");
+    let e = sim.only_mission();
+    assert_eq!(sim.crew_of(e).len(), 2, "новичок идёт");
+
+    brief_on(&mut sim);
+    let before = the_trip(&mut sim).brief;
+    assert!(sim.enlist("b", key.0, key.1), "он и так здесь");
+    assert_eq!(the_trip(&mut sim).brief, before, "сборы не сбиты");
+
+    assert!(sim.dismiss("b"));
+    let m = the_trip(&mut sim);
+    assert_eq!((m.def, m.node, m.crew), (near, table, Some(key)));
+    assert!(m.brief <= 1, "и снова сначала");
+    sim.tick_until_away("a");
+    assert!(!sim.is_away("b"), "вычеркнутый дома");
+}
+
+/// Вычеркнули последнего — ехать некому, заявка снята и стол свободен.
+#[test]
+fn dismissing_the_last_cat_cancels_the_gathering() {
+    let (mut sim, near, key) = briefed_group();
+    assert!(sim.dismiss("a"));
+    assert_eq!(sim.missions_now(), 0);
+    assert!(sim.enlist("b", key.0, key.1));
+    assert!(sim.launch_nodes(near, vec![key.0, key.1], Vec::new(), -1));
+}
+
+/// Перевод из собирающейся группы в другую снимает кота с её вылазки.
+#[test]
+fn a_transferred_cat_leaves_the_gathering() {
+    let (mut sim, near, key) = briefed_group();
+    assert!(sim.enlist("b", key.0, key.1));
+    let other = sim.new_squad();
+    assert!(sim.enlist("b", other[0], other[1]));
+    let e = sim.only_mission();
+    assert_eq!(the_trip(&mut sim).def, near);
+    assert_eq!(sim.crew_of(e).len(), 1);
+    assert_eq!(sim.enlisted_at("b"), Some((other[0], other[1])));
+}
+
+/// Поездка без заказа сохраняет гекс, поездка по обязанностям — свою отметку.
+#[test]
+fn a_changed_group_keeps_its_hex_and_its_duty() {
+    let (mut sim, _, key) = briefed_group();
+    assert!(sim.field_go(key.0, key.1, spot_code([2, 0])));
+    let e = sim.only_mission();
+    sim.world.get_mut::<Mission>(e).expect("вылазка").sure = true;
+    assert!(sim.enlist("b", key.0, key.1));
+    let m = the_trip(&mut sim);
+    assert_eq!(m.heading(), Some([2, 0]));
+    assert!(m.sure, "едет по обязанностям");
+    let e = sim.only_mission();
+    assert_eq!(sim.crew_of(e).len(), 2);
+}
+
+/// Новичок, которому заказ не по силам, сборов не срывает: он в группе, но дома.
+#[test]
+fn a_newcomer_who_cannot_go_stays_home() {
+    let (mut sim, near, key) = briefed_group();
+    let shut = &mut sim.world.resource_mut::<MissionRules>().0[near];
+    shut.requires = 99;
+    let e = sim.only_mission();
+    assert!(sim.enlist("b", key.0, key.1));
+    assert_eq!(sim.only_mission(), e, "вылазка прежняя");
+    assert_eq!(sim.crew_of(e).len(), 1);
+    assert_eq!(sim.enlisted_at("b"), Some(key));
+    sim.tick_until_away("a");
+    assert!(!sim.is_away("b"));
+}
+
 /// Новый приказ невозможен — прежний остаётся, и отряд уходит по нему.
 #[test]
 fn a_refused_new_order_keeps_the_old_one() {

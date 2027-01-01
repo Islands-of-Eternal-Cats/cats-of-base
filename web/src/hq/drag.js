@@ -10,6 +10,7 @@ import { esc } from "../ui/text.js";
 import { renderRaidWindow } from "./window.js";
 import { sendAction } from "../command.js";
 import { focusOnJoin } from "./pick.js";
+import { crewFrozen } from "./raids.js";
 
 export const DRAG_START = 6;
 
@@ -30,7 +31,7 @@ function crewDropWhy(drag, drop) {
   const f = drag.from;
   if (f && f.x === x && f.y === y) return null;
   const n = nodeAt(x, y);
-  if (!n || n.busy) return `«${n?.name ?? ""}» в деле`;
+  if (!n || crewFrozen(n)) return `«${n?.name ?? ""}» в деле`;
   if (wounded.has(drag.id)) return "ранен";
   return "";
 }

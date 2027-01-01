@@ -224,6 +224,52 @@ impl Sim {
         ok
     }
 
+    /// Состав собирающейся группы сменился (§12.694): тот же заказ или гекс и тот
+    /// же стол, но с котом `cat_e` (`stays`) или без него — через `reassign`, поэтому
+    /// брифинг идёт с начала. `false` — таким составом не уйти, вылазка прежняя.
+    ///
+    /// Разовые выборы игрока в штабе (`worker_pick` и соседи) — про другую заявку:
+    /// `rule_view` их прячет. Работников ядро ставит заново, добыча — прежняя.
+    pub(super) fn regather(&mut self, mission_e: Entity, cat_e: Entity, stays: bool) -> bool {
+        let Some(m) = self.world.get::<Mission>(mission_e) else {
+            return false;
+        };
+        let (def, spot, first, sure) = (m.def, m.spot, m.first, m.sure);
+        let home = self.world.resource::<SiteRules>().1;
+        let heading = m.heading().filter(|&to| to != home);
+        let mut cats: Vec<Entity> = self.crew_of(mission_e).iter().map(|&(e, _)| e).collect();
+        cats.retain(|&e| e != cat_e);
+        if stays {
+            cats.push(cat_e);
+        }
+        let mut units = self.names_of(&cats);
+        units.sort_unstable();
+        // Группа, из которой никто не идёт, вылазку больше не ведёт.
+        let led: Vec<(i32, i32)> = (cats.iter())
+            .filter_map(|&e| self.world.get::<Enlisted>(e))
+            .map(|e| e.spot)
+            .collect();
+        let ok = self.rule_view(|s| {
+            if let Some(item) = first {
+                s.loot_pick.insert(def, item);
+            }
+            s.reassign(mission_e, |sim, _, mut teams, table| {
+                teams.retain(|t| led.contains(t));
+                if def == NO_ORDER {
+                    sim.march_out(&units, &teams, heading, table).is_some()
+                } else {
+                    sim.launch_crew(def, units, teams, spot, table)
+                }
+            })
+        });
+        // Поехала по обязанностям — по ним и едет.
+        let new = (cats.iter()).find_map(|&e| self.world.get::<Squad>(e).map(|s| s.0));
+        if ok && let Some(mut m) = new.and_then(|e| self.world.get_mut::<Mission>(e)) {
+            m.sure = sure;
+        }
+        ok
+    }
+
     /// Шкалы котов вылазки для запаса хода (§12.498), по `id`.
     fn field_stamina(&mut self, mission_e: Entity) -> Vec<Stamina> {
         self.field_crew(mission_e)

@@ -345,6 +345,8 @@ fn a_returned_group_goes_without_its_second_squad() {
 #[test]
 fn the_rest_scavenges_and_marches_out() {
     let (mut sim, team, _, second) = split();
+    // Пока группа на базе, новичок ушёл бы с ней (§12.694).
+    sim.tick_until_away("a");
     sim.enlist("c", team.0, team.1);
     assert!(sim.sortie(vec![], squad(&["c"]), -1));
     assert!(sim.launch_nodes(second, vec![], squad(&["b"]), -1));

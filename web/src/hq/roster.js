@@ -139,7 +139,7 @@ export function setFold(key, folded) {
 
 export function rosterFolded(key) {
   // Состав правят развёрнутым: «−» стоит на строках.
-  if (crewEdit === key) return false;
+  if (crewEdit && (key === crewEdit || key === `out:${crewEdit}`)) return false;
   // Состав, открытый из полоски, раскрыт всегда: стрелка его закрывает.
   if (rosterOnly()?.k === "group") return false;
   return isFolded(key);
@@ -181,10 +181,10 @@ const listOff = () =>
   localStorage.getItem("sp-hq-list") === "0" && !mapUnmet() && !homeReport;
 
 // Что из списка стоит на экране: `null` — весь. Правка и перетаскивание требуют
-// всех, кто дома; отряд в деле списка не открывает (§12.562).
+// всех, кто дома, и собирающихся (§12.694); отряд в деле списка не открывает (§12.562).
 export function rosterOnly() {
   if (!listOff()) return null;
-  if (crewEdit || crewDrag?.on) return { k: "home" };
+  if (crewEdit || crewDrag?.on) return { k: "home", edit: true };
   return rosterView ?? { k: "none" };
 }
 
@@ -607,7 +607,7 @@ function crewGroups(sel) {
   for (const b of raidBlocks.values()) {
     const m = b.m;
     const teams = [...b.lead, ...b.rest];
-    busy.push({ eta: m.eta, groups: raidPlate(m, teams, b.free) });
+    busy.push({ eta: m.eta, near: !m.away, groups: raidPlate(m, teams, b.free) });
   }
   busy.sort((a, b) => a.eta - b.eta);
   // Сверху те, кто на вылазке, ниже база (§12.556).
@@ -615,7 +615,7 @@ function crewGroups(sel) {
   if (busy.length)
     out.push(
       { key: "sec-out", head: "На вылазке", section: true, rows: [] },
-      ...busy.flatMap((b) => b.groups.map((g) => ({ ...g, out: true }))),
+      ...busy.flatMap((b) => b.groups.map((g) => ({ ...g, out: true, near: b.near }))),
     );
   const home = [...idle.flat(), ...ruled.flat()];
   if (home.length && busy.length)
@@ -655,6 +655,9 @@ function raidPlate(m, teams, free) {
       tint: tripTag(m).tint,
       rule,
       duty,
+      // Правят состав, пока не ушли (§12.694). Групп несколько — карандаш не
+      // знал бы, чью; котов перетаскивают.
+      edits: !m.away && teams.length === 1,
       html: squadHeadHtml(esc(raidHead(m).name), m, lead),
     },
     rows: [],
@@ -898,8 +901,8 @@ function looseNote(e, { stranded, unready, duty, trip, home, note }) {
 }
 
 function looseBox(e, { on, can, trip, home }) {
-  // Кот уже в вылазке, но ещё на базе (собирается, идёт к шлюзу): ядро его
-  // не зачислит (`Squad`), и «+» обязан сказать это словом (§12.53).
+  // Кот без группы ещё собирается на вылазку — зачислить можно, с неё он снимется
+  // (§12.694).
   return !crewEdit
     ? crewBox(e.id, `npick@${e.id}`, on, !can || !!trip, "", " nearby-pick")
     : e.away
@@ -908,11 +911,9 @@ function looseBox(e, { on, can, trip, home }) {
         e,
         wounded.has(e.id)
           ? "ранен"
-          : outOf(e)
-            ? "уже собирается на вылазку"
-            : e.post.x !== -1
-              ? "держит связь с отрядом"
-              : "",
+          : e.post.x !== -1
+            ? "держит связь с отрядом"
+            : "",
         home?.name,
       );
 }
@@ -1048,6 +1049,28 @@ function dutyButton(mk, g) {
   return b;
 }
 
+// Карандаш правки состава (§12.359): в режиме он становится «Готово». Есть он у
+// группы на базе, в том числе на сборе и с обязанностями (§12.694).
+function editButton(mk, g, head) {
+  const { x, y } = g.sel;
+  const b = mk(`edit:${g.key}`, "tool squad-edit", "button");
+  b.dataset.key = `edit@${x},${y}`;
+  b.dataset.x = x;
+  b.dataset.y = y;
+  const editing = crewEditing(x, y);
+  b.classList.toggle("on", editing);
+  head.classList.toggle("editing", editing);
+  const tip = editing
+    ? "Закончить правку состава (Escape)"
+    : g.sel.busy
+      ? "Изменить группу: состав, имя. Сменится состав — брифинг начнётся сначала"
+      : "Изменить группу: состав, радист, имя";
+  if (b.dataset.tip !== tip) b.dataset.tip = tip;
+  const mark = editing ? "✓" : "✎";
+  if (b.textContent !== mark) b.textContent = mark;
+  return b;
+}
+
 // Кого не хватает на службе базы (§12.556): радиста красным — без него отряды
 // идут без связи, — учёного спокойно. Место работы ещё не строили — молчим.
 function dutyGaps(home) {
@@ -1079,7 +1102,10 @@ function dutyGaps(home) {
 function rosterCut(groups, only) {
   if (!only) return groups;
   if (only.k === "none") return [];
-  if (only.k === "home") return groups.filter((g) => !g.out && !g.section);
+  if (only.k === "home") {
+    const near = (g) => !g.out || (only.edit && g.near);
+    return groups.filter((g) => near(g) && !g.section);
+  }
   let mine = false;
   return groups.filter((g) => {
     if (g.sel) mine = (g.sel.foldKey ?? `${g.sel.x},${g.sel.y}`) === only.key;
@@ -1185,9 +1211,11 @@ export function syncCrewRows(sel) {
       add.hidden = !sign;
       if (add.textContent !== sign) add.textContent = sign;
       if (sign && add.dataset.tip !== markTip(sign)) add.dataset.tip = markTip(sign);
-      // У отряда в деле (§12.540, §12.542) — только стрелка: имя и состав
-      // правят у группы, а она до возвращения заморожена (§12.22); без групп
-      // править и вовсе нечего.
+      // Поле переименования (§12.359) — соседом в той же шапке; без него в
+      // списке `orderChildren` перекладывал бы узлы каждым кадром.
+      const extra = squadEdit && squadEdit.head === head ? squadEdit.extra : [];
+      // У ушедшего отряда (§12.540, §12.542) карандаша нет: имя и состав правят у
+      // группы, а она до возвращения заморожена (§12.22).
       if (g.sel.raid || g.sel.loose) {
         const tools = mk(`tools:${g.key}`, "squad-tools");
         const kids = [add, fold];
@@ -1197,38 +1225,14 @@ export function syncCrewRows(sel) {
           setHtml(off, ruleButtons(g.sel.rule));
           kids.unshift(off);
         }
+        if (g.sel.edits) kids.unshift(editButton(mk, g, head));
+        else head.classList.remove("editing");
         orderChildren(tools, kids);
-        orderChildren(head, [b, tools]);
+        orderChildren(head, [b, tools, ...extra]);
         order.push(head);
         continue;
       }
-      // Карандаш правки состава (§12.359) — третьим узлом шапки, рядом со
-      // стрелкой. У отряда в деле тусклый с причиной (§12.121): состав ушедших
-      // заморожен (§12.22). В режиме он становится «Готово».
-      const edit = mk(`edit:${g.key}`, "tool squad-edit", "button");
-      edit.dataset.key = `edit@${g.sel.x},${g.sel.y}`;
-      edit.dataset.x = g.sel.x;
-      edit.dataset.y = g.sel.y;
-      const editing = crewEditing(g.sel.x, g.sel.y);
-      edit.classList.toggle("on", editing);
-      edit.classList.toggle("off", !!g.sel.busy || !!g.sel.rule);
-      head.classList.toggle("editing", editing);
-      const etip = g.sel.busy
-        ? "Группа в деле — состав заморожен до возвращения"
-        : g.sel.rule
-          ? "У группы есть обязанности — чтобы править её, снимите их (×)"
-          : editing
-            ? "Закончить правку состава (Escape)"
-            : "Изменить группу: состав, радист, имя";
-      if (edit.dataset.tip !== etip) edit.dataset.tip = etip;
-      const ehtml = editing ? "✓" : "✎";
-      if (edit._html !== ehtml) {
-        edit._html = ehtml;
-        edit.innerHTML = ehtml;
-      }
-      // Поле переименования (§12.359) — соседом в той же шапке; без него в
-      // списке `orderChildren` перекладывал бы узлы каждым кадром.
-      const extra = squadEdit && squadEdit.head === head ? squadEdit.extra : [];
+      const edit = editButton(mk, g, head);
       // Удалить отряд (§12.469, §12.471) — крестиком рядом с карандашом, у
       // любого отряда дома. Первый клик взводит его («удалить отряд?»),
       // второй удаляет: цена — распущенный состав, — а кнопка стоит в шаге от

@@ -441,6 +441,7 @@ impl Sim {
     /// Отряд из отмеченных котов (§12.504): кнопка «+ Отряд» собирает его
     /// из свободных — пустой заготовки не заводит. В отряд идут коты на базе,
     /// не ушедшие и ни в каком отряде не числящиеся; прочие пропускаются молча.
+    /// Собирался на вылазку без группы — с неё снимается (§12.694).
     /// Ни одного годного — отряда нет и вернётся пустой ключ. Зачисление то же,
     /// что у `enlist`, но одной командой: в журнале команд это одно решение.
     pub fn new_squad_of(&mut self, units: Vec<String>) -> Vec<i32> {
@@ -450,8 +451,7 @@ impl Sim {
             let Some(e) = self.unit_on_base(id) else {
                 continue;
             };
-            let w = &self.world;
-            if w.get::<Squad>(e).is_some() || w.get::<Enlisted>(e).is_some() || cats.contains(&e) {
+            if self.world.get::<Enlisted>(e).is_some() || cats.contains(&e) {
                 continue;
             }
             cats.push(e);
@@ -461,7 +461,9 @@ impl Sim {
         }
         let key = self.world.resource_mut::<Teams>().add(None);
         for e in cats {
+            let from = self.gathering_of(e);
             self.enlist_cat(e, key);
+            self.leave_trip(from, e);
         }
         vec![key.0, key.1]
     }
@@ -498,9 +500,12 @@ impl Sim {
     /// гаражу снимает первое молча. Отказывать было бы хуже — игрок не видит,
     /// где кот числился раньше, и кнопка молчала бы без объяснения (§12.53).
     ///
-    /// Вернёт false, если в клетке не гараж, кота нет на базе или он уже подан в
-    /// заявку (`Squad`): состав вышедшего отряда не переигрывают — для этого
-    /// есть отзыв (`cancel_mission`).
+    /// Группа или сам кот ещё собираются на вылазку — сборы идут заново с новым
+    /// составом (§12.694). Не потянет новичок её заказ — он в группе, но остаётся
+    /// дома, а сборы идут своим чередом.
+    ///
+    /// Вернёт false, если в клетке не гараж или кота нет на базе: состав
+    /// вышедшего отряда не переигрывают.
     pub fn enlist(&mut self, unit_id: &str, x: i32, y: i32) -> bool {
         note(&mut self.world, format!("enlist {unit_id} {x} {y}"));
         let Some((x, y)) = self.squad_at(x, y, true) else {
@@ -509,11 +514,49 @@ impl Sim {
         let Some(cat_e) = self.unit_on_base(unit_id) else {
             return false;
         };
-        if self.world.get::<Squad>(cat_e).is_some() {
-            return false;
+        let key = (x, y);
+        let from = self.gathering_of(cat_e);
+        // Уже здесь и уже собирается: сбивать сборы нечем.
+        if from.is_some()
+            && self
+                .world
+                .get::<Enlisted>(cat_e)
+                .is_some_and(|e| e.spot == key)
+        {
+            return true;
         }
-        self.enlist_cat(cat_e, (x, y));
+        let to = {
+            let mut q = self.world.query::<(Entity, &Mission)>();
+            q.iter(&self.world)
+                .find(|(_, m)| !m.gone && m.carries(key))
+                .map(|(e, _)| e)
+        };
+        self.enlist_cat(cat_e, key);
+        if from != to {
+            self.leave_trip(from, cat_e);
+        }
+        if let Some(mission_e) = to {
+            self.regather(mission_e, cat_e, true);
+        }
         true
+    }
+
+    /// Вылазка, на которую кот собирается, ещё не выйдя с базы.
+    fn gathering_of(&self, cat_e: Entity) -> Option<Entity> {
+        let mission_e = self.world.get::<Squad>(cat_e)?.0;
+        (self.world.get::<Mission>(mission_e))
+            .is_some_and(|m| !m.gone)
+            .then_some(mission_e)
+    }
+
+    /// Снять кота со сборов: прочие собираются заново, а не потянут заказ без
+    /// него или никого не осталось — заявка снимается (§12.694).
+    fn leave_trip(&mut self, from: Option<Entity>, cat_e: Entity) {
+        if let Some(mission_e) = from
+            && !self.regather(mission_e, cat_e, false)
+        {
+            self.disband(mission_e);
+        }
     }
 
     /// Зачислить кота в отряд по ключу — одно выражение на `enlist` и
@@ -528,8 +571,8 @@ impl Sim {
 
     /// Вычеркнуть кота из отряда узла (§12.61).
     ///
-    /// Мир это не трогает: `Enlisted` — конфигурация, задачи за ней нет, и
-    /// вычёркивать посреди вылазки нечего (ушедшего держит `Squad`).
+    /// Ушедшего это не касается: `Enlisted` — конфигурация, а в поле кота держит
+    /// `Squad`. Со сборов вычеркнутый снимается (`leave_trip`).
     ///
     /// Вернёт false, если кота нет или он ни в каком отряде не числился.
     pub fn dismiss(&mut self, unit_id: &str) -> bool {
@@ -540,7 +583,9 @@ impl Sim {
         if self.world.get::<Enlisted>(cat_e).is_none() {
             return false;
         }
+        let from = self.gathering_of(cat_e);
         self.world.entity_mut(cat_e).remove::<Enlisted>();
+        self.leave_trip(from, cat_e);
         true
     }
 

@@ -79,6 +79,7 @@ import { dropSiteCam, syncMiniFold } from "./cam.js";
 import { setHtml } from "../ui/dom.js";
 import { esc } from "../ui/text.js";
 import {
+  crewFrozen,
   gateHint,
   leadNode,
   leadTrip,
@@ -330,10 +331,10 @@ export function renderRaidWindow() {
   // Окно одно (§12.349): слева все коты — отряды группами и свободные, —
   // справа заказы. Выбран отряд — идёт он, иначе идут отмеченные свободные.
   const sel = leadNode();
-  // Режим правки состава — только у выбранного отряда дома (§12.359): всё
+  // Режим правки состава — только у выбранного отряда на базе (§12.359, §12.694): всё
   // прочее его снимает, иначе он пережил бы смену выбора скрытым состоянием —
   // ровно тем, из-за которого клик по коту зачислял его «не глядя».
-  if (crewEdit && (!sel || sel.busy || !crewEditing(sel.x, sel.y))) {
+  if (crewEdit && (!sel || crewFrozen(sel) || !crewEditing(sel.x, sel.y))) {
     // Набранное имя не теряем: правка кончилась, но имя игрок уже назвал.
     endSquadRename(true);
     setCrewEdit(null);

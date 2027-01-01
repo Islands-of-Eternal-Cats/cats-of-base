@@ -16,6 +16,7 @@ import { catFacts, crewEditButton } from "./roster.js";
 import { squadPicked } from "./pick.js";
 import {
   ORDERS_TIP,
+  crewFrozen,
   jobLabel,
   missionHolds,
   relayLevel,
@@ -188,7 +189,7 @@ function crewRow(e, party) {
   // Галочка — вид того же клика, что по строке (§12.556): селектор у них один.
   // В правке состава на её месте «−» и «+».
   const edit = crewEdit
-    ? crewEditButton(e, x, y, true, st.off)
+    ? crewEditButton(e, x, y, true, st.hurt || !!e.away || crewFrozen(node))
     : crewBox(
         e.id,
         `crew@${e.id}`,

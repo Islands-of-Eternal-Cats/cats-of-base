@@ -415,16 +415,16 @@ fn enlisting_needs_a_node() {
     assert_eq!(sim.enlisted_at("a"), None);
 }
 
-/// Состав вышедшего отряда не переигрывают: для этого есть отзыв. Иначе игрок
-/// вычеркнул бы кота, который уже идёт к шлюзу, и не понял, почему тот всё
-/// равно ушёл.
+/// Состав вышедшего отряда не переигрывают; пока он на базе — можно (§12.694).
 #[test]
 fn a_departed_cat_cannot_be_enlisted_elsewhere() {
     let (mut sim, m) = sim_with_two_nodes();
     sim.enlist("a", 1, 2);
     sim.launch_node(m, 1, 2, -1);
 
-    assert!(!sim.enlist("a", 2, 2), "заявка уже подана");
+    sim.tick_until_away("a");
+
+    assert!(!sim.enlist("a", 2, 2), "уже ушёл");
     assert_eq!(sim.enlisted_at("a"), Some((1, 2)));
 }
 

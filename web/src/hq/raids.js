@@ -473,6 +473,10 @@ export function missionHolds(m, x, y) {
   );
 }
 
+// Ушла ли группа с базы: до этого её состав меняют и на брифинге (§12.694).
+export const crewFrozen = (n) =>
+  !!n?.busy && !!missionsOut.find((m) => missionHolds(m, n.x, n.y))?.away;
+
 // Выбрана ли на карте База — одно выражение на список и колонку заказов.
 export const atHome = () => sameHex(pickedHex, homeHex());
 

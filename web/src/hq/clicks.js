@@ -41,7 +41,7 @@ import {
   syncStay,
   toggleStay,
 } from "./pick.js";
-import { leadNode, missionHolds, pickAt } from "./raids.js";
+import { crewFrozen, leadNode, missionHolds, pickAt } from "./raids.js";
 import { closeRaidWindow, renderRaidWindow } from "./window.js";
 import { sendAction } from "../command.js";
 import {
@@ -221,13 +221,13 @@ function initCrewDrag() {
     const pick = e.target.closest(".crew-pick");
     if (!pick || !raidWinEl.contains(pick)) return;
     const cat = (lastSnap?.entities ?? []).find((c) => c.id === pick.dataset.id);
-    // Ушедший и пленный не тащатся — их нет на базе. Отряд в деле заморожен
-    // (§12.22). Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
+    // Ушедший и пленный не тащатся — их нет на базе. Ушедший отряд заморожен
+    // (§12.22), собирающийся — нет (§12.694). Дежурный, который ведёт вылазку, отряду не принадлежит (§12.517), но и
     // бойцом до её конца не идёт.
     if (!cat || cat.away || cat.post.x !== -1) return;
     const from =
       cat.crew.x !== -1 ? { x: cat.crew.x, y: cat.crew.y } : null;
-    if (from && nodeAt(from.x, from.y)?.busy) return;
+    if (from && crewFrozen(nodeAt(from.x, from.y))) return;
     setCrewDrag({
       id: cat.id,
       cat,
