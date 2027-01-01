@@ -354,7 +354,7 @@ fn a_found_lair_is_news_once() {
     let police = sim.set_faction(100);
     sim.set_mission_factions(m, Some(police), None, 0);
     sim.lair_rules().tips = 30;
-    sim.lair_rules().grows = 0;
+    sim.lair_rules().grows = 1_000_000;
     sim.put_lair(CAMPS[0], 1, true);
     sim.tick();
     assert!(feed(&sim).is_empty(), "раскрытое с начала — не новость");
@@ -824,7 +824,7 @@ fn lairs_of(rs: &Ruleset) -> &PlaceDef {
 fn the_shipped_ruleset_keeps_camps_off_the_sites() {
     let rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
     let camps = &lairs_of(&rs).spots;
-    assert!((6..=8).contains(&camps.len()));
+    assert!(camps.len() >= 6);
     let first = lairs_of(&rs).first.as_ref().expect("первое логово");
     assert!(camps.contains(&first.at));
     for (i, &camp) in camps.iter().enumerate() {

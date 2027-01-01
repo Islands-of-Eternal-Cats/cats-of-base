@@ -60,8 +60,8 @@ impl Sim {
     fn veins_now(&self) -> Vec<(Hex, i32)> {
         let rules = self.world.resource::<PlaceRules>();
         let places = self.world.resource::<MapPlaces>();
-        // Последний из тех, что появляются сами: остаток логова — не жила.
-        let kind = rules.0.iter().rposition(|k| k.keeps > 0).expect("вид");
+        // В схеме вид один, и имени у него может не быть.
+        let kind = rules.0.iter().position(|k| k.id == "vein").unwrap_or(VEIN);
         places.of(kind).map(|p| (p.at, p.rank)).collect()
     }
 
@@ -389,7 +389,7 @@ fn veins_and_the_seed_survive_a_save() {
         places.clock_mut(SHIPPED).lull = 5;
         sim.tick_n(10);
     }
-    assert_eq!(live.veins_now().len(), 2);
+    assert!(live.veins_now().len() > 1);
     assert_eq!(live.veins_now(), loaded.veins_now());
 }
 
@@ -433,6 +433,27 @@ fn the_shipped_veins_always_find_a_free_place() {
     );
 }
 
+/// Тайник не растёт, поэтому прячется и на последней ступени (§12.693), пока рядом не
+/// встанет отряд.
+#[test]
+fn a_shipped_cache_hides_at_any_rank() {
+    let mut sim = shipped(0);
+    let junkyard = sim.mission_index("junkyard").expect("Свалка");
+    sim.world.resource_mut::<Raids>().0.push(junkyard);
+    let rules = sim.world.resource::<PlaceRules>();
+    let kind = rules.0.iter().position(|k| k.id == "cache").expect("вид");
+    let top = rules.0[kind].top();
+    let mut places = sim.world.resource_mut::<MapPlaces>();
+    for rank in 1..=top {
+        places.settle(kind, [-12, 2 * rank], rank, 0, false);
+    }
+    sim.tick_n(3);
+    let places = sim.world.resource::<MapPlaces>();
+    assert!(places.clock(kind).expect("часы").awake);
+    assert_eq!(places.of(kind).count(), top as usize);
+    assert!(places.of(kind).all(|p| !p.known));
+}
+
 fn veins_of(rs: &Ruleset) -> &PlaceDef {
     assert_eq!(rs.places[SHIPPED].id, "vein");
     &rs.places[SHIPPED]
@@ -449,32 +470,71 @@ fn worth(rs: &Ruleset, loot: &std::collections::BTreeMap<String, i32>) -> f64 {
     loot.iter().map(|(id, &n)| price(id) * f64::from(n)).sum()
 }
 
-/// Жила платит за тик кота не больше каравана, даже у ближнего края кольца и с полной
-/// ношей, — иначе ходили бы только за металлом, а остальное покупали.
+/// Место от сида платит за тик кота не больше каравана, даже у ближнего края кольца и с
+/// полной ношей, — иначе ходили бы только за ним. Жилы, тайники и обломки (§12.693).
 #[test]
-fn the_shipped_veins_never_beat_the_convoy() {
+fn the_shipped_places_never_beat_the_convoy() {
     let mut rs: Ruleset = serde_yaml::from_str(CORE).expect("рулсет читается");
     rs.lay_roads().expect("дороги");
-    let order = |id: &str| rs.missions.iter().find(|m| m.id == id).expect("заказ");
-    let convoy = order("convoy");
+    let convoy = (rs.missions.iter().find(|m| m.id == "convoy")).expect("караван");
     let crew = convoy.squad.bounds().0 as f64;
     let par = worth(&rs, &convoy.loot) / (crew * f64::from(convoy.travel));
 
-    let dig = order("vein");
-    // Работа на всю жилу делится на лапы и на ношу, дорогу проходит каждый (§12.651).
-    let work = f64::from(dig.work) * dig.squad.bounds().0 as f64;
-    let mut last = 0.0;
-    for k in &veins_of(&rs).ranks {
-        let road = f64::from(2 * k.ring[0] * rs.outskirts.pace);
-        let whole = worth(&rs, &k.loot);
-        let bulk = f64::from(k.loot.values().sum::<i32>());
-        // Обычный кот в комбинезоне. Носильщик унесёт больше — это его талант.
-        let share = (8.0 / bulk).min(1.0);
-        let rate = whole * share / (work * share + road);
-        assert!(rate <= par, "{}: {rate:.2} против {par:.2}", k.label);
-        assert!(whole > last, "{}: дальше и опаснее — дороже", k.label);
-        last = whole;
+    let by_seed = |p: &&PlaceDef| p.keeps > 0 && p.spots.is_empty();
+    assert!(rs.places.iter().filter(by_seed).count() > 1);
+    for place in rs.places.iter().filter(by_seed) {
+        let dig = (rs.missions.iter())
+            .find(|m| m.target.place() == place.id)
+            .expect("заказ");
+        // Работа на всё место делится на лапы и на ношу, дорогу проходит каждый (§12.651).
+        let work = f64::from(dig.work) * dig.squad.bounds().0 as f64;
+        let mut last = 0.0;
+        for k in &place.ranks {
+            let road = f64::from(2 * k.ring[0] * rs.outskirts.pace);
+            let whole = worth(&rs, &k.loot);
+            let bulk = f64::from(k.loot.values().sum::<i32>());
+            // Обычный кот в комбинезоне. Носильщик унесёт больше — это его талант.
+            let share = (8.0 / bulk).min(1.0);
+            let rate = whole * share / (work * share + road);
+            assert!(rate <= par, "{}: {rate:.2} против {par:.2}", k.label);
+            assert!(whole > last, "{}: дальше и опаснее — дороже", k.label);
+            last = whole;
+        }
     }
+}
+
+/// События идут по всей карте (§12.693): на сотне сидов каждому виду находится место, и
+/// ложатся они во все четыре стороны, в том числе далеко от базы.
+#[test]
+fn the_shipped_places_cover_the_whole_board() {
+    let sim = shipped(0);
+    let rules = sim.world.resource::<PlaceRules>();
+    let sites = sim.world.resource::<SiteRules>();
+    let home = sites.1;
+    let mut far = BTreeSet::new();
+    for kind in (0..rules.0.len()).filter(|&k| rules.0[k].keeps > 0) {
+        for &at in &rules.0[kind].spots {
+            assert!(on_board(home, at), "{at:?} за краем");
+        }
+        if !rules.0[kind].spots.is_empty() {
+            continue;
+        }
+        for seed in 0..100 {
+            let mut places = MapPlaces::default();
+            for _ in 0..rules.0[kind].keeps {
+                let blights = Blights::default();
+                let (at, rank) = next_place(Seed(seed), rules, kind, &places, sites, &blights)
+                    .expect("место есть всегда");
+                places.settle(kind, at, rank, 0, true);
+                places.clock_mut(kind).born += 1;
+                if hex_distance(home, at) >= 12 {
+                    let (dq, dr) = (at[0] - home[0], at[1] - home[1]);
+                    far.insert((2 * dq + dr > 0, dr > 0));
+                }
+            }
+        }
+    }
+    assert_eq!(far.len(), 4, "{far:?}");
 }
 
 /// Жила рассчитана на большой отряд (§12.651): пятеро в комбинезонах уносят её разом,

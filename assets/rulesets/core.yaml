@@ -1328,6 +1328,42 @@ missions:
     partial: true
     reserve: 1
     loot: { scrap: 40, part: 12, sample: 10, suit: 3, ration: 10, medkit: 1 }
+  # Тайник (§12.693): опасность и добыча — в `places:`, свои числа те же, что у первой
+  # ступени. Известности нет: платит сам груз. Берут по ноше, остаток ждёт.
+  - id: cache
+    label: "Вскрыть тайник"
+    target: { kind: place, id: cache }
+    effects: [clear, capture]
+    raided: junkyard
+    squad: [1, 5]
+    travel: 120
+    work: 240
+    danger: 2
+    toll: 10000
+    harm: 14000
+    fame: 0
+    requires: 0
+    partial: true
+    reserve: 1
+    loot: { scrap: 12, part: 3, ration: 4 }
+  # Место падения (§12.693): открывается уроком со сбором образцов — без прибора отсюда
+  # увезут одни детали.
+  - id: crash
+    label: "Разобрать обломки"
+    target: { kind: place, id: crash }
+    effects: [clear, capture]
+    raided: sampling
+    squad: [1, 4]
+    travel: 180
+    work: 300
+    danger: 3
+    toll: 12000
+    harm: 16000
+    fame: 0
+    requires: 0
+    partial: true
+    reserve: 1
+    loot: { sample: 6, part: 4 }
 
 abilities:
   - { id: sampling, label: "сбор образцов", after: sampling }
@@ -1460,7 +1496,7 @@ blights:
 # партию — первой ступени, двух одной ступени разом не бывает.
 #
 # hidden — новое место видно меткой «?», пока рядом не пройдёт отряд, не подскажет
-# заказчик (доверие от tips) или оно не дорастёт до последней ступени. guarded — просто
+# заказчик (доверие от tips) или оно не дорастёт (grows) до последней ступени. guarded — просто
 # дойти на гекс нельзя, отряд встаёт рядом.
 #
 # leaves — каким видом становится взятое место, если вынесли не всё. Ступени и добыча у
@@ -1491,10 +1527,28 @@ places:
         loot: &camp { scrap: 60, part: 18, sample: 15, suit: 4, ration: 15, medkit: 2 }
         fame: 90
         standing: 20
-    spots: [[4, -2], [-4, 2], [2, 2], [0, -4], [-2, 4], [6, -4], [-2, -2]]
+    # Ближние стоянки через одну с дальними (§12.693): при равенстве берут по списку, и
+    # логова расходятся по всей карте, а не толпятся у базы.
+    spots:
+      - [4, -2]
+      - [12, 3]
+      - [-4, 2]
+      - [10, -12]
+      - [2, 2]
+      - [-10, 7]
+      - [0, -4]
+      - [-2, 12]
+      - [-2, 4]
+      - [20, -8]
+      - [6, -4]
+      - [-14, -4]
+      - [-2, -2]
+      - [8, 10]
+      - [-6, -10]
+      - [22, 4]
     first: { at: [4, -2], rank: 2 }
-    keeps: 1
-    max: 3
+    keeps: 2
+    max: 5
     grows: 7200
     sends: 7200
     lull: 10800
@@ -1521,7 +1575,7 @@ places:
       none: "логов на карте не видно"
   # Жилы металла (§12.620): где и какая — видно до выхода. Чем дороже, тем дальше и
   # опаснее: выручка на тик кота не выше, чем у каравана (стережёт
-  # `the_shipped_veins_never_beat_the_convoy`). Металла в жиле — на большой отряд в
+  # `the_shipped_places_never_beat_the_convoy`). Металла в жиле — на большой отряд в
   # комбинезонах: малый ходит несколько раз (§12.651). Недобранная жила не исчезает.
   - id: vein
     label: "Жила"
@@ -1529,21 +1583,21 @@ places:
       - label: "Серебряная жила"
         danger: 4
         loot: { silver: 36 }
-        ring: [3, 5]
+        ring: [3, 9]
         weight: 5
       - label: "Золотая жила"
         danger: 9
         loot: { gold: 36 }
-        ring: [5, 8]
+        ring: [7, 18]
         weight: 3
       - label: "Платиновая жила"
         danger: 15
         loot: { platinum: 24 }
-        ring: [8, 10]
+        ring: [14, 30]
         weight: 1
-    keeps: 2
-    max: 2
-    lull: 5400
+    keeps: 3
+    max: 3
+    lull: 3600
     look:
       glyph: vein
       named: true
@@ -1557,12 +1611,67 @@ places:
       - { label: "Разгромленный дозор", danger: 0, loot: *patrol }
       - { label: "Разгромленный схрон", danger: 0, loot: *stash }
       - { label: "Разгромленный лагерь", danger: 0, loot: *camp }
-    max: 7
+    max: 16
     look:
       glyph: spoils
       tint: "#b3a08f"
       held: "гекс зарос: остаток не забрать, пока его не выжгут"
       none: "вывозить нечего"
+  # Тайники (§12.693): повод для разведки по всей карте. Издали виден только «?», что
+  # внутри, узнают на месте. Чем дальше, тем ценнее груз и опаснее.
+  - id: cache
+    label: "Тайник"
+    ranks:
+      - label: "Тайник мародёров"
+        danger: 2
+        loot: { scrap: 12, part: 3, ration: 4 }
+        ring: [4, 10]
+        weight: 3
+      - label: "Брошенный склад"
+        danger: 5
+        loot: { scrap: 8, part: 9, suit: 2, ration: 6 }
+        ring: [10, 20]
+        weight: 3
+      - label: "Забытый бункер"
+        danger: 9
+        loot: { part: 14, suit: 4, medkit: 3, ration: 6 }
+        ring: [18, 34]
+        weight: 2
+    keeps: 3
+    max: 3
+    lull: 2400
+    hidden: true
+    look:
+      glyph: cache
+      tint: "#d9b45f"
+      unknown: "Что-то спрятано"
+      seen: "замечены чьи-то следы"
+      found: "найден тайник"
+      held: "гекс зарос: до тайника не добраться, пока его не выжгут"
+      none: "тайников на карте не видно"
+  # Упавшие аппараты (§12.693): образцы вдали от базы. Падение видно всем, поэтому
+  # место раскрыто сразу.
+  - id: crash
+    label: "Место падения"
+    ranks:
+      - label: "Упавший дрон"
+        danger: 3
+        loot: { sample: 6, part: 4 }
+        ring: [6, 16]
+        weight: 3
+      - label: "Упавший спутник"
+        danger: 8
+        loot: { sample: 14, part: 8 }
+        ring: [14, 32]
+        weight: 2
+    keeps: 2
+    max: 2
+    lull: 5400
+    look:
+      glyph: crash
+      tint: "#8fc7e8"
+      held: "гекс зарос: к обломкам не подойти, пока его не выжгут"
+      none: "ничего не падало"
 
 # Найм (§12.24). Коты уникальны (§4.2), поэтому это не «юниты типа X», а
 # конкретные коты: каждый нанимается один раз и приходит уже умеющим — тот самый

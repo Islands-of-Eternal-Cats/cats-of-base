@@ -310,7 +310,8 @@ pub(crate) fn grow_places(
             }
             place.by = if near(place.at) {
                 Some(Found::Squad)
-            } else if place.rank >= rule.top() {
+            } else if rule.grows > 0 && place.rank >= rule.top() {
+                // Кто не растёт, тот и не дорос: прячется на любой ступени (§12.693).
                 Some(Found::Grown)
             } else {
                 tipped.then_some(Found::Patron)

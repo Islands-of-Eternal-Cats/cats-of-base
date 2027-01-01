@@ -603,12 +603,12 @@ fn a_place_without_a_reserve_is_not_shared() {
 }
 
 /// Боевой рулсет: вместе разбирают Свалку, ангар, жилы (§12.651), остаток логова
-/// (§12.662) и теплицы (§12.668).
+/// (§12.662), теплицы (§12.668), тайники и обломки (§12.693).
 #[test]
 fn the_shipped_ruleset_shares_only_places_with_a_reserve() {
     let sim = Sim::new(CORE).expect("рулсет");
     let rules = &sim.world.resource::<MissionRules>().0;
     let stocked = rules.iter().filter(|r| r.reserve > 0);
     assert!(stocked.clone().all(|r| r.partial && r.needs_table()));
-    assert_eq!(stocked.count(), 5);
+    assert_eq!(stocked.count(), 7);
 }
