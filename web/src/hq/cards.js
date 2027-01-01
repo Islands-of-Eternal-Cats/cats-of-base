@@ -67,6 +67,7 @@ import {
   nearBase,
   onBlight,
   openOrders,
+  paidAtEnd,
   pickedPlace,
   pickedTarget,
   placeAt,
@@ -928,7 +929,7 @@ function taskCard(t, rest) {
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, (forCaptive(def) || hauls) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)))
+        ? verdictHtml(t.failed, (forCaptive(def) || hauls) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)), paidAtEnd(def))
         : "",
     facts: [
       // Ради этих чисел меняют состав — они сразу под ним (§12.657).
@@ -984,6 +985,10 @@ function gotFacts({ def, got, failed, lootTip }) {
   ];
 }
 
+// Плата за дело, а не находка (§12.696): имя строки своё, когда отдадут — в подсказке.
+const PAID = "Награда";
+const PAID_TIP = "Отдадут при завершении, в конце дороги";
+
 function lootFacts(t) {
   if (t.got) return gotFacts(t);
   const got = missionLoot(t);
@@ -992,7 +997,12 @@ function lootFacts(t) {
   const near =
     nearBase(t.def) && !t.sent && !t.blank && !t.failed && got.loot && !raids[t.i]?.circle?.length;
   return [
-    ["Добыча", got.loot, near ? ["база рядом: унесут всё, хоть в несколько заходов"] : [], t.lootTip],
+    [
+      paidAtEnd(t.def) ? PAID : "Добыча",
+      got.loot,
+      near ? ["база рядом: унесут всё, хоть в несколько заходов"] : [],
+      [paidAtEnd(t.def) && PAID_TIP, t.lootTip],
+    ],
     ["Образцы", got.gather],
   ];
 }
@@ -1076,9 +1086,10 @@ function packFacts({ i, def, failed, reap, load, take, lootTip }) {
       : costChips(new Map(rows.map(([k, n]) => [items[k]?.id, n])), true);
   const got = mine.reduce((sum, [, n]) => sum + n, 0);
   const waits = kind?.leaves && reap >= 100;
+  const paid = paidAtEnd(def);
   return [
     [
-      "Унесут",
+      paid ? PAID : "Унесут",
       got ? chips(mine) : "ничего",
       [
         got && !left.length && "заберут всё",
@@ -1088,7 +1099,7 @@ function packFacts({ i, def, failed, reap, load, take, lootTip }) {
           take.offer.some(([k]) => items[k]?.collected && stock[k]?.seen) &&
           "образцы не возьмут: нет прибора сбора",
       ],
-      lootTip,
+      [paid && PAID_TIP, lootTip],
     ],
     left.length > 0 && [
       "Не влезет",

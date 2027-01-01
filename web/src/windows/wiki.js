@@ -29,7 +29,7 @@ import {
 import { esc, plural, signed, spanText } from "../ui/text.js";
 import { costChips, itemGlyph, tileGlyphHtml } from "../ui/glyph.js";
 import { opensOf } from "./science.js";
-import { placeKindOf } from "../hq/places.js";
+import { paidAtEnd, placeKindOf } from "../hq/places.js";
 import { portraitHtml } from "../ui/portrait.js";
 import { craftItem } from "../recipes.js";
 import {
@@ -292,7 +292,7 @@ function wikiFacts(key) {
     add("Известность", entry.requires > 0 ? `от ${entry.requires}` : "");
     // Добыча под завесой (§12.131): незнакомое называется «??», как в карточке
     // заказа, — тем же `veiled`, а не вторым правилом показа.
-    if (!ranks.length) add("Добыча", costChips(entry.loot, true));
+    if (!ranks.length) add(paidAtEnd(entry) ? "Награда" : "Добыча", costChips(entry.loot, true));
     for (const r of ranks)
       add(
         r.label || place.label,

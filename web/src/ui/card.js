@@ -108,12 +108,13 @@ export const cardWarn = (text, tip = "") =>
     : "";
 
 // `hauls` — место с запасом: силы хватает, а сколько там останется, скажет «Лежит».
-export const verdictHtml = (failed, share, hauls = false) =>
+// `paid` — вещи здесь не добыча, а плата (§12.696).
+export const verdictHtml = (failed, share, hauls = false, paid = false) =>
   failed
     ? '<div class="card-verdict bad">Провал</div>'
     : share >= 100
-      ? `<div class="card-verdict">${hauls ? "Справятся" : "Вся добыча"}</div>`
-      : `<div class="card-verdict bad">${share} % добычи</div>`;
+      ? `<div class="card-verdict">${hauls ? "Справятся" : paid ? "Вся награда" : "Вся добыча"}</div>`
+      : `<div class="card-verdict bad">${share} % ${paid ? "награды" : "добычи"}</div>`;
 
 // Бодрость и раны: дорогу и работу порознь называет подсказка. `toll` и `harm` —
 // из ядра (`Forecast`): у места с запасом они по ноше отряда (§12.650).

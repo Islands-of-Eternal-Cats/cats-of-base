@@ -36,6 +36,12 @@ import { missionLabel } from "../labels.js";
 export const targetId = (def, kind) =>
   def?.target?.kind === kind ? (def.target.id ?? "") : "";
 
+// Ведут вдоль дороги участка (§12.601): вещи здесь — плата в её конце, а не находка (§12.696).
+export const paidAtEnd = (def) => {
+  const id = targetId(def, "site");
+  return !!id && !!(meta?.sites ?? []).find((s) => s.id === id)?.road?.length;
+};
+
 // Идут ли на очаг (§12.633); на какой, решает ядро (`RaidSnap::targets`).
 export const onBlight = (def) =>
   ["blight", "entrance"].includes(def?.target?.kind);
