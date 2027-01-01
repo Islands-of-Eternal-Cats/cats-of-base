@@ -118,10 +118,12 @@ const jk0 = (s) => `${s.x},${s.y}`;
 // Свёрнутые отряды штаба (§12.353): ключ — адрес группы «x,y», у отряда из
 // одних свободных котов — его состав (§12.542). Это вид, а не
 // мир, поэтому живёт в `localStorage` рядом с прочими настройками вида.
+// Раскрытый отряд в деле (`out:`) туда не идёт: он раскрыт на одну вылазку (§12.699).
 const squadFolds = new Set(
   (() => {
     try {
-      return JSON.parse(localStorage.getItem("sp-squad-fold") ?? "[]");
+      const saved = JSON.parse(localStorage.getItem("sp-squad-fold") ?? "[]");
+      return saved.filter((k) => !k.startsWith("out:"));
     } catch {
       return [];
     }
@@ -135,7 +137,16 @@ const isFolded = (key) => squadFolds.has(key) !== key.startsWith("out:");
 export function setFold(key, folded) {
   if (folded !== key.startsWith("out:")) squadFolds.add(key);
   else squadFolds.delete(key);
-  localStorage.setItem("sp-squad-fold", JSON.stringify([...squadFolds]));
+  const kept = [...squadFolds].filter((k) => !k.startsWith("out:"));
+  localStorage.setItem("sp-squad-fold", JSON.stringify(kept));
+}
+
+// Вылазка кончилась — её раскрытый состав забыт, и следующая уходит свёрнутой
+// (§12.699). Зовут каждым снимком: отряд возвращается и при закрытом штабе.
+export function dropTripFolds() {
+  const live = new Set(missionsOut.map(tripFold));
+  for (const key of squadFolds)
+    if (key.startsWith("out:") && !live.has(key)) squadFolds.delete(key);
 }
 
 export function rosterFolded(key) {
