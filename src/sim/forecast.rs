@@ -97,9 +97,8 @@ impl Sim {
         }
         let walk = walk.unwrap_or_else(|| travel(&rule, self.traits_of(cats)));
         // Плата — по ноше на весь отряд (§12.667): от того, кто работает, она не зависит.
-        let toll = self
-            .hauled_order(at, &rule, self.traits_of(cats), cats.len())
-            .toll;
+        let crew = self.with_stint(self.traits_of(cats), &rule, cats, Some(walk));
+        let toll = self.hauled_order(at, &rule, crew, cats.len()).toll;
         let ready = self.readiness_on(cats, walk, |_, _| toll);
         let raid = self.world.resource::<SkillRules>().index_of(SKILL_RAID);
         let skills = self.world.resource::<SkillRules>();
@@ -161,6 +160,44 @@ impl Sim {
     /// Свёртка отряда на заказе (§12.522): приборы работников, тропы любого.
     pub(super) fn order_traits(&self, cats: &[Entity], workers: &[Entity]) -> Crew {
         crate::missions::order_crew(self.traits_of(workers), self.traits_of(cats))
+    }
+
+    /// Свёртка отряда вместе с тем, на сколько штук ему хватит бодрости на этом заказе
+    /// (§12.682). `walk` — дорога туда и домой, `None` — с базы. Дома меряют от полной
+    /// шкалы, снаружи от нынешней (`missions::spare`).
+    ///
+    /// **Прежде чем звать `hauled_order`, `crew_portion` или `take_of`, пройди здесь**:
+    /// иначе прогноз пообещает ношу, на которую не хватит сил.
+    pub(crate) fn with_stint(
+        &self,
+        traits: Crew,
+        rule: &MissionRule,
+        cats: &[Entity],
+        walk: Option<i32>,
+    ) -> Crew {
+        let walk = walk.unwrap_or_else(|| travel(rule, self.traits_of(cats)));
+        let fielded = traits.fielded(rule.abilities, self.abilities_active());
+        let needs = self.world.resource::<NeedRules>();
+        let spares = cats.iter().map(|&e| {
+            let st = crate::missions::stamina_of(
+                needs,
+                self.world.resource::<FoodRules>(),
+                self.world.resource::<ItemRules>(),
+                self.world.resource::<StatRules>(),
+                self.world.get(e),
+                self.world.get(e),
+                self.world.get(e),
+                self.world.get(e),
+                self.world.get(e),
+            );
+            let home = self.world.get::<Away>(e).is_none();
+            crate::missions::spare(needs, &st, walk, home)
+        });
+        let items = self.world.resource::<ItemRules>();
+        Crew {
+            stint: crate::missions::stint(items, fielded, rule, spares),
+            ..traits
+        }
     }
 
     /// Что принесут с заказа коты со свёрткой `traits` (§12.588): порция —
@@ -264,6 +301,7 @@ impl Sim {
             .zip(&workers)
             .map(|((def, r), w)| {
                 let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
+                let traits = self.with_stint(traits, r, &cats, None);
                 let at = (def, self.spot_now(def));
                 time(
                     &self.hauled_order(at, r, traits, cats.len()),
@@ -291,6 +329,7 @@ impl Sim {
                 .zip(&workers)
                 .map(|((def, r), w)| {
                     let traits = self.order_traits(&cats, w).fielded(r.abilities, active);
+                    let traits = self.with_stint(traits, r, &cats, None);
                     let at = (def, self.spot_now(def));
                     crate::missions::work(&self.hauled_order(at, r, traits, cats.len()), traits)
                 })
@@ -355,6 +394,7 @@ impl Sim {
             .order_traits(cats, &workers)
             .fielded(rule.abilities, self.abilities_active());
         let walk = travel(&rule, traits);
+        let traits = self.with_stint(traits, &rule, cats, Some(walk));
         let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         // Ждущий рядом платит простоем, а не платой заказа (§12.522).
         let work = field_work(&rule, workers.len(), traits);
@@ -619,6 +659,7 @@ impl Sim {
                 );
                 let danger = crew_danger(&rule, extra, guide, cats.len());
                 let o = outcome(danger, powers[def]);
+                let traits = self.with_stint(traits, &rule, &cats, None);
                 let crew = traits.fielded(rule.abilities, active);
                 // Место с запасом — по ноше (§12.651): у каждого своя.
                 let at = (def, Some(spot));
@@ -643,6 +684,7 @@ impl Sim {
                     harm: crate::missions::wounds(&aimed, o.share, o.failed),
                     standing: aimed.standing,
                     load: crew.load.filter(|_| rule.packed()),
+                    stint: crew.stint,
                     wait: self.wait_at(at, &rule, there, workers[def].len(), None),
                     span: linked(span),
                     road: there,
@@ -735,11 +777,13 @@ impl Sim {
         let node_traits = self.traits_of(&cats);
         let order_traits: Vec<Crew> = workers
             .iter()
-            .map(|w| self.order_traits(&cats, w))
+            .zip(self.orders_now())
+            .map(|(w, r)| self.with_stint(self.order_traits(&cats, w), &r, &cats, None))
             .collect();
         let next_traits: Vec<Crew> = workers
             .iter()
-            .map(|w| self.traits_planned(w, plan))
+            .zip(self.orders_now())
+            .map(|(w, r)| self.with_stint(self.traits_planned(w, plan), &r, &cats, None))
             .collect();
         let powers = self.node_powers_by(x, y, None);
         let powers_next = self.node_powers_by(x, y, Some(plan));
@@ -779,6 +823,7 @@ impl Sim {
                         harm: crate::missions::wounds(&mine, shares[def], fails[def]),
                         standing: mine.standing,
                         load: traits.load.filter(|_| r.packed()),
+                        stint: traits.stint,
                         wait: self.wait_at(at, r, road_spans[def], workers[def].len(), None),
                         road_toll: walk_rate * roads[def],
                         loot: take.loot,

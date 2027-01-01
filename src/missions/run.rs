@@ -14,7 +14,9 @@ use super::field::{FieldCtx, FieldStep, field_step};
 use super::gathering::{Party, muster};
 use super::haul::{Passage, fit_work, hauled, on_shift, toilers};
 use super::loot::{Claims, Earned, claims, frozen};
+use super::route::{field_way, hex_len};
 use super::settle::{Roll, settle_work};
+use super::stamina::stint_of;
 use super::verdict::{Outcome, crew_danger, crew_force, guide_of, outcome};
 
 /// Правила, по которым считается исход вылазки, — одним параметром.
@@ -170,6 +172,7 @@ pub(crate) fn run_missions(
         ..
     } = &raid_rules;
     let air = Air::of(&duty, &map, &tiles, skill_rules);
+    tire_the_waiting(&mut missions, &raid_rules, &crew, &books.places);
     let shared = shared_claims(&missions, &raid_rules, place_rules, &books);
     let mut passage = Passage::of(missions.iter().map(|(e, m)| {
         let works = crew
@@ -241,6 +244,7 @@ pub(crate) fn run_missions(
                     mission: mission_e,
                     squad: &squad,
                     hands: &hands,
+                    whole: ranked.as_deref(),
                 },
             );
             continue;
@@ -450,6 +454,36 @@ impl Air {
     fn boost_of(&self, key: (i32, i32)) -> i32 {
         let gain = self.gains.iter().filter(|&&(spot, _)| spot == key);
         road_boost(gain.map(|&(_, g)| g).sum())
+    }
+}
+
+/// Ждущие у прохода тратят силы на месте, поэтому возьмут меньше, чем собирались
+/// (§12.682), — но не уйдут пустыми, пока хватает хоть на штуку. До раздачи долей: что они
+/// уже не унесут, достанется другим.
+fn tire_the_waiting(
+    missions: &mut Query<(Entity, &mut Mission)>,
+    raid_rules: &RaidRules,
+    crew: &CrewQuery,
+    places: &MapPlaces,
+) {
+    for (e, mut m) in missions.iter_mut().filter(|(_, m)| m.field.waiting()) {
+        let Some(had) = m.stint else { continue };
+        let Some(rule) = raid_rules.missions.0.get(m.def) else {
+            continue;
+        };
+        let rank = crate::places::mission_rank(&m, Some(rule), places);
+        let whole = crate::places::ranked(rule, &raid_rules.places, Some(rank));
+        let cats: Vec<Entity> = crew
+            .iter()
+            .filter(|(_, s, ..)| s.0 == e)
+            .map(|(cat, ..)| cat)
+            .collect();
+        let sites = &raid_rules.sites;
+        let pace = hex_len(raid_rules.field.step(), m.cut);
+        let back = field_way(&sites.2, pace, &m.field, sites.1, 0).1;
+        // Этот тик они тоже простоят.
+        let now = stint_of(raid_rules, crew, frozen(&m), &whole, &cats, back, Some(1));
+        m.stint = now.map(|n| n.min(had));
     }
 }
 

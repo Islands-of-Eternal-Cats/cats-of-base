@@ -514,6 +514,10 @@ pub(crate) struct MissionDto {
     /// Ноша отряда (§12.650). `FORMAT` 76.
     #[serde(default)]
     pub(crate) load: Option<i32>,
+    /// На сколько штук хватит бодрости (§12.682). Необязательное: старый отряд вышел, когда
+    /// её хватало на всё.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stint: Option<i32>,
     /// Что взять первым (§12.662). Необязательное: у старого снимка выбора не было.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) first: Option<usize>,

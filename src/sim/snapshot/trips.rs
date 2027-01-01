@@ -289,6 +289,7 @@ impl Sim {
         // Ноша — записанная за вылазкой: у взявшего заказ снаружи лапы уже не пусты.
         let traits = Crew {
             load: m.load,
+            stint: m.stint,
             ..traits
         };
         let took = crate::missions::trip_loot(items, traits, r, &portion, share, m.first);
@@ -367,6 +368,7 @@ impl<'a> Party<'a> {
                 paws: 100,
                 sweep: false,
                 load: m.load,
+                stint: m.stint,
             },
             false => (hands.iter())
                 .fold(Crew::default(), |a, c| Crew {
@@ -379,6 +381,7 @@ impl<'a> Party<'a> {
                     sweep: a.sweep || c.kit.sweep,
                     // Несут все, а не одни работники (§12.650).
                     load: all.iter().map(|c| c.kit.load).sum(),
+                    stint: m.stint,
                 })
                 .fielded(rule.map_or(0, |r| r.abilities), active),
         };

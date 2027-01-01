@@ -111,6 +111,7 @@ impl Sim {
             .order_traits(&cats, &hands)
             .fielded(rule.abilities, self.abilities_active());
         let traits = crate::missions::with_load_left(traits, &field);
+        let traits = self.with_stint(traits, &rule, &cats, Some(there + back));
         let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         let sites = self.world.resource::<SiteRules>().clone();
         let field_rules = *self.world.resource::<FieldRules>();
@@ -519,6 +520,7 @@ impl Sim {
         if rule.reserve > 0 && traits.load == Some(0) {
             return Err("full");
         }
+        let traits = self.with_stint(traits, &rule, &cats, Some(there + back));
         let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
         let work = field_work(&rule, workers.len(), traits);
         Ok((
@@ -749,6 +751,7 @@ impl Sim {
                 abilities: 0,
                 gather: 0,
                 load: None,
+                stint: None,
                 first: None,
                 solo: false,
                 crew: teams.first().copied(),
@@ -1068,6 +1071,7 @@ impl Sim {
         let (danger, force, out) = self.field_outcome(&rule, spot, &workers, cats.len());
         let traits = self.order_traits(&cats, &workers);
         let traits = crate::missions::with_load_left(traits, field);
+        let traits = self.with_stint(traits, &rule, &cats, Some(road + back));
         let take = self.take_of((def, spot), &rule, traits, (out.share, out.failed));
         let traits = traits.fielded(rule.abilities, self.abilities_active());
         let rule = self.hauled_order((def, spot), &rule, traits, cats.len());
@@ -1095,6 +1099,7 @@ impl Sim {
             harm: crate::missions::wounds(&rule, out.share, out.failed),
             standing: rule.standing,
             load: traits.load.filter(|_| rule.packed()),
+            stint: traits.stint,
             wait,
             road_toll: self.walk_rate() * (road + back),
             loot: take.loot,

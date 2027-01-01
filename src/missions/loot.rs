@@ -40,6 +40,7 @@ pub(crate) fn frozen(mission: &Mission) -> Crew {
         paws: 100,
         sweep: false,
         load: mission.load,
+        stint: mission.stint,
     }
 }
 

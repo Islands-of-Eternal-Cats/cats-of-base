@@ -199,6 +199,7 @@ fn gone_mission(node: i32) -> Mission {
         abilities: 0,
         gather: 0,
         load: None,
+        stint: None,
         first: None,
         solo: false,
         crew: None,
@@ -344,6 +345,97 @@ fn a_weak_squad_takes_less_and_comes_back_unhurt() {
     let got = home(&mut sim);
     assert!((4..8).contains(&got), "часть ноши: {got}");
     assert_eq!(sim.wear_left("a", SUIT), Some(2), "износ обычный");
+}
+
+/// Место, где штука стоит паре котов по `price` бодрости каждому, при шкале в тысячу и
+/// пороге в сотню. Лапы у пары — на восемь штук.
+fn tiring_dump(price: i32) -> (Sim, usize) {
+    let (mut sim, def) = dump();
+    sim.set_needs(1000, 0, 10);
+    sim.world.resource_mut::<NeedRules>().critical = 100;
+    sim.world.resource_mut::<MissionRules>().0[def].toll = price * 22;
+    (sim, def)
+}
+
+/// Бодрости на полную ношу не хватит и выспавшись — берут, на сколько хватит, а порог
+/// остаётся нетронутым (§12.682).
+#[test]
+fn a_squad_takes_what_its_energy_allows() {
+    let (mut sim, def) = tiring_dump(200);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    while sim.raid_count() > 0 {
+        sim.tick();
+        assert!(sim.energy_of("a") >= 100 && sim.energy_of("b") >= 100);
+    }
+    assert_eq!(home(&mut sim), 4);
+}
+
+/// Платить за штуку делят все: вчетвером на той же бодрости уносят вдвое больше пары.
+#[test]
+fn more_cats_stretch_the_energy() {
+    let (mut sim, def) = tiring_dump(200);
+    assert!(sim.launch(def, cats(&["a", "b", "c", "d"])));
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 8);
+}
+
+/// Не хватит и на одну штуку — прежний отказ.
+#[test]
+fn a_squad_without_energy_for_one_piece_stays_home() {
+    let (mut sim, def) = tiring_dump(900);
+    assert!(!sim.launch(def, cats(&["a", "b"])));
+}
+
+/// Уставшие дома сперва высыпаются и едут за тем же, за чем поехали бы бодрые, а не за
+/// парой штук, — и у шлюза не засыпают снова.
+#[test]
+fn a_tired_squad_sleeps_first_and_takes_as_much() {
+    let (mut sim, def) = tiring_dump(200);
+    sim.set_energy("a", 300);
+    sim.set_energy("b", 300);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_home();
+    assert_eq!(home(&mut sim), 4);
+}
+
+/// Снаружи меряют от нынешней бодрости, дома — от полной; решает самый слабый.
+#[test]
+fn outside_the_weakest_cat_sets_the_load() {
+    let (mut sim, def) = tiring_dump(200);
+    let pair = [sim.entity_of("a"), sim.entity_of("b")];
+    let rule = sim.world.resource::<MissionRules>().0[def].clone();
+    sim.set_energy("a", 520);
+    let stint = |sim: &Sim| {
+        let crew = sim.traits_of(&pair);
+        sim.with_stint(crew, &rule, &pair, Some(0)).stint
+    };
+    assert_eq!(stint(&sim), Some(4));
+    for cat in pair {
+        sim.world.entity_mut(cat).insert(Away);
+    }
+    assert_eq!(stint(&sim), Some(2));
+}
+
+/// Простояв у прохода, второй отряд берёт меньше, но пустым не уходит.
+#[test]
+fn a_squad_tired_of_waiting_takes_less() {
+    let (mut sim, def) = tiring_dump(100);
+    sim.set_mission_work(def, 880);
+    assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    assert!(sim.launch(def, cats(&["c", "d"])));
+    sim.tick_until_away("c");
+    let second = mission_with(&mut sim, "c");
+    let whole = sim.world.get::<Mission>(second).expect("вылазка").stint;
+    let mut left = whole;
+    while let Some(m) = sim.world.get::<Mission>(second) {
+        left = m.stint;
+        sim.tick();
+    }
+    assert_eq!(whole, Some(8));
+    assert!(left < whole, "простой стоил ноши: {left:?}");
+    assert_eq!(home(&mut sim), 8 + left.expect("предел"));
 }
 
 /// Провал по-прежнему ранит работников и не приносит ничего.

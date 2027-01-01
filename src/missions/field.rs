@@ -111,6 +111,7 @@ pub(crate) fn freeze(mission: &mut Mission, traits: Crew, squad_max: usize) {
     mission.abilities = traits.abilities;
     mission.gather = gather(traits, squad_max);
     mission.load = traits.load;
+    mission.stint = traits.stint;
 }
 
 /// Снять с отряда заказ (§12.498): `def` отпускается, чтобы заказ снова был

@@ -26,7 +26,40 @@ pub(crate) fn with_load_left(crew: Crew, field: &Field) -> Crew {
     }
 }
 
-/// Порция отряда из остатка `rest` — не больше ноши. Набирают поровну: каждую следующую
+/// На сколько штук хватит бодрости (§12.682). `spares` — сколько может отдать работе каждый
+/// кот (`spare`): плату делят поровну, поэтому решает самый слабый. `rule` — заказ целиком,
+/// до `hauled`: плата здесь — обратное к его `toll`.
+///
+/// Меньше одной штуки не бывает: не хватит и на неё — откажут обычные ворота (`field_gap`).
+pub(crate) fn stint(
+    items: &ItemRules,
+    crew: Crew,
+    rule: &MissionRule,
+    spares: impl Iterator<Item = Option<i32>>,
+) -> Option<i32> {
+    if rule.reserve <= 0 || rule.toll <= 0 || crew.load.is_none() {
+        return None;
+    }
+    let spares: Vec<Option<i32>> = spares.collect();
+    let spare = spares.iter().flatten().min()?;
+    let (_, full) = bulk(items, crew, rule, &[]);
+    let (wide, cats) = sharers(rule, spares.len());
+    let most = i64::from(*spare) * i64::from(full) * cats / (i64::from(rule.toll) * wide);
+    Some(most.clamp(1, i64::from(i32::MAX)) as i32)
+}
+
+/// На сколько котов рассчитана плата заказа и сколько её делит (§12.667). Предела нет —
+/// делить не на что: плата остаётся по грузу.
+fn sharers(rule: &MissionRule, cats: usize) -> (i64, i64) {
+    let cats = cats.max(1) as i64;
+    match rule.squad_max {
+        0 => (cats, cats),
+        most => (most as i64, cats),
+    }
+}
+
+/// Порция отряда из остатка `rest` — не больше ноши и не больше, чем на сколько хватит
+/// бодрости (`Crew::stint`). Набирают поровну: каждую следующую
 /// штуку берут того, чего от начального запаса осталось больше, — иначе в малой ноше
 /// редкое терялось бы на округлении. Ничья — по порядку добычи.
 ///
@@ -60,7 +93,7 @@ pub(crate) fn pack_load(
             took: 0,
         })
         .collect();
-    for _ in 0..load {
+    for _ in 0..crew.stint.map_or(load, |most| load.min(most)) {
         let mut best: Option<usize> = None;
         for (i, p) in piles.iter().enumerate().filter(|(_, p)| p.took < p.most) {
             let fuller = best.is_none_or(|b| {
@@ -146,12 +179,7 @@ pub(crate) fn hauled<'a>(
     let up = |whole: i32| (whole * n + full - 1) / full;
     let mut mine = rule.clone();
     mine.work = up(rule.work).max(1);
-    // Предела нет — делить не на что: плата остаётся по грузу.
-    let cats = cats.max(1) as i64;
-    let wide = match rule.squad_max {
-        0 => cats,
-        most => most as i64,
-    };
+    let (wide, cats) = sharers(rule, cats);
     let (whole, parts) = (rule.toll as i64 * n as i64 * wide, full as i64 * cats);
     mine.toll = ((whole + parts - 1) / parts) as i32;
     mine.harm = up(rule.harm);

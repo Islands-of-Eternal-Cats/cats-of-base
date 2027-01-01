@@ -1277,6 +1277,7 @@ impl Sim {
             abilities: 0,
             gather: 0,
             load: None,
+            stint: None,
             first,
             solo,
             crew: lead,
@@ -1295,8 +1296,9 @@ impl Sim {
         });
         let mission_e = mission_e.id();
         // Приборы и ноша — с первого же тика: по ним делят остаток места (§12.650).
-        if let Some(rule) = self.world.resource::<MissionRules>().0.get(def).cloned() {
+        if let Some(rule) = self.rule_at(def, spot) {
             let traits = traits.fielded(rule.abilities, self.abilities_active());
+            let traits = self.with_stint(traits, &rule, &cats, None);
             if let Some(mut m) = self.world.get_mut::<Mission>(mission_e) {
                 crate::missions::freeze(&mut m, traits, rule.squad_max);
             }

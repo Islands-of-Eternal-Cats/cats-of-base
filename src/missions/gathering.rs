@@ -14,7 +14,7 @@ use super::haul::toilers;
 use super::route::{aimed, field_road, field_way, hex_len};
 use super::run::{Air, CrewQuery, DutyQuery, Member, RaidBooks, RaidRules};
 use super::seats::{nearest_exit, seat_of, seat_order};
-use super::stamina::rest_due;
+use super::stamina::{rest_due, stint_of};
 use super::time::{duration, field_work, travel};
 
 /// Ключи вылазок, которые ещё собираются (`Mission::key`): их дежурного парта не
@@ -193,6 +193,8 @@ pub(super) struct Party<'a> {
     pub(super) mission: Entity,
     pub(super) squad: &'a [Member],
     pub(super) hands: &'a [Entity],
+    /// Заказ целиком, до `hauled`: по нему считают, на сколько хватит бодрости (§12.682).
+    pub(super) whole: Option<&'a MissionRule>,
 }
 
 /// Отряд ещё на базе: ждёт сбора у шлюза и уходит, когда готов.
@@ -281,6 +283,14 @@ fn plan_order<'a>(
         traits_among(raid_rules, crew, party.mission, |_| true),
     )
     .fielded(rule.abilities, raid_rules.abilities.active(&books.raids));
+    let cats: Vec<Entity> = party.squad.iter().map(|m| m.cat).collect();
+    let walk = travel(rule, traits);
+    let traits = Crew {
+        stint: party
+            .whole
+            .and_then(|whole| stint_of(raid_rules, crew, traits, whole, &cats, walk, None)),
+        ..traits
+    };
     // Приборы и ноша — уже сейчас: по ним делят остаток места (§12.650).
     super::field::freeze(mission, traits, rule.squad_max);
     // Прогноз срока для сытости (§12.370): тем же `duration` и теми же
@@ -294,13 +304,12 @@ fn plan_order<'a>(
     };
     // Кому сперва выспаться (§12.514): дорога туда и обратно этим составом
     // (с тропами) и плата заказа — тем же `field_gap`, что у полевого отряда.
-    let cats: Vec<Entity> = party.squad.iter().map(|m| m.cat).collect();
     let busy = toilers(Some(rule), &cats, hands);
     mission.rest = rest_due(
         raid_rules,
         crew,
         party.squad,
-        travel(rule, traits),
+        walk,
         (rule.toll, field_work(rule, hands.len(), traits), busy),
     );
     Leave::Order(rule, traits)

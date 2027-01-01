@@ -421,7 +421,9 @@ impl Sim {
                 let c = &order.cast;
                 if !missions.get(def)?.targeted() {
                     let odds = (c.share, c.failed, c.standing);
-                    let load = c.load.map(|l| crate::missions::calm_load(l, c.share));
+                    let load = (c.load)
+                        .map(|l| crate::missions::calm_load(l, c.share))
+                        .map(|l| c.stint.map_or(l, |most| l.min(most)));
                     return Some(DutyLook {
                         duty: Duty::Order(def),
                         spot: None,

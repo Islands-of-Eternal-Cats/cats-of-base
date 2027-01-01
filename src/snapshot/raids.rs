@@ -123,6 +123,7 @@ pub(crate) struct AimSnap {
     pub(crate) harm: i32,
     pub(crate) standing: i32,
     pub(crate) load: Option<i32>,
+    pub(crate) stint: Option<i32>,
     pub(crate) wait: i32,
     /// Срок до этой цели и его слагаемые (§12.508): дорога до гекса
     /// и домой, а не одно число заказа; работа — тиками, уже на лапы. Тем же
@@ -370,6 +371,8 @@ pub(crate) struct Forecast {
     pub(crate) standing: i32,
     /// Сколько штук отряд унесёт с места с запасом (§12.650); `None` — предела нет.
     pub(crate) load: Option<i32>,
+    /// На сколько штук хватит бодрости (§12.682); `None` — она не держит.
+    pub(crate) stint: Option<i32>,
     /// Сколько ждать прохода, если выйти сейчас (`Sim::wait_at`); в срок не входит.
     pub(crate) wait: i32,
     /// Потолок платы бодростью за дорогу туда и домой, без связи (§12.507).

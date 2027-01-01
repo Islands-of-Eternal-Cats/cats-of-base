@@ -4,6 +4,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 
+use super::crew::Crew;
 use super::run::{CrewQuery, Member, RaidRules};
 
 /// Состояние кота, от которого зависит запас хода полевого отряда (§12.498).
@@ -115,6 +116,24 @@ pub(crate) fn sortie_short(
         ("tired", short) => short,
         _ => 0,
     }
+}
+
+/// Какую часть шкалы оставляют на сборы (§12.682): от лежанки до стола и до шлюза кот идёт
+/// своими лапами. Без неё отряд, взявший ношу впритык, у шлюза снова шёл бы спать — и так
+/// без конца.
+const MUSTER_PART: i32 = 20;
+
+/// Сколько бодрости кот может отдать работе (§12.682): за вычетом дороги `walk` туда и
+/// обратно и порога `critical`. Дома (`home`) меряют от полной — кому не хватит, тот
+/// сперва выспится, — снаружи от нынешней. `None` — бодрость не держит: шкалы нет или с
+/// котом спальник.
+pub(crate) fn spare(needs: &NeedRules, cat: &Stamina, walk: i32, home: bool) -> Option<i32> {
+    let now = cat.energy.filter(|_| needs.max > 0 && cat.camp.is_none())?;
+    let from = match home {
+        true => needs.max - needs.max / MUSTER_PART,
+        false => now,
+    };
+    Some(from - needs.critical - cat.walk * walk)
 }
 
 /// Что бодрость значит для кота перед вылазкой с базы (§12.514): хватит,
@@ -289,6 +308,37 @@ pub(super) fn rest_due(
                 })
         })
         .collect()
+}
+
+/// `stint` по котам вылазки (§12.682). `idle` — отряд снаружи, и столько тиков он ещё
+/// простоит до работы; `None` — он дома.
+pub(super) fn stint_of(
+    rules: &RaidRules,
+    crew: &CrewQuery,
+    traits: Crew,
+    whole: &MissionRule,
+    cats: &[Entity],
+    walk: i32,
+    idle: Option<i32>,
+) -> Option<i32> {
+    let spares = cats.iter().map(|&e| {
+        let (.., energy, _, health, cat, _, (_, fed, pack, _)) = crew.get(e).ok()?;
+        let st = stamina_of(
+            &rules.needs,
+            &rules.food,
+            &rules.items,
+            &rules.stats,
+            energy,
+            health,
+            cat,
+            fed,
+            pack,
+        );
+        let left = spare(&rules.needs, &st, walk, idle.is_none())?;
+        let toll = idle_toll(&rules.needs, &rules.food, &rules.stats, cat, fed);
+        Some(left - toll * idle.unwrap_or(0))
+    });
+    super::haul::stint(&rules.items, traits, whole, spares)
 }
 
 /// Шкалы кота для запаса хода (§12.498): одно место на полевой шаг и снимок.

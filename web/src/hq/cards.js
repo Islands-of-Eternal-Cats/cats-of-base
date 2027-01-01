@@ -901,7 +901,8 @@ function drainWarns(crew) {
 //   `stay` — сколько простоят на месте;
 //   `roadToll` — бодрость за дорогу; нет — цена решения уже принята;
 //   `toll`, `harm` — плата и раны по ноше отряда;
-//   `wait` — сколько ждать у прохода, `load` — сколько штук влезет (§12.650);
+//   `wait` — сколько ждать у прохода, `load` — сколько штук влезет (§12.650),
+//   `stint` — на сколько хватит бодрости (§12.682);
 //   `take`, `lootShare`, `lootTip`, `sent` — добыча (`missionLoot`), `reap` — какая
 //   её доля достанется; `got` — уже собранное, вместо прогноза (§12.672);
 //   `standing`, `fame` — уже долей исхода.
@@ -986,7 +987,7 @@ function lootFacts(t) {
 
 // Место с запасом до отправки (§12.657): что унесёт этот отряд и что там лежит —
 // двумя строками с фишками в одном порядке. «Лежит» от выбора отряда не зависит.
-function haulFacts({ def, blank, failed, share, load, take, lootTip }, reserve) {
+function haulFacts({ def, blank, failed, share, load, stint, take, lootTip }, reserve) {
   const items = meta?.items ?? [];
   const known = ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples;
   // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
@@ -1008,8 +1009,10 @@ function haulFacts({ def, blank, failed, share, load, take, lootTip }, reserve) 
         all && "заберут всё, что лежит",
         // У одного предмета сумма повторила бы фишку.
         mine.length > 1 && `${got} шт.`,
-        // Что режет добычу — лапы или сила (§12.679): чинят их по-разному.
-        got && !all && share < 100
+        // Что режет добычу — бодрость (§12.682), сила (§12.679) или лапы: чинят их по-разному.
+        got && !all && stint != null && stint < load && got >= stint
+          ? "на большее не хватит бодрости: возьмите ещё котов"
+          : got && !all && share < 100
           ? "сил маловато: возьмут меньше, зато без ран"
           : got && got < load && `влезло бы ещё ${load - got}`,
         // Не достанется — причина словом (§12.53).
@@ -1245,6 +1248,7 @@ function raidCard(i, node) {
             harm: cast.harm,
             wait: cast.wait,
             load: cast.load,
+            stint: cast.stint,
           }),
       take,
       lootTip: lootTip(i, node, !blank && !live && !hit),

@@ -38,6 +38,9 @@ pub(crate) struct Crew {
     /// Сколько штук отряд унесёт (§12.650, `ItemRules::load_of`) — вместе с ждущими рядом.
     /// `None` — предела нет.
     pub(crate) load: Option<i32>,
+    /// На сколько штук хватит бодрости (§12.682, `missions::stint`); `None` — не держит.
+    /// Свойство отряда **на этом заказе**: ставит его `Sim::with_stint` или сбор.
+    pub(crate) stint: Option<i32>,
 }
 
 impl Crew {
