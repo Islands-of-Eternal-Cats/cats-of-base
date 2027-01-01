@@ -308,39 +308,50 @@ export function syncGoMark() {
     ` d="${siteHex(r)}"/>`;
 }
 
-// Гексы, куда выбранные дойдут и вернутся (§12.586): набор считает ядро
+// Точка экрана, где курсор стоит над картой; `null` — не над ней.
+let pointer = null;
+
+// Гекс под точкой экрана.
+function hexAt(svg, x, y) {
+  const ctm = svg.getScreenCTM();
+  if (!ctm || !sitePxHex) return null;
+  const pt = new DOMPoint(x, y).matrixTransform(ctm.inverse());
+  return sitePxHex([pt.x, pt.y]);
+}
+
+// Гекс, куда выбранные дойдут и вернутся (§12.586): набор считает ядро
 // (`Snapshot::reach`) тем же выражением, что примет приказ, — и для группы на базе,
-// и для отряда снаружи. Слой пересобирается по ключу, а не кадром.
+// и для отряда снаружи. Узел на всю карту один и стоит под курсором (§12.687):
+// достижимых гексов тысячи, а виден из них только этот. Зовут его и движение мыши, и
+// снимок: набор и камера меняются и под неподвижным курсором.
 export function syncReach() {
-  const layer = raidUi?.mapCol?.querySelector(".map-reach");
-  if (!layer || !siteHexPx) return;
+  const cell = raidUi?.mapCol?.querySelector(".map-reach-cell");
+  if (!cell || !siteHexPx) return;
+  const at = pointer && hexAt(cell.ownerSVGElement, ...pointer);
   // Гекса с заданиями в слое нет (§12.558): ни подсветки «Дойти сюда», ни
   // ухода по Shift — клик достаётся полю и выбирает задания.
-  const list = (lastSnap?.reach ?? []).filter(([at]) => !hasTasks(at));
-  // Подсказка меняется и при том же наборе: отряд сел за стол — Shift уже не
-  // отправит (§12.593).
-  const key = `${list.map(([, code]) => code)}|${list.length ? placeTip(list[0][0]) : ""}`;
-  if (layer.dataset.key === key) return;
-  layer.dataset.key = key;
-  const r = HEX_R * 0.92;
-  layer.innerHTML = list
-    .map(([at]) => {
+  const on =
+    !!at &&
+    (lastSnap?.reach ?? []).some(([hex]) => sameHex(hex, at)) &&
+    !hasTasks(at);
+  const key = on ? String(at) : "";
+  if (cell.dataset.key !== key) {
+    cell.dataset.key = key;
+    cell.style.display = on ? "" : "none";
+    if (on) {
       const [x, y] = siteHexPx(at);
-      return (
-        `<path class="map-reach-cell" data-hex="${at}" data-tip="${esc(placeTip(at))}"` +
-        ` transform="translate(${x.toFixed(1)},${y.toFixed(1)})" d="${siteHex(r)}"/>`
-      );
-    })
-    .join("");
+      cell.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+    }
+  }
+  // Меняется и на том же гексе: отряд сел за стол — Shift уже не отправит (§12.593).
+  liveTitle(cell, on ? placeTip(at) : "");
 }
 
 // Одинаковое у всех мест (§12.583): выбор, подсказка и плашка идущих сюда отрядов.
 // Новый вид места получает их сам — довольно `data-hex` на узле.
 function syncPlaces(going) {
   const picked = pickedHex;
-  for (const g of raidUi.mapCol.querySelectorAll(
-    "[data-hex]:not(.map-reach-cell)",
-  )) {
+  for (const g of raidUi.mapCol.querySelectorAll("[data-hex]")) {
     const hex = hexOf(g);
     g.classList.toggle("on", sameHex(hex, picked));
     liveTitle(g, placeTip(hex));
@@ -667,7 +678,7 @@ export function buildSiteGraph(holder) {
     // источник и какой он ступени, область — докуда он дотянулся.
     `<g class="map-area"></g>` +
     // Куда дойдёт выбранный отряд снаружи (§12.498): клик — «иди сюда».
-    `<g class="map-reach"></g>` +
+    `<path class="map-reach-cell" d="${siteHex(HEX_R * 0.92)}" style="display:none"/>` +
     // Красные гексы — цели зачистки (§12.495): над областью, под кружками.
     `<g class="map-cells"></g>` +
     // Гекс «Дойти сюда» (§12.509): обводка, не кликается — клик ловит поле.
@@ -723,17 +734,22 @@ export function buildSiteGraph(holder) {
     const mark = e.target.closest?.("[data-hex]");
     let hex = mark && hexOf(mark);
     if (!hex) {
-      const ctm = svg.getScreenCTM();
-      if (!ctm || !sitePxHex) return;
-      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-        ctm.inverse(),
-      );
-      hex = sitePxHex([pt.x, pt.y]);
+      hex = hexAt(svg, e.clientX, e.clientY);
+      if (!hex) return;
       // За краем поля гексов нет: клик там — «ничего не выбрано».
       if (!onBoard.has(String(hex))) return clearMapPick();
     }
     if (e.shiftKey && e.siteTap) rushMap();
     pickPlace(hex);
+  });
+  // `pointermove` приходит раньше `mouseover`: к прицелу подсказки узел уже на месте.
+  svg.addEventListener("pointermove", (e) => {
+    pointer = [e.clientX, e.clientY];
+    syncReach();
+  });
+  svg.addEventListener("pointerleave", () => {
+    pointer = null;
+    syncReach();
   });
   // Клик по портретам отряда выбирает его (§12.557) — как плашка в списке.
   for (const cls of [".map-trips", ".map-orbits"])

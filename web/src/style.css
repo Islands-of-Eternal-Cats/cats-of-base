@@ -3257,8 +3257,8 @@ body.rail-wide #screenbar .door-label {
   opacity: 0.55;
 }
 /* Куда дойдёт отряд снаружи (§12.498): клик — «иди сюда». С §12.510 гексы
-   не подсвечены — карта и так видна, — загораются только под курсором.
-   Гекс, где отряд стоит, обведён и не кликается. */
+   не подсвечены — карта и так видна, — загорается только тот, что под курсором:
+   на него и переезжает единственный узел (§12.687). */
 .map-reach-cell {
   fill: rgba(174, 225, 225, 0);
   stroke: none;
@@ -3286,12 +3286,6 @@ body.rail-wide #screenbar .door-label {
   stroke-width: 2;
   stroke-dasharray: 6 4;
   pointer-events: none;
-}
-.map-reach-cell.here {
-  fill: none;
-  stroke: #eef6f6;
-  stroke-width: 2;
-  cursor: default;
 }
 .map-site {
   cursor: pointer;
