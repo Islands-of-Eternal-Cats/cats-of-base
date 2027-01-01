@@ -88,6 +88,15 @@ impl Sim {
         held.into_iter().find(|&(x, y)| self.node_is_free(x, y))
     }
 
+    /// Есть ли дома группа, которая уедет по приказу из-за своего стола, хотя
+    /// свободных нет (§12.691).
+    pub(super) fn held_table_waits(&mut self) -> bool {
+        let home: Vec<(i32, i32)> = (self.squad_keys().into_iter())
+            .filter(|&(x, y)| self.node_is_free(x, y))
+            .collect();
+        self.own_table(&home).is_some()
+    }
+
     /// Ключи отрядов по номерам (§12.469).
     pub(crate) fn squad_keys(&mut self) -> Vec<(i32, i32)> {
         self.world.resource::<Teams>().keys()

@@ -1089,6 +1089,11 @@ impl Sim {
             match own.or_else(|| self.free_node_cell(from)) {
                 Some(table) => Some(table),
                 None if self.node_count() == 0 => return Err("notable"),
+                // Никого не выбрали, а стол держит группа дома: её и можно послать
+                // (§12.691) — дело за выбором, а не за столом.
+                None if units.is_empty() && teams.is_empty() && self.held_table_waits() => {
+                    return Err("empty");
+                }
                 None => return Err("tables"),
             }
         } else {

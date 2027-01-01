@@ -185,3 +185,17 @@ fn the_shipped_orders_answer_as_the_command_does() {
         "проверили разное: {seen:?}"
     );
 }
+
+/// Стол держит группа с обязанностями, а сама она дома (§12.691): пока никто не выбран,
+/// дело за выбором. Чужим котам стола нет, а ушла и она — его нет никому.
+#[test]
+fn a_held_table_is_not_busy_for_an_empty_pick() {
+    let (mut sim, def, node) = base();
+    let usual = sim.set_mission(1, 30, &[(0, 5)]);
+    assert!(sim.set_auto_raid(usual as i32, node.0, node.1));
+    assert_eq!(loose_why(&mut sim, def, &[]), "empty");
+    assert_eq!(loose_why(&mut sim, def, &["c"]), "tables");
+    assert_eq!(why(&mut sim, def, node), "", "сама группа поедет");
+    assert!(sim.launch_node(usual, node.0, node.1, -1));
+    assert_eq!(loose_why(&mut sim, def, &[]), "tables");
+}
