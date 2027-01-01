@@ -362,13 +362,13 @@ export function placeLine(p) {
 // Запас места, куда ведёт заказ: у мест карты он у каждого свой (`PlaceSnap::reserve`,
 // §12.651), у прочих — по заказу. `null` — не считается или цель не названа.
 export function reserveAt(i, code) {
-  if (!placeKindOf(i)) return raids[i]?.reserve ?? null;
+  if (!placeKindOf(meta?.missions?.[i])) return raids[i]?.reserve ?? null;
   return (code != null && mapPlaceAt(code)?.reserve) || null;
 }
 
 // Хватит ли там и ещё одному отряду (§12.564) — по тому же месту.
 export const sharedAt = (i, code) =>
-  placeKindOf(i)
+  placeKindOf(meta?.missions?.[i])
     ? code != null && !!mapPlaceAt(code)?.shared
     : raidShared(i);
 
