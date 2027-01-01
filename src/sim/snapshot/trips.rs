@@ -190,7 +190,7 @@ impl Sim {
                 share: odds.share,
                 failed: odds.failed,
                 reap,
-                harm: rule.map_or(0, |r| r.harm) * (100 - odds.share) / 100,
+                harm: rule.map_or(0, |r| crate::missions::wounds(r, odds.share, odds.failed)),
                 wait,
                 patron: rule.and_then(|r| r.patron).map_or(-1, |f| f as i32),
                 against: rule.and_then(|r| r.against).map_or(-1, |f| f as i32),

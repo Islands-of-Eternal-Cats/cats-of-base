@@ -139,7 +139,7 @@ pub(crate) fn hauled<'a>(
     rule: &'a MissionRule,
     portion: &[(usize, i32)],
 ) -> Cow<'a, MissionRule> {
-    if rule.reserve <= 0 || rule.hauled || crew.load.is_none() {
+    if rule.reserve <= 0 || rule.hauled.is_some() || crew.load.is_none() {
         return Cow::Borrowed(rule);
     }
     let (n, full) = bulk(items, crew, rule, portion);
@@ -156,7 +156,7 @@ pub(crate) fn hauled<'a>(
     mine.toll = ((whole + parts - 1) / parts) as i32;
     mine.harm = up(rule.harm);
     mine.standing = up(rule.standing);
-    mine.hauled = true;
+    mine.hauled = crew.load.map(|load| (n, load));
     Cow::Owned(mine)
 }
 
@@ -164,7 +164,7 @@ pub(crate) fn hauled<'a>(
 /// проходе и платят бодростью все; на прочих — одни работники (§12.522). **Одно место**
 /// на плату, запас хода и опыт.
 pub(crate) fn toilers<'a, T>(rule: Option<&MissionRule>, cats: &'a [T], hands: &'a [T]) -> &'a [T] {
-    match rule.is_some_and(|r| r.hauled) {
+    match rule.is_some_and(|r| r.hauled.is_some()) {
         true => cats,
         false => hands,
     }
@@ -180,14 +180,47 @@ pub(crate) fn on_shift(cats: &[Entity], room: usize, tick: i32) -> impl Iterator
         .map(|(_, &e)| e)
 }
 
-/// Какую долю обещанного отряд унесёт с таким исходом. Там, где добычу меряют ношей,
-/// нехватка силы стоит ран, а не добычи: лапы и так считаны. Провал — ничего.
+/// Сколько штук из `load` отряд возьмёт спокойно (§12.679): на месте с запасом слабый
+/// берёт меньше, зато без ран. Не провал — хоть одну.
+pub(crate) fn calm_load(load: i32, share: i32) -> i32 {
+    ((load * share + 99) / 100).max(1)
+}
+
+/// Какую долю порции отряд унесёт с таким исходом. Там, где добычу меряют ношей, сила
+/// режет **ношу**, а не порцию: остаток меньше неё забирают целиком, иначе слабый отряд
+/// добирал бы его по штуке. Провал — ничего.
 pub(crate) fn reap(rule: &MissionRule, share: i32, failed: bool) -> i32 {
     match (rule.hauled, failed) {
-        (true, false) => 100,
-        (true, true) => 0,
-        (false, _) => share,
+        (_, true) => 0,
+        (Some((n, load)), _) => (calm_load(load, share) * 100 / n.max(1)).min(100),
+        (None, _) => share,
     }
+}
+
+/// Доля `reap` от `n` штук. У ноши — вверх: редкое не теряется на округлении.
+pub(crate) fn part_of(rule: &MissionRule, n: i32, reap: i32) -> i32 {
+    let up = if rule.hauled.is_some() { 99 } else { 0 };
+    (n * reap + up) / 100
+}
+
+/// Чего нехватка силы стоит самим котам, в процентах: этой долей меряют раны и износ. С места
+/// с запасом слабый отряд уходит раньше, чем дойдёт до беды (§12.679), — кроме провала.
+pub(crate) fn strain(rule: &MissionRule, share: i32, failed: bool) -> i32 {
+    match rule.reserve > 0 && !failed {
+        true => 0,
+        false => 100 - share,
+    }
+}
+
+/// Раны этого исхода. Одно выражение на работу, прогноз и снимок (инвариант 14).
+pub(crate) fn wounds(rule: &MissionRule, share: i32, failed: bool) -> i32 {
+    rule.harm * strain(rule, share, failed) / 100
+}
+
+/// Не по силам ли это группе с обязанностями (§12.673): она не рискует котами, а
+/// неполная ноша без ран — не риск.
+pub(crate) fn too_hard(rule: &MissionRule, share: i32, failed: bool) -> bool {
+    failed || strain(rule, share, failed) > 0
 }
 
 /// `reap` по посчитанному исходу.
@@ -198,7 +231,7 @@ pub(crate) fn reaped(rule: &MissionRule, out: Outcome) -> i32 {
 /// Подогнать срок работы под нынешнюю порцию: ушёл сосед и оставил своё — работы
 /// прибавилось. Сделанное остаётся сделанным.
 pub(crate) fn fit_work(mission: &mut Mission, field: &mut Field, rule: &MissionRule, paws: usize) {
-    if !rule.hauled || field.goal != Goal::Work {
+    if rule.hauled.is_none() || field.goal != Goal::Work {
         return;
     }
     let span = field_work(rule, paws, frozen(mission));

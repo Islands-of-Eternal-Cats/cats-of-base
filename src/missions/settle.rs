@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::field::drop_order;
-use super::haul::{reaped, toilers};
+use super::haul::{reaped, strain, toilers};
 use super::loot::{collect, frozen, order_fame};
 use super::route::{field_way, hex_len};
 use super::run::{CrewQuery, RaidBooks, RaidRules};
@@ -107,7 +107,14 @@ pub(super) fn settle_work(
         let (hands, spends) = (hands.to_vec(), rule.spends.clone());
         commands.queue(move |w: &mut World| crate::meters::pay(w, &hands, &spends));
     }
-    wear_gear(commands, &raid_rules.items, crew, worn_things, out, hands);
+    wear_gear(
+        commands,
+        &raid_rules.items,
+        crew,
+        worn_things,
+        (rule, out),
+        hands,
+    );
     credit(
         &raid_rules.items,
         factions,
@@ -253,14 +260,15 @@ fn wear_gear(
     items: &ItemRules,
     crew: &CrewQuery,
     worn_things: &mut Query<(&Thing, &Place, &mut Wear)>,
-    out: Outcome,
+    (rule, out): (&MissionRule, Outcome),
     hands: &[Entity],
 ) {
+    let calm = 100 - strain(rule, out.share, out.failed);
     for &cat_e in hands {
         if let Ok((.., Some(gear), _, _, _, _)) = crew.get(cat_e) {
             let kept: Vec<usize> = match out.failed {
                 true => gear.items().filter(|&i| items.survives(i)).collect(),
-                false => crate::gear::worn_after(items, gear, cat_e, worn_things, out.share),
+                false => crate::gear::worn_after(items, gear, cat_e, worn_things, calm),
             };
             match kept.is_empty() {
                 true => commands.entity(cat_e).remove::<Gear>(),

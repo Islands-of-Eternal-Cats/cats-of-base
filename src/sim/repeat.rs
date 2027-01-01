@@ -304,6 +304,7 @@ impl Sim {
     /// Нечего нести с места заказа (§12.546). Место, которое набирается само,
     /// ждут до целой ходки — иначе группа ходила бы за крохами каждый круг; то,
     /// что не наберётся, добирают, пока она уносит хоть штуку.
+    /// `load` — сколько штук отряд берёт за раз (`calm_load`).
     fn raid_is_dry(&self, def: usize, loot: &[(usize, i32)], load: Option<i32>) -> bool {
         let Some(rule) = self.world.resource::<MissionRules>().0.get(def) else {
             return false;
@@ -405,9 +406,13 @@ impl Sim {
             why
         } else if bare {
             "dry"
-        } else if failed || share < 100 {
+        } else if crate::missions::too_hard(rule, share, failed) {
             "weak"
-        } else if self.raid_is_dry(def, loot, load) {
+        } else if self.raid_is_dry(
+            def,
+            loot,
+            load.map(|l| crate::missions::calm_load(l, share)),
+        ) {
             "dry"
         } else {
             politics.bars(rule, moved).unwrap_or_default()

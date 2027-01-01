@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::{Crew, crew_traits};
-use super::haul::{has_passage, reaped, toilers};
+use super::haul::{has_passage, reaped, toilers, too_hard, wounds};
 use super::loot::{Earned, Quit, collect, frozen, order_fame, quit_work};
 use super::route::{advance, field_way, hex_len, order_way};
 use super::run::CrewQuery;
@@ -154,7 +154,7 @@ fn pay_work(
         span => whole * (span - field.work) / span,
     };
     let drain = part(rule.toll);
-    let harm = part(rule.harm * (100 - out.share) / 100);
+    let harm = part(wounds(rule, out.share, out.failed));
     // Устают все, кто сменяется в проходе (§12.667), а раны — у работников.
     for &cat_e in toilers(Some(rule), cats, hands) {
         if let Ok((.., energy, _, health, _, _, _)) = crew.get_mut(cat_e) {
@@ -437,7 +437,8 @@ fn walk_on(
     }
     // Очаг и логово растут, пока отряд в дороге. Группа, выбравшая цель сама,
     // берётся только наверняка (§12.673): прогноз уже не полный — домой.
-    if mission.sure && out.is_some_and(|o| o.failed || o.share < 100) {
+    let hard = |o: Outcome| rule.is_some_and(|r| too_hard(r, o.share, o.failed));
+    if mission.sure && out.is_some_and(hard) {
         turn_home(field, mission, ctx.sites, pace);
         mission.outgrown = true;
         return false;

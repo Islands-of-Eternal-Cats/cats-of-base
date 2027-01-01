@@ -694,8 +694,9 @@ pub(crate) struct MissionRule {
     pub(crate) yields: Vec<Vec<(usize, i32)>>,
     /// Круг порций за концом `yields` (§12.349).
     pub(crate) floor: Vec<Vec<(usize, i32)>>,
-    /// Уже пересчитан под ношу отряда (`missions::hauled`, §12.650); в рулсете нет.
-    pub(crate) hauled: bool,
+    /// Уже пересчитан под ношу отряда (`missions::hauled`, §12.650): сколько штук в порции и
+    /// сколько влезает. В рулсете нет.
+    pub(crate) hauled: Option<(i32, i32)>,
 }
 
 impl MissionRule {

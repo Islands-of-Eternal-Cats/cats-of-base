@@ -282,21 +282,14 @@ fn a_cat_tires_by_its_own_share() {
     }
 }
 
-/// Толпа сменяется в узком проходе (§12.667): устают и учатся все поровну, а раны — у
-/// тех, кто назван работником. Двоим одним такая ноша была бы не по силам.
+/// Толпа сменяется в узком проходе (§12.667): устают и учатся все поровну. Двоим одним такая ноша была бы не по силам.
 #[test]
 fn a_crowd_takes_turns_in_the_passage() {
     let (mut sim, def) = dump();
     let raid = sim.set_skill(crate::skills::SKILL_RAID, &[10_000]);
     sim.set_mission_work(def, 440);
     sim.set_needs(220, 0, 0);
-    sim.set_health_rules(1000, 0, 0);
-    sim.set_mission_harm(def, 440);
-    {
-        let rule = &mut sim.world.resource_mut::<MissionRules>().0[def];
-        rule.toll = 440;
-        rule.danger = 3;
-    }
+    sim.world.resource_mut::<MissionRules>().0[def].toll = 440;
     let all = ["a", "b", "c", "d"];
     let sums = |sim: &mut Sim| all.map(|c| sim.xp_of(c, raid));
     assert!(sim.launch(def, cats(&all)), "вдвоём ушло бы по 320 из 220");
@@ -322,23 +315,60 @@ fn a_crowd_takes_turns_in_the_passage() {
     );
     let paid: Vec<i32> = (0..4).map(|i| fresh[i] - sim.energy_of(all[i])).collect();
     assert!(paid.iter().all(|&p| p == paid[0] && p >= 160), "{paid:?}");
-    let hurt = all.iter().filter(|c| sim.health_of(c) < 1000).count();
-    assert_eq!(hurt, 2, "раны — у работников");
     sim.tick_until_home();
     assert_eq!(home(&mut sim), 16);
 }
 
-/// Не хватает силы — добыча та же, а раны есть.
-#[test]
-fn a_weak_squad_pays_with_wounds_not_loot() {
+/// Место сложностью `danger`, на котором есть чем пораниться.
+fn risky_dump(danger: i32) -> (Sim, usize) {
     let (mut sim, def) = dump();
     sim.set_health_rules(1000, 0, 0);
     sim.set_mission_harm(def, 440);
-    sim.world.resource_mut::<MissionRules>().0[def].danger = 3;
+    sim.world.resource_mut::<MissionRules>().0[def].danger = danger;
+    (sim, def)
+}
+
+/// Не хватает силы — берут меньше, зато без ран и лишнего износа (§12.679).
+#[test]
+fn a_weak_squad_takes_less_and_comes_back_unhurt() {
+    let (mut sim, def) = risky_dump(4);
+    sim.set_wear(SUIT, 3);
+    sim.put_gear("a", &[SUIT]);
+    sim.tick();
     assert!(sim.launch(def, cats(&["a", "b"])));
+    sim.tick_until_away("a");
+    while sim.raid_count() > 0 {
+        sim.tick();
+        assert_eq!((sim.health_of("a"), sim.health_of("b")), (1000, 1000));
+    }
+    let got = home(&mut sim);
+    assert!((4..8).contains(&got), "часть ноши: {got}");
+    assert_eq!(sim.wear_left("a", SUIT), Some(2), "износ обычный");
+}
+
+/// Провал по-прежнему ранит работников и не приносит ничего.
+#[test]
+fn a_failure_still_hurts_the_workers() {
+    let (mut sim, def) = risky_dump(5);
+    let all = ["a", "b", "c", "d"];
+    assert!(sim.launch(def, cats(&all)));
     sim.tick_until_home();
-    assert_eq!(home(&mut sim), 8);
-    assert!(sim.health_of("a") < 1000);
+    let hurt = all.iter().filter(|c| sim.health_of(c) < 1000).count();
+    assert_eq!((hurt, home(&mut sim)), (2, 0));
+}
+
+/// Сила режет ношу, а не порцию: остаток, который слабому по плечу, берут целиком, и
+/// последняя штука на округлении не теряется.
+#[test]
+fn a_weak_squad_finishes_what_it_can_lift() {
+    use crate::missions::{part_of, reap};
+    let (sim, def) = dump();
+    let mut rule = sim.world.resource::<MissionRules>().0[def].clone();
+    for (lies, took) in [(28, 19), (17, 17), (1, 1)] {
+        rule.hauled = Some((lies, 28));
+        assert_eq!(part_of(&rule, lies, reap(&rule, 66, false)), took);
+        assert_eq!(reap(&rule, 0, true), 0);
+    }
 }
 
 /// **Боевой рулсет**: кот уносит столько же, сколько на базе, в комбинезоне — вдвое

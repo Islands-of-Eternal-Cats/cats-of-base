@@ -205,7 +205,7 @@ impl Sim {
         crew: Crew,
         cats: usize,
     ) -> MissionRule {
-        if rule.reserve <= 0 || rule.hauled {
+        if rule.reserve <= 0 || rule.hauled.is_some() {
             return rule.clone();
         }
         let portion = self.crew_portion(at, rule, crew);

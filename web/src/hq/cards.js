@@ -915,7 +915,7 @@ function taskCard(t, rest) {
     // Своих возвращают целиком: доли у спасения нет (§12.40).
     verdict:
       def && !blank
-        ? verdictHtml(t.failed, forCaptive(def) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)))
+        ? verdictHtml(t.failed, (forCaptive(def) || hauls) && !t.failed ? 100 : (t.reap ?? t.share), packs || (!!hauls && (!t.sent || t.work > 0)))
         : "",
     facts: [
       // Ради этих чисел меняют состав — они сразу под ним (§12.657).
@@ -986,7 +986,7 @@ function lootFacts(t) {
 
 // Место с запасом до отправки (§12.657): что унесёт этот отряд и что там лежит —
 // двумя строками с фишками в одном порядке. «Лежит» от выбора отряда не зависит.
-function haulFacts({ def, blank, failed, load, take, lootTip }, reserve) {
+function haulFacts({ def, blank, failed, share, load, take, lootTip }, reserve) {
   const items = meta?.items ?? [];
   const known = ([k]) => !items[k]?.collected || stock[k]?.seen || take?.samples;
   // Металл жилы назван её именем (§12.620, `named`): прятать его за «??» нечего.
@@ -1008,7 +1008,10 @@ function haulFacts({ def, blank, failed, load, take, lootTip }, reserve) {
         all && "заберут всё, что лежит",
         // У одного предмета сумма повторила бы фишку.
         mine.length > 1 && `${got} шт.`,
-        got && got < load && `влезло бы ещё ${load - got}`,
+        // Что режет добычу — лапы или сила (§12.679): чинят их по-разному.
+        got && !all && share < 100
+          ? "сил маловато: возьмут меньше, зато без ран"
+          : got && got < load && `влезло бы ещё ${load - got}`,
         // Не достанется — причина словом (§12.53).
         !take?.samples &&
           left.some(([k]) => items[k]?.collected) &&
@@ -1136,7 +1139,7 @@ function raidCard(i, node) {
   const cast = plan?.cast ?? { ...o.cast, ...hit };
   const share = cast.share ?? 0;
   const failed = !!cast.failed;
-  // Доля добычи: у места с запасом нехватка силы её не режет (§12.650).
+  // Доля порции: у места с запасом сила режет ношу (§12.679), доля из `take` уже вычтена.
   const reap = cast.reap ?? share;
   const danger = cast.danger ?? def.danger ?? 0;
   const force = cast.force ?? node.force ?? 0;

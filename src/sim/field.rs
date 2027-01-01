@@ -1092,7 +1092,7 @@ impl Sim {
             failed: out.failed,
             reap: crate::missions::reaped(&rule, out),
             toll: rule.toll,
-            harm: rule.harm * (100 - out.share) / 100,
+            harm: crate::missions::wounds(&rule, out.share, out.failed),
             standing: rule.standing,
             load: traits.load.filter(|_| rule.packed()),
             wait,

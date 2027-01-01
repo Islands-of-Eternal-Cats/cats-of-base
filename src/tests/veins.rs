@@ -555,6 +555,41 @@ fn a_group_on_duty_passes_a_vein_it_cannot_take_whole() {
     assert_eq!(sim.world.get::<Mission>(mission).unwrap().spot, Some(FAR));
 }
 
+/// Жила, на которую сил хватает не целиком, — тоже дело: остаток подождёт, а ран там нет
+/// (§12.679). Проваливаться группа не поедет.
+#[test]
+fn a_group_on_duty_takes_part_of_a_deposit() {
+    for (danger, goes) in [(3, true), (5, false)] {
+        let (mut sim, m) = deposits();
+        sim.set_health_rules(1000, 0, 0);
+        sim.set_mission_harm(m, 440);
+        for rank in &mut sim.world.resource_mut::<PlaceRules>().0[VEIN].ranks {
+            rank.danger = danger;
+        }
+        let team = sim.new_squad_of(cats(&["a", "b"]));
+        let near = spot_code(NEAR);
+        let said = |sim: &mut Sim| {
+            let nodes = sim.team_snaps();
+            let aim = nodes[0].aims.iter().find(|a| a.spot == near).expect("жила");
+            (aim.loot[0].1, aim.harm, aim.failed)
+        };
+        let (loot, harm, failed) = said(&mut sim);
+        assert_eq!((harm == 0, failed), (goes, !goes));
+        assert!(sim.set_duty(m, team[0], team[1], true));
+        sim.tick();
+        assert_eq!(sim.raid_count() > 0, goes, "сложность {danger}");
+        if !goes {
+            continue;
+        }
+        assert!(loot < 8, "не вся ноша: {loot}");
+        while sim.raid_count() > 0 {
+            sim.tick();
+            assert_eq!(sim.health_of("a"), 1000);
+        }
+        assert_eq!(sim.item_total(0), loot, "привезли обещанное");
+    }
+}
+
 /// Появившееся на карте берут раньше постоянного места, хоть оно и ближе.
 #[test]
 fn a_vein_comes_before_a_standing_order() {

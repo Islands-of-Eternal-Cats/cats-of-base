@@ -600,7 +600,7 @@ pub(super) fn mission_rules(ids: &Ids) -> MissionRules {
         rs.missions
             .iter()
             .map(|m| MissionRule {
-                hauled: false,
+                hauled: None,
                 target: ids.target(&m.target),
                 effects: m.effects.clone(),
                 squad: m.squad.bounds().0,

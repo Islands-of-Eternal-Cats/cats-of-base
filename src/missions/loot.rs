@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 
 use super::crew::Crew;
-use super::haul::{bulk, pack_first, pack_load, reaped};
+use super::haul::{bulk, pack_first, pack_load, part_of, reaped};
 use super::route::{hex_len, trip_left};
 use super::time::gather;
 use super::verdict::Outcome;
@@ -60,7 +60,7 @@ pub(crate) fn order_fame(
     }
     let (n, full) = bulk(items, crew, rule, portion);
     // Ноша мелкая (§12.650), и округление вниз съедало бы треть известности за ходку.
-    let up = if rule.hauled { full - 1 } else { 0 };
+    let up = if rule.hauled.is_some() { full - 1 } else { 0 };
     (rule.fame * n + up) / full
 }
 
@@ -101,7 +101,8 @@ pub(crate) fn order_take(
     }
 }
 
-/// Добыча прогноза и то, что причитается (`OrderTake::loot`, `OrderTake::offer`).
+/// Добыча прогноза и то, что причитается (`OrderTake::loot`, `OrderTake::offer`). Там, где
+/// меряют ношу, доля `reap` из добычи уже вычтена; у прочих её вычитает вид.
 pub(crate) fn trip_loot(
     items: &ItemRules,
     crew: Crew,
@@ -110,11 +111,18 @@ pub(crate) fn trip_loot(
     reap: i32,
     first: Option<usize>,
 ) -> (Vec<(usize, i32)>, Vec<(usize, i32)>) {
-    let full = (portion.iter())
+    let full: Vec<_> = (portion.iter())
         .map(|&(i, n)| (i, loot_count(items, crew, i, n, rule.squad_max)))
         .collect();
     if rule.packs.is_empty() || crew.load.is_none() {
-        return (full, Vec::new());
+        let loot = match rule.hauled {
+            Some(_) => full
+                .iter()
+                .map(|&(i, n)| (i, part_of(rule, n, reap)))
+                .collect(),
+            None => full,
+        };
+        return (loot, Vec::new());
     }
     let offer: Vec<_> = full.iter().map(|&(i, n)| (i, n * reap / 100)).collect();
     (pack_first(rule, first, crew.load, &offer), offer)
@@ -135,7 +143,7 @@ fn mission_loot(
     let due: Vec<_> = portion
         .iter()
         .map(|&(item, count)| {
-            let whole = loot_count(items, traits, item, count, 0) * share / 100;
+            let whole = part_of(rule, loot_count(items, traits, item, count, 0), share);
             (item, whole * done.0 / done.1.max(1))
         })
         .collect();
