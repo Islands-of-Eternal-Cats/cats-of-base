@@ -249,25 +249,50 @@ function railGroupHtml({ n, key, force, cats }) {
   );
 }
 
-// Полоска вместо списка: сила отрядов в деле и групп дома.
+// Отряд в деле в полоске: клик выбирает вылазку.
+function railTripHtml(m) {
+  const key = tripFold(m);
+  return (
+    `<button class="rail-btn out${tripOn(m) ? " on" : ""}" style="--t:${tripTag(m).tint}"` +
+    ` data-key="rail-${esc(key)}" data-rail="trip" data-at="${esc(key)}"` +
+    ` data-tip="${esc(`${raidHead(m).name}: ${tripPhase(m)}`)}">${m.strength}</button>`
+  );
+}
+
+// Полоска вместо списка: сила отрядов в деле и групп дома. Порядок — по группам,
+// а не по тому, кто где (§12.689): ушла группа — её место занимает её отряд.
+// Общий отряд стоит на месте первой из своих групп, отряд без групп — внизу.
 function syncRail() {
   const off = listOff();
   raidUi.rail.hidden = !off;
   if (!off) return;
+  // Снимок порядка вылазок не обещает — держит его ключ отряда.
+  const trips = missionsOut
+    .filter((m) => !sceneRaid(m))
+    .sort((a, b) => (tripFold(a) < tripFold(b) ? -1 : 1));
+  const home = homeGroups();
+  const shown = new Set();
+  const take = (ms) =>
+    ms
+      .filter((m) => !shown.has(m))
+      .map((m) => {
+        shown.add(m);
+        return railTripHtml(m);
+      })
+      .join("");
   const html =
     '<button class="rail-btn unfold" data-key="rail-all" data-rail="all" data-tip="Показать список" aria-label="Показать список">»</button>' +
-    missionsOut
-      .filter((m) => !sceneRaid(m))
-      .map((m) => {
-        const key = tripFold(m);
-        return (
-          `<button class="rail-btn out${tripOn(m) ? " on" : ""}" style="--t:${tripTag(m).tint}"` +
-          ` data-key="rail-${esc(key)}" data-rail="trip" data-at="${esc(key)}"` +
-          ` data-tip="${esc(`${raidHead(m).name}: ${tripPhase(m)}`)}">${m.strength}</button>`
-        );
-      })
+    nodes
+      .map(
+        (n) =>
+          take(trips.filter((m) => missionHolds(m, n.x, n.y))) +
+          home
+            .filter((g) => g.n === n)
+            .map(railGroupHtml)
+            .join(""),
+      )
       .join("") +
-    homeGroups().map(railGroupHtml).join("") +
+    take(trips) +
     railCats();
   if (raidUi.railHtml === html) return;
   raidUi.railHtml = html;
