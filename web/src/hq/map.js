@@ -43,16 +43,12 @@ import {
   raidHere,
   sameHex,
   shownPlaces,
-  siteIndexOf,
   siteLine,
-  targetId,
 } from "./places.js";
-import { SCOUT, nodeAt } from "../labels.js";
 import { newlyOpen } from "../news.js";
 import { terrainTexture } from "../terrain.js";
 import {
   mapUnmet,
-  rulesOf,
   shownRaid,
 } from "./raids.js";
 import { liveTitle } from "../ui/livetip.js";
@@ -419,20 +415,6 @@ export function syncRaidMap() {
     }
   });
 
-  // Куда группы ездят сами (§12.294, §12.673): участки их обязанностей, и пока
-  // группа в поле — тоже. Жила и очаг своего участка не имеют и не метятся. Места, где
-  // брать пока нечего, не метим (§12.678): туда никто не поедет, и участок гаснет.
-  const ruled = new Map();
-  for (const r of rulesOf()) {
-    for (const { def } of r.duties) {
-      if (def === SCOUT || !shownRaid(def)) continue;
-      const site = siteIndexOf(targetId(meta.missions[def], "site"));
-      if (site == null || site < 0) continue;
-      if (!ruled.has(site)) ruled.set(site, []);
-      ruled.get(site).push({ def, name: nodeAt(...r.team)?.name ?? "" });
-    }
-  }
-
   // Счёт заказов, ступень очага и остаток места — второй строкой подписи, вблизи
   // (`siteLine`, §12.556): на самом значке чисел нет.
   const fresh = newlyOpen("raid");
@@ -455,35 +437,16 @@ export function syncRaidMap() {
     g.classList.toggle("hot", lit);
     if (lit) g.style.setProperty("--blight", blightTint(st.blight));
     g.classList.toggle("mine", busy);
-    // Правило автовылазки — полой плашкой в другом углу (§12.294): «назначен»
-    // — разовое решение и залито, правило — повторяющееся и контуром. На паузе
-    // (§12.77) плашка тусклая: правило помнится, но отряд по нему не уходит.
-    const rule = g.querySelector(".map-rule");
-    const rs = ruled.get(i) ?? [];
-    // Чьё правило, говорит подсказка: номера группы в игре больше нет (§12.543).
-    rule.style.display = rs.length ? "" : "none";
-    liveTitle(
-      rule,
-      rs
-        .map(
-          (r) =>
-            `${r.name} — ходят сюда сами: «${meta.missions[r.def]?.label || ""}»`,
-        )
-        .join(" · "),
-    );
     const here = defs.filter((k) => shownRaid(k) && raidHere(k, hex));
     g.classList.toggle(
       "fresh",
       here.some((k) => fresh.has(k)),
     );
-    // Участок без дела гаснет (§12.319): ни заказа, ни очага, ни отряда, ни
-    // правила — значит и кликать туда сейчас незачем, а одинаково яркие кружки
+    // Участок без дела гаснет (§12.319): ни заказа, ни очага, ни отряда —
+    // значит и кликать туда сейчас незачем, а одинаково яркие кружки
     // прятали те три, куда смотреть. Гаснет, а не пропадает: место есть, и
     // заказ на нём ещё откроется — тот же довод, что у тусклой двери (§12.151).
-    g.classList.toggle(
-      "idle",
-      !lit && !here.length && !busy && !rs.length,
-    );
+    g.classList.toggle("idle", !lit && !here.length && !busy);
   });
 
   syncArea();
@@ -733,8 +696,6 @@ export function buildSiteGraph(holder) {
           // Неразведанный участок (§12.320) — знак вопроса вместо глифа и имени.
           `<text class="map-fog-mark" y="6">?</text>` +
           CLAIM +
-          `<g class="map-rule rule-tag" transform="translate(${-SITE_R * 0.7},${-SITE_R * 0.7})" style="display:none">` +
-          `<rect x="-9" y="-9" width="18" height="18" rx="4"/><text y="4">↻</text></g>` +
           "</g>",
       )
       .join("") +

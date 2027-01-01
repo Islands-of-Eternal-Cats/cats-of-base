@@ -3406,19 +3406,6 @@ body.rail-wide #screenbar .door-label {
   fill: var(--panel);
   pointer-events: none;
 }
-/* Правило автовылазки на участке (§12.294): полая плашка — повторяющееся
-   решение, в отличие от залитой «назначен». На паузе — тусклая. */
-.rule-tag rect {
-  fill: var(--panel);
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-.rule-tag text {
-  fill: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  text-anchor: middle;
-}
 .map-site.idle .map-name {
   fill: var(--muted);
 }
