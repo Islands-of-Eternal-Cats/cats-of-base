@@ -24,14 +24,14 @@ import {
   raidHead,
   tripTitle,
 } from "./raids.js";
-import { smoothTrail, syncGoMark, syncReach } from "./map.js";
+import { mapHover, smoothTrail, syncGoMark, syncReach } from "./map.js";
 import { tripFold, tripOn } from "./roster.js";
 import { tripPicked } from "./aim.js";
 import { esc } from "../ui/text.js";
 import { portraitUrl } from "../ui/portrait.js";
 import { ITEM_GLYPHS } from "../glyphs.js";
 import { SITE_R } from "./hex.js";
-import { hexOfCode, placeAt, sameHex, sharedAt } from "./places.js";
+import { hexOfCode, placeAt, sameHex, sharedAt, tripAt } from "./places.js";
 
 // Путь отряда на карте штаба, который ещё впереди (§12.532): первая точка — где
 // отряд нарисован, она же начало пунктира до отправки (`plannedTrail`). Гексы и
@@ -54,6 +54,19 @@ function tripEnd(m) {
   const p = placeAt(m.trail.at(-1));
   return p.home || p.site >= 0 || p.place ? null : p.hex;
 }
+
+// Идёт ли отряд к этому гексу: там кончается его путь или стоит его задание — у
+// дороги это разные гексы (§12.601). Возвращающийся идёт к Базе.
+const headsTo = (m, hex) =>
+  !!hex && (sameHex(m.trail.at(-1), hex) || (m.phase !== "back" && tripAt(m, hex)));
+
+// Показан ли путь отряда (§12.692): отряд выбран или под курсором, либо он идёт к
+// гексу, который выбран или под курсором. `over` — `mapHover`.
+const pathShown = (m, over) =>
+  tripOn(m) ||
+  over.trip === tripFold(m) ||
+  headsTo(m, pickedHex) ||
+  headsTo(m, over.hex);
 
 // Центр участка на карте: туда приходит подход к нему.
 const sitePoint = (i) => siteApproaches[i]?.at(-1) ?? null;
@@ -86,7 +99,7 @@ function tripStand(m) {
 export const tripPoint = (m) => tripStand(m).at;
 
 // Значки ушедших отрядов на карте штаба (§12.292, §12.397): пунктир пути
-// впереди (§12.532) и в его начале **стопка портретов** отряда там, где он сейчас. Где стоять, считает
+// впереди (§12.532) — только у тех, о ком спросили (`pathShown`), — и в его начале **стопка портретов** отряда там, где он сейчас. Где стоять, считает
 // ядро (`MissionSnap::trail`, инвариант 14). Узлы живут по отряду и правятся
 // на месте, как всё в штабе (§12.118): пересборка съедала бы клик по соседу и
 // сбивала бы анимацию.
@@ -99,9 +112,10 @@ export function syncRaidTrips() {
   const seen = new Set();
   // Сколько отрядов уже отметили гекс: кольца встают одно в другом.
   const ends = new Map();
+  const over = mapHover();
   missionsOut.forEach((m) => {
     const { how, ahead } = tripStand(m);
-    // Пунктир пути виден уже на сборе: цель занята с заявки, а не с ухода.
+    // Путь есть уже на сборе: цель занята с заявки, а не с ухода.
     if (!ahead) return;
     const key = `${m.x},${m.y}`;
     seen.add(key);
@@ -125,16 +139,20 @@ export function syncRaidTrips() {
       if (line.getAttribute("points") !== path)
         line.setAttribute("points", path);
     };
+    const shown = pathShown(m, over);
+    const line = g.querySelector(".map-trip-path");
+    const seenAs = shown ? "" : "none";
+    if (line.style.display !== seenAs) line.style.display = seenAs;
     // Пунктир пишется от цели к отряду: штрихи отсчитываются от первой точки, и
     // начатые от отряда ползли бы вместе с ним каждый тик.
     const toSquad = [...ahead].reverse();
-    setPoints(g.querySelector(".map-trip-path"), toSquad);
+    setPoints(line, toSquad);
     // Связь (§12.277): пока радист за рацией, по пути от базы бегут импульсы.
     // Режет она только дорогу, поэтому на работе импульсов нет.
     const radio = g.querySelector(".map-trip-radio");
     // Бегут они прочь от базы: домой база — цель, наружу — за спиной отряда.
     setPoints(radio, back ? toSquad : ahead);
-    const live = m.manned && (m.phase === "travel" || back);
+    const live = shown && m.manned && (m.phase === "travel" || back);
     if (radio.style.display !== (live ? "" : "none"))
       radio.style.display = live ? "" : "none";
     const tag = tripTag(m);
@@ -167,7 +185,7 @@ export function syncRaidTrips() {
     const at = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     if (mark.style.transform !== at) mark.style.transform = at;
     // Кругом у места работы рисует `syncOrbits`. Отряд ещё на базе не рисуется:
-    // где он, и так ясно, а цель названа плашкой у кружка и пунктиром пути.
+    // где он, и так ясно, а цель названа плашкой у кружка или кольцом.
     const show = how === "pile" ? "" : "none";
     if (mark.style.display !== show) mark.style.display = show;
     liveTitle(mark, tripTitle(m, tag.full));

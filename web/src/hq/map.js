@@ -347,6 +347,17 @@ function hexAt(svg, x, y) {
   return sitePxHex([pt.x, pt.y]);
 }
 
+// Что под курсором на карте: отряд (`trip`, ключ `tripFold`) или гекс — в том же
+// порядке, что и у клика: портреты, значок места, точка.
+export function mapHover() {
+  const svg = pointer && raidUi?.mapCol?.querySelector(".map-svg");
+  if (!svg) return {};
+  const trip = svg.querySelector("[data-trip]:hover")?.dataset.trip;
+  if (trip) return { trip };
+  const mark = svg.querySelector("[data-hex]:hover");
+  return { hex: mark ? hexOf(mark) : hexAt(svg, ...pointer) };
+}
+
 // Гекс, куда выбранные дойдут и вернутся (§12.586): набор считает ядро
 // (`Snapshot::reach`) тем же выражением, что примет приказ, — и для группы на базе,
 // и для отряда снаружи. Узел на всю карту один и стоит под курсором (§12.687):
