@@ -1,7 +1,7 @@
 //! Отчёт автоигроков: три стиля при числах ×0,5, ×1 и ×2 (§12.712).
 //!
 //! Настройки — переменными среды: `BOTS_DAYS` (суток в партии, 20), `BOTS_SEEDS` (партий на
-//! вариант, 3), `BOTS_ONLY` (часть названия числа). Таблицы ложатся в `target/bots/`.
+//! вариант, 3), `BOTS_ONLY` (часть названия числа), `BOTS_TIMES` (множители, «0.5,2»). Таблицы ложатся в `target/bots/`.
 
 use super::*;
 use crate::snapshot::ProbeSnap;
@@ -22,19 +22,19 @@ struct Knob {
     turn: fn(&mut Sim, Times),
 }
 
-const KNOBS: [Knob; 10] = [
+const KNOBS: [Knob; 12] = [
     Knob {
         label: "расход сытости",
-        turn: |sim, times| match times.1 {
-            1 => scale(sim, &["food.drain"], times),
+        turn: |sim, times| match times {
             // Расход — одно очко, пополам не делится: вместо него вдвое длиннее шкала и
             // вдвое сытнее паёк, это то же самое.
-            _ => {
+            HALF => {
                 scale(sim, &["food.max", "food.hungry"], TWICE);
                 for item in &mut sim.world.resource_mut::<ItemRules>().0 {
                     item.nutrition *= 2;
                 }
             }
+            _ => scale(sim, &["food.drain"], times),
         },
     },
     Knob {
@@ -110,7 +110,39 @@ const KNOBS: [Knob; 10] = [
             }
         },
     },
+    Knob {
+        label: "поздние темы",
+        turn: |sim, times| {
+            for def in late_topics(sim) {
+                let topic = &mut sim.world.resource_mut::<ResearchRules>().0[def];
+                topic.work = by(topic.work, times);
+                topic.cost.iter_mut().for_each(|c| c.1 = by(c.1, times));
+            }
+        },
+    },
+    Knob {
+        label: "поздние темы без образцов",
+        turn: |sim, times| {
+            for def in late_topics(sim) {
+                let topic = &mut sim.world.resource_mut::<ResearchRules>().0[def];
+                topic.work = by(topic.work, times);
+            }
+        },
+    },
 ];
+
+/// Темы от пятого шага цепочки. Пробоотборник не в счёт: он сам кормит науку образцами.
+fn late_topics(sim: &Sim) -> Vec<usize> {
+    fn depth(rules: &[ResearchRule], id: &str) -> usize {
+        let rule = (rules.iter().find(|r| r.id == id)).expect("тема есть");
+        let below = rule.requires.iter().map(|r| depth(rules, r)).max();
+        1 + below.unwrap_or(0)
+    }
+    let rules = &sim.world.resource::<ResearchRules>().0;
+    (0..rules.len())
+        .filter(|&i| rules[i].id != "sampler_lore" && depth(rules, &rules[i].id) >= 5)
+        .collect()
+}
 
 /// Умножить с округлением вверх: единица пополам остаётся единицей.
 fn by(n: i32, (up, down): Times) -> i32 {
@@ -130,7 +162,7 @@ fn scale(sim: &mut Sim, names: &[&str], times: Times) {
 /// Итог партии — показатели в порядке `COLUMNS`.
 type Score = Vec<f64>;
 
-const COLUMNS: [&str; 18] = [
+const COLUMNS: [&str; 20] = [
     "без задачи, %",
     "работают, %",
     "идут, %",
@@ -149,6 +181,8 @@ const COLUMNS: [&str; 18] = [
     "голоден, % времени",
     "пайков на складе",
     "образцов на складе",
+    "тем к 5-м суткам",
+    "тем к 10-м суткам",
 ];
 
 /// Показатели короткой таблицы — номера в `COLUMNS`.
@@ -206,6 +240,13 @@ fn score(bot: &Bot, rows: &[ProbeSnap], days: u64) -> Score {
         pause = pause.max(row.tick - event);
         before = Some(row);
     }
+    let known = |by: u64| {
+        let row = rows
+            .iter()
+            .take_while(|r| r.tick <= by * bot.sim.day)
+            .last();
+        row.map_or(0.0, |r| r.topics.len() as f64)
+    };
     let all: f64 = spent.iter().sum();
     let part = |n: usize| n as f64 * 100.0 / rows.len() as f64;
     let orders: u32 = end.raids.iter().sum();
@@ -225,6 +266,8 @@ fn score(bot: &Bot, rows: &[ProbeSnap], days: u64) -> Score {
         part(starving),
         f64::from(end.stock[of("ration")][0]),
         f64::from(end.stock[of("sample")][0]),
+        known(5),
+        known(10),
     ]);
     out
 }
@@ -233,6 +276,21 @@ fn setting(name: &str, default: u64) -> u64 {
     (std::env::var(name).ok())
         .and_then(|n| n.parse().ok())
         .unwrap_or(default)
+}
+
+/// Множители из `BOTS_TIMES` («1.5,2,3»), с точностью до десятой.
+fn multipliers() -> Vec<Times> {
+    let Ok(list) = std::env::var("BOTS_TIMES") else {
+        return vec![HALF, TWICE];
+    };
+    let tenths = (list.split(',')).map(|n| n.trim().parse::<f64>().expect("множитель") * 10.0);
+    (tenths.map(|n| n.round() as i32))
+        .map(|n| match n {
+            5 => HALF,
+            _ if n % 10 == 0 => (n / 10, 1),
+            _ => (n, 10),
+        })
+        .collect()
 }
 
 /// Среднее по партиям и разброс: от наименьшего до наибольшего.
@@ -259,9 +317,10 @@ fn show(n: f64) -> String {
 fn bot_report() {
     let (days, seeds) = (setting("BOTS_DAYS", 20), setting("BOTS_SEEDS", 3));
     let only = std::env::var("BOTS_ONLY").unwrap_or_default();
+    let times = multipliers();
     let mut variants: Vec<Option<(&Knob, Times)>> = vec![None];
     for knob in KNOBS.iter().filter(|k| k.label.contains(&only)) {
-        variants.extend([Some((knob, HALF)), Some((knob, TWICE))]);
+        variants.extend(times.iter().map(|&t| Some((knob, t))));
     }
     let mut runs = Vec::new();
     for (v, _) in variants.iter().enumerate() {
@@ -289,9 +348,8 @@ fn bot_report() {
     done.sort_by_key(|d| d.0);
 
     let name = |v: usize| match variants[v] {
-        None => ("как в игре", "1"),
-        Some((knob, HALF)) => (knob.label, "0.5"),
-        Some((knob, _)) => (knob.label, "2"),
+        None => ("как в игре", 1.0),
+        Some((knob, (up, down))) => (knob.label, f64::from(up) / f64::from(down)),
     };
     let of = |v: usize, style: Style| -> Vec<Score> {
         (runs.iter().zip(&done))
