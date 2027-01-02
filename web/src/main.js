@@ -210,6 +210,13 @@ import {
   resetWiki,
   wikiOpen,
 } from "./windows/wiki.js";
+import { DESIGN, takeProbe } from "./design/record.js";
+import {
+  closeDesignWindow,
+  designOpen,
+  initDesign,
+  openDesignWindow,
+} from "./design/window.js";
 import { initHqCam } from "./hq/cam.js";
 import { initHqClicks } from "./hq/clicks.js";
 import { initHqMap } from "./hq/map.js";
@@ -255,6 +262,7 @@ initCatPanel();
 initWorkPanel();
 initRaidPanel();
 initDossier();
+initDesign();
 await initStage();
 
 // Справочник грузится один раз за страницу и **не блокирует старт** (§12.204):
@@ -271,6 +279,7 @@ loadWiki();
 let menuShown = false;
 
 startWorker();
+if (DESIGN) worker.postMessage({ type: "record" });
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === "ready") {
@@ -395,6 +404,8 @@ worker.onmessage = (e) => {
     notePrologue(m.snap);
     renderSnapshot(m.snap);
     setSoundQuiet(false);
+  } else if (m.type === "probe") {
+    takeProbe(m);
   } else if (m.type === "settling") {
     showSettling(m.share);
   } else if (m.type === "saved") {
@@ -611,6 +622,12 @@ WINDOWS.push(
     },
   ],
   ["wiki", () => wikiOpen, () => closeWikiWindow(), () => openWikiDoor],
+  [
+    "design",
+    () => designOpen,
+    () => closeDesignWindow(),
+    () => openDesignWindow,
+  ],
   ["settings", () => setWinOpen, () => closeSetWindow(), () => openSetWindow],
 );
 initStock();

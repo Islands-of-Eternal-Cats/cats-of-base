@@ -45,6 +45,7 @@ mod pack;
 mod panel;
 mod paths;
 mod places;
+mod probe;
 mod prologue;
 mod record;
 mod refusals;

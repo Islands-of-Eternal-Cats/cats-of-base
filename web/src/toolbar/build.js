@@ -1,5 +1,11 @@
 // Сборка тулбара и дверей: один раз на мир.
 
+import {
+  closeDesignWindow,
+  designOpen,
+  openDesignWindow,
+} from "../design/window.js";
+import { DESIGN } from "../design/record.js";
 import { TILE_GLYPHS, tileGlyphKey } from "../glyphs.js";
 import { autoTidy, meta, openSection } from "../state.js";
 import { worker } from "../command.js";
@@ -86,6 +92,9 @@ export let filesDoor = null;
 export let wikiDoor = null;
 
 export let setDoor = null;
+
+// «Метрики» (§12.704): есть только у геймдизайнера.
+export let designDoor = null;
 
 export const tileButtons = []; // кнопки палитры, закрытые технологией (§12.27)
 
@@ -450,6 +459,13 @@ function buildPlainDoors() {
     folds(() => (setWinOpen ? closeSetWindow() : openSetWindow())),
   );
   setDoor.classList.add("door-end");
+  if (DESIGN) {
+    designDoor = mkTool(
+      doorHtml("design", "Метрики"),
+      folds(() => (designOpen ? closeDesignWindow() : openDesignWindow())),
+    );
+    liveTitle(designDoor, "Графики партии: коты, запасы, деньги, темп");
+  }
   liveTitle(
     setDoor,
     "Звук, свет и партия: сохранить, загрузить, начать заново",

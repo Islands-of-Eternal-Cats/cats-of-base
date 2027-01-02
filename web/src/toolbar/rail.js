@@ -8,6 +8,7 @@ import { closeAllWindows, topWindow } from "../windows/manager.js";
 import {
   buildDoor,
   buyDoor,
+  designDoor,
   filesDoor,
   hireDoor,
   ordersDoor,
@@ -57,6 +58,7 @@ export function buildScreenBar() {
     ["buy", buyDoor],
     ["dossier", filesDoor],
     ["wiki", wikiDoor],
+    ["design", designDoor],
     ["settings", setDoor],
   ]
     .filter(([, door]) => door)

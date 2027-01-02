@@ -48,6 +48,7 @@ mod gear;
 mod init;
 mod orders;
 mod party;
+mod probe;
 mod raids;
 mod relay;
 mod repeat;
