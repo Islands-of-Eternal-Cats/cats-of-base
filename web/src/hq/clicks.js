@@ -472,6 +472,10 @@ function initLaunch() {
   );
 }
 
+// У разведки заказа нет, и команда у неё своя (§12.675).
+const dutyCommand = (def) =>
+  def === SCOUT ? { type: "setScout" } : { type: "setDuty", mission: def };
+
 // Приказы отряду снаружи, «Дойти сюда» и автовылазка.
 function initField() {
   // Полевой отряд (§12.498): приказ «выполнить» из карточки заказа и «Домой»
@@ -522,14 +526,14 @@ function initField() {
     setPickedHex(null);
     renderRaidWindow();
   });
-  // Обязанности группы (§12.673): «↻» карточки поручает заказ выбранной группе,
+  // Обязанности группы (§12.673): «↻» карточки поручает заказ или разведку выбранной группе,
   // «↻» группы раскрывает весь список, × снимает всё.
   onPanelClick(raidWinEl, ".raid-auto", (b) => {
     if (b.classList.contains("off")) return;
     const at = { x: Number(b.dataset.x), y: Number(b.dataset.y) };
     if (b.dataset.off) sendAction({ type: "dropDuties", ...at });
     else {
-      sendAction({ type: "setDuty", mission: Number(b.dataset.def), ...at, on: true });
+      sendAction({ ...dutyCommand(Number(b.dataset.def)), ...at, on: true });
       dropPicks();
     }
     renderRaidWindow();
@@ -551,9 +555,8 @@ function initField() {
   );
   onPanelClick(raidWinEl, ".duty-pick", (b) => {
     if (b.classList.contains("off")) return;
-    const def = Number(b.dataset.def);
     sendAction({
-      ...(def === SCOUT ? { type: "setScout" } : { type: "setDuty", mission: def }),
+      ...dutyCommand(Number(b.dataset.def)),
       x: Number(b.dataset.x),
       y: Number(b.dataset.y),
       on: !b.classList.contains("on"),

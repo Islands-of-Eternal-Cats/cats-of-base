@@ -385,6 +385,12 @@ function goTitle(aim) {
   return sites[site]?.met === false ? "Дойти и разведать" : "Дойти сюда";
 }
 
+// Стоит ли на гексе «?» — то, за чем группа ездит на разведку сама.
+function isMark(aim) {
+  const { place, site } = placeAt(aim);
+  return place ? !place.known : sites[site]?.met === false;
+}
+
 // «Дойти сюда» (§12.509) — задание без дела на месте (§12.589): та же карточка,
 // что у заказа, а силы, добычи и репутации в наборе нет. Одна на отряд дома и
 // снаружи. `null` — гекс не выбран. `bare` — под карточкой заказа: те же коты
@@ -419,6 +425,10 @@ function goCard(raid, node, bare = false) {
   const why = go.why ? (GO_WHY[go.why] ?? FIELD_WHY[go.why] ?? go.why) : "";
   const home = go.home && go.field;
   const [road, back] = [go.linked_road, go.linked_back];
+  const auto =
+    raid?.field || atBase || !isMark(aim)
+      ? ""
+      : dutyButton(SCOUT, node, "будет сама ездить ко всем «?» на карте, всем составом, и стол держать за собой");
   return taskCard(
     {
       title,
@@ -451,8 +461,24 @@ function goCard(raid, node, bare = false) {
           cmd: home ? "fieldHome" : raid?.field ? "fieldGo" : "sortie",
           home: go.home ? 1 : "",
         },
-      }),
+      }) + auto,
     },
+  );
+}
+
+// «↻» рядом с «Отправить»: поручить заказ или разведку группе (§12.673, §12.703). Только
+// постоянной группе целиком: ни смеси, ни свободным котам, ни остатку группы.
+function dutyButton(i, node, does) {
+  if (
+    autoGateHint("raids") || node.loose || node.mixed || node.nearby ||
+    nearbyPick.size || !(node.crew ?? []).length
+  )
+    return "";
+  const lock = dutyLock(i);
+  return (
+    `<button class="tool raid-icon raid-auto${lock ? " off" : ""}"` +
+    ` data-key="auto${i}@${node.x},${node.y}" data-def="${i}" data-x="${node.x}" data-y="${node.y}"` +
+    ` data-tip="${lock || `Поручить группе: ${does}. Добавить другие дела — ↻ у группы`}">↻</button>`
   );
 }
 
@@ -1247,18 +1273,10 @@ function raidCard(i, node) {
           cls,
           data: { key: `go${i}@${ax},${ay}`, def: i, site: aim, x: ax, y: ay },
         });
-  // Обязанность (§12.673) — только постоянной группе целиком: ни смеси, ни
-  // свободным котам, ни остатку группы.
   const auto =
-    fm || autoGateHint("raids") || !raids[i]?.duty || node.loose || node.mixed || node.nearby ||
-    nearbyPick.size || !(node.crew ?? []).length
+    fm || !raids[i]?.duty
       ? ""
-      : `<button class="tool raid-icon raid-auto${dutyLock(i) ? " off" : ""}"` +
-        ` data-key="auto${i}@${ax},${ay}" data-def="${i}" data-x="${ax}" data-y="${ay}"` +
-        ` data-tip="${
-          dutyLock(i) ||
-          `Поручить группе: будет ездить сюда сама, всем составом${nearBase(def) ? "" : ", и стол держать за собой"}. Добавить другие дела — ↻ у группы`
-        }">↻</button>`;
+      : dutyButton(i, node, `будет ездить сюда сама, всем составом${nearBase(def) ? "" : ", и стол держать за собой"}`);
   return taskCard(
     {
       i,
