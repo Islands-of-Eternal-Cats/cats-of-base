@@ -47,6 +47,7 @@ pub(super) fn state_dto(world: &World) -> StateDto {
     StateDto {
         tick: world.resource::<SimTime>().tick,
         auto_tidy: world.resource::<AutoTidy>().0,
+        tidy_turn: world.resource::<TidyTurn>().0,
         auto_rest: world.resource::<AutoRest>().0,
         stocking: world.resource::<Stocking>().0.clone(),
         auto_raids: world.resource::<AutoRaids>().0.clone(),
@@ -145,6 +146,7 @@ pub(super) fn restore_state(world: &mut World, file: &SaveFile) {
 fn restore_choices(world: &mut World, s: &StateDto) {
     world.resource_mut::<SimTime>().tick = s.tick;
     world.resource_mut::<AutoTidy>().0 = s.auto_tidy;
+    world.resource_mut::<TidyTurn>().0 = s.tidy_turn;
     world.resource_mut::<AutoRest>().0 = s.auto_rest;
     world.resource_mut::<Stocking>().0 = s.stocking.clone();
     world.resource_mut::<AutoRaids>().0 = s.auto_raids.clone();

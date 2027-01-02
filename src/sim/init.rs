@@ -234,6 +234,7 @@ fn insert_state(world: &mut World, rs: &Ruleset) {
     world.insert_resource(Money::default());
     world.insert_resource(Fame::default());
     world.insert_resource(AutoTidy(true));
+    world.insert_resource(TidyTurn::default());
     world.insert_resource(AutoRest(true));
     // Порогов автопроизводства в новой партии нет ни одного: правило — это
     // решение игрока, а не стартовая настройка (§12.65).

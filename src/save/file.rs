@@ -58,6 +58,9 @@ pub(crate) struct MapDto {
 pub(crate) struct StateDto {
     pub(crate) tick: u64,
     pub(crate) auto_tidy: bool,
+    /// Чья очередь в уборке (§12.715). Необязательное: старый снимок начнёт её сначала.
+    #[serde(default)]
+    pub(crate) tidy_turn: usize,
     pub(crate) auto_rest: bool,
     /// Пороги автопроизводства по индексу рецепта (§12.65).
     #[serde(default)]

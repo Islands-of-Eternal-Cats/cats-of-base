@@ -26,6 +26,49 @@ fn loose_scrap_is_carried_to_storage() {
     assert_eq!(sim.carrying_of("a"), 0, "и не в лапах");
 }
 
+/// Из смешанной клетки виды носят по очереди (§12.715): добыча вся падает у шлюза, и
+/// лом, который там досыпают, не держит остальное на полу вечно.
+#[test]
+fn a_mixed_heap_is_carried_in_turns() {
+    let mut sim = sim_from(&CORRIDOR);
+    sim.set_capacity(1, 1000);
+    sim.force_tile(7, 1, 1);
+    sim.put_scrap(2, 1, 40);
+    sim.put_item(2, 1, 1, 40);
+    sim.put_item(2, 1, 2, 40);
+    sim.set_carry("a", 4);
+
+    let mut trips = Vec::new();
+    let mut before = [0; 3];
+    for _ in 0..1000 {
+        sim.tick_n(1);
+        for (item, was) in before.iter_mut().enumerate() {
+            let now = sim.item_at(7, 1, item);
+            if now > *was {
+                trips.push(item);
+                *was = now;
+            }
+        }
+    }
+    assert_eq!(trips[..6], [0, 1, 2, 0, 1, 2], "вид за видом, по кругу");
+}
+
+/// Ближняя куча по-прежнему раньше дальней: очередь — только внутри клетки.
+#[test]
+fn turns_never_outrank_distance() {
+    let mut sim = sim_from(&CORRIDOR);
+    sim.set_capacity(1, 1000);
+    sim.force_tile(7, 1, 1);
+    sim.put_item(2, 1, 1, 4);
+    sim.put_scrap(5, 1, 4);
+
+    let first = (0..200).find_map(|_| {
+        sim.tick_n(1);
+        (sim.carrying_of("a") > 0).then(|| (sim.item_at(2, 1, 1), sim.scrap_at(5, 1)))
+    });
+    assert_eq!(first, Some((0, 4)), "взял ближнюю");
+}
+
 /// Лом, который уже лежит на складе, коты не трогают: иначе доставленное
 /// становилось бы задачей на самого себя и ездило по кругу.
 #[test]

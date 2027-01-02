@@ -156,6 +156,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     world.insert_resource(SimTime { tick: 0 });
     world.insert_resource(TileRules(vec![TileRule::default()]));
     world.insert_resource(AutoTidy(true));
+    world.insert_resource(TidyTurn::default());
     world.insert_resource(AutoRest(true));
     world.insert_resource(Trace::default());
     world.insert_resource(SkillRules::default());
