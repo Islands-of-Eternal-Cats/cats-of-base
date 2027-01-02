@@ -1,4 +1,4 @@
-//! Ползунки геймдизайнера (§12.705): правка на ходу действует сразу и целиком.
+//! Ползунки геймдизайнера (§12.705, §12.706): правка на ходу действует сразу и целиком.
 
 use super::{BUILD_TICKS, sim_from};
 use crate::components::*;
@@ -14,13 +14,13 @@ fn knob(sim: &Sim, name: &str) -> i32 {
     (sim.tuning().iter().find(|k| k.0 == name)).expect(name).1
 }
 
-/// Каждое поле обоих разделов — ползунок, и двигает он именно его.
+/// Каждое поле разделов — ползунок, и двигает он именно его.
 #[test]
-fn every_number_of_both_sections_is_a_knob() {
+fn every_number_of_the_sections_is_a_knob() {
     let yaml: serde_yaml::Value = serde_yaml::from_str(CORE).expect("yaml");
     let mut sim = Sim::new(CORE).expect("рулсет");
     let mut want = Vec::new();
-    for section in ["pace", "food"] {
+    for section in ["pace", "food", "energy", "health"] {
         for (key, n) in yaml[section].as_mapping().expect(section) {
             let n = n.as_i64().expect("число") as i32;
             want.push((format!("{section}.{}", key.as_str().expect("имя")), n));
@@ -49,6 +49,14 @@ fn a_bad_edit_changes_nothing() {
         set("food.drain", 0),
         set("food.max", i32::MAX),
         set("food.taste", 1),
+        set("energy.tired", 36000),
+        set("energy.critical", 9000),
+        set("energy.floor_wake", 3000),
+        set("energy.walk", 11),
+        set("energy.idle", 7),
+        set("energy.drain", 1001),
+        set("health.hurt", 36000),
+        set("health.mend", 0),
     ] {
         let err = sim.retune(&[set("pace.work", 20), bad.clone()]);
         assert!(err.is_err(), "{bad:?}");
@@ -100,6 +108,50 @@ fn a_longer_food_scale_keeps_the_share() {
     assert_eq!(sim.fed_of("a"), 1600);
     sim.retune(&[set("food.max", 500)]).expect("годно");
     assert_eq!(sim.fed_of("a"), 400);
+}
+
+/// Бодрость и здоровье растягиваются так же, а соседняя шкала стоит на месте.
+#[test]
+fn longer_energy_and_health_keep_the_share() {
+    let mut sim = sim_from(&["####", "#a.#", "####"]);
+    sim.set_needs(1000, 300, 1);
+    sim.set_health_rules(1000, 500, 1);
+    sim.set_energy("a", 800);
+    sim.set_health("a", 900);
+    sim.world.resource_mut::<NeedRules>().drain = 1;
+    sim.retune(&[set("energy.max", 2000)]).expect("годно");
+    assert_eq!((sim.energy_of("a"), sim.health_of("a")), (1600, 900));
+    sim.retune(&[set("health.max", 3000)]).expect("годно");
+    assert_eq!((sim.energy_of("a"), sim.health_of("a")), (1600, 2700));
+}
+
+/// Подняли порог раны выше здоровья кота — он выбывает сразу, опустили — работает.
+#[test]
+fn the_wound_threshold_acts_at_once() {
+    let mut sim = sim_from(&["####", "#a.#", "####"]);
+    sim.set_health_rules(1000, 300, 1);
+    sim.set_health("a", 600);
+    sim.tick_n(2);
+    assert_eq!(sim.probe_row().cats.rest, 0);
+    sim.retune(&[set("health.hurt", 700)]).expect("годно");
+    sim.tick_n(2);
+    assert_eq!(sim.probe_row().cats.rest, 1);
+}
+
+/// Занятие аддона рассчитано на свою шкалу: короче его порогов она не станет, а до раны
+/// оно кота не доведёт и при новом пороге.
+#[test]
+fn an_action_keeps_its_thresholds() {
+    let addon = include_str!("../../assets/addons/meditation/addon.yaml");
+    let yaml = Sim::with_addons(CORE, vec!["meditation".into()], vec![addon.into()]);
+    let mut sim = Sim::new(&yaml.unwrap_or_else(|_| panic!("аддон"))).expect("рулсет");
+    let before = sim.tuning();
+    for bad in [set("energy.max", 30000), set("health.hurt", 26000)] {
+        assert!(sim.retune(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
+        assert_eq!(sim.tuning(), before);
+    }
+    sim.retune(&[set("energy.max", 40000), set("health.hurt", 25000)])
+        .expect("влезает");
 }
 
 /// Где голода нет, его на ходу не включить: сытости у котов не заведено.

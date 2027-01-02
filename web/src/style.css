@@ -4320,6 +4320,9 @@ body.rail-wide #screenbar .door-label {
   gap: 10px 20px;
   margin-top: 10px;
 }
+.dz-knob-grid[hidden] {
+  display: none;
+}
 .dz-knob {
   display: grid;
   grid-template-columns: 1fr 62px;

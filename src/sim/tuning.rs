@@ -1,4 +1,4 @@
-//! Ползунки геймдизайнера (§12.705): числа `pace:` и `food:` на ходу партии.
+//! Ползунки геймдизайнера (§12.705, §12.706): числа темпа и шкал кота на ходу партии.
 //!
 //! Правила мир не сохраняет, и поправленные тоже: загруженная партия идёт по рулсету, а
 //! правки возвращает вид — он помнит их в записи партии.
@@ -8,35 +8,103 @@ use crate::components::*;
 use crate::map::BaseMap;
 use wasm_bindgen::prelude::*;
 
-/// Больше этого ползунок не берёт: дальше сумма за партию не влезла бы в `i32`.
-const KNOB_MAX: i32 = 1_000_000;
+/// Потолок уровня и потолок скорости за тик: дальше сумма за вылазку не влезла бы в `i32`.
+const LEVEL: i32 = 1_000_000;
+const RATE: i32 = 1_000;
 
-/// Число под ползунком. Шаг и потолок завала в правилах — байты.
+/// Правила, которые правят ползунками.
+#[derive(Clone)]
+struct Tuned {
+    pace: PaceRules,
+    food: FoodRules,
+    needs: NeedRules,
+    health: HealthRules,
+}
+
+/// Число под ползунком и его потолок. Шаг и потолок завала в правилах — байты.
 enum Knob<'a> {
-    Int(&'a mut i32),
+    Int(&'a mut i32, i32),
     Byte(&'a mut u8),
 }
 
-/// Все ползунки: имя «раздел.поле», как в `core.yaml`, и само число. Список один на
-/// чтение, правку и замер.
-fn knobs<'a>(pace: &'a mut PaceRules, food: &'a mut FoodRules) -> [(&'static str, Knob<'a>); 14] {
-    use Knob::{Byte, Int};
-    [
-        ("pace.build", Int(&mut pace.build)),
-        ("pace.work", Int(&mut pace.work)),
-        ("pace.treat", Int(&mut pace.treat)),
-        ("pace.xp", Int(&mut pace.xp)),
-        ("pace.step", Byte(&mut pace.step)),
-        ("pace.clutter", Int(&mut pace.clutter)),
-        ("pace.clutter_max", Byte(&mut pace.clutter_max)),
-        ("pace.radio", Int(&mut pace.radio)),
-        ("pace.pick_from", Int(&mut pace.pick_from)),
-        ("pace.pick_until", Int(&mut pace.pick_until)),
-        ("food.max", Int(&mut food.max)),
-        ("food.drain", Int(&mut food.drain)),
-        ("food.hungry", Int(&mut food.hungry)),
-        ("food.starve", Int(&mut food.starve)),
-    ]
+impl Tuned {
+    fn of(world: &bevy_ecs::prelude::World) -> Tuned {
+        Tuned {
+            pace: world.resource::<PaceRules>().clone(),
+            food: world.resource::<FoodRules>().clone(),
+            needs: world.resource::<NeedRules>().clone(),
+            health: world.resource::<HealthRules>().clone(),
+        }
+    }
+
+    /// Все ползунки: имя «раздел.поле», как в `core.yaml`, и само число. Список один на
+    /// чтение, правку и замер. ⚠️ Новые — только в конец: прежние записи партий помнят
+    /// числа по порядку.
+    fn knobs(&mut self) -> [(&'static str, Knob<'_>); 26] {
+        use Knob::{Byte, Int};
+        let Tuned {
+            pace,
+            food,
+            needs,
+            health,
+        } = self;
+        [
+            ("pace.build", Int(&mut pace.build, LEVEL)),
+            ("pace.work", Int(&mut pace.work, LEVEL)),
+            ("pace.treat", Int(&mut pace.treat, RATE)),
+            ("pace.xp", Int(&mut pace.xp, RATE)),
+            ("pace.step", Byte(&mut pace.step)),
+            ("pace.clutter", Int(&mut pace.clutter, LEVEL)),
+            ("pace.clutter_max", Byte(&mut pace.clutter_max)),
+            ("pace.radio", Int(&mut pace.radio, RATE)),
+            ("pace.pick_from", Int(&mut pace.pick_from, RATE)),
+            ("pace.pick_until", Int(&mut pace.pick_until, RATE)),
+            ("food.max", Int(&mut food.max, LEVEL)),
+            ("food.drain", Int(&mut food.drain, RATE)),
+            ("food.hungry", Int(&mut food.hungry, LEVEL)),
+            ("food.starve", Int(&mut food.starve, 100)),
+            ("energy.max", Int(&mut needs.max, LEVEL)),
+            ("energy.drain", Int(&mut needs.drain, RATE)),
+            ("energy.walk", Int(&mut needs.walk, RATE)),
+            ("energy.idle", Int(&mut needs.idle, RATE)),
+            ("energy.tired", Int(&mut needs.tired, LEVEL)),
+            ("energy.critical", Int(&mut needs.critical, LEVEL)),
+            ("energy.floor", Int(&mut needs.floor, LEVEL)),
+            ("energy.floor_wake", Int(&mut needs.floor_wake, LEVEL)),
+            ("energy.class", Int(&mut needs.class, RATE)),
+            ("health.max", Int(&mut health.max, LEVEL)),
+            ("health.hurt", Int(&mut health.hurt, LEVEL)),
+            ("health.mend", Int(&mut health.mend, LEVEL)),
+        ]
+    }
+
+    fn set(&mut self, name: &str, n: i32) -> Result<(), String> {
+        let Some((_, knob)) = self.knobs().into_iter().find(|k| k.0 == name) else {
+            return Err(format!("нет такого числа: {name}"));
+        };
+        match knob {
+            Knob::Int(_, cap) if n > cap => Err(format!("{name}: {n}, а можно не больше {cap}")),
+            Knob::Int(at, _) => {
+                *at = n;
+                Ok(())
+            }
+            Knob::Byte(at) => {
+                *at = u8::try_from(n)
+                    .map_err(|_| format!("{name}: {n}, а можно от 0 до {}", u8::MAX))?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Полная длина шкалы кота; своих шкал рулсета ползунки не трогают.
+    fn full(&self, scale: Scale) -> Option<i32> {
+        match scale {
+            Scale::Energy => Some(self.needs.max),
+            Scale::Food => Some(self.food.max),
+            Scale::Health => Some(self.health.max),
+            Scale::Meter(_) => None,
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -58,77 +126,105 @@ impl Sim {
 impl Sim {
     /// Ползунки и где они стоят.
     pub(crate) fn tuning(&self) -> Vec<(&'static str, i32)> {
-        let mut pace = self.world.resource::<PaceRules>().clone();
-        let mut food = self.world.resource::<FoodRules>().clone();
-        (knobs(&mut pace, &mut food).into_iter())
+        let mut now = Tuned::of(&self.world);
+        (now.knobs().into_iter())
             .map(|(name, knob)| match knob {
-                Knob::Int(n) => (name, *n),
+                Knob::Int(n, _) => (name, *n),
                 Knob::Byte(n) => (name, i32::from(*n)),
             })
             .collect()
     }
 
     pub(crate) fn retune(&mut self, edits: &[(String, i32)]) -> Result<(), String> {
-        let mut pace = self.world.resource::<PaceRules>().clone();
-        let mut food = self.world.resource::<FoodRules>().clone();
-        let was = food.max;
+        let was = Tuned::of(&self.world);
+        let mut new = was.clone();
         for (name, n) in edits {
-            let Some((_, knob)) = (knobs(&mut pace, &mut food).into_iter()).find(|k| k.0 == name)
-            else {
-                return Err(format!("нет такого числа: {name}"));
-            };
-            match knob {
-                Knob::Int(_) if *n > KNOB_MAX => {
-                    return Err(format!("{name}: {n}, а можно не больше {KNOB_MAX}"));
-                }
-                Knob::Int(at) => *at = *n,
-                Knob::Byte(at) => {
-                    *at = u8::try_from(*n)
-                        .map_err(|_| format!("{name}: {n}, а можно от 0 до {}", u8::MAX))?;
-                }
-            }
+            new.set(name, *n)?;
         }
-        pace.check()?;
-        // Голода в мире нет — включить его на ходу нельзя: сытости у котов не заведено.
-        if was > 0 {
-            food.check()?;
-        } else if edits.iter().any(|(name, _)| name.starts_with("food.")) {
-            return Err("голод в этом рулсете выключен".to_string());
-        }
+        // Проверяем тронутое: в схеме тестов соседний раздел бывает пуст. Выключенную
+        // механику на ходу не включить: шкалы у котов не заведено.
+        let touched = |section: &str| edits.iter().any(|(name, _)| name.starts_with(section));
+        let gauge = |section: &str, max: i32, check: Result<(), String>| match touched(section) {
+            true if max <= 0 => Err(format!("{section}max: шкала в этом рулсете выключена")),
+            true => check,
+            false => Ok(()),
+        };
+        new.pace.check()?;
+        gauge("food.", was.food.max, new.food.check())?;
+        gauge("energy.", was.needs.max, new.needs.check())?;
+        gauge("health.", was.health.max, new.health.check())?;
+        let steps = self.fit_actions(&was, &new)?;
 
         let mut map = self.world.resource_mut::<BaseMap>();
-        if map.step != pace.step {
-            map.step = pace.step;
+        if map.step != new.pace.step {
+            map.step = new.pace.step;
             map.walks.forget();
         }
-        if food.max != was {
-            self.stretch_food(was, food.max);
+        let mut actions = self.world.resource_mut::<ActionRules>();
+        for (step, (stop, max)) in actions.0.iter_mut().flat_map(|a| &mut a.steps).zip(steps) {
+            (step.stop, step.max) = (stop, max);
         }
-        self.world.insert_resource(pace);
-        self.world.insert_resource(food);
+        for drift in &mut self.world.resource_mut::<DriftRules>().0 {
+            drift.max = new.full(drift.scale).unwrap_or(drift.max);
+        }
+        self.stretch_levels(&was, &new);
+        self.world.insert_resource(new.pace);
+        self.world.insert_resource(new.food);
+        self.world.insert_resource(new.needs);
+        self.world.insert_resource(new.health);
         Ok(())
     }
 
-    /// Шкала сытости другой длины: кот остаётся сыт на ту же долю, иначе от одной правки
-    /// вся база разом проголодалась бы. Длину помнят и правила, собранные по рулсету.
-    fn stretch_food(&mut self, was: i32, max: i32) {
-        for mut fed in self.world.query::<&mut Fed>().iter_mut(&mut self.world) {
-            fed.0 = (i64::from(fed.0) * i64::from(max) / i64::from(was)) as i32;
-        }
-        let mut actions = self.world.resource_mut::<ActionRules>();
-        for step in actions.0.iter_mut().flat_map(|a| &mut a.steps) {
-            if step.scale == Scale::Food {
-                step.stop = if step.stop == was {
-                    max
-                } else {
-                    step.stop.min(max)
+    /// Пороги действий на месте (§12.640) при новых шкалах: `(stop, max)` на каждый шаг.
+    /// Не влезли или довели бы кота до раны — отказ, как при загрузке рулсета
+    /// (`Ruleset::check_actions`).
+    fn fit_actions(&self, was: &Tuned, new: &Tuned) -> Result<Vec<(i32, i32)>, String> {
+        let actions = self.world.resource::<ActionRules>();
+        (actions.0.iter().flat_map(|a| &a.steps))
+            .map(|s| {
+                let Some(max) = new.full(s.scale) else {
+                    return Ok((s.stop, s.max));
                 };
-                step.max = max;
+                // «До полной» и остаётся до полной.
+                let to_full = s.tick > 0 && Some(s.stop) == was.full(s.scale);
+                let stop = if to_full { max } else { s.stop };
+                if s.start > max || stop > max || (to_full && s.start >= max) {
+                    return Err(format!(
+                        "полная шкала {max}, а занятие кота рассчитано на {}",
+                        s.start.max(stop)
+                    ));
+                }
+                let hurts = s.scale == Scale::Health && s.tick < 0;
+                if hurts && stop + s.tick < new.health.hurt {
+                    return Err(format!(
+                        "health.hurt: {}, а занятие доводит здоровье до {stop}",
+                        new.health.hurt
+                    ));
+                }
+                Ok((stop, max))
+            })
+            .collect()
+    }
+
+    /// Шкала другой длины: кот остаётся бодр, сыт и здоров на ту же долю, иначе от одной
+    /// правки вся база разом легла бы спать или лечиться.
+    fn stretch_levels(&mut self, was: &Tuned, new: &Tuned) {
+        let stretch = |level: &mut i32, was: i32, max: i32| {
+            if was != max && was > 0 {
+                *level = (i64::from(*level) * i64::from(max) / i64::from(was)) as i32;
             }
-        }
-        for drift in &mut self.world.resource_mut::<DriftRules>().0 {
-            if drift.scale == Scale::Food {
-                drift.max = max;
+        };
+        let mut q =
+            (self.world).query::<(Option<&mut Energy>, Option<&mut Fed>, Option<&mut Health>)>();
+        for (energy, fed, health) in q.iter_mut(&mut self.world) {
+            if let Some(mut level) = energy {
+                stretch(&mut level.0, was.needs.max, new.needs.max);
+            }
+            if let Some(mut level) = fed {
+                stretch(&mut level.0, was.food.max, new.food.max);
+            }
+            if let Some(mut level) = health {
+                stretch(&mut level.0, was.health.max, new.health.max);
             }
         }
     }

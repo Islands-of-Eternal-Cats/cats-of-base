@@ -101,12 +101,12 @@ async function begin(run, fresh, knobs) {
     t.objectStore("rows").delete(span(run, tick));
     return {
       rows: rows.filter((r) => r.tick < tick),
-      // С какими числами партия дошла до этого места. Записано до ползунков или с
-      // другим их набором — возвращать нечего.
-      rules:
-        String(was?.names.rules) === String(knobs)
-          ? rows.findLast((r) => r.tick <= tick)?.rules
-          : null,
+      // С какими числами партия дошла до этого места, по именам: набор ползунков растёт.
+      rules: new Map(
+        rows
+          .findLast((r) => r.tick <= tick)
+          ?.rules?.map((n, i) => [was?.names.rules?.[i], n]),
+      ),
       started: was?.started,
     };
   });
@@ -131,8 +131,9 @@ async function begin(run, fresh, knobs) {
 }
 
 // Ядро подняло партию с числами рулсета: правки в сохранение не входят (§12.705).
-function restore(rules, fresh, knobs) {
+function restore(known, fresh, knobs) {
   const base = fresh[0].rules;
+  const rules = knobs.map((id, i) => known.get(id) ?? base[i]);
   const moved = knobs.map((_, i) => i).filter((i) => rules[i] !== base[i]);
   if (!moved.length) return;
   sendAction({

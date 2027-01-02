@@ -13,6 +13,9 @@ let rows = [];
 let note = null;
 let resetAll = null;
 let yaml = null;
+// Страницы ползунков: `{ tab, grid, title, knobs }`. Открытую помним между окнами.
+let pages = [];
+let page = 0;
 
 /// Блок ползунков. Строится на каждое открытие окна.
 export function buildKnobs() {
@@ -21,15 +24,10 @@ export function buildKnobs() {
   box.className = "dz-knobs";
   box.open = true;
   box.innerHTML = "<summary>Числа игры</summary>";
-  const grid = document.createElement("div");
-  grid.className = "dz-knob-grid";
-  for (const [title, knobs] of KNOBS) {
-    const group = document.createElement("section");
-    const head = document.createElement("h3");
-    head.textContent = title;
-    group.append(head, ...knobs.map(mkKnob));
-    grid.append(group);
-  }
+  const tabs = document.createElement("div");
+  tabs.className = "dz-filters";
+  pages = KNOBS.map(([title, groups], i) => mkPage(title, groups, i));
+  tabs.append(...pages.map((p) => p.tab));
   const foot = document.createElement("div");
   foot.className = "dz-filters";
   resetAll = mkTool("Вернуть все", () =>
@@ -37,7 +35,7 @@ export function buildKnobs() {
   );
   liveTitle(resetAll, "Поставить числа, как в рулсете");
   const copy = mkTool("Скопировать YAML", copyYaml);
-  liveTitle(copy, "Разделы pace и food целиком — вставить в core.yaml");
+  liveTitle(copy, "Тронутые разделы целиком — вставить в core.yaml");
   note = document.createElement("span");
   note.className = "dz-note";
   note.setAttribute("role", "status");
@@ -45,9 +43,38 @@ export function buildKnobs() {
   yaml = document.createElement("pre");
   yaml.className = "dz-yaml";
   yaml.hidden = true;
-  box.append(grid, foot, yaml);
+  box.append(tabs, ...pages.map((p) => p.grid), foot, yaml);
+  openPage(page);
   syncKnobs();
   return box;
+}
+
+function mkPage(title, groups, i) {
+  const from = rows.length;
+  const grid = document.createElement("div");
+  grid.className = "dz-knob-grid";
+  for (const [name, knobs] of groups) {
+    const group = document.createElement("section");
+    const head = document.createElement("h3");
+    head.textContent = name;
+    group.append(head, ...knobs.map(mkKnob));
+    grid.append(group);
+  }
+  return {
+    title,
+    grid,
+    tab: mkTool(title, () => openPage(i)),
+    knobs: rows.slice(from),
+  };
+}
+
+function openPage(i) {
+  page = i;
+  pages.forEach(({ tab, grid }, n) => {
+    grid.hidden = n !== i;
+    tab.classList.toggle("active", n === i);
+    tab.setAttribute("aria-pressed", String(n === i));
+  });
 }
 
 function mkKnob({ id, name, tip, min, max, step = 1 }) {
@@ -142,13 +169,29 @@ export function syncKnobs() {
     if (k.exact.value !== String(now)) k.exact.value = String(now);
   }
   resetAll?.classList.toggle("off", !changed);
+  // Правка на закрытой странице не должна забыться.
+  for (const { tab, title, knobs } of pages) {
+    const n = knobs.filter((k) => k.el.classList.contains("moved")).length;
+    const text = n ? `${title} · правок: ${n}` : title;
+    if (tab.textContent !== text) tab.textContent = text;
+  }
 }
 
 async function copyYaml() {
   if (!current) return;
+  const moved = new Set(
+    rows
+      .filter((k) => nowOf(k.id) !== baseOf(k.id))
+      .map((k) => k.id.split(".")[0]),
+  );
+  if (!moved.size) {
+    note.textContent = "Копировать нечего: числа как в рулсете";
+    return;
+  }
   const sections = new Map();
   for (const id of current.names.rules) {
     const [section, key] = id.split(".");
+    if (!moved.has(section)) continue;
     if (!sections.has(section)) sections.set(section, [`${section}:`]);
     sections.get(section).push(`  ${key}: ${nowOf(id)}`);
   }
