@@ -1,4 +1,5 @@
-//! Ползунки геймдизайнера (§12.705, §12.706): числа темпа и шкал кота на ходу партии.
+//! Ползунки геймдизайнера (§12.705–§12.707): числа темпа, шкал кота и мебели на ходу
+//! партии.
 //!
 //! Правила мир не сохраняет, и поправленные тоже: загруженная партия идёт по рулсету, а
 //! правки возвращает вид — он помнит их в записи партии.
@@ -19,6 +20,17 @@ struct Tuned {
     food: FoodRules,
     needs: NeedRules,
     health: HealthRules,
+    beds: Vec<Bed>,
+}
+
+/// Лежанка или койка: тайл с `rest` или `heal` и его числа.
+#[derive(Clone)]
+struct Bed {
+    tile: usize,
+    id: String,
+    rest: i32,
+    wake: i32,
+    heal: i32,
 }
 
 /// Число под ползунком и его потолок. Шаг и потолок завала в правилах — байты.
@@ -28,8 +40,20 @@ enum Knob<'a> {
 }
 
 impl Tuned {
-    fn of(world: &bevy_ecs::prelude::World) -> Tuned {
+    fn of(sim: &Sim) -> Tuned {
+        let world = &sim.world;
+        let tiles = &world.resource::<TileRules>().0;
         Tuned {
+            beds: (sim.palette.iter().zip(tiles).enumerate())
+                .filter(|(_, (_, t))| t.rest > 0 || t.heal > 0)
+                .map(|(tile, (def, t))| Bed {
+                    tile,
+                    id: def.id.clone(),
+                    rest: t.rest,
+                    wake: t.wake,
+                    heal: t.heal,
+                })
+                .collect(),
             pace: world.resource::<PaceRules>().clone(),
             food: world.resource::<FoodRules>().clone(),
             needs: world.resource::<NeedRules>().clone(),
@@ -37,18 +61,19 @@ impl Tuned {
         }
     }
 
-    /// Все ползунки: имя «раздел.поле», как в `core.yaml`, и само число. Список один на
-    /// чтение, правку и замер. ⚠️ Новые — только в конец: прежние записи партий помнят
-    /// числа по порядку.
-    fn knobs(&mut self) -> [(&'static str, Knob<'_>); 26] {
+    /// Все ползунки: имя «раздел.поле», как в `core.yaml` (у мебели — «tiles.запись.поле»),
+    /// и само число. Список один на
+    /// чтение, правку и замер.
+    fn knobs(&mut self) -> Vec<(String, Knob<'_>)> {
         use Knob::{Byte, Int};
         let Tuned {
             pace,
             food,
             needs,
             health,
+            beds,
         } = self;
-        [
+        let common = [
             ("pace.build", Int(&mut pace.build, LEVEL)),
             ("pace.work", Int(&mut pace.work, LEVEL)),
             ("pace.treat", Int(&mut pace.treat, RATE)),
@@ -75,7 +100,19 @@ impl Tuned {
             ("health.max", Int(&mut health.max, LEVEL)),
             ("health.hurt", Int(&mut health.hurt, LEVEL)),
             ("health.mend", Int(&mut health.mend, LEVEL)),
-        ]
+        ];
+        let mut out: Vec<_> = common.map(|(name, k)| (name.to_string(), k)).into();
+        for bed in beds {
+            let id = &bed.id;
+            if bed.rest > 0 {
+                out.push((format!("tiles.{id}.rest"), Int(&mut bed.rest, LEVEL)));
+                out.push((format!("tiles.{id}.wake"), Int(&mut bed.wake, LEVEL)));
+            }
+            if bed.heal > 0 {
+                out.push((format!("tiles.{id}.heal"), Int(&mut bed.heal, LEVEL)));
+            }
+        }
+        out
     }
 
     fn set(&mut self, name: &str, n: i32) -> Result<(), String> {
@@ -96,6 +133,33 @@ impl Tuned {
         }
     }
 
+    /// Мебель, с которой кот не отдохнул бы. `was` — прежняя: ноль в скорости снимает с
+    /// тайла само место, поэтому на ходу его не поставить.
+    fn check_beds(&self, was: &Tuned) -> Result<(), String> {
+        for (bed, old) in self.beds.iter().zip(&was.beds) {
+            let id = &bed.id;
+            for (key, n, before) in [("rest", bed.rest, old.rest), ("heal", bed.heal, old.heal)] {
+                if before > 0 && n < 1 {
+                    return Err(format!("tiles.{id}.{key}: {n}, а нужно не меньше 1"));
+                }
+            }
+            if bed.wake < 0 {
+                return Err(format!(
+                    "tiles.{id}.wake: {}, а нужно не меньше 0",
+                    bed.wake
+                ));
+            }
+            // Встал бы всё ещё уставшим и тут же лёг обратно.
+            if bed.wake > 0 && bed.wake <= self.needs.tired {
+                return Err(format!(
+                    "tiles.{id}.wake: {}, а должно быть выше energy.tired",
+                    bed.wake
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Полная длина шкалы кота; своих шкал рулсета ползунки не трогают.
     fn full(&self, scale: Scale) -> Option<i32> {
         match scale {
@@ -112,7 +176,7 @@ impl Sim {
     /// Имена ползунков; значения в том же порядке едут в замере (`ProbeSnap::rules`).
     pub fn knob_names(&self) -> Vec<String> {
         (self.tuning().iter())
-            .map(|(name, _)| name.to_string())
+            .map(|(name, _)| name.clone())
             .collect()
     }
 
@@ -125,8 +189,8 @@ impl Sim {
 
 impl Sim {
     /// Ползунки и где они стоят.
-    pub(crate) fn tuning(&self) -> Vec<(&'static str, i32)> {
-        let mut now = Tuned::of(&self.world);
+    pub(crate) fn tuning(&self) -> Vec<(String, i32)> {
+        let mut now = Tuned::of(self);
         (now.knobs().into_iter())
             .map(|(name, knob)| match knob {
                 Knob::Int(n, _) => (name, *n),
@@ -136,7 +200,7 @@ impl Sim {
     }
 
     pub(crate) fn retune(&mut self, edits: &[(String, i32)]) -> Result<(), String> {
-        let was = Tuned::of(&self.world);
+        let was = Tuned::of(self);
         let mut new = was.clone();
         for (name, n) in edits {
             new.set(name, *n)?;
@@ -153,6 +217,9 @@ impl Sim {
         gauge("food.", was.food.max, new.food.check())?;
         gauge("energy.", was.needs.max, new.needs.check())?;
         gauge("health.", was.health.max, new.health.check())?;
+        if touched("energy.") || touched("tiles.") {
+            new.check_beds(&was)?;
+        }
         let steps = self.fit_actions(&was, &new)?;
 
         let mut map = self.world.resource_mut::<BaseMap>();
@@ -166,6 +233,13 @@ impl Sim {
         }
         for drift in &mut self.world.resource_mut::<DriftRules>().0 {
             drift.max = new.full(drift.scale).unwrap_or(drift.max);
+        }
+        if touched("tiles.") {
+            let mut tiles = self.world.resource_mut::<TileRules>();
+            for bed in &new.beds {
+                let tile = &mut tiles.0[bed.tile];
+                (tile.rest, tile.wake, tile.heal) = (bed.rest, bed.wake, bed.heal);
+            }
         }
         self.stretch_levels(&was, &new);
         self.world.insert_resource(new.pace);

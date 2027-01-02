@@ -1,6 +1,6 @@
-//! Ползунки геймдизайнера (§12.705, §12.706): правка на ходу действует сразу и целиком.
+//! Ползунки геймдизайнера (§12.705–§12.707): правка на ходу действует сразу и целиком.
 
-use super::{BUILD_TICKS, sim_from};
+use super::{BUILD_TICKS, opened, sim_from};
 use crate::components::*;
 use crate::sim::Sim;
 
@@ -26,9 +26,30 @@ fn every_number_of_the_sections_is_a_knob() {
             want.push((format!("{section}.{}", key.as_str().expect("имя")), n));
         }
     }
+    // Мебель: у места для сна два числа, у койки — одно.
+    for tile in yaml["tiles"].as_sequence().expect("tiles") {
+        let id = tile["id"].as_str().expect("id");
+        let n = |key: &str| tile[key].as_i64().unwrap_or(0) as i32;
+        let name = |key: &str| format!("tiles.{id}.{key}");
+        if n("rest") > 0 {
+            want.push((name("rest"), n("rest")));
+            want.push((name("wake"), n("wake")));
+        }
+        if n("heal") > 0 {
+            want.push((name("heal"), n("heal")));
+        }
+    }
     assert_eq!(sim.tuning().len(), want.len());
     for (name, n) in want {
         assert_eq!(knob(&sim, &name), n, "{name}");
+        // «До полной» — ноль, и единица после него порогом не годится.
+        let n = match name.ends_with(".wake") && n == 0 {
+            true => {
+                sim.retune(&[set(&name, 30000)]).expect(&name);
+                30000
+            }
+            false => n,
+        };
         let mut before = sim.tuning();
         sim.retune(&[set(&name, n + 1)]).expect(&name);
         before.iter_mut().find(|k| k.0 == name).expect("есть").1 += 1;
@@ -57,6 +78,10 @@ fn a_bad_edit_changes_nothing() {
         set("energy.drain", 1001),
         set("health.hurt", 36000),
         set("health.mend", 0),
+        set("tiles.bed.rest", 0),
+        set("tiles.bed.wake", 9000),
+        set("tiles.ward.heal", 0),
+        set("energy.tired", 24000),
     ] {
         let err = sim.retune(&[set("pace.work", 20), bad.clone()]);
         assert!(err.is_err(), "{bad:?}");
@@ -136,6 +161,29 @@ fn the_wound_threshold_acts_at_once() {
     sim.retune(&[set("health.hurt", 700)]).expect("годно");
     sim.tick_n(2);
     assert_eq!(sim.probe_row().cats.rest, 1);
+}
+
+/// Ускорили лежанку под спящим — он досыпает быстрее, а потолок сна действует сразу.
+#[test]
+fn a_bed_changes_under_the_sleeper() {
+    let gain = |edit: Option<(String, i32)>| {
+        let mut sim = opened(Sim::new(CORE).expect("рулсет"));
+        sim.set_energy("excellent", 5000);
+        let asleep = (0..600).any(|_| {
+            sim.tick_n(1);
+            sim.is_resting("excellent") && !sim.has_path("excellent")
+        });
+        assert!(asleep, "уставший дошёл до лежанки");
+        sim.tick_n(5);
+        sim.retune(&edit.into_iter().collect::<Vec<_>>())
+            .expect("годно");
+        let from = sim.energy_of("excellent");
+        sim.tick_n(10);
+        sim.energy_of("excellent") - from
+    };
+    let slow = gain(None);
+    assert!(slow > 0);
+    assert_eq!(gain(Some(set("tiles.bed.rest", 240))), 2 * slow);
 }
 
 /// Занятие аддона рассчитано на свою шкалу: короче его порогов она не станет, а до раны

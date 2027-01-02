@@ -7,7 +7,7 @@ import { sendAction } from "../command.js";
 import { mkTool } from "../ui/dom.js";
 import { liveTitle } from "../ui/livetip.js";
 import { current } from "./record.js";
-import { inWords, KNOBS } from "./knoblist.js";
+import { inWords, pagesOf } from "./knoblist.js";
 
 let rows = [];
 let note = null;
@@ -16,17 +16,31 @@ let yaml = null;
 // Страницы ползунков: `{ tab, grid, title, knobs }`. Открытую помним между окнами.
 let pages = [];
 let page = 0;
+// Блок и набор чисел, под который он собран: у партии с аддоном мебель своя.
+let box = null;
+let built = "";
 
 /// Блок ползунков. Строится на каждое открытие окна.
 export function buildKnobs() {
-  rows = [];
-  const box = document.createElement("details");
+  box = document.createElement("details");
   box.className = "dz-knobs";
   box.open = true;
+  fill();
+  syncKnobs();
+  return box;
+}
+
+const idsNow = () => current?.names.rules ?? [];
+
+function fill() {
+  rows = [];
+  built = String(idsNow());
   box.innerHTML = "<summary>Числа игры</summary>";
   const tabs = document.createElement("div");
   tabs.className = "dz-filters";
-  pages = KNOBS.map(([title, groups], i) => mkPage(title, groups, i));
+  pages = pagesOf(idsNow()).map(([title, groups], i) =>
+    mkPage(title, groups, i),
+  );
   tabs.append(...pages.map((p) => p.tab));
   const foot = document.createElement("div");
   foot.className = "dz-filters";
@@ -35,7 +49,7 @@ export function buildKnobs() {
   );
   liveTitle(resetAll, "Поставить числа, как в рулсете");
   const copy = mkTool("Скопировать YAML", copyYaml);
-  liveTitle(copy, "Тронутые разделы целиком — вставить в core.yaml");
+  liveTitle(copy, "Тронутые разделы целиком, у мебели — её числа");
   note = document.createElement("span");
   note.className = "dz-note";
   note.setAttribute("role", "status");
@@ -44,9 +58,7 @@ export function buildKnobs() {
   yaml.className = "dz-yaml";
   yaml.hidden = true;
   box.append(tabs, ...pages.map((p) => p.grid), foot, yaml);
-  openPage(page);
-  syncKnobs();
-  return box;
+  openPage(Math.min(page, pages.length - 1));
 }
 
 function mkPage(title, groups, i) {
@@ -155,6 +167,7 @@ export function tuneFailed(message) {
 /// Расставить ползунки по последнему замеру идущей партии.
 export function syncKnobs() {
   if (!current) return;
+  if (String(idsNow()) !== built) fill();
   let changed = false;
   for (const k of rows) {
     const [now, base] = [nowOf(k.id), baseOf(k.id)];
@@ -177,28 +190,44 @@ export function syncKnobs() {
   }
 }
 
+/// Разделы с правками — целиком, ими заменяют прежние. Запись мебели длинная, и в ней
+/// правят только названные числа: эта часть — памятка, а не замена.
+function yamlOf(moved) {
+  const sections = [...new Set(moved.map((id) => id.split(".")[0]))];
+  return sections
+    .map((section) => {
+      if (section === "tiles") {
+        const beds = new Map();
+        for (const id of moved) {
+          const [head, tile, key] = id.split(".");
+          if (head !== "tiles") continue;
+          beds.set(tile, [...(beds.get(tile) ?? []), `${key}: ${nowOf(id)}`]);
+        }
+        return [
+          "# tiles: поправить в этих записях",
+          ...[...beds].map(([tile, keys]) => `#   ${tile}: ${keys.join(", ")}`),
+        ].join("\n");
+      }
+      const keys = idsNow().filter((id) => id.startsWith(`${section}.`));
+      return [
+        `${section}:`,
+        ...keys.map((id) => `  ${id.split(".")[1]}: ${nowOf(id)}`),
+      ].join("\n");
+    })
+    .join("\n\n");
+}
+
 async function copyYaml() {
   if (!current) return;
-  const moved = new Set(
-    rows
-      .filter((k) => nowOf(k.id) !== baseOf(k.id))
-      .map((k) => k.id.split(".")[0]),
-  );
-  if (!moved.size) {
+  const moved = rows.map((k) => k.id).filter((id) => nowOf(id) !== baseOf(id));
+  if (!moved.length) {
     note.textContent = "Копировать нечего: числа как в рулсете";
     return;
   }
-  const sections = new Map();
-  for (const id of current.names.rules) {
-    const [section, key] = id.split(".");
-    if (!moved.has(section)) continue;
-    if (!sections.has(section)) sections.set(section, [`${section}:`]);
-    sections.get(section).push(`  ${key}: ${nowOf(id)}`);
-  }
-  const text = [...sections.values()].map((s) => s.join("\n")).join("\n\n");
+  const text = yamlOf(moved);
   try {
     await navigator.clipboard.writeText(`${text}\n`);
-    note.textContent = "Скопировано: вставь вместо этих разделов в core.yaml";
+    note.textContent = "Скопировано: перенеси в core.yaml";
   } catch {
     // Буфер закрыт настройками браузера — отдать текстом, его выделят руками.
     note.textContent = "Браузер не дал скопировать, вот текст:";

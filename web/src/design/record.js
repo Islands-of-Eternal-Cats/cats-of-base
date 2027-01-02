@@ -98,15 +98,13 @@ async function begin(run, fresh, knobs) {
     const t = base.transaction(["runs", "rows"], "readwrite");
     const rows = await answer(t.objectStore("rows").getAll(span(run)));
     const was = await answer(t.objectStore("runs").get(run));
+    if (rename(rows, was?.names.rules ?? [], knobs))
+      for (const row of rows) t.objectStore("rows").put(row);
     t.objectStore("rows").delete(span(run, tick));
     return {
       rows: rows.filter((r) => r.tick < tick),
-      // С какими числами партия дошла до этого места, по именам: набор ползунков растёт.
-      rules: new Map(
-        rows
-          .findLast((r) => r.tick <= tick)
-          ?.rules?.map((n, i) => [was?.names.rules?.[i], n]),
-      ),
+      // С какими числами партия дошла до этого места.
+      rules: rows.findLast((r) => r.tick <= tick)?.rules,
       started: was?.started,
     };
   });
@@ -130,10 +128,20 @@ async function begin(run, fresh, knobs) {
   });
 }
 
+// Числа в строках стоят по порядку ползунков, а набор их растёт: переставить прежние
+// строки под нынешний. Чего тогда не писали, того в строке нет.
+function rename(rows, old, now) {
+  if (String(old) === String(now)) return false;
+  const from = now.map((id) => old.indexOf(id));
+  for (const row of rows)
+    if (row.rules) row.rules = from.map((i) => row.rules[i]);
+  return true;
+}
+
 // Ядро подняло партию с числами рулсета: правки в сохранение не входят (§12.705).
 function restore(known, fresh, knobs) {
   const base = fresh[0].rules;
-  const rules = knobs.map((id, i) => known.get(id) ?? base[i]);
+  const rules = knobs.map((_, i) => known[i] ?? base[i]);
   const moved = knobs.map((_, i) => i).filter((i) => rules[i] !== base[i]);
   if (!moved.length) return;
   sendAction({

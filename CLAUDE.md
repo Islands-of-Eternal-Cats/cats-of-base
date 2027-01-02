@@ -62,7 +62,7 @@ cargo fmt
 рулсет → правила — `init/rules.rs`) · `party` (сохранение, обжитая база) · `snapshot` (собирает снимок из частей `snapshot/*`; DTO — в
 `src/snapshot.rs`) · `gates` (что открыто) · `watch`
 (новости, цели, тревоги) · `stock` · `build` · `orders` · `squads` · `raids` (заявка, `launch_at`) · `forecast` (`node_snap`, `unfit_of`) ·
-`probe` (замер для графиков, §12.704: мир только читает) · `tuning` (ползунки чисел `pace`/`food`/`energy`/`health`, §12.705: новое поле раздела — в конец `knobs`) · `field` · `repeat` (обязанности групп) · `scout` (их разведка) · `chain` (следующая цель в поле) · `relay` · `cats` (`spawn_cat`, найм) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод
+`probe` (замер для графиков, §12.704: мир только читает) · `tuning` (ползунки чисел `pace`/`food`/`energy`/`health` и мебели, §12.705: новое поле раздела — в `knobs`) · `field` · `repeat` (обязанности групп) · `scout` (их разведка) · `chain` (следующая цель в поле) · `relay` · `cats` (`spawn_cat`, найм) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод
 кладут в модуль по теме. Команда игроку — `pub fn` под `#[wasm_bindgen] impl Sim`, помощник соседям — `pub(super)`.
 
 ### Вид, `web/`

@@ -1,6 +1,8 @@
 // Слова и пределы ползунков (§12.705). Имя — «раздел.поле» рулсета; предел здесь —
 // удобный ход ползунка, а что вправду годится, решает ядро.
 
+import { meta } from "../state.js";
+
 const k = (id, name, tip, min, max, step) => ({
   id,
   name,
@@ -10,7 +12,7 @@ const k = (id, name, tip, min, max, step) => ({
   step,
 });
 
-export const KNOBS = [
+const KNOBS = [
   [
     "Темп",
     [
@@ -266,9 +268,55 @@ const names = new Map(
   ),
 );
 
+// Числа мебели: имя ползунка — «tiles.запись.поле», а какие записи есть, говорит ядро.
+const BED = {
+  rest: (id) =>
+    k(
+      id,
+      "Сон за тик",
+      "Бодрости за тик сна. Не медленнее, чем на полу",
+      10,
+      1200,
+      10,
+    ),
+  wake: (id) =>
+    k(
+      id,
+      "Спят до",
+      "Дальше кот только дремлет и встаёт по первому делу. Ноль — до полной",
+      0,
+      72000,
+      1000,
+    ),
+  heal: (id) =>
+    k(
+      id,
+      "Лечение за тик",
+      "Здоровья за тик без медика. Не медленнее, чем без лазарета",
+      10,
+      600,
+      10,
+    ),
+};
+
+const tileLabel = (id) => meta?.palette.find((t) => t.id === id)?.label || id;
+
+/// Страницы ползунков этой партии: общие и мебель из её рулсета.
+export function pagesOf(ids) {
+  const beds = new Map();
+  for (const id of ids) {
+    const [section, tile, key] = id.split(".");
+    if (section !== "tiles") continue;
+    if (!beds.has(tile)) beds.set(tile, [tileLabel(tile), []]);
+    beds.get(tile)[1].push(BED[key](id));
+  }
+  return beds.size ? [...KNOBS, ["Мебель", [...beds.values()]]] : KNOBS;
+}
+
 /// Отказ ядра называет поля рулсета — заменить их словами с ползунков.
 export const inWords = (text) =>
-  text.replace(/[a-z_]+(\.[a-z_]+)?/g, (word) => {
+  text.replace(/[a-z_]\w*(\.\w+)*/g, (word) => {
+    if (word.startsWith("tiles.")) return `«${knobName(word)}»`;
     const id = [...names.keys()].find(
       (x) => x === word || x.endsWith(`.${word}`),
     );
@@ -276,4 +324,8 @@ export const inWords = (text) =>
   });
 
 /// Как число зовут на графиках. Незнакомое — именем из рулсета.
-export const knobName = (id) => names.get(id) ?? id;
+export function knobName(id) {
+  const [section, tile, key] = id.split(".");
+  if (section !== "tiles") return names.get(id) ?? id;
+  return `${tileLabel(tile)}: ${BED[key](id).name.toLowerCase()}`;
+}
