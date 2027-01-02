@@ -91,12 +91,12 @@ import {
   cardWarn,
   costFacts,
   crewRows,
-  forceFact,
+  hardFact,
   pipsRow,
   verdictHtml,
 } from "../ui/card.js";
 import { ruleButtons } from "./roster.js";
-import { amountChips, costChips, factionGlyph, itemGlyph, statGlyph } from "../ui/glyph.js";
+import { amountChips, costChips, factionGlyph, itemGlyph } from "../ui/glyph.js";
 import { newlyOpen } from "../news.js";
 import { orderChildren, setHtml } from "../ui/dom.js";
 import { tripPicked } from "./aim.js";
@@ -947,7 +947,7 @@ function taskCard(t, rest) {
       // Ради этих чисел меняют состав — они сразу под ним (§12.657).
       ...(lies ? haulFacts(t, lies) : []),
       ...(packs ? packFacts(t) : []),
-      def && strengthFact(t),
+      def && difficultyFact(t),
       t.work > 0 && [
         t.begun ? "Осталось" : "Работа",
         hoursText(t.work),
@@ -1146,14 +1146,17 @@ const stayFact = (stay) =>
       ? ["Простоят", hoursText(stay), [], "Потом повернут домой сами"]
       : null;
 
-function strengthFact({ def, spot, blank, force, danger, base, guide, forceTip }) {
-  const row = blank
-    ? [`${statGlyph("force")}Сила`, `нужно ${danger}`]
-    : forceFact(force, danger, base, guide);
+function difficultyFact(t) {
+  const row = hardFact(t);
   // У очага сложность — от ступени гекса (§12.495).
-  const cell = targetId(def, "place") ? null : cellOf(spot);
-  if (cell) row[3] = `${blightWord(cell.blight, cell.root ? "root" : "edge")}, ступень ${cell.stage}`;
-  if (forceTip) row[3] = [row[3], forceTip];
+  const cell = targetId(t.def, "place") ? null : cellOf(t.spot);
+  if (cell) {
+    row[3] = [
+      ...row[3].slice(0, 1),
+      `${blightWord(cell.blight, cell.root ? "root" : "edge")}, ступень ${cell.stage}`,
+    ];
+  }
+  if (t.forceTip) row[3].push(t.forceTip);
   return row;
 }
 
@@ -1273,7 +1276,7 @@ function raidCard(i, node) {
       guide: live ? fm.guide : g.guide,
       forceTip:
         !blank && !live && !hit && next !== force
-          ? `Наденут приписанное — станет ${next}`
+          ? `Наденут приписанное — сила станет ${next}`
           : "",
       work: workSpan,
       workNotes,
