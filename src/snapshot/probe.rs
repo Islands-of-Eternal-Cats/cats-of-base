@@ -32,6 +32,8 @@ pub(crate) struct ProbeSnap {
     pub(crate) raids: Vec<u32>,
     /// Отрядов снаружи.
     pub(crate) trips: u32,
+    /// Числа баланса, с которыми партия шла в этот миг, — по `Sim::knob_names` (§12.705).
+    pub(crate) rules: Vec<i32>,
 }
 
 /// Сколько котов чем занято. В сумме — все коты партии, пленные тоже (`away`).

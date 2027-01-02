@@ -49,7 +49,12 @@ let sinceProbe = 0;
 /// Отослать замер. `start` — мир сменился; `rows` — снятое до его объявления.
 function sendProbe(start = false, rows = []) {
   sinceProbe = 0;
-  postMessage({ type: "probe", start, rows: [...rows, sim.probe()] });
+  postMessage({
+    type: "probe",
+    start,
+    rows: [...rows, sim.probe()],
+    knobs: start ? sim.knob_names() : null,
+  });
 }
 
 let sim = null;
@@ -548,6 +553,15 @@ onmessage = (e) => {
     announce(ids, rows);
   } else if (m.type === "record") {
     recording = true;
+  } else if (m.type === "tune") {
+    // Ползунки геймдизайнера (§12.705). Замер сразу: на паузе тиков нет, а окно ждёт
+    // ответа, и на графике правка стоит в свой тик.
+    try {
+      sim.tune(m.names, new Int32Array(m.values));
+      sendProbe();
+    } catch (err) {
+      postMessage({ type: "tuneFailed", message: String(err?.message || err) });
+    }
   } else if (m.type === "trace" && sim) {
     postMessage({ type: "traced", text: sim.trace() });
   }

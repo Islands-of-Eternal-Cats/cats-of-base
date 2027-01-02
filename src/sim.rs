@@ -59,6 +59,7 @@ mod squads;
 mod stock;
 mod study;
 mod trade;
+mod tuning;
 mod watch;
 
 #[cfg(test)]

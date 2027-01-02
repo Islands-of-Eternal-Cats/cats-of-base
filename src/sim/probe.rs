@@ -60,6 +60,7 @@ impl Sim {
                 .collect(),
             raids: world.resource::<RaidTally>().0.clone(),
             trips,
+            rules: self.tuning().into_iter().map(|(_, n)| n).collect(),
         }
     }
 

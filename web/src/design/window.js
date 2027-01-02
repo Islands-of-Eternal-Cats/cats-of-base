@@ -10,6 +10,7 @@ import { mkWindow } from "../ui/window.js";
 import { hideLiveTip } from "../ui/livetip.js";
 import { closeOtherWindows } from "../windows/manager.js";
 import { INK, lines, shares, squeeze, strip, tickAt, xOf } from "./charts.js";
+import { buildKnobs, syncKnobs } from "./knobs.js";
 import {
   csvOf,
   current,
@@ -31,11 +32,12 @@ const BUSY = [
 ].map(([key, name], i) => ({ name, color: INK[i], get: (r) => r.cats[key] }));
 
 const LANES = [
+  { kind: "tune", name: "Правки" },
   { kind: "topic", name: "Темы" },
   { kind: "goal", name: "Цели" },
   { kind: "raid", name: "Заказы" },
 ];
-const KIND = { topic: "тема", goal: "цель", raid: "заказ" };
+const KIND = { tune: "правка", topic: "тема", goal: "цель", raid: "заказ" };
 
 const SPANS = [
   [0, "Вся партия"],
@@ -57,6 +59,7 @@ const levels = (key) => [
 let el = null;
 let body = null;
 let runPick = null;
+let knobs = null;
 let tip = null;
 // Какая партия на экране; пусто — идущая.
 let run = null;
@@ -72,6 +75,7 @@ export function initDesign() {
   el = document.getElementById("designwin");
   watchRows(() => {
     if (!designOpen) return;
+    syncKnobs();
     if (run === null || run === current.run) show();
   });
   window.addEventListener("resize", () => designOpen && data && draw());
@@ -95,6 +99,8 @@ export function openDesignWindow() {
   const win = mkWindow(el, "Метрики", closeDesignWindow);
   win.list.classList.add("dz");
   win.list.append(buildFilters());
+  knobs = buildKnobs();
+  win.list.append(knobs);
   body = document.createElement("div");
   win.list.append(body);
   body.addEventListener("mousemove", hover);
@@ -167,6 +173,8 @@ async function show() {
   const got = run === null ? current : await readRun(run);
   if (mine !== asked || !designOpen) return;
   data = got;
+  // Прошедшую партию не поправить.
+  knobs.hidden = !current || run !== null;
   draw();
 }
 
@@ -267,8 +275,10 @@ function draw() {
     body.innerHTML = layoutOf(items);
   }
   const events = eventsOf(data).filter((e) => e.tick >= since);
-  setHtml(body.querySelector(".dz-tiles"), tilesOf(rows, events));
-  setHtml(body.querySelector(".dz-table"), tableOf(rows, events));
+  // Правка — дело геймдизайнера, а не событие игры: паузу она не прерывает.
+  const played = events.filter((e) => e.kind !== "tune");
+  setHtml(body.querySelector(".dz-tiles"), tilesOf(rows, played));
+  setHtml(body.querySelector(".dz-table"), tableOf(rows, played));
   // Сперва все ширины, потом вся запись: вперемешку браузер считал бы раскладку
   // заново на каждый график.
   const hosts = [...body.querySelectorAll(".dz-plot")];
@@ -283,10 +293,11 @@ function plotOf(host, width, rows, events) {
   const big = key === "busy" || key === "money";
   const box = {
     width,
-    height: big ? 200 : key === "events" ? 110 : 110,
+    height: big ? 200 : key === "events" ? 130 : 110,
     from: rows[0].tick,
     to: rows.at(-1).tick,
     day: data.names.day,
+    marks: events.filter((e) => e.kind === "tune").map((e) => e.tick),
   };
   if (key === "events")
     return { host, box, events, svg: strip(box, events, title, LANES) };

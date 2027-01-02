@@ -1,0 +1,112 @@
+//! Ползунки геймдизайнера (§12.705): правка на ходу действует сразу и целиком.
+
+use super::{BUILD_TICKS, sim_from};
+use crate::components::*;
+use crate::sim::Sim;
+
+const CORE: &str = include_str!("../../assets/rulesets/core.yaml");
+
+fn set(name: &str, n: i32) -> (String, i32) {
+    (name.to_string(), n)
+}
+
+fn knob(sim: &Sim, name: &str) -> i32 {
+    (sim.tuning().iter().find(|k| k.0 == name)).expect(name).1
+}
+
+/// Каждое поле обоих разделов — ползунок, и двигает он именно его.
+#[test]
+fn every_number_of_both_sections_is_a_knob() {
+    let yaml: serde_yaml::Value = serde_yaml::from_str(CORE).expect("yaml");
+    let mut sim = Sim::new(CORE).expect("рулсет");
+    let mut want = Vec::new();
+    for section in ["pace", "food"] {
+        for (key, n) in yaml[section].as_mapping().expect(section) {
+            let n = n.as_i64().expect("число") as i32;
+            want.push((format!("{section}.{}", key.as_str().expect("имя")), n));
+        }
+    }
+    assert_eq!(sim.tuning().len(), want.len());
+    for (name, n) in want {
+        assert_eq!(knob(&sim, &name), n, "{name}");
+        let mut before = sim.tuning();
+        sim.retune(&[set(&name, n + 1)]).expect(&name);
+        before.iter_mut().find(|k| k.0 == name).expect("есть").1 += 1;
+        assert_eq!(sim.tuning(), before, "{name}: сдвинулось только оно");
+    }
+}
+
+/// Негодная правка не берётся вся: соседнее годное число остаётся прежним.
+#[test]
+fn a_bad_edit_changes_nothing() {
+    let mut sim = Sim::new(CORE).expect("рулсет");
+    let before = sim.tuning();
+    for bad in [
+        set("pace.build", 0),
+        set("pace.step", 256),
+        set("pace.pick_until", 75),
+        set("food.max", 24000),
+        set("food.drain", 0),
+        set("food.max", i32::MAX),
+        set("food.taste", 1),
+    ] {
+        let err = sim.retune(&[set("pace.work", 20), bad.clone()]);
+        assert!(err.is_err(), "{bad:?}");
+        assert_eq!(sim.tuning(), before, "{bad:?}");
+    }
+    // А пара, годная только вместе, проходит.
+    sim.retune(&[set("pace.pick_until", 80), set("pace.pick_from", 90)])
+        .expect("вместе годны");
+}
+
+/// Ускорили работу посреди стройки — тайл встаёт раньше.
+#[test]
+fn work_speeds_up_in_the_middle_of_a_job() {
+    let mut sim = sim_from(&["####", "#a.#", "####"]);
+    assert!(sim.add_blueprint(1, 2, 0));
+    sim.tick_n(BUILD_TICKS / 4);
+    sim.retune(&[set("pace.work", 1000)]).expect("годно");
+    sim.tick_n(2);
+    assert_eq!(sim.tile(1, 2), 0);
+}
+
+/// Длину шага берут и ходьба, и посчитанные до правки обходы.
+#[test]
+fn a_longer_step_slows_the_walk() {
+    let arrival = |step: Option<i32>| {
+        let mut sim = sim_from(&["########", "#a.....#", "########"]);
+        sim.tick_n(1);
+        if let Some(n) = step {
+            sim.retune(&[set("pace.step", n)]).expect("годно");
+        }
+        sim.command_at("a", 6, 1);
+        (1..200)
+            .find(|_| {
+                sim.tick_n(1);
+                sim.pos_of("a") == (6, 1)
+            })
+            .expect("дошёл")
+    };
+    assert!(arrival(Some(8)) > 3 * arrival(None));
+}
+
+/// Другая длина шкалы не делает сытых голодными: доля у кота прежняя.
+#[test]
+fn a_longer_food_scale_keeps_the_share() {
+    let mut sim = sim_from(&["####", "#a.#", "####"]);
+    sim.set_food(1000, 300, 2);
+    sim.set_fed("a", 800);
+    sim.retune(&[set("food.max", 2000)]).expect("годно");
+    assert_eq!(sim.fed_of("a"), 1600);
+    sim.retune(&[set("food.max", 500)]).expect("годно");
+    assert_eq!(sim.fed_of("a"), 400);
+}
+
+/// Где голода нет, его на ходу не включить: сытости у котов не заведено.
+#[test]
+fn hunger_cannot_be_switched_on_mid_game() {
+    let mut sim = sim_from(&["####", "#a.#", "####"]);
+    assert!(sim.retune(&[set("food.max", 1000)]).is_err());
+    assert_eq!(sim.world.resource::<FoodRules>().max, 0);
+    sim.retune(&[set("pace.xp", 5)]).expect("темп правится");
+}

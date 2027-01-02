@@ -5,7 +5,7 @@ import { esc } from "../ui/text.js";
 // Порядок цветов проверен на различимость при дальтонизме; соседи в нём и стоят рядом.
 export const INK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"];
 
-const PAD = { left: 44, right: 12, top: 8, bottom: 20 };
+const PAD = { left: 52, right: 12, top: 8, bottom: 20 };
 
 const num = (n) => n.toLocaleString("ru", { maximumFractionDigits: 2 });
 
@@ -21,7 +21,7 @@ function ticksOf(lo, hi, want) {
 }
 
 /// Поле графика: `x` — тик в пиксели, `y` — значение в пиксели.
-function frame({ width, height, from, to, lo, hi, day, marks = [] }) {
+function frame({ width, height, from, to, lo, hi, day }) {
   const right = width - PAD.right;
   const floor = height - PAD.bottom;
   const grid = hi > lo ? ticksOf(lo, hi, height < 130 ? 2 : 4) : [0, 1];
@@ -39,8 +39,6 @@ function frame({ width, height, from, to, lo, hi, day, marks = [] }) {
     svg: svg + days({ x, from, to, day, floor, width }),
     x,
     y,
-    floor,
-    marks,
   };
 }
 
@@ -57,9 +55,20 @@ function days({ x, from, to, day, floor, width }) {
   return svg;
 }
 
-const wrap = ({ width, height }, label, body) =>
-  `<svg width="${width}" height="${height}" role="img" aria-label="${esc(label)}">${body}` +
-  `<line class="dz-cross" y1="${PAD.top}" y2="${height - PAD.bottom}" visibility="hidden"/></svg>`;
+// Штрих — миг, когда поправили число (§12.705): что было до него и что после.
+const wrap = ({ marks, ...box }, label, body) => {
+  const { width, height } = box;
+  const cuts = [...new Set(marks.map((t) => xOf(box, t).toFixed(1)))]
+    .map(
+      (x) =>
+        `<line class="dz-cut" x1="${x}" x2="${x}" y1="${PAD.top}" y2="${height - PAD.bottom}"/>`,
+    )
+    .join("");
+  return (
+    `<svg width="${width}" height="${height}" role="img" aria-label="${esc(label)}">${body}${cuts}` +
+    `<line class="dz-cross" y1="${PAD.top}" y2="${height - PAD.bottom}" visibility="hidden"/></svg>`
+  );
+};
 
 /// Линии: `series` — `[{ name, color, get, dash }]`, `get(row)` отдаёт число или `null`.
 export function lines(box, rows, label, series, { max, min = 0 } = {}) {

@@ -387,7 +387,7 @@ pub(crate) struct NeedRules {
 /// своя цена, а общего с усталостью у них ровно одно — то, что обе тикают
 /// (§12.36). Слитые в одну структуру, они бы слиплись и в тестах: включить
 /// усталость, не включив голод, стало бы невозможно.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct FoodRules {
     pub(crate) max: i32,
     /// Сытости тратится за тик — одинаково за работу, ходьбу, простой и сон. Ноль —
@@ -405,6 +405,24 @@ impl FoodRules {
     /// Расход сытости за тик: одно число на голод и на прогнозы срока.
     pub(crate) fn rate(&self) -> i32 {
         self.drain.max(1)
+    }
+
+    /// Числа, с которыми голод встал бы или коты не отходили бы от еды (§12.705).
+    pub(crate) fn check(&self) -> Result<(), String> {
+        for (name, n, least) in [
+            ("max", self.max, 1),
+            ("drain", self.drain, 1),
+            ("hungry", self.hungry, 0),
+            ("starve", self.starve, 0),
+        ] {
+            if n < least {
+                return Err(format!("{name}: {n}, а нужно не меньше {least}"));
+            }
+        }
+        if self.hungry >= self.max {
+            return Err("hungry должен быть ниже max".to_string());
+        }
+        Ok(())
     }
 }
 

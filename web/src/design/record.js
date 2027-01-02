@@ -4,7 +4,9 @@
 // она копится и ложится в IndexedDB: `localStorage` держит автосейв, и делить с ним
 // место нельзя.
 
+import { sendAction } from "../command.js";
 import { meta } from "../state.js";
+import { knobName } from "./knoblist.js";
 
 /// Инструменты геймдизайнера: `?design=1` в адресе. Без него замеров нет вовсе.
 export const DESIGN = (() => {
@@ -18,7 +20,7 @@ export const DESIGN = (() => {
 // Сколько партий помнить: старые уходят сами.
 const KEEP_RUNS = 10;
 
-/// Идущая партия: `{ run, started, names, rows }`, пока её нет — `null`.
+/// Идущая партия: `{ run, started, names, base, rows }` (`base` — числа рулсета), пока её нет — `null`.
 export let current = null;
 
 let onRows = () => {};
@@ -73,9 +75,12 @@ export function takeProbe(m) {
   queue = queue.then(() => take(m));
 }
 
-async function take({ rows, start }) {
+async function take({ rows, start, knobs }) {
   const run = rows[0].run;
-  if (start || current?.run !== run) await begin(run, rows[0].tick);
+  if (start) await begin(run, rows, knobs);
+  if (current?.run !== run) return;
+  // Правка на паузе снимает тот же тик ещё раз: верна последняя строка.
+  if (current.rows.at(-1)?.tick === rows[0].tick) current.rows.pop();
   current.rows.push(...rows);
   await quietly((base) => {
     const store = base.transaction("rows", "readwrite").objectStore("rows");
@@ -86,19 +91,32 @@ async function take({ rows, start }) {
 
 // Загрузили сохранение постарше — будущее той партии отменяется: её строки после
 // этого тика описывают то, чего уже не было.
-async function begin(run, tick) {
+async function begin(run, fresh, knobs) {
+  const tick = fresh[0].tick;
+  const base = fresh[0].rules;
   const known = await quietly(async (base) => {
     const t = base.transaction(["runs", "rows"], "readwrite");
-    t.objectStore("rows").delete(span(run, tick));
     const rows = await answer(t.objectStore("rows").getAll(span(run)));
     const was = await answer(t.objectStore("runs").get(run));
-    return { rows, started: was?.started };
+    t.objectStore("rows").delete(span(run, tick));
+    return {
+      rows: rows.filter((r) => r.tick < tick),
+      // С какими числами партия дошла до этого места. Записано до ползунков или с
+      // другим их набором — возвращать нечего.
+      rules:
+        String(was?.names.rules) === String(knobs)
+          ? rows.findLast((r) => r.tick <= tick)?.rules
+          : null,
+      started: was?.started,
+    };
   });
   const head = {
     run,
     started: known?.started ?? new Date().toISOString(),
-    names: namesOf(meta),
+    names: { ...namesOf(meta), rules: knobs },
+    base,
   };
+  if (known?.rules) restore(known.rules, fresh, knobs);
   current = { ...head, rows: known?.rows ?? [] };
   await quietly(async (base) => {
     const t = base.transaction(["runs", "rows"], "readwrite");
@@ -110,6 +128,20 @@ async function begin(run, tick) {
       t.objectStore("rows").delete(span(old.run));
     }
   });
+}
+
+// Ядро подняло партию с числами рулсета: правки в сохранение не входят (§12.705).
+function restore(rules, fresh, knobs) {
+  const base = fresh[0].rules;
+  const moved = knobs.map((_, i) => i).filter((i) => rules[i] !== base[i]);
+  if (!moved.length) return;
+  sendAction({
+    type: "tune",
+    names: moved.map((i) => knobs[i]),
+    values: moved.map((i) => rules[i]),
+  });
+  // Ответ придёт через миг, а на графике перерыва в правках не было.
+  for (const row of fresh) row.rules = rules;
 }
 
 const byDate = (runs) =>
@@ -155,12 +187,21 @@ export async function readRun(run) {
 /// Потрачено за партию: деньги входят только продажей, выходят только покупкой.
 export const spentOf = (row) => row.earned - row.money;
 
-/// Что случилось между строками: темы, цели, заказы. `[{ tick, kind, name }]`.
+/// Что случилось между строками: правки чисел, темы, цели, заказы. `[{ tick, kind, name }]`.
 export function eventsOf({ rows, names }) {
   const events = [];
   const fresh = (now, was) => now.filter((x) => !was.includes(x));
   for (let i = 1; i < rows.length; i++) {
     const [was, { tick, ...now }] = [rows[i - 1], rows[i]];
+    now.rules?.forEach((n, k) => {
+      const old = was.rules?.[k] ?? n;
+      if (n !== old)
+        events.push({
+          tick,
+          kind: "tune",
+          name: `${knobName(names.rules[k])}: ${old} → ${n}`,
+        });
+    });
     for (const t of fresh(now.topics, was.topics))
       events.push({ tick, kind: "topic", name: names.topics[t] });
     for (const g of fresh(now.goals, was.goals))
@@ -211,6 +252,7 @@ export function csvOf({ rows, names }) {
     ["тем изучено", (r) => r.topics.length],
     ["целей взято", (r) => r.goals.length],
     ["заказов выполнено", (r) => r.raids.reduce((a, n) => a + n, 0)],
+    ...(names.rules ?? []).map((id, i) => [id, (r) => r.rules?.[i] ?? ""]),
     ...names.items.flatMap((name, i) => [
       [`${name}, склад`, (r) => r.stock[i]?.[0] ?? 0],
       [`${name}, пол и лапы`, (r) => r.stock[i]?.[1] ?? 0],

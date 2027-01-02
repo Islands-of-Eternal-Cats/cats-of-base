@@ -210,6 +210,7 @@ import {
   resetWiki,
   wikiOpen,
 } from "./windows/wiki.js";
+import { tuneFailed } from "./design/knobs.js";
 import { DESIGN, takeProbe } from "./design/record.js";
 import {
   closeDesignWindow,
@@ -406,6 +407,8 @@ worker.onmessage = (e) => {
     setSoundQuiet(false);
   } else if (m.type === "probe") {
     takeProbe(m);
+  } else if (m.type === "tuneFailed") {
+    tuneFailed(m.message);
   } else if (m.type === "settling") {
     showSettling(m.share);
   } else if (m.type === "saved") {
