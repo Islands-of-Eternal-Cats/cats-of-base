@@ -19,6 +19,8 @@ pub(crate) struct Stamina {
     /// Ставка бодрости стоя — `tire_rate` при `Toil::Idle` (§12.509): по ней
     /// прогноз «Дойти сюда» считает, сколько отряд простоит на месте.
     pub(crate) idle: i32,
+    /// Ставка сытости за тик (`FoodRules::rate`).
+    pub(crate) hunger: i32,
     /// Сытость в рюкзаке (§12.499): сколько добавят пайки, съеденные на
     /// пороге `hungry`, — каждый не больше, чем влезет от порога до полной.
     pub(crate) meals: i32,
@@ -87,7 +89,7 @@ pub(crate) fn field_gap(
         }
     }
     if let Some(f) = cat.fed {
-        let short = total + sleep - (f + cat.meals);
+        let short = (total + sleep).saturating_mul(cat.hunger) - (f + cat.meals);
         if short > 0 {
             return ("hungry", short);
         }
@@ -192,7 +194,8 @@ pub(crate) fn field_stay(
             e.saturating_sub(cat.walk.saturating_mul(there))
                 .saturating_sub(cat.idle.saturating_mul(t))
         }),
-        fed: cat.fed.map(|f| f.saturating_sub(there).saturating_sub(t)),
+        fed: (cat.fed)
+            .map(|f| f.saturating_sub(there.saturating_add(t).saturating_mul(cat.hunger))),
         ..cat
     };
     let ok = |t: i32| field_lack(needs, hurts, after(t), back, back, 0).is_empty();
@@ -226,7 +229,7 @@ pub(crate) fn field_reserve(needs: &NeedRules, hurts: &HealthRules, cat: Stamina
         Some(e) if needs.max > 0 => ((e - needs.critical) / walk).max(0),
         _ => i32::MAX,
     };
-    let food = cat.fed.map_or(i32::MAX, |f| f.saturating_add(cat.meals));
+    let food = (cat.fed).map_or(i32::MAX, |f| f.saturating_add(cat.meals) / cat.hunger);
     match cat.camp {
         // Со спальником бодрость досыпается, и предел — еда (§12.499): тик
         // ходьбы сверх нынешней бодрости стоит ещё `walk / rate` тиков сна.
@@ -359,6 +362,7 @@ pub(crate) fn stamina_of(
         health: health.map(|h| h.0),
         walk: crate::needs::tire_rate(needs, rules, cat, crate::needs::Toil::Walking),
         idle: crate::needs::tire_rate(needs, rules, cat, crate::needs::Toil::Idle),
+        hunger: food.rate(),
         meals: 0,
         patch: 0,
         camp: None,

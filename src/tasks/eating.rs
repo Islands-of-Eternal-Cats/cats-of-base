@@ -108,9 +108,13 @@ pub(crate) fn assign_eat(
         squads
             .iter()
             .filter(|(.., fed, squad)| {
-                missions
-                    .get(squad.0)
-                    .is_ok_and(|m| m.due > 0 && fed.0 < m.due.min(food.max - food.hungry))
+                missions.get(squad.0).is_ok_and(|m| {
+                    m.due > 0
+                        && fed.0
+                            < m.due
+                                .saturating_mul(food.rate())
+                                .min(food.max - food.hungry)
+                })
             })
             .map(|(cat_e, id, pos, ..)| (id.0.as_str(), cat_e, (pos.x, pos.y))),
     );

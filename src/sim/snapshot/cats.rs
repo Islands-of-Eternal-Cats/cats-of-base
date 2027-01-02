@@ -185,7 +185,7 @@ impl Sim {
                     max: ctx.hurts.max,
                     hurt: ctx.hurts.hurt,
                 },
-                step: step_snap(cat, p),
+                step: step_snap(self.world.resource::<BaseMap>(), cat, p),
             });
         }
         entities
@@ -555,14 +555,14 @@ fn raider_snap(cat: EntityRef, id: &str, facts: &CatFacts, ctx: &CatRules) -> Ra
 
 /// Шаг (§12.140). Стоящий кот «идёт» в свою же клетку: нулевой `span` и есть
 /// признак, что рисовать нечего.
-fn step_snap(cat: EntityRef, at: &Position) -> StepSnap {
+fn step_snap(map: &BaseMap, cat: EntityRef, at: &Position) -> StepSnap {
     let stride = cat.get::<Stride>();
     StepSnap {
         x: stride.map_or(at.x, |s| s.to.0),
         y: stride.map_or(at.y, |s| s.to.1),
         left: stride.map_or(0, |s| s.left),
         span: stride.map_or(0, |s| s.span),
-        drag: stride.map_or(0, |s| crate::movement::step_drag(s.span)),
+        drag: stride.map_or(0, |s| crate::movement::step_drag(map, s.span)),
     }
 }
 

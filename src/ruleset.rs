@@ -7,6 +7,7 @@
 //! Здесь — сам `Ruleset`, записи разделов — по темам в `ruleset/`. Наружу всё отдаётся
 //! отсюда: соседи берут `crate::ruleset::*` (§12.645).
 
+use crate::components::PaceRules;
 use serde::Deserialize;
 
 mod build;
@@ -135,6 +136,9 @@ pub(crate) struct Ruleset {
     pub(crate) energy: EnergyDef,
     #[serde(default)]
     pub(crate) food: FoodDef,
+    /// Темп игры (§12.703): скорость работы, шага, опыта.
+    #[serde(default)]
+    pub(crate) pace: PaceRules,
     #[serde(default)]
     pub(crate) health: HealthDef,
 }

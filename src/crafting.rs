@@ -27,7 +27,6 @@ use bevy_ecs::system::SystemParam;
 
 use crate::components::*;
 use crate::hauling::{on_base_counts, spill};
-use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
 use crate::path::{Idle, cheapest_pair, idle_by_id};
 use crate::skills::{SKILL_CRAFT, level_of};
@@ -773,9 +772,10 @@ pub(crate) fn assign_craft(
 /// там, где стоял работник, — то же правило, что у возврата от сноса (§12.11) и
 /// у добычи с вылазки (§12.22). Разносит её обычная уборка (§12.16).
 ///
-/// Скорость — `WORK_RATE` плюс уровень «Ремесла», и сам навык при этом растёт:
+/// Скорость — `PaceRules::work` плюс уровень «Ремесла», и сам навык при этом растёт:
 /// здесь только маркер `Worked`, опыт начисляет `train_skills` (§12.17).
 pub(crate) fn work_craft(
+    pace: Res<PaceRules>,
     map: Res<BaseMap>,
     tiles: Res<TileRules>,
     rules: Res<CraftRules>,
@@ -823,7 +823,7 @@ pub(crate) fn work_craft(
         }
 
         let level = craft.map_or(0, |s| level_of(&skill_rules, skills, s));
-        order.progress += WORK_RATE + level;
+        order.progress += pace.work + level;
         if let Some(skill) = craft {
             commands.entity(cat_e).insert(Worked(skill));
         }

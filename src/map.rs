@@ -6,7 +6,7 @@
 
 use bevy_ecs::prelude::Resource;
 
-use crate::components::TileRules;
+use crate::components::{PaceRules, TileRules};
 use crate::path::Walks;
 
 /// Порядок обхода соседей. Фиксирован: от него зависит детерминизм выбора
@@ -66,11 +66,10 @@ pub(crate) struct BaseMap {
     /// здесь, потому что сбрасывать их обязаны ровно те, кто карту меняет:
     /// `set`, `set_drag` и загрузка партии. В снимок не идут.
     pub(crate) walks: Walks,
+    /// Чистый темп шага в тиках (`PaceRules::step`): при `BASE_TPS = 6` два тика — три
+    /// клетки в секунду. Правило, в снимок не идёт; ставит его сборка мира.
+    pub(crate) step: u8,
 }
-
-/// Чистый темп шага в тиках: тик, в который кот переставляет лапы, плюс период
-/// остывания (`MOVE_PERIOD` = 1). При `BASE_TPS = 6` — три клетки в секунду.
-pub(crate) const STEP_TICKS: u8 = 2;
 
 impl BaseMap {
     pub(crate) fn empty(width: i32, height: i32) -> Self {
@@ -82,6 +81,7 @@ impl BaseMap {
             ever: Vec::new(),
             drag: vec![0; (width * height) as usize],
             walks: Walks::default(),
+            step: PaceRules::default().step,
         }
     }
 
@@ -91,7 +91,7 @@ impl BaseMap {
     /// маршрутов короче по времени. Разойдись они — кот выбирал бы обход,
     /// который на деле дольше прямого.
     pub(crate) fn step_cost(&self, x: i32, y: i32) -> u8 {
-        STEP_TICKS + self.index(x, y).map_or(0, |i| self.drag[i])
+        self.step + self.index(x, y).map_or(0, |i| self.drag[i])
     }
 
     /// Сколько тиков занимает шаг из `from` в соседнюю `to`, диагональ

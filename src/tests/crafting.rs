@@ -239,7 +239,7 @@ fn crafting_has_no_skill_gate() {
     sim.put_item(5, 1, SCRAP, 10);
     let recipe = sim.set_recipe(100, &[(SCRAP, 2)], &[(PART, 1)], &[]);
     sim.start_craft(recipe, 1);
-    // Работы тут на 100 очков, то есть на десять тиков (`WORK_RATE`): спросить
+    // Работы тут на 100 очков, то есть на десять тиков (`PaceRules::work`): спросить
     // надо, пока заказ ещё жив.
     sim.tick_n(10);
 

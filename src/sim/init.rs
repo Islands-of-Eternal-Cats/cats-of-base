@@ -126,6 +126,7 @@ impl Sim {
 fn start_map(ids: &Ids) -> BaseMap {
     let rs = ids.rs;
     let mut map = BaseMap::empty(rs.grid.width, rs.grid.height);
+    map.step = rs.pace.step;
     for b in &rs.build {
         if let Some(idx) = ids.tile(&b.tile).map(|i| i as i16) {
             map.fill_rect(b.rect, idx);
@@ -203,9 +204,11 @@ fn insert_rules(world: &mut World, ids: &Ids) {
     });
     world.insert_resource(FoodRules {
         max: rs.food.max,
+        drain: rs.food.drain,
         hungry: rs.food.hungry,
         starve: rs.food.starve,
     });
+    world.insert_resource(rs.pace.clone());
     world.insert_resource(HealthRules {
         max: rs.health.max,
         hurt: rs.health.hurt,

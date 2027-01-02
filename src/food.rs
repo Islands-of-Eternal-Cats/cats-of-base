@@ -31,9 +31,6 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 
-/// Сытости тратится за тик — одинаково за работу, ходьбу, простой и сон.
-const HUNGER_PER_TICK: i32 = 1;
-
 /// Время идёт для всех: сытость тратится и во сне тоже.
 ///
 /// Спящего голод не будит (`assign_rest` и `assign_eat` не пересекаются: спящий
@@ -43,8 +40,11 @@ const HUNGER_PER_TICK: i32 = 1;
 /// пустого желудка — бодрость (`tire`), а она в поле не тикает, так что
 /// дорогим голод станет только дома. **Пленного голод не берёт**: время в плену
 /// не стоит ничего (§12.40), иначе цена плена зависела бы от секундомера.
-pub(crate) fn hunger(mut cats: Query<&mut Fed, (With<UnitId>, Without<Captive>)>) {
+pub(crate) fn hunger(
+    food: Res<FoodRules>,
+    mut cats: Query<&mut Fed, (With<UnitId>, Without<Captive>)>,
+) {
     for mut fed in &mut cats {
-        fed.0 = (fed.0 - HUNGER_PER_TICK).max(0);
+        fed.0 = (fed.0 - food.rate()).max(0);
     }
 }

@@ -212,7 +212,10 @@ impl Sim {
                     .next()
                     .map(|(_, id, _)| id.clone())
                     .unwrap_or_default(),
-                boost: road_boost(on_air().map(|(.., gain)| gain).sum()),
+                boost: road_boost(
+                    self.world.resource::<PaceRules>(),
+                    on_air().map(|(.., gain)| gain).sum(),
+                ),
                 trails: party.traits.road_cut,
                 samples: party.traits.work_toll,
                 gather: rule.map_or(100, |r| crate::missions::gather(party.traits, r.squad_max)),

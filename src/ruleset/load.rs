@@ -19,6 +19,7 @@ impl Ruleset {
         (rs.check_orders()).map_err(|e| format!("ruleset missions: {e}"))?;
         (rs.check_meters()).map_err(|e| format!("ruleset meters: {e}"))?;
         (rs.check_actions()).map_err(|e| format!("ruleset actions: {e}"))?;
+        (rs.pace.check()).map_err(|e| format!("ruleset pace: {e}"))?;
         rs.lay_roads().map_err(|e| format!("ruleset roads: {e}"))?;
         Ok(rs)
     }

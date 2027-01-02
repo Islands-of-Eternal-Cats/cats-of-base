@@ -19,7 +19,6 @@ use bevy_ecs::prelude::*;
 use crate::components::*;
 use crate::crafting::spill_delivered;
 use crate::hauling::spill;
-use crate::jobs::WORK_RATE;
 use crate::map::BaseMap;
 use crate::path::{Idle, cheapest_pair, idle_by_id};
 use crate::skills::{SKILL_SCIENCE, level_of};
@@ -171,11 +170,12 @@ pub(crate) fn assign_research(
 
 /// Коты, добравшиеся до лаборатории, набивают очки темы; на выходе — технология.
 ///
-/// Скорость — `WORK_RATE` плюс уровень «Науки», и сам навык при этом растёт:
+/// Скорость — `PaceRules::work` плюс уровень «Науки», и сам навык при этом растёт:
 /// здесь только маркер `Worked`, опыт начисляет `train_skills` (§12.17). Так
 /// исследование становится вторым источником навыка после парты — тем самым
 /// «мастерство из домена», ради которого парта и остановлена на пороге.
 pub(crate) fn work_research(
+    pace: Res<PaceRules>,
     rules: Res<ResearchRules>,
     skill_rules: Res<SkillRules>,
     mut techs: ResMut<Techs>,
@@ -234,7 +234,7 @@ pub(crate) fn work_research(
         // Новой арифметики тут нет — это ровно то же, чем отряд вырабатывает
         // `work` вылазки по очку за тик на лапу (§12.70).
         let level = science.map_or(0, |s| level_of(&skill_rules, skills, s));
-        topic.progress += WORK_RATE + level;
+        topic.progress += pace.work + level;
         if let Some(skill) = science {
             commands.entity(cat_e).insert(Worked(skill));
         }

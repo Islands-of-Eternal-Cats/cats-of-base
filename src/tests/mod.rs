@@ -40,6 +40,7 @@ mod needs;
 mod news;
 mod opening;
 mod orders;
+mod pace;
 mod pack;
 mod panel;
 mod paths;
@@ -80,7 +81,6 @@ mod workers;
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
-use crate::jobs::{BUILD_WORK, WORK_RATE};
 use crate::map::{BaseMap, DIRS};
 use crate::movement::{Busy, is_stuck};
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ use crate::timeline::{ready_for, revealed};
 
 /// Тиков на один тайл при нулевом навыке. Работа считается в очках (§12.17),
 /// но тесты меряют время тиками, поэтому пересчёт держим здесь.
-const BUILD_TICKS: usize = (BUILD_WORK / WORK_RATE) as usize;
+const BUILD_TICKS: usize = 12;
 
 /// Строки ASCII-схемы из файла `src/test_maps/*.map` (через `include_str!`
 /// на вызывающей стороне) — для схем, которые `rustfmt` иначе схлопывает
@@ -162,6 +162,7 @@ fn sim_from(rows: &[&str]) -> Sim {
     // работа идёт с базовой скоростью. Включает их `set_stat_steps`.
     world.insert_resource(StatRules::default());
     world.insert_resource(NeedRules::default());
+    world.insert_resource(PaceRules::default());
     world.insert_resource(FoodRules::default());
     world.insert_resource(MeterRules::default());
     world.insert_resource(ActionRules::default());
@@ -2106,6 +2107,7 @@ impl Sim {
     fn set_food(&mut self, max: i32, hungry: i32, starve: i32) {
         self.world.insert_resource(FoodRules {
             max,
+            drain: 1,
             hungry,
             starve,
         });
