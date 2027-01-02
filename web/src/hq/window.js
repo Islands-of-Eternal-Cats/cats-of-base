@@ -22,7 +22,6 @@ import {
   homeReport,
   NEARBY_X,
   NEARBY_Y,
-  lead,
   nearbyPick,
   pickedHex,
   raidSeenDefs,
@@ -48,18 +47,11 @@ import { homeHex } from "./places.js";
 import { closeOtherWindows } from "../windows/manager.js";
 import { settleRush, syncGoAim } from "./aim.js";
 import {
-  applyJoinFocus,
   crewEditing,
   dropAway,
-  firstLead,
-  setSoloSeen,
-  setSoloSquadSeen,
   settleLead,
+  settleNewGroup,
   settleSent,
-  soloFreeCat,
-  soloFreeSquad,
-  soloSeen,
-  soloSquadSeen,
   squadNewPlan,
   syncNearbyPick,
   syncSquadPick,
@@ -121,25 +113,14 @@ export function openRaidWindow(x, y, pick = null, aim = null) {
   setPickedHex(null);
   if (pick != null) setPickedHex(homeHex());
   aim?.();
-  // Кот на базе один и свободен — он и выбран (§12.373): выбирать не из кого,
-  // и лишний клик перед первой же вылазкой был бы чистой формальностью.
-  const solo = soloFreeCat();
-  setSoloSeen(solo);
-  if (pick == null && solo) pick = [solo];
-  // Отряд дома один и других не бывает — он и выбран (§12.390), если только
-  // окно не открыто на чём-то другом (клик по шлюзу, строка отряда).
-  const squad = soloFreeSquad();
-  setSoloSquadSeen(squad);
   dropAway();
-  if (pick == null && x == null && squad) {
-    [x, y] = squad.split(",").map(Number);
-  }
   // Кого клик по шлюзу привёл к «Пошарить рядом» (§12.349): они уже отмечены,
   // и окно открывается сразу на окрестностях.
   setNearbyPick(new Set(pick ?? []));
   syncNearbyPick();
-  // Адресата дверь тулбара не называет — узел выбирает вид (§12.66).
-  setLead(pick != null ? null : x == null ? firstLead() : { x, y });
+  // Кто идёт, называет игрок или место, откуда пришли: не назван — не выбран никто
+  // (§12.701).
+  setLead(pick == null && x != null ? { x, y } : null);
   setRaidUi(null);
   raidSeenDefs.clear();
   renderRaidWindow();
@@ -301,26 +282,8 @@ function renderEmptyRaidWindow() {
 export function renderRaidWindow() {
   if (!raidWinOpen || !meta || !lastSnap) return;
   settleSent();
-  const solo = soloFreeCat();
-  if (solo !== soloSeen) {
-    setSoloSeen(solo);
-    if (solo && !nearbyPick.size && !crewEdit) {
-      nearbyPick.add(solo);
-      setLead(null);
-      syncNearbyPick();
-    }
-  }
-  applyJoinFocus();
+  settleNewGroup();
   settleLead();
-  const squad = soloFreeSquad();
-  if (squad !== soloSquadSeen) {
-    setSoloSquadSeen(squad);
-    // Выбран другой — он в деле, и вернувшийся выбора у него не отнимает (§12.684).
-    if (squad && !lead && !nearbyPick.size && !crewEdit) {
-      const [x, y] = squad.split(",").map(Number);
-      setLead({ x, y });
-    }
-  }
   // Окрестности (§12.349): без столов окно другим не бывает, а со столами —
   // по выбору игрока. Пустое окно с одной причиной осталось рулсету, где
   // нет ни столов, ни заказа без отряда.

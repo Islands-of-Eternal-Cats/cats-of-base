@@ -37,9 +37,12 @@ import { plural } from "../ui/text.js";
 // отряда: `enlist` сам снимает прежнюю приписку, §12.61); «−» — исключить.
 export const crewAdd = (b) => {
   if (b.classList.contains("off")) return;
-  const [x, y] = [Number(b.dataset.x), Number(b.dataset.y)];
-  sendAction({ type: "enlist", id: b.dataset.id, x, y });
-  focusOnJoin(b.dataset.id, x, y);
+  sendAction({
+    type: "enlist",
+    id: b.dataset.id,
+    x: Number(b.dataset.x),
+    y: Number(b.dataset.y),
+  });
 };
 
 export const crewOut = (b) => {
@@ -208,29 +211,6 @@ export function joinedCells(x, y) {
     .flat();
 }
 
-// Единственный кот базы, если он свободен (§12.373): в списке штаба больше
-// никого нет — ни в отрядах, ни на вылазке, ни в плену. Иначе `null`.
-export function soloFreeCat() {
-  const all = lastSnap?.entities ?? [];
-  const free = lastSnap?.free ?? [];
-  return all.length === 1 && free.length === 1 && free[0] === all[0].id
-    ? free[0]
-    : null;
-}
-
-// Единственный отряд дома, и никого больше выбирать не из кого (§12.390):
-// ни другого отряда дома, ни свободного кота на базе. Ключ — клетка стола,
-// а не узел: узлы снимка пересоздаются каждым кадром.
-export function soloFreeSquad() {
-  // Группа с обязанностями не в счёт: она ездит сама, и выбирает её только игрок.
-  const home = nodes.filter((n) => !n.busy && !n.ruled);
-  if (home.length !== 1) return null;
-  return anyLooseCat() ? null : `${home[0].x},${home[0].y}`;
-}
-
-// Каким `soloFreeSquad` был в прошлый раз — по той же причине, что `soloSeen`.
-export let soloSquadSeen = null;
-
 // Состав выбранного отряда, пока он в деле (§12.684): `teams` — его группы, ключи
 // «x,y», ведущая первой; `cats` — все, кто ушёл. Вернулся — выбранными остаются
 // они же, и отряд можно послать снова.
@@ -310,68 +290,31 @@ export function settleLead() {
   if (cats.length) syncNearbyPick();
 }
 
-// Кого выбрать, когда окно открыли, не назвав отряда (дверь тулбара): первый
-// свободный, лучше без обязанностей, иначе первый по порядку.
-export const firstLead = () =>
-  nodes.find((n) => !n.busy && !n.ruled) ??
-  nodes.find((n) => !n.busy) ??
-  nodes[0] ??
-  null;
+// Новая группа собирается (§12.504): `{id, tick}` — кот, по которому её узнаем:
+// ключ ей даёт ядро. Появилась — открываем правку с полем имени (`renameDue`).
+// Команда могла не пройти — тогда ожидание гаснет само через пару секунд мира.
+// Кот, зачисленный в готовую группу, выбора не меняет (§12.701).
+let newGroup = null;
 
-// Кот ушёл в отряд (§12.412): `{id, x, y, tick}` — чего ждём от ядра. Когда
-// кот встал в состав и свободных на базе не осталось, этот
-// отряд выбирается: отмечать больше некого, а идти теперь ему. Команда могла
-// не пройти — тогда ожидание гаснет само через пару секунд мира.
-// `x`/`y` пусты — ждём любой отряд (новый, §12.504: ключ его виду заранее не
-// известен); `fresh` — это новый отряд: выбрать его в любом случае и открыть
-// правку с полем имени (`renameDue`).
-let joinFocus = null;
-
-export function focusOnJoin(id, x, y, fresh = false) {
-  joinFocus = { id, x, y, fresh, tick: lastSnap?.tick ?? 0 };
+export function focusOnNew(id) {
+  newGroup = { id, tick: lastSnap?.tick ?? 0 };
 }
 
-// Есть ли на базе кот без отряда — то же выражение, что в `soloFreeSquad`.
-function anyLooseCat() {
-  return (lastSnap?.entities ?? []).some(
-    (e) =>
-      !e.away &&
-      !(e.crew.x !== -1) &&
-      !(e.post.x !== -1 && nodeAt(e.post.x, e.post.y)),
-  );
-}
-
-export function applyJoinFocus() {
-  const f = joinFocus;
+export function settleNewGroup() {
+  const f = newGroup;
   if (!f || !lastSnap) return;
-  const e = (lastSnap.entities ?? []).find((u) => u.id === f.id);
-  const joined =
-    e &&
-    (f.x == null
-      ? e.crew.x !== -1
-      : e.crew.x === f.x && e.crew.y === f.y);
-  if (!joined) {
-    if ((lastSnap.tick ?? 0) > f.tick + 30) joinFocus = null;
+  const at = (lastSnap.entities ?? []).find((u) => u.id === f.id)?.crew;
+  if (!at || at.x === -1) {
+    if ((lastSnap.tick ?? 0) > f.tick + 30) newGroup = null;
     return;
   }
-  joinFocus = null;
-  if (f.x == null) {
-    f.x = e.crew.x;
-    f.y = e.crew.y;
-  }
-  const n = nodeAt(f.x, f.y);
-  if (!n) return;
-  if (f.fresh) {
-    setCrewEdit(`${f.x},${f.y}`);
-    setRenameDue({ x: f.x, y: f.y });
-  } else if (anyLooseCat()) return;
-  pickLead(f, true);
+  newGroup = null;
+  const { x, y } = at;
+  if (!nodeAt(x, y)) return;
+  setCrewEdit(`${x},${y}`);
+  setRenameDue({ x, y });
+  pickLead({ x, y }, true);
 }
-
-// Каким `soloFreeCat` был в прошлый раз: автовыбор срабатывает на **смене**
-// (окно открылось, кот вернулся с вылазки), а не каждым кадром, — иначе
-// снятую игроком отметку тут же ставило бы обратно.
-export let soloSeen = null;
 
 // Отмеченных ядро должно знать: прогноз карточки «Пошарить» оно считает тем
 // же `NodeSnap`, что у отряда, — по этим котам. Мир это не меняет.
@@ -462,14 +405,6 @@ export function squadNewPlan() {
   };
 }
 
-export function setSoloSquadSeen(v) {
-  soloSquadSeen = v;
-}
-
 export function dropAway() {
   away = null;
-}
-
-export function setSoloSeen(v) {
-  soloSeen = v;
 }

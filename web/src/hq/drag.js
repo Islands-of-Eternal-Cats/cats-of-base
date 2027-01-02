@@ -9,7 +9,6 @@ import { portraitHtml } from "../ui/portrait.js";
 import { esc } from "../ui/text.js";
 import { renderRaidWindow } from "./window.js";
 import { sendAction } from "../command.js";
-import { focusOnJoin } from "./pick.js";
 import { crewFrozen } from "./raids.js";
 
 export const DRAG_START = 6;
@@ -148,7 +147,6 @@ export function crewDragEnd(drop) {
       } else {
         const [x, y] = where.split(",").map(Number);
         sendAction({ type: "enlist", id: d.id, x, y });
-        focusOnJoin(d.id, x, y);
       }
     }
   }

@@ -27,7 +27,7 @@ import {
   crewEditing,
   crewEditRow,
   crewOut,
-  focusOnJoin,
+  focusOnNew,
   joinedCells,
   noteSent,
   pickGroup,
@@ -157,7 +157,7 @@ function initCrewPicks() {
       // Новый отряд выбирается, когда встанет в снимок, и открывается в правке
       // с полем имени (§12.504): назвать его можно сразу, а не трогать — он
       // останется «Группой N». Модала нет: имя необязательно.
-      focusOnJoin(plan.cats[0], null, null, true);
+      focusOnNew(plan.cats[0]);
     }
     nearbyPick.clear();
     syncNearbyPick();
