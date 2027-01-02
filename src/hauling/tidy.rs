@@ -122,6 +122,9 @@ pub(crate) fn bin_pulls(tier: i32, top: Option<i32>) -> bool {
 /// значит неубранный товар держит торговый слот, за который игрок платил
 /// постройкой поста. У всех остальных куч цена ходки одинакова, и там §12.14
 /// («берём ближайшего») цел целиком.
+///
+/// **Из клетки с разным добром виды берут по очереди** (§12.715), сколько бы какого там
+/// ни лежало: вся добыча падает в одну клетку у шлюза, и расстояние там не решает.
 pub(crate) fn assign_tidy(
     map: Res<BaseMap>,
     rules: Res<TileRules>,
@@ -134,6 +137,7 @@ pub(crate) fn assign_tidy(
     stacks: Query<(Entity, &Position, &Stack)>,
     sites: Query<&Blueprint>,
     free_cats: FreeCats,
+    mut turn: ResMut<TidyTurn>,
     // Вещи (§12.317): груз под ноги ложится со своей прочностью.
     mut things: ThingsMut,
 ) {
@@ -217,6 +221,12 @@ pub(crate) fn assign_tidy(
         };
         open.retain(|pile| target(pile.at, pile.item).is_some());
 
+        // При равной цене пара берёт первую кучу списка — ею и станет очередная.
+        open.sort_by_key(|pile| {
+            let waits = pile.item < turn.0;
+            (pile.at.1, pile.at.0, waits, pile.item, pile.stack.index())
+        });
+
         // Стеллаж непроходим (§12.142): цена — шаги до подхода, и идёт кот туда
         // же, а не на саму клетку кучи.
         let chosen = cheapest_pair(&empty, &open, |cat, pile| {
@@ -231,8 +241,13 @@ pub(crate) fn assign_tidy(
             reach,
             extra: (_, cap, _),
         } = empty.remove(ci);
+        // Очередь двигает только выбор: одиночная куча в стороне её не сбивает.
+        let (at, item) = (open[oi].at, open[oi].item);
+        if open.iter().any(|p| p.at == at && p.item != item) {
+            turn.0 = item + 1;
+        }
         let pile = &mut open[oi];
-        let (pile_e, item) = (pile.stack, pile.item);
+        let pile_e = pile.stack;
         let mut trip = portion(cap, pile.left);
         if let Some(Some(room)) = target(pile.at, item) {
             trip = trip.min(room);

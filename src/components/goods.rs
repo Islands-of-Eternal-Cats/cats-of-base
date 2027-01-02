@@ -85,6 +85,11 @@ pub(crate) struct Charges(pub(crate) i32);
 #[derive(Resource)]
 pub(crate) struct AutoTidy(pub(crate) bool);
 
+/// Чья очередь в смешанной клетке (§12.715): с какого предмета уборка начинает смотреть
+/// в следующий раз. Без неё первой всегда бралась бы старейшая куча, а её досыпают.
+#[derive(Resource, Default)]
+pub(crate) struct TidyTurn(pub(crate) usize);
+
 /// Предметы, которые хоть раз побывали в мире базы (§12.131).
 ///
 /// **Только растёт и только открывает** — та же шкала-ворота, что `Techs` и

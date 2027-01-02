@@ -4,7 +4,6 @@
 import { meta } from "../state.js";
 import { meterCounts, meterLabel } from "../labels.js";
 import { esc, scaleText } from "./text.js";
-import { statGlyph } from "./glyph.js";
 
 // Чего не дали, того в карточке нет. `alert` — о самом отряде, до состава;
 // `warns` — чем обойдётся этот состав; `price` — чем обойдётся сама кнопка.
@@ -144,17 +143,33 @@ export function costFacts(def, { toll = def.toll ?? 0, harm = 0, road = 0 }) {
   ];
 }
 
-// Сила против сложности и почему сложность такая.
-export function forceFact(force, danger, base, guide) {
+// Сложность для этого отряда — словом (§12.711). Провал и долю решает ядро; запас
+// силы сверх нужного на исход не влияет, вид лишь называет его.
+function hardWord({ share, failed, force, danger }) {
+  if (failed) return '<span class="bad">невозможно</span>';
+  if (share < 75) return "очень сложно";
+  if (share < 100) return "сложно";
+  if (force >= danger * 3) return "очень легко";
+  if (force >= danger * 1.5) return "легко";
+  return "посильно";
+}
+
+// Строка «Сложность»: слово на виду, числа и отчего они такие — в подсказке.
+export function hardFact({ blank, share, failed, force, danger, base, guide }) {
+  // Идти некому — сравнивать не с чем, остаётся само число.
+  if (blank) return ["Сложность", `нужна сила ${danger}`, [], []];
   const cut = base > danger ? Math.round((100 * (base - danger)) / base) : 0;
   return [
-    `${statGlyph("force")}Сила`,
-    `${force} против ${danger}`,
+    "Сложность",
+    hardWord({ share, failed, force, danger }),
     [],
-    guide && cut > 0
-      ? `сложность ${base}, −${cut} % — ведёт ${guide}`
-      : base > 0
-        ? `сложность ${base}, вести некому`
-        : "",
+    [
+      `Сила отряда ${force} против сложности ${danger}`,
+      guide && cut > 0
+        ? `Сложность ${base}, −${cut} % — ведёт ${guide}`
+        : base > 0
+          ? "Вести некому: сложность не снижена"
+          : "",
+    ],
   ];
 }

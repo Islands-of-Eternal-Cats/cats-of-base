@@ -3,7 +3,9 @@
 import { meta } from "../state.js";
 import {
   goAimSent,
+  homeReport,
   lead,
+  nearbyPick,
   pickedHex,
   raidUi,
   setGoAimSent,
@@ -19,6 +21,8 @@ import {
   tripAt,
 } from "./places.js";
 import { renderRaidWindow } from "./window.js";
+import { endHomeReport } from "./map.js";
+import { pickLead } from "./pick.js";
 import { readNews } from "../news.js";
 import { worker } from "../command.js";
 
@@ -53,6 +57,16 @@ export function pickPlace(hex) {
 // Снять выбор на карте штаба (§12.512).
 export function clearMapPick() {
   setPickedHex(null);
+  renderRaidWindow();
+}
+
+// Шаг назад в штабе — один на Escape и «×» карточки (§12.709): сперва место, потом
+// те, кто выбран. Снимать нечего — ничего и не делает: штаб он не закрывает.
+export function stepBackInRaid() {
+  if (homeReport) return endHomeReport();
+  if (pickedHex) return clearMapPick();
+  if (!lead && !nearbyPick.size) return;
+  pickLead(null, true);
   renderRaidWindow();
 }
 

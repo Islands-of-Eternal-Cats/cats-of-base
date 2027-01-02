@@ -1,7 +1,7 @@
 //! База в снимке: чертежи, кучи, ящики, классы.
 
 use crate::components::*;
-use crate::jobs::{BUILD_WORK, site_clutter};
+use crate::jobs::site_clutter;
 use crate::map::BaseMap;
 use crate::needs::class_load;
 use crate::sim::Sim;
@@ -43,7 +43,7 @@ impl Sim {
                     0
                 },
                 progress: bp.progress,
-                total: BUILD_WORK,
+                total: self.world.resource::<PaceRules>().build,
                 // Полоска подвоза показывает набор целиком: сколько всего
                 // штук нужно и сколько уже лежит на площадке.
                 need: rules

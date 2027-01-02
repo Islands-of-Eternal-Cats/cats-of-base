@@ -37,6 +37,8 @@ use crate::snapshot::StructureSnap;
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
+#[cfg(test)]
+mod bots;
 mod build;
 mod cats;
 mod chain;
@@ -48,6 +50,7 @@ mod gear;
 mod init;
 mod orders;
 mod party;
+mod probe;
 mod raids;
 mod relay;
 mod repeat;
@@ -58,6 +61,7 @@ mod squads;
 mod stock;
 mod study;
 mod trade;
+mod tuning;
 mod watch;
 
 #[cfg(test)]

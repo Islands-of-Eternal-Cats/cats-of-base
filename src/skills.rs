@@ -56,11 +56,6 @@ pub(crate) const SKILL_RELAY: &str = "relay";
 /// в который нельзя войти без парты.
 pub(crate) const SKILL_SCIENCE: &str = "science";
 
-/// Очков опыта за тик работы. Опыт капает за тик, а не за готовый тайл: так он
-/// не зависит от того, кто доделал чужой чертёж, и растёт ровно по правилу
-/// «чем больше кот что-то делает, тем лучше умеет».
-const XP_PER_TICK: i32 = 1;
-
 /// Уровень навыка кота. Навыков у кота может не быть вовсе (тесты чужих
 /// механик, коты из ASCII-схем) — это нулевой уровень, а не ошибка.
 pub(crate) fn level_of(rules: &SkillRules, skills: Option<&Skills>, skill: usize) -> i32 {
@@ -96,6 +91,7 @@ pub(crate) fn xp_ceiling(rules: &SkillRules, stats: Option<&Stats>, skill: usize
 /// Стоит в конце цепочки, а не сразу за `work_jobs`: маркер успевает поставить
 /// любая система работы, в том числе будущая.
 pub(crate) fn train_skills(
+    pace: Res<PaceRules>,
     rules: Res<SkillRules>,
     time: Res<SimTime>,
     mut commands: Commands,
@@ -125,12 +121,12 @@ pub(crate) fn train_skills(
         let (before, after) = match skills {
             Some(mut skills) => {
                 let before = skills.xp_of(worked.0);
-                skills.add_xp(worked.0, XP_PER_TICK, cap);
+                skills.add_xp(worked.0, pace.xp, cap);
                 (before, skills.xp_of(worked.0))
             }
             None => {
                 let mut fresh = Skills::default();
-                fresh.add_xp(worked.0, XP_PER_TICK, cap);
+                fresh.add_xp(worked.0, pace.xp, cap);
                 let after = fresh.xp_of(worked.0);
                 commands.entity(cat_e).insert(fresh);
                 (0, after)

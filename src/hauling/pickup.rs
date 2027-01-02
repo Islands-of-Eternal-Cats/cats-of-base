@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 
 use crate::components::*;
 use crate::jobs::work_spot;
-use crate::map::{BaseMap, STEP_TICKS};
+use crate::map::BaseMap;
 use crate::path::Reach;
 use crate::things::{Pick, ThingsMut, shift};
 
@@ -207,9 +207,9 @@ fn top_up(
 }
 
 /// Насколько далеко кот заходит по дороге за соседней кучей того же типа
-/// (§12.466), в тиках пути: пара клеток. Дальше — уже отдельная ходка, и её
+/// (§12.466), в чистых шагах: пара клеток. Дальше — уже отдельная ходка, и её
 /// раздаст обычная раздача по расстоянию (§12.14).
-const GATHER_DETOUR: i32 = 4 * STEP_TICKS as i32;
+const GATHER_DETOUR: i32 = 4;
 
 /// Взять с кучи `pile` (если она того же типа) и добрать с соседних до `want`
 /// (§12.466). Возвращает, сколько снято.
@@ -246,7 +246,7 @@ pub(super) fn next_pile(
         .filter(|(e, _, s)| s.item == item && s.count > 0 && may(*e))
         .filter_map(|(e, p, _)| {
             let (spot, cost) = work_spot(map, rules, reach, (p.x, p.y), &[])?;
-            (cost <= GATHER_DETOUR).then_some((cost, p.y, p.x, e, spot))
+            (cost <= GATHER_DETOUR * i32::from(map.step)).then_some((cost, p.y, p.x, e, spot))
         })
         .min_by_key(|&(cost, y, x, ..)| (cost, y, x))
         .map(|(.., e, spot)| (e, spot))

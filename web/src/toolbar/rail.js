@@ -8,6 +8,7 @@ import { closeAllWindows, topWindow } from "../windows/manager.js";
 import {
   buildDoor,
   buyDoor,
+  designDoor,
   filesDoor,
   hireDoor,
   ordersDoor,
@@ -29,7 +30,7 @@ export const screenBarEl = document.getElementById("screenbar");
 // §12.275), метка новостей та же (`syncNewsMarks`, §12.120). До этого полоса
 // стояла только над экраном и каждым кадром повторяла видимость, `.off`,
 // метку и подсказку у дверей тулбара — второй узел на дверь ради одного ряда.
-// Своя кнопка одна — «База»: она закрывает открытое окно (как Escape) и
+// Своя кнопка одна — «База»: она закрывает открытое окно и
 // горит, пока окна с дверью нет. Тулбар остался инструментом карты: постройка, правила, звук,
 // свет, партия.
 let screenTabs = [];
@@ -39,13 +40,13 @@ let baseTab = null;
 export function buildScreenBar() {
   if (!screenBarEl) return;
   screenBarEl.innerHTML = "";
-  // «База» — то, куда возвращает Escape (§12.451): снимает и окна, и
+  // «База» (§12.451) снимает и окна, и
   // раскрытую панель «Построек» или «Приказов».
   baseTab = mkTool(doorHtml("base", "База"), () => {
     closeAllWindows();
     openOnly(null);
   });
-  liveTitle(baseTab, "Карта базы: стройка и коты (Escape — назад сюда)");
+  liveTitle(baseTab, "Карта базы: стройка и коты");
   screenBarEl.appendChild(baseTab);
   screenTabs = [
     ["build", buildDoor],
@@ -57,6 +58,7 @@ export function buildScreenBar() {
     ["buy", buyDoor],
     ["dossier", filesDoor],
     ["wiki", wikiDoor],
+    ["design", designDoor],
     ["settings", setDoor],
   ]
     .filter(([, door]) => door)

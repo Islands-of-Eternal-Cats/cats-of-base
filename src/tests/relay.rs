@@ -1115,8 +1115,9 @@ fn a_pickup_survives_the_save() {
 fn the_shipped_ruleset_affords_a_pickup() {
     let sim = Sim::new(CORE).expect("рулсет");
     let needs = sim.world.resource::<NeedRules>();
-    let until = needs.max * crate::relay::PICK_UNTIL / 100;
-    let ticks = (needs.max * crate::relay::PICK_FROM / 100 - until) / needs.drain.max(1);
+    let pace = sim.world.resource::<PaceRules>();
+    let until = needs.max * pace.pick_until / 100;
+    let ticks = (needs.max * pace.pick_from / 100 - until) / needs.drain.max(1);
     let road = sim
         .world
         .resource::<MissionRules>()

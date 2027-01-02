@@ -1982,7 +1982,7 @@ body.rail-wide #screenbar .door-label {
   border-radius: 0;
   padding: 12px 18px 14px;
 }
-/* «Закрыть» на экране не нужна: дорога назад — вкладка «База» и Escape. */
+/* «Закрыть» на экране не нужна: дорога назад — вкладка «База» (§12.709). */
 .screen .raidwin-close,
 .screen .win-close {
   display: none;
@@ -2135,6 +2135,7 @@ body.rail-wide #screenbar .door-label {
 #binwin,
 #dossier,
 #wikiwin,
+#designwin,
 #setwin {
   position: fixed;
   inset: 0;
@@ -2156,6 +2157,7 @@ body.rail-wide #screenbar .door-label {
 #binwin[hidden],
 #dossier[hidden],
 #wikiwin[hidden],
+#designwin[hidden],
 #setwin[hidden] {
   display: none;
 }
@@ -4155,4 +4157,266 @@ body.rail-wide #screenbar .door-label {
   text-transform: none;
   letter-spacing: normal;
   font-style: italic;
+}
+
+/* --- окно «Метрики» (§12.704) ---------------------------------------------- */
+.dz {
+  color-scheme: dark;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+.dz-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.dz-filters select {
+  padding: 5px 8px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+.dz-filters .tool {
+  width: auto;
+}
+.dz h2 {
+  margin: 22px 0 6px;
+  font-size: 15px;
+}
+.dz h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dz-card {
+  min-width: 0;
+  margin-top: 16px;
+}
+.dz-grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0 18px;
+}
+.dz-plot svg {
+  display: block;
+}
+.dz-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.dz-tiles div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dz-tiles span,
+.dz-tiles small,
+.dz-legend,
+.dz-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.dz-tiles b {
+  font-size: 24px;
+  font-weight: 600;
+}
+.dz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 4px;
+}
+.dz-legend i,
+.dz-tip i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+.dz-grid {
+  stroke: var(--line);
+}
+.dz-grid.zero {
+  stroke: #474e60;
+}
+.dz-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.dz-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dz-dot {
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+.dz-cross {
+  stroke: var(--muted);
+  pointer-events: none;
+}
+.dz-tip {
+  position: fixed;
+  z-index: 30;
+  max-width: 280px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.dz-when,
+.dz-tip small {
+  color: var(--muted);
+}
+.dz-table {
+  overflow-x: auto;
+}
+.dz-table table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dz-table th {
+  color: var(--muted);
+  font-weight: 400;
+}
+.dz-table th,
+.dz-table td {
+  padding: 4px 14px 4px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.dz-cut {
+  stroke: var(--text);
+  stroke-dasharray: 3 3;
+  opacity: 0.6;
+}
+.dz-knobs {
+  margin-bottom: 16px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.dz-knobs summary {
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dz-knob-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px 20px;
+  margin-top: 10px;
+}
+.dz-knob-grid[hidden] {
+  display: none;
+}
+.dz-knob {
+  display: grid;
+  grid-template-columns: 1fr 62px;
+  align-items: center;
+  gap: 2px 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.dz-knob input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  /* Светлый: на приглушённом браузер рисует дорожку белой. */
+  accent-color: #b4bccd;
+}
+.dz-knob.moved input[type="range"] {
+  accent-color: var(--accent);
+}
+.dz-knob input[type="number"]::-webkit-inner-spin-button {
+  display: none;
+}
+.dz-knob input[type="number"] {
+  appearance: textfield;
+  width: 62px;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  text-align: right;
+}
+.dz-knob:not(.moved) > span {
+  grid-column: 1 / -1;
+}
+.dz-back {
+  display: none;
+  justify-self: end;
+  padding: 0;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: right;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dz-knob.moved .dz-back {
+  display: block;
+}
+.dz-yaml {
+  margin: 0 0 10px;
+  font-size: 12px;
+  user-select: text;
+}
+.dz-note {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dz-line.other {
+  stroke-dasharray: 6 5;
+  stroke-width: 1.5;
+}
+.dz-ring {
+  fill: var(--panel);
+  stroke-width: 2;
+}
+.dz-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.dz-who:empty,
+.dz-apart:empty {
+  display: none;
+}
+.dz-who i {
+  display: inline-block;
+  width: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--text);
+}
+.dz-who i.dashed {
+  border-top-style: dashed;
+}
+.dz-both {
+  grid-column: 1 / -1;
+}
+.dz-apart {
+  margin: 10px 0 0;
+  font-size: 12px;
 }

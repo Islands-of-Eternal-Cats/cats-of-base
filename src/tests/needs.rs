@@ -461,7 +461,7 @@ fn a_players_order_wakes_a_sleeping_cat_when_self_care_is_off() {
 /// Мир с лежанкой под котом: ставка 10 за тик, потолок сна `ceiling`.
 /// Бодрость 1000, порог усталости 300 — кот ложится сам и просыпается на
 /// потолке места, а не на полной.
-fn sim_with_a_capped_bed(ceiling: i32, energy: i32) -> Sim {
+pub(super) fn sim_with_a_capped_bed(ceiling: i32, energy: i32) -> Sim {
     let mut sim = sim_from(&CORRIDOR);
     sim.set_rest(1, 10);
     sim.set_wake(1, ceiling);

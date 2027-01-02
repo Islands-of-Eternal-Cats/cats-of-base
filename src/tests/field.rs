@@ -426,6 +426,29 @@ fn a_hungry_squad_turns_home_too() {
     assert!(gone_home, "сытости на стояние не хватило — домой");
 }
 
+/// Скорость голода — число рулсета (§12.703), и запас хода считают по нему же: иначе
+/// отряд поворачивал бы поздно и приходил с пустым желудком.
+#[test]
+fn a_faster_hunger_turns_the_squad_home_earlier() {
+    let (mut sim, ..) = field_world();
+    sim.set_food(5000, 100, 2);
+    sim.world.resource_mut::<FoodRules>().drain = 5;
+    assert!(sim.go_out(GATE, &["a", "b"], spot_code([2, 0])));
+    sim.set_fed("b", 400);
+    sim.tick_until_away("b");
+    // Запас считают впритык, поэтому ноль на последних тиках законен, дольше — нет.
+    let mut empty = 0;
+    for _ in 0..300 {
+        sim.tick();
+        if !sim.is_away("b") {
+            break;
+        }
+        empty += i32::from(sim.fed_of("b") == 0);
+    }
+    assert!(empty <= 2, "сытость кончилась в поле на {empty} тиков");
+    assert!(!sim.is_away("b"), "отряд вернулся сам");
+}
+
 /// Ворота приказа называют, чего не хватит: дойти, сделать и вернуться —
 /// тем же выражением, каким отряд поворачивает домой.
 #[test]

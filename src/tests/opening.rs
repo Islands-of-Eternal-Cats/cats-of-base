@@ -1179,6 +1179,31 @@ fn the_rubble_tool_never_touches_a_building() {
     assert_eq!(marked, rubble, "размечен ровно весь завал");
 }
 
+/// Построенный объект — не завал (§12.714), хотя его столы такие же `internal` и
+/// `solid`, как обломки: ни маска, ни рамка «Расчистить» их не берут.
+#[test]
+fn the_rubble_tool_never_touches_a_built_object() {
+    for id in ["muster", "big_lab", "big_desk"] {
+        let mut sim = opened(Sim::new(CORE).expect("рулсет"));
+        let def = (sim.structures.iter().position(|s| s.id == id)).expect("штамп есть");
+        let before = sim.rubble_mask();
+        sim.force_structure(def, 20, 7);
+        let (w, h) = (sim.width, sim.height);
+        let table = (rect_cells(0, 0, w, h)).any(|(x, y)| {
+            let t = sim.world.resource::<BaseMap>().tile_at(x, y);
+            sim.world.resource::<TileRules>().is_rubble(t) && before[(y * w + x) as usize] == 0
+        });
+        assert!(table, "{id}: у объекта есть стол, похожий на завал");
+        let fresh = (sim.rubble_mask().iter().zip(&before)).any(|(now, was)| now > was);
+        assert!(!fresh, "{id}: маска взяла объект");
+        sim.clear_rubble_rect(20, 7, 4, 4);
+        let marked = rect_cells(20, 7, 4, 4)
+            .filter(|&(x, y)| before[(y * w + x) as usize] == 0)
+            .any(|(x, y)| sim.demolish_planned(x, y));
+        assert!(!marked, "{id}: рамка размечает объект на снос");
+    }
+}
+
 /// **Неисследованное выглядит одинаково** (§12.433): у всех тайлов с
 /// `examine` одна подпись, один цвет и одна проходимость, все они не
 /// сносятся, а обследование растит один навык. Разойдись хоть что-то — и

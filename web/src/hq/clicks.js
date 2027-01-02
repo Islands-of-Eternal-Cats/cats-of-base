@@ -9,7 +9,6 @@ import {
   crewStay,
   NEARBY_X,
   nearbyPick,
-  pickedHex,
   placeKey,
   raidWinEl,
   rosterView,
@@ -69,7 +68,7 @@ import {
   crewDragStart,
   crewDropAt,
 } from "./drag.js";
-import { clearMapPick } from "./aim.js";
+import { stepBackInRaid } from "./aim.js";
 import { setSkillPin, skillPin, skillShow } from "./crewline.js";
 import { hideLiveTip } from "../ui/livetip.js";
 
@@ -308,8 +307,7 @@ function initHeads() {
   });
   // «×» карточки: снять выбор места, а нет его — отряда, чья карточка открыта.
   onPanelClick(raidWinEl, ".card-x", () => {
-    if (!pickedHex) pickLead(null);
-    clearMapPick();
+    stepBackInRaid();
   });
 }
 

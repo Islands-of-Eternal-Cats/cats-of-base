@@ -787,21 +787,16 @@ impl Sim {
     /// зависел бы от того, что игрок делал раньше. Порядок «сначала отмена» ещё и
     /// безопаснее — отмена ничего не разрушает.
     /// Инструмент «Разбор завала» (§12.432): ластик, который берёт **только
-    /// завал** (`TileRules::is_rubble`), — постройку им не снести, сколько рамкой
+    /// завал** (`rubble_cells`), — постройку им не снести, сколько рамкой
     /// ни задень. Работает переключателем: есть в рамке неразмеченный завал —
     /// размечаются все такие; весь уже размечен — разметка снимается. Снос тот
     /// же, что у ластика и кнопки «Разобрать» (`add_blueprint(.., -1)`).
     pub fn clear_rubble_rect(&mut self, x: i32, y: i32, w: i32, h: i32) -> bool {
         note(&mut self.world, format!("clear_rubble {x} {y} {w} {h}"));
-        let rubble: Vec<(i32, i32)> = {
-            let (map, rules) = (
-                self.world.resource::<BaseMap>(),
-                self.world.resource::<TileRules>(),
-            );
-            rect_cells(x, y, w, h)
-                .filter(|&(cx, cy)| rules.is_rubble(map.tile_at(cx, cy)))
-                .collect()
-        };
+        let heap = self.rubble_cells();
+        let rubble: Vec<(i32, i32)> = (rect_cells(x, y, w, h))
+            .filter(|at| heap.contains(at))
+            .collect();
         let (marked, fresh): (Vec<_>, Vec<_>) = rubble
             .into_iter()
             .partition(|&(cx, cy)| self.demolish_planned(cx, cy));
@@ -816,6 +811,31 @@ impl Sim {
             }
         }
         changed
+    }
+
+    /// Весь завал базы: тайл-обломки (`TileRules::is_rubble`), кроме деталей стоящих
+    /// объектов (§12.714) — построенный стол по признакам тайла от завала не отличить.
+    /// Одно выражение на «Расчистить», его маску и верхний слой ластика.
+    fn rubble_cells(&mut self) -> std::collections::HashSet<(i32, i32)> {
+        let stamps: Vec<(usize, (i32, i32), u8)> = {
+            let mut q = self.world.query::<&Structure>();
+            q.iter(&self.world)
+                .map(|s| (s.def, s.anchor, s.rot))
+                .collect()
+        };
+        let built: std::collections::HashSet<(i32, i32)> = (stamps.into_iter())
+            .filter_map(|(def, (x, y), rot)| self.stamp_cells(def, x, y, rot))
+            .flatten()
+            .map(|(at, _)| at)
+            .collect();
+        let (map, rules) = (
+            self.world.resource::<BaseMap>(),
+            self.world.resource::<TileRules>(),
+        );
+        rect_cells(0, 0, self.width, self.height)
+            .filter(|&(x, y)| rules.is_rubble(map.tile_at(x, y)))
+            .filter(|at| !built.contains(at))
+            .collect()
     }
 
     /// Маска инструмента «Разбор завала» (§12.432): 1 там, где завал ещё не
@@ -833,16 +853,10 @@ impl Sim {
                 .map(|bp| (bp.x, bp.y))
                 .collect()
         };
-        let (map, rules) = (
-            self.world.resource::<BaseMap>(),
-            self.world.resource::<TileRules>(),
-        );
         let mut mask = vec![0u8; (w * h) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                if rules.is_rubble(map.tile_at(x, y)) && !planned.contains(&(x, y)) {
-                    mask[(y * w + x) as usize] = 1;
-                }
+        for (x, y) in self.rubble_cells() {
+            if !planned.contains(&(x, y)) {
+                mask[(y * w + x) as usize] = 1;
             }
         }
         mask
@@ -941,6 +955,7 @@ impl Sim {
         // слою» оставило бы там, где постройки соседят с голым полом, рваный
         // край ям, которого никто не просил. Без основания в палитре уровень у
         // всего построенного один — ровно как раньше.
+        let heap = self.rubble_cells();
         let targets: Vec<(i32, i32)> = {
             let (map, rules) = (
                 self.world.resource::<BaseMap>(),
@@ -954,11 +969,10 @@ impl Sim {
             // починенный стол, §12.418) завалом не считается — иначе рамка
             // целилась бы в него и не снимала больше ничего.
             let level = |&(cx, cy): &(i32, i32)| {
-                let t = map.tile_at(cx, cy);
-                if rules.is_rubble(t) {
+                if heap.contains(&(cx, cy)) {
                     usize::MAX
                 } else {
-                    rules.level(t)
+                    rules.level(map.tile_at(cx, cy))
                 }
             };
             let top = cells.iter().map(level).max().unwrap_or(0);

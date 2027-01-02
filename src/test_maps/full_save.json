@@ -5,7 +5,7 @@
         "ever": [true, true, true, false, true]
     },
     "state": {
-        "tick": 101, "auto_tidy": true, "auto_rest": true, "stocking": [0, 3],
+        "tick": 101, "auto_tidy": true, "tidy_turn": 2, "auto_rest": true, "stocking": [0, 3],
         "auto_raids": [{
             "team": [-7, 1], "orders": [2, 5], "scout": true, "rounds": [2], "table": [3, 4]
         }],

@@ -37,6 +37,7 @@ impl Sim {
             let skills = self.world.resource::<SkillRules>();
             let sk = self.world.get::<Skills>(e);
             return road_boost(
+                self.world.resource::<PaceRules>(),
                 crate::relay::relay_cells(map, tiles)
                     .map(|r| crate::relay::duty_gain(tiles, map, skills, sk, r))
                     .max()
@@ -62,7 +63,7 @@ impl Sim {
                     .unwrap_or(0),
             })
             .sum();
-        road_boost(gain)
+        road_boost(self.world.resource::<PaceRules>(), gain)
     }
 
     /// Дежурный ли кот связист (§12.468): умеет «Связь», не выбрал игрок ему
@@ -224,7 +225,7 @@ impl Sim {
     /// сам ведёт отряд, который идёт без связи.
     ///
     /// Приписка обычная (`Posted`), но с отметкой (`picked`): новая
-    /// вылазка её не снимает (§12.518), а снимают выбор игрока и бодрость ниже `PICK_UNTIL`. Работа на месте
+    /// вылазка её не снимает (§12.518), а снимают выбор игрока и бодрость ниже `PaceRules::pick_until`. Работа на месте
     /// подхвата не прерывает (§12.516): отряд ведут до возвращения. Смена выходит сама: дежурный, ушедший
     /// спать, возвращается в пул, а отряд без связи подхватывает следующий.
     /// Двое на одном отряде не сидят никогда.
@@ -346,7 +347,7 @@ impl Sim {
             && crate::relay::has_reserve(
                 self.world.resource::<NeedRules>(),
                 self.world.get::<Energy>(e),
-                crate::relay::PICK_UNTIL,
+                self.world.resource::<PaceRules>().pick_until,
             )
     }
 
@@ -416,9 +417,10 @@ impl Sim {
                 Without<Carrying>,
             )>();
             let needs = self.world.resource::<NeedRules>();
+            let pace = self.world.resource::<PaceRules>();
             q.iter(&self.world)
                 .filter(|(_, _, energy, fed, order, walks)| {
-                    crate::relay::has_reserve(needs, *energy, crate::relay::PICK_FROM)
+                    crate::relay::has_reserve(needs, *energy, pace.pick_from)
                         && fed.is_none_or(|f| f.0 > hungry)
                         && !(*order && *walks)
                 })
@@ -462,6 +464,7 @@ impl Sim {
         let tiles = self.world.resource::<TileRules>();
         let skills = self.world.resource::<SkillRules>();
         road_boost(
+            self.world.resource::<PaceRules>(),
             q.iter(&self.world)
                 .filter(|(_, p, _)| p.spot == (x, y))
                 .map(|(d, _, sk)| crate::relay::duty_gain(tiles, map, skills, sk, d.spot))
@@ -480,7 +483,10 @@ impl Sim {
         if gone {
             let held = self.links();
             let gains = held.iter().filter(|(at, ..)| *at == key);
-            return road_boost(gains.map(|(.., gain)| gain).sum());
+            return road_boost(
+                self.world.resource::<PaceRules>(),
+                gains.map(|(.., gain)| gain).sum(),
+            );
         }
         if solo {
             return 0;

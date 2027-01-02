@@ -45,7 +45,7 @@ pub(crate) fn gather_squad(
     mut missions: Query<(Entity, &mut Mission)>,
     // Весь состав, спящие и раненые включительно: по нему считается место за
     // столом (номер по `id`) и то, сели ли **все**.
-    members: Query<(&Squad, &UnitId)>,
+    members: Query<(Entity, &Squad, &UnitId)>,
     crew: Query<
         (
             Entity,
@@ -76,10 +76,22 @@ pub(crate) fn gather_squad(
         // ногах: иначе заснувший пересаживал бы соседей.
         let mut ids: Vec<&str> = members
             .iter()
-            .filter(|(s, _)| s.0 == mission_e)
-            .map(|(_, id)| id.0.as_str())
+            .filter(|(_, s, _)| s.0 == mission_e)
+            .map(|(.., id)| id.0.as_str())
             .collect();
         ids.sort_unstable();
+        // Роспуск: отпускаем **весь** состав. Спящего и раненого в `squad` ниже нет, и без
+        // этого они навсегда остались бы в снятой вылазке (§12.713); их дорога — до лежанки
+        // или еды, её не трогаем.
+        let dissolve = |commands: &mut Commands, up: &[(Entity, usize, (i32, i32), bool)]| {
+            for (cat_e, ..) in members.iter().filter(|(_, s, _)| s.0 == mission_e) {
+                commands.entity(cat_e).remove::<Squad>();
+            }
+            for &(cat_e, ..) in up {
+                commands.entity(cat_e).remove::<(Path, Stride)>();
+            }
+            commands.entity(mission_e).despawn();
+        };
         // Кто в отряде и где он. Пустой маршрут считается пройденным:
         // `move_units` снимет его только следующим тиком.
         let mut left_base = false;
@@ -108,10 +120,7 @@ pub(crate) fn gather_squad(
                 mission.exit = nearest_exit(map, tiles, at);
             }
             let Some(exit) = mission.exit else {
-                for &(cat_e, ..) in &squad {
-                    commands.entity(cat_e).remove::<(Squad, Path, Stride)>();
-                }
-                commands.entity(mission_e).despawn();
+                dissolve(&mut commands, &squad);
                 continue;
             };
             for &(cat_e, _, at, walking) in &squad {
@@ -131,10 +140,7 @@ pub(crate) fn gather_squad(
         let node = mission.node;
         let seats = seat_order(seats_at(map, tiles, &owners, node, TileRules::is_muster));
         if !tiles.is_muster(map.tile_at(node.0, node.1)) || seats.is_empty() {
-            for &(cat_e, ..) in &squad {
-                commands.entity(cat_e).remove::<(Squad, Path, Stride)>();
-            }
-            commands.entity(mission_e).despawn();
+            dissolve(&mut commands, &squad);
             continue;
         }
 

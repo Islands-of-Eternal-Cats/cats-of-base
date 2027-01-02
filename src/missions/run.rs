@@ -89,6 +89,7 @@ pub(crate) struct RaidRules<'w> {
     pub(crate) field: Res<'w, FieldRules>,
     pub(crate) needs: Res<'w, NeedRules>,
     pub(crate) food: Res<'w, FoodRules>,
+    pub(crate) pace: Res<'w, PaceRules>,
 }
 
 /// Дежурные, дошедшие до рации (§12.60).
@@ -265,7 +266,7 @@ pub(crate) fn run_missions(
             toilers(rule_of, &cats, &hands),
             hands.len(),
         );
-        let boost = air.boost_of(mission.key());
+        let boost = air.boost_of(&raid_rules.pace, mission.key());
         let (pitch, key) = (mission.pitch(), mission.key());
         let open = passage.open(pitch, key, rule_of, hands.len());
         let waited = !mission.field.working();
@@ -451,9 +452,9 @@ impl Air {
     /// §12.152). Одним замером её мерить нельзя: на уходе хватило бы посадить
     /// кота на тик, а на возвращении бонус повис бы на том, кто случайно оказался
     /// у рации в последний тик, — это уже не решение игрока, а расписание.
-    fn boost_of(&self, key: (i32, i32)) -> i32 {
+    fn boost_of(&self, pace: &PaceRules, key: (i32, i32)) -> i32 {
         let gain = self.gains.iter().filter(|&&(spot, _)| spot == key);
-        road_boost(gain.map(|&(_, g)| g).sum())
+        road_boost(pace, gain.map(|&(_, g)| g).sum())
     }
 }
 

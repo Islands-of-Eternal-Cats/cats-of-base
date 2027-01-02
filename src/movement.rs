@@ -3,21 +3,8 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
-use crate::map::{BaseMap, DIRS, STEP_TICKS};
+use crate::map::{BaseMap, DIRS};
 use crate::path::{Reach, find_path};
-
-/// Сколько штук в куче стоит одного лишнего тика на шаг (§12.35).
-///
-/// С §12.248 ставка вдвое круче прежней (была 8): чистый шаг — два тика, и
-/// полный склад (20 штук) стоит теперь +5, то есть кот бредёт через него в
-/// три с половиной раза дольше, чем по полу. На ×10 удвоение шага глаз не
-/// читал вовсе — «коты стали медленнее», а не «здесь вязко»; разница втрое и
-/// больше видна как препятствие на любой скорости.
-const CLUTTER_PER_TICK: i32 = 4;
-
-/// Потолок задержки от завала: дальше куча уже не растёт в помеху. Без него
-/// склад, случайно высыпанный в коридор, встал бы стеной на сотню тиков.
-const CLUTTER_MAX: u8 = 6;
 
 /// Двигает юнитов по маршруту; на прибытии снимает компоненты движения.
 ///
@@ -138,6 +125,7 @@ fn repath(map: &BaseMap, rules: &TileRules, path: &mut Path, from: (i32, i32)) {
 pub(crate) fn note_clutter(
     mut map: ResMut<BaseMap>,
     rules: Res<TileRules>,
+    pace: Res<PaceRules>,
     stacks: Query<(&Position, &Stack)>,
 ) {
     if rules.is_changed() {
@@ -156,7 +144,7 @@ pub(crate) fn note_clutter(
     map.set_drag(clutter.into_iter().map(|(at, n)| {
         (
             at,
-            (n / CLUTTER_PER_TICK).clamp(0, CLUTTER_MAX as i32) as u8,
+            (n / pace.clutter).clamp(0, pace.clutter_max.into()) as u8,
         )
     }));
 }
@@ -165,8 +153,8 @@ pub(crate) fn note_clutter(
 ///
 /// Считает ядро, а не вид: чистый темп — константа карты, и вычитать его в JS
 /// значило бы завести там второй экземпляр `step_cost`.
-pub(crate) fn step_drag(span: u8) -> u8 {
-    span.saturating_sub(STEP_TICKS)
+pub(crate) fn step_drag(map: &BaseMap, span: u8) -> u8 {
+    span.saturating_sub(map.step)
 }
 
 /// Пытается проложить маршрут котам с активным приказом (`Order`), у которых

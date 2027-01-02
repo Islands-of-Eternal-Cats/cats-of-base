@@ -341,7 +341,7 @@ pub(crate) fn commonest_first(loot: &[(usize, i32)]) -> Vec<usize> {
 }
 
 /// Правила усталости из рулсета. `max = 0` — механика выключена целиком.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct NeedRules {
     pub(crate) max: i32,
     /// Базовый расход бодрости за тик бодрствования (§12.70). Ступень
@@ -381,21 +381,88 @@ pub(crate) struct NeedRules {
     pub(crate) class: i32,
 }
 
+/// Числа шкалы не меньше положенного; имя — как в рулсете, с разделом.
+fn at_least(rows: &[(&str, i32, i32)]) -> Result<(), String> {
+    match rows.iter().find(|(_, n, least)| n < least) {
+        Some((name, n, least)) => Err(format!("{name}: {n}, а нужно не меньше {least}")),
+        None => Ok(()),
+    }
+}
+
+impl NeedRules {
+    /// Числа, с которыми коты не вставали бы с лежанок или работать было бы выгоднее,
+    /// чем стоять (§12.706).
+    pub(crate) fn check(&self) -> Result<(), String> {
+        at_least(&[
+            ("energy.max", self.max, 1),
+            ("energy.drain", self.drain, 1),
+            ("energy.walk", self.walk, 0),
+            ("energy.idle", self.idle, 0),
+            ("energy.critical", self.critical, 0),
+            ("energy.floor", self.floor, 1),
+            ("energy.floor_wake", self.floor_wake, 0),
+            ("energy.class", self.class, 0),
+        ])?;
+        // Ноль в ставке — «как за работой».
+        let rate = |n: i32| if n > 0 { n } else { self.drain };
+        let wrong = if self.tired >= self.max {
+            "energy.tired должен быть ниже energy.max"
+        } else if self.critical >= self.tired {
+            "energy.critical должен быть ниже energy.tired"
+        } else if self.floor_wake > self.max {
+            "energy.floor_wake должен быть не выше energy.max"
+        } else if self.floor_wake > 0 && self.floor_wake <= self.critical {
+            "energy.floor_wake должен быть выше energy.critical"
+        } else if rate(self.walk) > self.drain {
+            "energy.walk должен быть не больше energy.drain"
+        } else if rate(self.idle) > rate(self.walk) {
+            "energy.idle должен быть не больше energy.walk"
+        } else {
+            return Ok(());
+        };
+        Err(wrong.to_string())
+    }
+}
+
 /// Правила голода из рулсета. `max = 0` — механика выключена целиком.
 ///
 /// Отдельный ресурс, а не поля в `NeedRules`: у голода своя шкала, свой порог и
 /// своя цена, а общего с усталостью у них ровно одно — то, что обе тикают
 /// (§12.36). Слитые в одну структуру, они бы слиплись и в тестах: включить
 /// усталость, не включив голод, стало бы невозможно.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct FoodRules {
     pub(crate) max: i32,
+    /// Сытости тратится за тик — одинаково за работу, ходьбу, простой и сон. Ноль —
+    /// единица. Читать через `rate`.
+    pub(crate) drain: i32,
     /// Порог, ниже которого свободный кот идёт есть сам. Второго порога нет
     /// намеренно: с работы голодного уводит бодрость, а не голод (§12.36).
     pub(crate) hungry: i32,
     /// Во сколько раз быстрее тратится бодрость на пустой желудок. Это вся цена
     /// голода: он стоит сил, а не жизни (§12.10). Ноль или единица — даром.
     pub(crate) starve: i32,
+}
+
+impl FoodRules {
+    /// Расход сытости за тик: одно число на голод и на прогнозы срока.
+    pub(crate) fn rate(&self) -> i32 {
+        self.drain.max(1)
+    }
+
+    /// Числа, с которыми голод встал бы или коты не отходили бы от еды (§12.705).
+    pub(crate) fn check(&self) -> Result<(), String> {
+        at_least(&[
+            ("food.max", self.max, 1),
+            ("food.drain", self.drain, 1),
+            ("food.hungry", self.hungry, 0),
+            ("food.starve", self.starve, 0),
+        ])?;
+        if self.hungry >= self.max {
+            return Err("food.hungry должен быть ниже food.max".to_string());
+        }
+        Ok(())
+    }
 }
 
 /// Правила своих шкал (§12.634), по палитре `meters:`. Смысл полей — у `MeterDef`.
@@ -474,7 +541,7 @@ pub(crate) struct DriftRule {
 ///
 /// Отдельный ресурс, а не поля в `NeedRules`, по той же причине, что и у голода
 /// (§12.36): своя шкала, свой порог и своя цена, а включаться они должны порознь.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct HealthRules {
     pub(crate) max: i32,
     /// Порог, ниже которого кот выбывает: бросает начатое, ложится лечиться и
@@ -483,4 +550,19 @@ pub(crate) struct HealthRules {
     /// Заживление за тик вне лазарета: раны затягиваются сами, просто дольше.
     /// Тот же `floor`, что у сна, и с тем же смыслом — цена базы без лазарета.
     pub(crate) mend: i32,
+}
+
+impl HealthRules {
+    /// Числа, с которыми раненый не поправился бы (§12.706).
+    pub(crate) fn check(&self) -> Result<(), String> {
+        at_least(&[
+            ("health.max", self.max, 1),
+            ("health.hurt", self.hurt, 0),
+            ("health.mend", self.mend, 1),
+        ])?;
+        if self.hurt >= self.max {
+            return Err("health.hurt должен быть ниже health.max".to_string());
+        }
+        Ok(())
+    }
 }

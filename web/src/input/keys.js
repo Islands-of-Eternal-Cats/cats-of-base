@@ -20,6 +20,7 @@ import { toggleView } from "../map/view.js";
 import { closeAnyWindow, topWindow } from "../windows/manager.js";
 import { closeSlotPop } from "../windows/slots.js";
 import { setSkillPin, skillPin, skillShow } from "../hq/crewline.js";
+import { stepBackInRaid } from "../hq/aim.js";
 import { crewEdit, setCrewEdit } from "../hq/state.js";
 import { renderRaidWindow } from "../hq/window.js";
 import { dragFrom, endDrag } from "./drag.js";
@@ -111,6 +112,12 @@ export function initKeys() {
       if (crewEdit && topWindow()?.[0] === "raid") {
         setCrewEdit(null);
         renderRaidWindow();
+        return;
+      }
+      // Штаб — место, а не окно (§12.709): Escape снимает в нём выбор, а на базу
+      // уводит дверь «База».
+      if (topWindow()?.[0] === "raid") {
+        stepBackInRaid();
         return;
       }
       if (closeAnyWindow()) return;

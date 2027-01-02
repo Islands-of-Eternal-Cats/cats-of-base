@@ -29,6 +29,7 @@ const READ_ONLY = new Set([
   "setSpeed",
   "save",
   "trace",
+  "record",
   "setBuildTile",
   "setHandAim",
   "setHoverAim",
@@ -39,6 +40,22 @@ const READ_ONLY = new Set([
   "setLootFirst",
   "setStay",
 ]);
+
+// Запись партии для геймдизайнера (§12.704): раз в столько тиков снимаем замер.
+const PROBE_EVERY = 60;
+let recording = false;
+let sinceProbe = 0;
+
+/// Отослать замер. `start` — мир сменился; `rows` — снятое до его объявления.
+function sendProbe(start = false, rows = []) {
+  sinceProbe = 0;
+  postMessage({
+    type: "probe",
+    start,
+    rows: [...rows, sim.probe()],
+    knobs: start ? sim.knob_names() : null,
+  });
+}
 
 let sim = null;
 // Идёт ли настоящая партия (§12.535). Мир, поднятый при загрузке страницы, —
@@ -131,7 +148,7 @@ function rulesWith(ids) {
   return Sim.with_addons(yamlText, ids, set.map((a) => a.text));
 }
 
-function announce(ids) {
+function announce(ids, rows) {
   lastMapVersion = sim.map_version();
   sinceSave = 0;
   lastSaveAt = performance.now();
@@ -152,6 +169,7 @@ function announce(ids) {
     // Статьи справочника от аддонов этой партии.
     addonWiki: ids.map((id) => addons.find((a) => a.id === id).wiki),
   });
+  if (recording && live) sendProbe(true, rows);
 }
 
 async function boot() {
@@ -177,6 +195,7 @@ function loop() {
     let steps = 0;
     while (acc >= SIM_DT_MS && steps < MAX_STEPS_PER_FRAME) {
       sim.tick();
+      if (recording && live && ++sinceProbe >= PROBE_EVERY) sendProbe();
       acc -= SIM_DT_MS;
       steps++;
     }
@@ -523,12 +542,26 @@ onmessage = (e) => {
     // Обжитая база (§12.501): пролог проходит автопилот ядра, порциями — между
     // ними главный поток рисует полоску. Тиков воркера в это время нет: цикл
     // синхронный, и таймер тика встанет в очередь за ним.
+    const rows = [];
     if (m.settled) {
-      while (!sim.settle_step(200)) {
+      if (recording) rows.push(sim.probe());
+      while (!sim.settle_step(recording ? PROBE_EVERY : 200)) {
         postMessage({ type: "settling", share: sim.settle_share() });
+        if (recording) rows.push(sim.probe());
       }
     }
-    announce(ids);
+    announce(ids, rows);
+  } else if (m.type === "record") {
+    recording = true;
+  } else if (m.type === "tune") {
+    // Ползунки геймдизайнера (§12.705). Замер сразу: на паузе тиков нет, а окно ждёт
+    // ответа, и на графике правка стоит в свой тик.
+    try {
+      sim.tune(m.names, new Int32Array(m.values));
+      sendProbe();
+    } catch (err) {
+      postMessage({ type: "tuneFailed", message: String(err?.message || err) });
+    }
   } else if (m.type === "trace" && sim) {
     postMessage({ type: "traced", text: sim.trace() });
   }
