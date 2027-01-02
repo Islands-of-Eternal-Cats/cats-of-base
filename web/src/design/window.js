@@ -29,9 +29,14 @@ const BUSY = [
   ["work", "Работают"],
   ["walk", "Идут"],
   ["rest", "Отдыхают и лечатся"],
+  ["nap", "Дремлют: нет задачи"],
   ["idle", "Без дела"],
   ["away", "Вне базы"],
 ].map(([key, name], i) => ({ name, color: INK[i], get: (r) => r.cats[key] }));
+
+// Дремота — тоже «нет задачи» (§12.52): простой базы — это обе доли вместе.
+const working = (r) => r.cats.work;
+const spare = (r) => r.cats.nap + r.cats.idle;
 
 const LANES = [
   { kind: "tune", name: "Правки" },
@@ -476,8 +481,8 @@ function tilesOf(one, two) {
     return {
       span: inDays(part.rows.at(-1).tick - part.rows[0].tick),
       count: part.rows.length,
-      work: `${busyPart(rows, BUSY[0].get)} %`,
-      idle: `${busyPart(rows, BUSY[3].get)} %`,
+      work: `${busyPart(rows, working)} %`,
+      idle: `${busyPart(rows, spare)} %`,
       pause: inDays(pause),
       from: clock(from),
       gain: (rows.at(-1).earned - rows[0].earned).toLocaleString("ru"),
@@ -489,13 +494,13 @@ function tilesOf(one, two) {
     ? [
         ["Записано", a.span, `вторая: ${b.span}`],
         ["Коты работают", a.work, `вторая: ${b.work}`],
-        ["Коты без дела", a.idle, `вторая: ${b.idle}`],
+        ["Коты без задачи", a.idle, `вторая: ${b.idle}`],
         ["Самая длинная пауза", a.pause, `вторая: ${b.pause}`],
         ["Заработано", a.gain, `вторая: ${b.gain}`],
       ]
     : [
         ["Записано", a.span, `${a.count} замеров`],
-        ["Коты работают", a.work, `без дела ${a.idle}`],
+        ["Коты работают", a.work, `без задачи, с дремотой: ${a.idle}`],
         [
           "Самая длинная пауза",
           a.pause,
@@ -524,7 +529,7 @@ function tableOf(part) {
     "Сутки",
     "Котов",
     "Работают",
-    "Без дела",
+    "Без задачи",
     "Вне базы",
     "Деньги",
     "Заработано",
@@ -537,9 +542,9 @@ function tableOf(part) {
     const cells = [
       d + 1,
       BUSY.reduce((a, p) => a + p.get(end), 0),
-      `${busyPart(list, BUSY[0].get)} %`,
-      `${busyPart(list, BUSY[3].get)} %`,
-      `${busyPart(list, BUSY[4].get)} %`,
+      `${busyPart(list, working)} %`,
+      `${busyPart(list, spare)} %`,
+      `${busyPart(list, (r) => r.cats.away)} %`,
       ...[end.money, end.earned - was.earned, spentOf(end) - spentOf(was)].map(
         (n) => n.toLocaleString("ru"),
       ),

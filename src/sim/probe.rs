@@ -3,7 +3,7 @@
 use super::Sim;
 use crate::components::*;
 use crate::map::BaseMap;
-use crate::movement::Busy;
+use crate::movement::{Busy, JOB_NAP};
 use crate::needs::Toil;
 use crate::snapshot::{CatsProbe, LevelProbe, ProbeSnap};
 use std::collections::BTreeMap;
@@ -79,6 +79,8 @@ impl Sim {
                 _ if busy.away => &mut cats.away,
                 Toil::Walking => &mut cats.walk,
                 Toil::Idle => &mut cats.idle,
+                // Дремота — простой на лежанке, а не отдых по нужде (§12.710).
+                Toil::Lying if busy.job == JOB_NAP => &mut cats.nap,
                 Toil::Lying => &mut cats.rest,
                 // Раненый лежит, хотя бодрость тратит, как за делом.
                 Toil::Working if busy.job == <Healing as Task>::WORD => &mut cats.rest,

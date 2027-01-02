@@ -96,7 +96,9 @@ async function begin(run, fresh, knobs) {
   const base = fresh[0].rules;
   const known = await quietly(async (base) => {
     const t = base.transaction(["runs", "rows"], "readwrite");
-    const rows = await answer(t.objectStore("rows").getAll(span(run)));
+    const rows = splitNap(
+      await answer(t.objectStore("rows").getAll(span(run))),
+    );
     const was = await answer(t.objectStore("runs").get(run));
     if (rename(rows, was?.names.rules ?? [], knobs))
       for (const row of rows) t.objectStore("rows").put(row);
@@ -153,6 +155,16 @@ function restore(known, fresh, knobs) {
   for (const row of fresh) row.rules = rules;
 }
 
+// Прежде дремота шла в «отдыхают» (§12.710); сколько её там, помнят занятия строки.
+function splitNap(rows) {
+  for (const { cats, jobs } of rows) {
+    if (cats.nap != null) continue;
+    cats.nap = jobs.find(([w]) => w === "nap")?.[1] ?? 0;
+    cats.rest -= cats.nap;
+  }
+  return rows;
+}
+
 const byDate = (runs) =>
   runs.sort((a, b) => b.started.localeCompare(a.started));
 
@@ -186,7 +198,9 @@ export async function readRun(run) {
   return quietly(async (base) => {
     const t = base.transaction(["runs", "rows"]);
     const head = await answer(t.objectStore("runs").get(run));
-    const rows = await answer(t.objectStore("rows").getAll(span(run)));
+    const rows = splitNap(
+      await answer(t.objectStore("rows").getAll(span(run))),
+    );
     return head && { ...head, rows };
   });
 }
@@ -278,6 +292,7 @@ export function csvOf({ rows, names }) {
     ["работают", (r) => r.cats.work],
     ["идут", (r) => r.cats.walk],
     ["отдыхают", (r) => r.cats.rest],
+    ["дремлют", (r) => r.cats.nap],
     ["без дела", (r) => r.cats.idle],
     ["вне базы", (r) => r.cats.away],
     ...jobs.map((w) => [

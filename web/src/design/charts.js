@@ -3,7 +3,7 @@
 import { esc } from "../ui/text.js";
 
 // Порядок цветов проверен на различимость при дальтонизме; соседи в нём и стоят рядом.
-export const INK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"];
+export const INK = ["#338ced", "#e76624", "#00a888", "#8b6fe0", "#d28e05", "#e24d8b"];
 
 const PAD = { left: 52, right: 12, top: 8, bottom: 20 };
 

@@ -41,8 +41,10 @@ pub(crate) struct ProbeSnap {
 pub(crate) struct CatsProbe {
     pub(crate) work: u32,
     pub(crate) walk: u32,
-    /// Спит, дремлет, лечится.
+    /// Спит, лечится.
     pub(crate) rest: u32,
+    /// Дремлет: задачи нет, лежанка есть (§12.52, §12.710).
+    pub(crate) nap: u32,
     pub(crate) idle: u32,
     pub(crate) away: u32,
 }
