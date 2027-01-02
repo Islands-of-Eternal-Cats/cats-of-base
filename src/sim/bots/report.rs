@@ -22,7 +22,7 @@ struct Knob {
     turn: fn(&mut Sim, Times),
 }
 
-const KNOBS: [Knob; 12] = [
+const KNOBS: [Knob; 13] = [
     Knob {
         label: "расход сытости",
         turn: |sim, times| match times {
@@ -126,6 +126,20 @@ const KNOBS: [Knob; 12] = [
             for def in late_topics(sim) {
                 let topic = &mut sim.world.resource_mut::<ResearchRules>().0[def];
                 topic.work = by(topic.work, times);
+            }
+        },
+    },
+    Knob {
+        label: "образцы за поздние темы",
+        turn: |sim, times| {
+            let sample = sim.items.iter().position(|i| i.id == "sample");
+            for def in late_topics(sim) {
+                let topic = &mut sim.world.resource_mut::<ResearchRules>().0[def];
+                for (item, n) in &mut topic.cost {
+                    if Some(*item) == sample {
+                        *n = by(*n, times);
+                    }
+                }
             }
         },
     },

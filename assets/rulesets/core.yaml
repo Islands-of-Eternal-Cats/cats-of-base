@@ -1926,6 +1926,8 @@ automation:
   raids:    callsigns    # автовылазка (§12.67)
   study:    curriculum   # учёба в простое (§12.314)
 
+# Темы от пятого шага цепочки стоят втрое больше образцов, чем ранние (§12.716): науку
+# держат они, а не работа. «Пробоотборник» — исключение, он сам приносит образцы.
 research:
   # Первая тема партии (§12.260) — единственная без технологических ворот,
   # без платы и без образца. Лаборатория приходит с учёным, а образцов у базы
@@ -1989,7 +1991,7 @@ research:
     label: "Большая лаборатория"
     level: 1
     work: 2200
-    cost: { sample: 3 }
+    cost: { sample: 9 }
     requires: [materials, tutoring]
     # открывает постройку «Большая лаборатория»
   - id: workshops
@@ -2028,7 +2030,7 @@ research:
     label: "Производство аптечки"
     level: 1
     work: 1200
-    cost: { sample: 2 }
+    cost: { sample: 6 }
     requires: [workshops, cloth_lore, medkit_lore]
     # открывает рецепт «Производство аптечки»
   - id: comfort
@@ -2043,7 +2045,7 @@ research:
     label: "Гнездо"
     level: 2
     work: 1600
-    cost: { sample: 3, part: 2 }
+    cost: { sample: 9, part: 2 }
     requires: [comfort]
     # открывает постройку «Гнездо»: вдвое быстрее лежанки
   # Спальник (§12.520): паёк нужен всем, а спать в поле — только тем, кто
@@ -2053,7 +2055,7 @@ research:
     label: "Спальник"
     level: 2
     work: 1600
-    cost: { sample: 3, part: 2 }
+    cost: { sample: 9, part: 2 }
     # Без рюкзака его некуда деть (§12.665).
     requires: [comfort, knapsacks]
     # открывает рецепт «Спальник»
@@ -2105,7 +2107,7 @@ research:
     label: "Пошив комбинезона"
     level: 2
     work: 1400
-    cost: { sample: 3, cloth: 1 }
+    cost: { sample: 9, cloth: 1 }
     # `fabrics` тут третьим и по тому же правилу, что и всюду в этой ветке
     # (§12.192): сшить вещь нельзя, не увидев, как она устроена, — а видит это
     # вскрытие. Раньше ворота держал `cloth_lore`, потому что тот сам стоял за
@@ -2186,7 +2188,7 @@ research:
     label: "Автопроизводство"
     level: 1
     work: 1800
-    cost: { sample: 3 }
+    cost: { sample: 9 }
     requires: [autonomy, workshops]
     # открывает порог автопроизводства: «держать на базе не меньше N».
     # Тема «Мастерская» здесь вторыми воротами не для сложности: правило заводит
@@ -2220,7 +2222,7 @@ research:
     label: "Ящик"
     level: 2
     work: 1600
-    cost: { sample: 3, part: 2 }
+    cost: { sample: 9, part: 2 }
     requires: [comfort, small_bins]
     # открывает постройку «Ящик»: хранилище верхнего яруса у потребителя
 
@@ -2283,7 +2285,7 @@ research:
     label: "Большая парта"
     level: 2
     work: 1400
-    cost: { sample: 3 }
+    cost: { sample: 9 }
     requires: [big_labs]
     # открывает постройку «Большая парта»: один учитель на троих учеников
 
@@ -2298,7 +2300,7 @@ research:
     label: "Автообучение"
     level: 2
     work: 1600
-    cost: { sample: 3 }
+    cost: { sample: 9 }
     requires: [autonomy, big_desks]
     # открывает правило «учёба в простое»: до потолка парты и только в свободное время
   # Малый ящик (§12.402) — ветка хранения целиком: склад (объём), стеллаж
@@ -2309,7 +2311,7 @@ research:
     label: "Малый ящик"
     level: 1
     work: 1000
-    cost: { sample: 1 }
+    cost: { sample: 3 }
     requires: [racks]
     # открывает постройку «Малый ящик»: хранилище на 5 мест, что держать — решает игрок
   # Рюкзак (§12.663) — за тканью, но не за пошивом: сшить мешок проще, чем скроить
@@ -2318,14 +2320,14 @@ research:
     label: "Малый рюкзак"
     level: 2
     work: 1600
-    cost: { sample: 3, cloth: 1 }
+    cost: { sample: 9, cloth: 1 }
     requires: [workshops, cloth_lore]
     # открывает рецепт «Малый рюкзак»
   - id: backpacks
     label: "Большой рюкзак"
     level: 2
     work: 2200
-    cost: { sample: 5, cloth: 2 }
+    cost: { sample: 15, cloth: 2 }
     requires: [knapsacks]
     # открывает рецепт «Большой рюкзак»
 

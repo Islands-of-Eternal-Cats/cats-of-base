@@ -435,10 +435,17 @@ impl Bot {
             let Some(&(made, _)) = gives.first() else {
                 continue;
             };
+            // Чего ждёт открытая тема, в дело не пускают: её платят раз и навсегда.
+            if cost
+                .iter()
+                .any(|&(item, n)| self.spare(item) < n + self.awaited(item))
+            {
+                continue;
+            }
             // Лом на детали — только лишний: из него же строят.
             let rich = id != "stamping" || self.spare(cost[0].0) > 60;
             if rich && self.sim.in_storage(made) < want {
-                self.sim.start_craft(def, 2);
+                self.sim.start_craft(def, 1);
             }
         }
         // Ткань — из лишних комбинезонов.
@@ -454,6 +461,20 @@ impl Bot {
         {
             self.sim.start_craft(def, extra.min(3));
         }
+    }
+
+    /// Сколько предмета просит самая дорогая им открытая тема.
+    fn awaited(&mut self, item: usize) -> i32 {
+        let open: Vec<usize> = (0..self.sim.research.len())
+            .filter(|&def| self.sim.topic_is_open(def) && !self.sim.topic_is_learned(def))
+            .collect();
+        let rules = &self.sim.world.resource::<ResearchRules>().0;
+        (open.into_iter())
+            .flat_map(|def| rules[def].cost.iter())
+            .filter(|c| c.0 == item)
+            .map(|c| c.1)
+            .max()
+            .unwrap_or(0)
     }
 
     fn crafting(&mut self, def: usize) -> bool {

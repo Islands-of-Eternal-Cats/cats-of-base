@@ -1401,7 +1401,9 @@ fn the_shipped_ruleset_opens_the_cloth_branch_in_order() {
     let tailor = sim
         .topic_index("tailoring_lore")
         .expect("тема `tailoring_lore`");
-    sim.put_item(store.0, store.1, sample, 3); // цена третьей темы
+    let price = sim.world.resource::<ResearchRules>().0[tailor].cost.clone();
+    let samples = price.iter().find(|c| c.0 == sample).map_or(0, |c| c.1);
+    sim.put_item(store.0, store.1, sample, samples); // цена третьей темы
     sim.put_item(store.0, store.1, cloth, 1); // ткань в цене — и лоскут на опыты
     sim.tick_n(1);
     assert!(sim.start_research(tailor), "ткань понята — тема открыта");
