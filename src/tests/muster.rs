@@ -200,6 +200,29 @@ fn a_torn_down_table_disbands_the_gathering_squad() {
     assert!(!sim.in_squad("a") && !sim.in_squad("b"));
 }
 
+/// Роспуск отпускает и того, кто сбор проспал (§12.713): иначе он навсегда
+/// записан в снятую вылазку, и никуда больше его не послать.
+#[test]
+fn a_torn_down_table_frees_the_sleeper_too() {
+    let mut sim = hall();
+    sim.set_needs(1000, 300, 1);
+    let def = sim.set_mission(2, 30, &[]);
+    assert!(sim.launch(def, squad(&["a", "b"])));
+    sim.tick_n(1);
+    sim.set_energy("b", 0);
+    sim.tick_n(2);
+    assert!(
+        sim.is_resting("b") && sim.in_squad("b"),
+        "свалился на сборе"
+    );
+
+    sim.force_tile(3, 2, 0); // стол снесли
+    sim.tick_n(1);
+    assert_eq!(sim.raid_count(), 0);
+    assert!(!sim.in_squad("a") && !sim.in_squad("b"));
+    assert!(sim.is_resting("b"), "роспуск не будит");
+}
+
 /// Снесённый стол **не распускает отряд** (§12.469): состав живёт на отряде, а
 /// стол — только слот вылазки.
 #[test]
