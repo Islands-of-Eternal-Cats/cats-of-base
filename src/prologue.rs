@@ -145,7 +145,7 @@ impl Sim {
     /// Состав — свободные коты на базе, кроме специалистов (как у
     /// `run_auto_outings`), не больше предела заказа; не ушли все разом —
     /// пробует по одному. Ворота — у `launch_at`: закрытый заказ не уходит.
-    fn settle_outing(&mut self) -> bool {
+    pub(crate) fn settle_outing(&mut self) -> bool {
         let Some(def) = self.world.resource::<PrologueRules>().0 else {
             return false;
         };

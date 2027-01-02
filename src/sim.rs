@@ -37,6 +37,8 @@ use crate::snapshot::StructureSnap;
 use bevy_ecs::prelude::*;
 use wasm_bindgen::prelude::*;
 
+#[cfg(test)]
+mod bots;
 mod build;
 mod cats;
 mod chain;

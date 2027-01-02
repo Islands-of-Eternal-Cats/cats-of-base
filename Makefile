@@ -4,7 +4,7 @@
 WASM_OUT := web/src/wasm
 PORT     ?= 5173
 
-.PHONY: dev build wasm run lint web-install setup clean help
+.PHONY: dev build wasm run lint bots web-install setup clean help
 
 ## dev: собрать WASM и запустить dev-сервер (http://localhost:5173)
 dev: wasm web-install
@@ -29,6 +29,11 @@ run: web-install
 lint: web-install
 	cargo clippy --all-targets -- -D warnings
 	npm --prefix web run lint
+
+## bots: автоигроки трёх стилей при числах ×0,5, ×1 и ×2; таблицы — в target/bots (минут десять)
+# Короче: BOTS_DAYS=5 BOTS_SEEDS=1 BOTS_ONLY=опасность make bots
+bots:
+	cargo test --release bot_report -- --ignored --nocapture
 
 ## setup: одноразовая подготовка тулчейна (wasm-таргет + веб-зависимости)
 setup:

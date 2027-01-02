@@ -17,6 +17,7 @@ make dev     # собрать WASM и поднять dev-сервер на :5173
 make build   # продакшн-сборка (WASM + статика в web/dist)
 make wasm    # только пересобрать ядро в web/src/wasm
 make lint    # clippy по всему крейту и ESLint по виду, любое замечание — ошибка
+make bots    # автоигроки трёх стилей при числах ×0,5, ×1 и ×2 (§12.712), минут десять
 cargo test                       # тесты ядра идут на хосте, не в wasm
 cargo test demolish              # по подстроке имени
 cargo fmt
@@ -62,7 +63,7 @@ cargo fmt
 рулсет → правила — `init/rules.rs`) · `party` (сохранение, обжитая база) · `snapshot` (собирает снимок из частей `snapshot/*`; DTO — в
 `src/snapshot.rs`) · `gates` (что открыто) · `watch`
 (новости, цели, тревоги) · `stock` · `build` · `orders` · `squads` · `raids` (заявка, `launch_at`) · `forecast` (`node_snap`, `unfit_of`) ·
-`probe` (замер для графиков, §12.704: мир только читает) · `tuning` (ползунки чисел `pace`/`food`/`energy`/`health` и мебели, §12.705: новое поле раздела — в `knobs`) · `field` · `repeat` (обязанности групп) · `scout` (их разведка) · `chain` (следующая цель в поле) · `relay` · `cats` (`spawn_cat`, найм) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод
+`bots` (автоигроки, только в тестах, §12.712) · `probe` (замер для графиков, §12.704: мир только читает) · `tuning` (ползунки чисел `pace`/`food`/`energy`/`health` и мебели, §12.705: новое поле раздела — в `knobs`) · `field` · `repeat` (обязанности групп) · `scout` (их разведка) · `chain` (следующая цель в поле) · `relay` · `cats` (`spawn_cat`, найм) · `science` · `craft` · `trade` · `gear` · `study`. Новый метод
 кладут в модуль по теме. Команда игроку — `pub fn` под `#[wasm_bindgen] impl Sim`, помощник соседям — `pub(super)`.
 
 ### Вид, `web/`
