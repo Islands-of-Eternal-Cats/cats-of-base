@@ -41,6 +41,7 @@ import {
   looseNode,
   mapUnmet,
   missionHolds,
+  partNode,
   ORDERS_TIP,
   raidHead,
   raidName,
@@ -263,40 +264,46 @@ function railTripHtml(m) {
   );
 }
 
-// Полоска вместо списка: сила отрядов в деле и групп дома. Порядок — по группам,
-// а не по тому, кто где (§12.689): ушла группа — её место занимает её отряд.
-// Общий отряд стоит на месте первой из своих групп, отряд без групп — внизу.
+// Порядок списка и полоски — по группам, а не по тому, кто где (§12.689, §12.702):
+// ушла группа — её место занимает её отряд, оставшиеся дома стоят под ним, ниже —
+// ушедшие из неё отдельно. Общий отряд стоит на месте первой из своих групп,
+// отряд без групп — внизу. Отдаёт `{ m }` — отряд в деле, `{ n }` — кто из группы дома.
+function groupOrder() {
+  // Снимок порядка вылазок не обещает — держит его ключ отряда.
+  const trips = [...missionsOut].sort((a, b) => (tripFold(a) < tripFold(b) ? -1 : 1));
+  const out = new Set();
+  const take = (ms) =>
+    ms
+      .filter((m) => !out.has(m))
+      .map((m) => {
+        out.add(m);
+        return { m };
+      });
+  return [
+    ...nodes.flatMap((n) => [
+      ...take(trips.filter((m) => missionHolds(m, n.x, n.y))),
+      { n },
+      ...take(trips.filter((m) => partNode(m) === n)),
+    ]),
+    ...take(trips),
+  ];
+}
+
+// Полоска вместо списка: сила отрядов в деле и групп дома.
 function syncRail() {
   const off = listOff();
   raidUi.rail.hidden = !off;
   if (!off) return;
-  // Снимок порядка вылазок не обещает — держит его ключ отряда.
-  const trips = missionsOut
-    .filter((m) => !sceneRaid(m))
-    .sort((a, b) => (tripFold(a) < tripFold(b) ? -1 : 1));
   const home = homeGroups();
-  const shown = new Set();
-  const take = (ms) =>
-    ms
-      .filter((m) => !shown.has(m))
-      .map((m) => {
-        shown.add(m);
-        return railTripHtml(m);
-      })
-      .join("");
   const html =
     '<button class="rail-btn unfold" data-key="rail-all" data-rail="all" data-tip="Показать список" aria-label="Показать список">»</button>' +
-    nodes
-      .map(
-        (n) =>
-          take(trips.filter((m) => missionHolds(m, n.x, n.y))) +
-          home
-            .filter((g) => g.n === n)
-            .map(railGroupHtml)
-            .join(""),
-      )
+    groupOrder()
+      .map(({ m, n }) => {
+        if (m) return sceneRaid(m) ? "" : railTripHtml(m);
+        const g = home.find((o) => o.n === n);
+        return g ? railGroupHtml(g) : "";
+      })
       .join("") +
-    take(trips) +
     railCats();
   if (raidUi.railHtml === html) return;
   raidUi.railHtml = html;
@@ -378,8 +385,9 @@ function squadHeadHtml(title, raid, node, picked = false) {
     !out && (node.force_next ?? node.force) !== node.force
       ? `<b class="next" data-tip="Станет, когда группа наденет приписанное. Уйдёт она в том, что на ней сейчас">→ ${node.force_next}</b>`
       : "";
-  // Сколько идёт или сколько дома — при имени (§12.556); у отряда в деле вместо
-  // этого строка «место · что делают».
+  // Под именем у всех одна строка — где они (§12.702): у отряда в деле «место · что
+  // делают», у группы дома «на базе» и сколько её тут. Без неё плашка меняла бы высоту
+  // на каждом выезде.
   const away = new Set(
     (lastSnap?.entities ?? [])
       .filter((e) => e.away || apartRaid(e))
@@ -392,9 +400,12 @@ function squadHeadHtml(title, raid, node, picked = false) {
   const some = out ? raidHead(raid).some : "";
   const count = some
     ? `<small data-tip="Группа ушла не вся">${some}</small>`
-    : out || (all && here === all)
+    : "";
+  const part = !all
+    ? " · пусто"
+    : here === all
       ? ""
-      : `<small>${all ? `${picked ? "идут" : "дома"} ${here} из ${all}` : "пусто"}</small>`;
+      : ` · ${picked ? "идут " : ""}${here} из ${all}`;
   const lost =
     raid?.away && commsLost(raid).length
       ? `<span class="stat stat-ic bad" data-tip="Связь оборвалась">${statGlyph("relay")}</span>`
@@ -402,7 +413,7 @@ function squadHeadHtml(title, raid, node, picked = false) {
   return (
     `<span class="squad-force" data-tip="${esc(SQUAD_FORCE_RULE)}"><b>${force}</b>${next}</span>` +
     `<span class="squad-title">${title}${count}</span>` +
-    (out ? `<span class="squad-where">${esc(tripWhere(raid))}</span>` : "") +
+    `<span class="squad-where">${out ? esc(tripWhere(raid)) : `на базе${part}`}</span>` +
     `<span class="squad-line">${squadStats(out, raid, node, guide)}${lost}</span>`
   );
 }
@@ -514,13 +525,10 @@ function homeRest(n, stays, rows) {
 // Когда вернутся: у ушедших — остаток, тем же числом, что в
 // карточке идущей вылазки («вернутся через N»); у собирающихся срока ещё нет.
 function crewGroups(sel) {
-  // Порядок списка: сперва то, что можно отправить, — отряды дома и свободные
-  // коты, — ниже занятые вылазкой, по остатку до возвращения: кто вернётся
-  // раньше, тот выше. Ещё не ушедшим остаток — весь срок.
-  const idle = [];
-  const busy = [];
-  // Группы с обязанностями (§12.673) — ниже тех, кого можно отправить.
-  const ruled = [];
+  // Порядок — `groupOrder`; здесь собирают, что встанет на каждое место: кто из группы
+  // дома и плашки отрядов в деле.
+  const home = new Map();
+  const trips = new Map();
   // Чьей шапкой говорит вылазка: свободные, ушедшие с отрядом (§12.365),
   // встают строками под составом этого отряда, а не своей группой с той же
   // подписью заказа. Ведущий стол (`m.x, m.y`) важнее присоединённого.
@@ -537,7 +545,7 @@ function crewGroups(sel) {
   };
   // Остатки ушедших групп: строки у них — как у свободных, `rowOf` ниже.
   const rests = [];
-  const acc = { idle, ruled, blockOf, rests };
+  const acc = { home, blockOf, rests };
   for (const n of nodes) nodeGroups(n, sel, acc);
   // Свободные (§12.353, §12.359): клик по коту отмечает его идти без отряда;
   // в отряд зачисляет «+», который стоит только в правке состава.
@@ -552,11 +560,11 @@ function crewGroups(sel) {
     unfit: new Set(lastSnap?.outskirts?.unfit ?? []),
   };
   const rowOf = (e) => looseRow(e, ctx);
-  for (const { slot, n, stays } of rests) {
+  for (const { n, stays } of rests) {
     const own = stays
       .map((id) => (lastSnap?.entities ?? []).find((e) => e.id === id))
       .filter(Boolean);
-    slot.push(...homeRest(n, stays, own.map(rowOf)));
+    home.set(n, homeRest(n, stays, own.map(rowOf)));
   }
   const rows = [];
   // Специалисты дома (§12.475, было «Дежурные радисты» §12.472) — своей
@@ -593,10 +601,7 @@ function crewGroups(sel) {
   for (const [m, r] of raidRows) {
     // Сцена (§12.490): ни срока, ни полосы добычи — кот просто снаружи.
     if (sceneRaid(m)) {
-      busy.push({
-        eta: Infinity,
-        groups: [{ key: `out${m.def}@${m.x},${m.y}`, head: "", rows: r }],
-      });
+      trips.set(m, [{ key: `out${m.def}@${m.x},${m.y}`, head: "", rows: r }]);
       continue;
     }
     if (raidBlocks.has(m)) {
@@ -605,30 +610,20 @@ function crewGroups(sel) {
     }
     // Вылазка без групп (§12.523) — той же плашкой, что отряд с группами
     // (§12.542). Со столом она выбирается шапкой: ей приказывают снаружи.
-    busy.push({
-      eta: m.eta,
-      groups: freePlate(m, r),
-    });
+    trips.set(m, freePlate(m, r));
   }
   for (const b of raidBlocks.values()) {
     const m = b.m;
     const teams = [...b.lead, ...b.rest];
-    busy.push({ eta: m.eta, near: !m.away, groups: raidPlate(m, teams, b.free) });
+    const near = !m.away;
+    trips.set(m, raidPlate(m, teams, b.free).map((g) => ({ ...g, near })));
   }
-  busy.sort((a, b) => a.eta - b.eta);
-  // Сверху те, кто на вылазке, ниже база (§12.556).
-  const out = [];
-  if (busy.length)
-    out.push(
-      { key: "sec-out", head: "На вылазке", section: true, rows: [] },
-      ...busy.flatMap((b) => b.groups.map((g) => ({ ...g, out: true, near: b.near }))),
-    );
-  const home = [...idle.flat(), ...ruled.flat()];
-  if (home.length && busy.length)
-    out.push({ key: "sec-home", head: "На базе", section: true, rows: [] });
-  out.push(...home);
-  out.push(...freeGroups);
-  return out;
+  return [
+    ...groupOrder().flatMap(({ m, n }) =>
+      m ? (trips.get(m) ?? []).map((g) => ({ ...g, out: true })) : (home.get(n) ?? []),
+    ),
+    ...freeGroups,
+  ];
 }
 
 // Плашка отряда в деле (§12.540) — одна на вылазку, сколько бы групп и
@@ -710,7 +705,7 @@ function freePlate(m, rows) {
     : [plate, { key: `${foldKey}:rows`, head: "", inner: true, rows }];
 }
 
-// Группа и её состав — в список, под вылазку или под правило.
+// Группа и её состав — на своё место дома или под вылазку.
 function nodeGroups(n, sel, acc) {
   const groups = [];
   // Взят в вылазку — ведущий или добавленный (§12.489): одна рамка на обоих.
@@ -721,7 +716,7 @@ function nodeGroups(n, sel, acc) {
   if (raid) {
     const b = acc.blockOf(raid);
     (raid.x === n.x && raid.y === n.y ? b.lead : b.rest).push({ n, groups });
-  } else (rule ? acc.ruled : acc.idle).push(groups);
+  } else acc.home.set(n, groups);
   // Своя шапка — только у группы дома: в деле плашка одна на отряд
   // (`raidPlate`), и сворачивается он весь.
   const folded = !raid && rosterFolded(`${n.x},${n.y}`);
@@ -760,10 +755,8 @@ function nodeRows(n, list, raid, groups, acc) {
     : [];
   if (stays.length) {
     const mine = (r) => stays.some((id) => r.id === `${n.x},${n.y}:${id}`);
-    const slot = [];
-    acc.idle.push(slot);
     // Порядок строк — как в группе (`crewList`).
-    acc.rests.push({ slot, n, stays: list.map((r) => r.id).filter((id) => stays.includes(id)) });
+    acc.rests.push({ n, stays: list.map((r) => r.id).filter((id) => stays.includes(id)) });
     for (const r of rows.filter(mine)) rows.splice(rows.indexOf(r), 1);
   }
   groups.push({
@@ -1115,7 +1108,7 @@ function rosterCut(groups, only) {
   if (only.k === "none") return [];
   if (only.k === "home") {
     const near = (g) => !g.out || (only.edit && g.near);
-    return groups.filter((g) => near(g) && !g.section);
+    return groups.filter(near);
   }
   let mine = false;
   return groups.filter((g) => {
@@ -1280,7 +1273,6 @@ export function syncCrewRows(sel) {
     if (g.head) {
       const head = mk(`head:${g.key}`, "cat-sub crew-head");
       head.classList.toggle("squad-crew", g.key.startsWith("sq"));
-      head.classList.toggle("crew-section", !!g.section);
       head.classList.toggle("squad-crew", g.key.startsWith("sq") && !g.bare);
       head.classList.toggle("crew-mission", !!g.bare);
       if (head.dataset.drop !== (g.drop ?? ""))
@@ -1294,7 +1286,7 @@ export function syncCrewRows(sel) {
       order.push(box);
       continue;
     }
-    if (g.section || g.bare) continue;
+    if (g.bare) continue;
     const list = mk(`list:${g.key}`, "crew-list");
     // Состав отряда — с отступом под его шапкой (§12.353).
     list.classList.toggle("squad-crew", g.key.startsWith("sq"));

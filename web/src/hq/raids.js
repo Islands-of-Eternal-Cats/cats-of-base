@@ -225,7 +225,7 @@ export function tripTitle(m, who) {
 }
 
 // Группа, чей остаток ушёл этой вылазкой вторым отрядом (§12.616).
-const partNode = (m) => (m.part ? nodeAt(m.part[0], m.part[1]) : null);
+export const partNode = (m) => (m.part ? nodeAt(m.part[0], m.part[1]) : null);
 
 // Номер отряда в имени — только когда отрядов с этим именем в деле несколько.
 // Остатку номер дало ядро, отряду самой группы — наименьший свободный.

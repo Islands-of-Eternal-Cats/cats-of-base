@@ -526,7 +526,7 @@
   cursor: pointer;
 }
 .squad-force {
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -534,7 +534,6 @@
   white-space: nowrap;
 }
 .squad-box.out .squad-force {
-  grid-row: 1 / span 3;
   color: var(--t);
 }
 .squad-force b {
