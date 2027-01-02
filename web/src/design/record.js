@@ -228,6 +228,43 @@ export function eventsOf({ rows, names }) {
   return events;
 }
 
+/// Запись `b` с номерами палитр как у `a`: рулсет у партий бывает разный, а на одном
+/// графике предмет должен быть один и тот же. Чего у `a` нет, встаёт в конец.
+export function alignRun(b, a) {
+  const same = (key) => String(a.names[key]) === String(b.names[key]);
+  if (same("items") && same("factions")) return b;
+  const join = (key) => [
+    ...a.names[key],
+    ...b.names[key].filter((x) => !a.names[key].includes(x)),
+  ];
+  const [items, factions] = [join("items"), join("factions")];
+  const stock = items.map((x) => b.names.items.indexOf(x));
+  const sides = factions.map((x) => b.names.factions.indexOf(x));
+  return {
+    ...b,
+    names: { ...b.names, items, factions },
+    rows: b.rows.map((r) => ({
+      ...r,
+      stock: stock.map((i) => r.stock[i] ?? [0, 0, 0]),
+      standing: sides.map((i) => r.standing[i] ?? 0),
+    })),
+  };
+}
+
+/// Числа, с которыми партии пришли к концу записи, где они разные: `[{ name, a, b }]`.
+/// `null` — одна из записей чисел не помнит: она старше ползунков.
+export function rulesApart(a, b) {
+  const last = (d) => {
+    const rules = d.rows.at(-1).rules;
+    return rules && new Map(d.names.rules.map((id, i) => [id, rules[i]]));
+  };
+  const [x, y] = [last(a), last(b)];
+  if (!x || !y) return null;
+  return [...x]
+    .filter(([id, n]) => n != null && y.get(id) != null && y.get(id) !== n)
+    .map(([id, n]) => ({ name: knobName(id), a: n, b: y.get(id) }));
+}
+
 /// Таблица для Excel: строка на замер, столбец на число.
 export function csvOf({ rows, names }) {
   const jobs = [...new Set(rows.flatMap((r) => r.jobs.map(([w]) => w)))].sort();

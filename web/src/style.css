@@ -4384,3 +4384,39 @@ body.rail-wide #screenbar .door-label {
   color: var(--muted);
   font-size: 12px;
 }
+.dz-line.other {
+  stroke-dasharray: 6 5;
+  stroke-width: 1.5;
+}
+.dz-ring {
+  fill: var(--panel);
+  stroke-width: 2;
+}
+.dz-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.dz-who:empty,
+.dz-apart:empty {
+  display: none;
+}
+.dz-who i {
+  display: inline-block;
+  width: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--text);
+}
+.dz-who i.dashed {
+  border-top-style: dashed;
+}
+.dz-both {
+  grid-column: 1 / -1;
+}
+.dz-apart {
+  margin: 10px 0 0;
+  font-size: 12px;
+}

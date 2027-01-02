@@ -12,11 +12,13 @@ import { closeOtherWindows } from "../windows/manager.js";
 import { INK, lines, shares, squeeze, strip, tickAt, xOf } from "./charts.js";
 import { buildKnobs, syncKnobs } from "./knobs.js";
 import {
+  alignRun,
   csvOf,
   current,
   eventsOf,
   listRuns,
   readRun,
+  rulesApart,
   spentOf,
   watchRows,
 } from "./record.js";
@@ -64,6 +66,14 @@ let tip = null;
 // Какая партия на экране; пусто — идущая.
 let run = null;
 let data = null;
+// С какой сравнить (§12.708): `undefined` — ни с какой, пусто — с идущей.
+let otherRun;
+let other = null;
+let otherPick = null;
+// Записанные партии для обоих списков и прочитанные целиком: прошедшая не меняется.
+let listed = [];
+let listedFor;
+const read = new Map();
 let days = 0;
 // Графики на экране: `{ host, height, rows, draw, say }`.
 let plots = [];
@@ -76,7 +86,9 @@ export function initDesign() {
   watchRows(() => {
     if (!designOpen) return;
     syncKnobs();
-    if (run === null || run === current.run) show();
+    if (listedFor !== current.run) fillRuns();
+    const live = (id) => id === null || id === current.run;
+    if (live(run) || live(otherRun)) show();
   });
   window.addEventListener("resize", () => designOpen && data && draw());
 }
@@ -88,6 +100,7 @@ export function closeDesignWindow() {
   tip = null;
   plots = [];
   skeleton = "";
+  read.clear();
   hideLiveTip();
 }
 
@@ -111,6 +124,7 @@ export function openDesignWindow() {
   tip.hidden = true;
   document.body.append(tip);
   run = null;
+  otherRun = undefined;
   fillRuns();
   show();
 }
@@ -121,7 +135,15 @@ function buildFilters() {
   runPick = document.createElement("select");
   runPick.setAttribute("aria-label", "Партия");
   runPick.onchange = () => {
-    run = runPick.value === "" ? null : Number(runPick.value);
+    run = idOf(runPick.value);
+    if (otherRun === run) otherRun = undefined;
+    fillPicks();
+    show();
+  };
+  otherPick = document.createElement("select");
+  otherPick.setAttribute("aria-label", "С какой партией сравнить");
+  otherPick.onchange = () => {
+    otherRun = otherPick.value === "none" ? undefined : idOf(otherPick.value);
     show();
   };
   const spanPick = document.createElement("select");
@@ -138,6 +160,7 @@ function buildFilters() {
     data && download(`sp-metrics-${stamp()}.${ext}`, text(data));
   row.append(
     runPick,
+    otherPick,
     spanPick,
     mkTool(
       "Скачать CSV",
@@ -151,28 +174,60 @@ function buildFilters() {
   return row;
 }
 
+const idOf = (value) => (value === "" ? null : Number(value));
+
+/// Как партию зовут в списках и на графиках.
+function nameOf(id) {
+  if (id === null) return "Идущая партия";
+  const found = listed.find((r) => r.run === id);
+  if (!found) return "Партия";
+  const when = new Date(found.started).toLocaleString("ru", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `Партия от ${when}`;
+}
+
 async function fillRuns() {
-  const old = (await listRuns()).filter((r) => r.run !== current?.run);
-  if (!designOpen) return;
-  const when = (r) =>
-    new Date(r.started).toLocaleString("ru", {
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  runPick.innerHTML =
-    `<option value="">Идущая партия</option>` +
-    old
-      .map((r) => `<option value="${r.run}">Партия от ${when(r)}</option>`)
+  listedFor = current?.run;
+  listed = (await listRuns()).filter((r) => r.run !== listedFor);
+  if (designOpen) fillPicks();
+}
+
+function fillPicks() {
+  const all = [null, ...listed.map((r) => r.run)];
+  const options = (ids, now, word = "") =>
+    ids
+      .map(
+        (id) =>
+          `<option value="${id ?? ""}"${id === now ? " selected" : ""}>${word}${nameOf(id)}</option>`,
+      )
       .join("");
+  runPick.innerHTML = options(all, run);
+  otherPick.innerHTML =
+    `<option value="none">Не сравнивать</option>` +
+    options(
+      all.filter((id) => id !== run),
+      otherRun,
+      "Сравнить: ",
+    );
+}
+
+async function load(id) {
+  if (id === undefined) return null;
+  if (id === null || id === current?.run) return current;
+  if (!read.has(id)) read.set(id, await readRun(id));
+  return read.get(id);
 }
 
 async function show() {
   const mine = ++asked;
-  const got = run === null ? current : await readRun(run);
+  const got = [await load(run), await load(otherRun)];
   if (mine !== asked || !designOpen) return;
-  data = got;
+  data = got[0];
+  other = data && got[1] && alignRun(got[1], data);
   // Прошедшую партию не поправить.
   knobs.hidden = !current || run !== null;
   draw();
@@ -188,12 +243,12 @@ const legend = (series) =>
 const card = (key, title, series = "") =>
   `<section class="dz-card"><h3>${esc(title)}</h3>${series && legend(series)}<div class="dz-plot" data-plot="${key}"></div></section>`;
 
-function layoutOf(items) {
-  const { names } = data;
+function layoutOf(items, names) {
   const small = (list) => `<div class="dz-grid-cards">${list.join("")}</div>`;
   return (
-    `<div class="dz-tiles"></div>` +
+    `<div class="dz-who"></div><div class="dz-tiles"></div><p class="dz-apart"></p>` +
     card("busy", "Чем заняты коты, % времени", BUSY) +
+    (other ? card("busy2", "Чем заняты коты во второй партии, %") : "") +
     card("events", "Что случилось") +
     card("money", "Деньги, котоденьги", MONEY) +
     `<h2>Запасы, штук</h2>` +
@@ -249,6 +304,12 @@ function seriesOf(key) {
   return [levels(key), { max: 100 }];
 }
 
+/// Строки и события партии с этого тика.
+const cut = (d, since) => ({
+  rows: d.rows.filter((r) => r.tick >= since),
+  events: eventsOf(d).filter((e) => e.tick >= since),
+});
+
 function draw() {
   if (!data || data.rows.length < 2) {
     skeleton = "";
@@ -259,71 +320,122 @@ function draw() {
     );
     return;
   }
-  const { names } = data;
   const last = data.rows.at(-1).tick;
-  const since = days && names.day ? last - days * names.day : 0;
-  const rows = data.rows.filter((r) => r.tick >= since);
-  if (rows.length < 2) return;
+  const { day } = data.names;
+  const since = days && day ? last - days * day : 0;
+  const one = { ...cut(data, since), run: data };
+  if (one.rows.length < 2) return;
+  const found = other && { ...cut(other, since), run: other };
+  const two = found?.rows.length > 1 ? found : null;
+  // Палитра второй партии не короче: чего в первой нет, стоит в ней в конце.
+  const names = other ? other.names : data.names;
   const items = names.items
     .map((_, i) => i)
     .filter((i) =>
-      rows.some((r) => (r.stock[i]?.[0] ?? 0) + (r.stock[i]?.[1] ?? 0) > 0),
+      [...one.rows, ...(two?.rows ?? [])].some(
+        (r) => (r.stock[i]?.[0] ?? 0) + (r.stock[i]?.[1] ?? 0) > 0,
+      ),
     );
-  const key = `${data.run}:${items}`;
+  const key = `${data.run}:${other?.run}:${items}`;
   if (key !== skeleton) {
     skeleton = key;
-    body.innerHTML = layoutOf(items);
+    body.innerHTML = layoutOf(items, names);
   }
-  const events = eventsOf(data).filter((e) => e.tick >= since);
-  // Правка — дело геймдизайнера, а не событие игры: паузу она не прерывает.
-  const played = events.filter((e) => e.kind !== "tune");
-  setHtml(body.querySelector(".dz-tiles"), tilesOf(rows, played));
-  setHtml(body.querySelector(".dz-table"), tableOf(rows, played));
+  setHtml(body.querySelector(".dz-who"), whoOf(two));
+  setHtml(body.querySelector(".dz-tiles"), tilesOf(one, two));
+  setHtml(body.querySelector(".dz-apart"), two ? apartOf() : "");
+  setHtml(
+    body.querySelector(".dz-table"),
+    two
+      ? `<h3>Первая</h3>${tableOf(one)}<h3>Вторая</h3>${tableOf(two)}`
+      : tableOf(one),
+  );
   // Сперва все ширины, потом вся запись: вперемешку браузер считал бы раскладку
   // заново на каждый график.
   const hosts = [...body.querySelectorAll(".dz-plot")];
   const wide = hosts.map((h) => h.clientWidth);
-  plots = hosts.map((host, i) => plotOf(host, wide[i], rows, events));
+  plots = hosts.map((host, i) => plotOf(host, wide[i], one, two));
   for (const p of plots) p.host.innerHTML = p.svg;
 }
 
-function plotOf(host, width, rows, events) {
+// Кто на графиках чем нарисован.
+function whoOf(two) {
+  if (!other) return "";
+  const second = two
+    ? `<span><i class="dashed"></i>Вторая: ${nameOf(otherRun)}</span>`
+    : `<span>Вторая партия короче: за это время записи нет</span>`;
+  return `<span><i></i>Первая: ${nameOf(run)}</span>${second}`;
+}
+
+function apartOf() {
+  const apart = rulesApart(data, other);
+  if (!apart)
+    return "Числа игры сравнить нельзя: одна из записей их не помнит.";
+  if (!apart.length) return "Числа игры к концу записи у обеих одинаковые.";
+  const list = apart.map(
+    ({ name, a, b }) =>
+      `${esc(name)} <b>${a.toLocaleString("ru")}</b> и <b>${b.toLocaleString("ru")}</b>`,
+  );
+  return `Числа игры, первая и вторая: ${list.join("; ")}.`;
+}
+
+function plotOf(host, width, one, two) {
   const key = host.dataset.plot;
   const title = host.parentElement.querySelector("h3").textContent;
   const big = key === "busy" || key === "money";
   const box = {
     width,
     height: big ? 200 : key === "events" ? 130 : 110,
-    from: rows[0].tick,
-    to: rows.at(-1).tick,
+    from: Math.min(one.rows[0].tick, two?.rows[0].tick ?? Infinity),
+    to: Math.max(one.rows.at(-1).tick, two?.rows.at(-1).tick ?? 0),
+    end: one.rows.at(-1).tick,
     day: data.names.day,
-    marks: events.filter((e) => e.kind === "tune").map((e) => e.tick),
+    marks: cutsOf(one),
   };
-  if (key === "events")
+  if (key === "events") {
+    const late = (two?.events ?? []).map((e) => ({ ...e, other: true }));
+    const events = [...one.events, ...late];
     return { host, box, events, svg: strip(box, events, title, LANES) };
+  }
+  if (key === "busy2") {
+    if (!two) return { host, box, events: [], svg: strip(box, [], title, []) };
+    Object.assign(box, { end: two.rows.at(-1).tick, marks: cutsOf(two) });
+  }
   // Узкие столбики рябят: занятость одного мига случайна, её складывают по отрезкам.
-  const few = squeeze(
-    rows,
-    Math.max(20, Math.floor(width / (key === "busy" ? 14 : 2))),
-  );
-  if (key === "busy")
+  // Отрезок у обеих партий один, иначе короткая стояла бы подробнее.
+  const busy = key.startsWith("busy");
+  const most = Math.max(20, Math.floor(width / (busy ? 14 : 2)));
+  const few = ({ rows }) => {
+    const part = (rows.at(-1).tick - rows[0].tick) / (box.to - box.from);
+    return squeeze(rows, Math.max(1, Math.round(most * part)));
+  };
+  const rows = few(key === "busy2" ? two : one);
+  if (busy)
     return {
       host,
       box,
-      rows: few,
+      rows,
       series: BUSY,
       shares: true,
-      svg: shares(box, few, title, BUSY),
+      svg: shares(box, rows, title, BUSY),
     };
   const [series, limits] = seriesOf(key);
+  const late = two ? few(two) : [];
   return {
     host,
     box,
-    rows: few,
+    rows,
+    other: two && { rows: late, end: two.rows.at(-1).tick },
     series,
-    svg: lines(box, few, title, series, limits),
+    svg: lines(box, rows, title, series, { ...limits, other: late }),
   };
 }
+
+const cutsOf = ({ events }) =>
+  events.filter((e) => e.kind === "tune").map((e) => e.tick);
+
+// Правка — дело геймдизайнера, а не событие игры: паузу она не прерывает.
+const playedOf = ({ events }) => events.filter((e) => e.kind !== "tune");
 
 // --- числа -----------------------------------------------------------------
 
@@ -354,34 +466,57 @@ function longestPause(rows, events) {
   return best;
 }
 
-function tilesOf(rows, events) {
-  const [pause, from] = longestPause(rows, events);
-  const gain = rows.at(-1).earned - rows[0].earned;
-  const span = rows.at(-1).tick - rows[0].tick;
-  const tiles = [
-    ["Записано", inDays(span), `${rows.length} замеров`],
-    [
-      "Коты работают",
-      `${busyPart(rows, BUSY[0].get)} %`,
-      `без дела ${busyPart(rows, BUSY[3].get)} %`,
-    ],
-    [
-      "Самая длинная пауза",
-      inDays(pause),
-      `без тем, целей и заказов; началась: ${clock(from)}`,
-    ],
-    ["Заработано", gain.toLocaleString("ru"), "котоденег за это время"],
-  ];
-  return tiles
+function tilesOf(one, two) {
+  // Партии разной длины сравнивают за общее время: иначе длинная «заработала больше».
+  const end = Math.min(one.rows.at(-1).tick, two?.rows.at(-1).tick ?? Infinity);
+  const sum = (part) => {
+    const rows = part.rows.filter((r) => r.tick <= end);
+    const events = playedOf(part).filter((e) => e.tick <= end);
+    const [pause, from] = longestPause(rows, events);
+    return {
+      span: inDays(part.rows.at(-1).tick - part.rows[0].tick),
+      count: part.rows.length,
+      work: `${busyPart(rows, BUSY[0].get)} %`,
+      idle: `${busyPart(rows, BUSY[3].get)} %`,
+      pause: inDays(pause),
+      from: clock(from),
+      gain: (rows.at(-1).earned - rows[0].earned).toLocaleString("ru"),
+    };
+  };
+  const a = sum(one);
+  const b = two && sum(two);
+  const tiles = b
+    ? [
+        ["Записано", a.span, `вторая: ${b.span}`],
+        ["Коты работают", a.work, `вторая: ${b.work}`],
+        ["Коты без дела", a.idle, `вторая: ${b.idle}`],
+        ["Самая длинная пауза", a.pause, `вторая: ${b.pause}`],
+        ["Заработано", a.gain, `вторая: ${b.gain}`],
+      ]
+    : [
+        ["Записано", a.span, `${a.count} замеров`],
+        ["Коты работают", a.work, `без дела ${a.idle}`],
+        [
+          "Самая длинная пауза",
+          a.pause,
+          `без тем, целей и заказов; началась: ${a.from}`,
+        ],
+        ["Заработано", a.gain, "котоденег за это время"],
+      ];
+  const html = tiles
     .map(
       ([name, value, note]) =>
         `<div><span>${name}</span><b>${value}</b><small>${note}</small></div>`,
     )
     .join("");
+  const both = `<small class="dz-both">Кроме «Записано», всё за общее время обеих партий: до отметки «${clock(end)}»</small>`;
+  return b ? html + both : html;
 }
 
 /// Те же числа таблицей: сутки — строка.
-function tableOf(rows, events) {
+function tableOf(part) {
+  const { rows } = part;
+  const events = playedOf(part);
   const day = data.names.day;
   if (!day) return "";
   const byDay = Map.groupBy(rows, (r) => Math.floor(r.tick / day));
@@ -426,7 +561,9 @@ function hover(e) {
     plot.box,
     e.clientX - plot.host.getBoundingClientRect().left,
   );
-  const tick = plot.rows ? nearest(plot.rows, at).tick : at;
+  const row = plot.rows && rowAt(plot.rows, plot.box.end, at);
+  const late = plot.other && rowAt(plot.other.rows, plot.other.end, at);
+  const tick = (row ?? late)?.tick ?? at;
   for (const p of plots) {
     const cross = p.host.querySelector(".dz-cross");
     const x = xOf(p.box, tick);
@@ -434,9 +571,9 @@ function hover(e) {
     cross.setAttribute("x2", x);
     cross.setAttribute("visibility", "visible");
   }
-  const html = plot.rows
-    ? sayRow(plot, nearest(plot.rows, at))
-    : sayEvents(plot, at);
+  let html = "";
+  if (!plot.rows) html = sayEvents(plot, at);
+  else if (row || late) html = sayRow(plot, row, late);
   tip.hidden = !html;
   if (!html) return;
   setHtml(tip, html);
@@ -460,19 +597,29 @@ const nearest = (rows, tick) =>
     Math.abs(b.tick - tick) < Math.abs(a.tick - tick) ? b : a,
   );
 
-function sayRow(plot, row) {
-  const sum = plot.shares && plot.series.reduce((a, s) => a + s.get(row), 0);
-  const say = (s) => {
-    const v = s.get(row);
+// Строка под курсором; `null` — запись в этом месте уже кончилась или ещё не началась.
+function rowAt(rows, end, at) {
+  if (at > end + EDGE || at < rows[0].tick - EDGE) return null;
+  return nearest(rows, at);
+}
+
+// Полминуты игры: попасть в крайнюю точку ровно нельзя.
+const EDGE = 30;
+
+function sayRow(plot, row, late) {
+  const say = (s, r) => {
+    const v = r && s.get(r);
     if (v == null) return "—";
-    return sum ? `${Math.round((v / sum) * 100)} %` : v.toLocaleString("ru");
+    if (!plot.shares) return v.toLocaleString("ru");
+    const sum = plot.series.reduce((a, x) => a + x.get(r), 0);
+    return sum ? `${Math.round((v / sum) * 100)} %` : "—";
   };
   return (
-    `<div class="dz-when">${clock(row.tick)}</div>` +
+    `<div class="dz-when">${clock((row ?? late).tick)}${plot.other ? " · первая и вторая" : ""}</div>` +
     plot.series
       .map(
         (s) =>
-          `<div><i style="background:${s.color}"></i><b>${say(s)}</b> ${s.name}</div>`,
+          `<div><i style="background:${s.color}"></i><b>${say(s, row)}</b>${plot.other ? ` и <b>${say(s, late)}</b>` : ""} ${s.name}</div>`,
       )
       .join("")
   );
@@ -489,7 +636,10 @@ function sayEvents(plot, at) {
   return (
     `<div class="dz-when">${clock(near[0].tick)}</div>` +
     shown
-      .map((e) => `<div>${esc(e.name)} <small>${KIND[e.kind]}</small></div>`)
+      .map(
+        (e) =>
+          `<div>${esc(e.name)} <small>${KIND[e.kind]}${e.other ? ", вторая" : ""}</small></div>`,
+      )
       .join("") +
     (near.length > 8 ? `<small>и ещё ${near.length - 8}</small>` : "")
   );

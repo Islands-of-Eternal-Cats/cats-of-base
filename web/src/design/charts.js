@@ -70,20 +70,28 @@ const wrap = ({ marks, ...box }, label, body) => {
   );
 };
 
-/// Линии: `series` — `[{ name, color, get, dash }]`, `get(row)` отдаёт число или `null`.
-export function lines(box, rows, label, series, { max, min = 0 } = {}) {
-  const all = series.flatMap((s) => rows.map(s.get)).filter((v) => v != null);
+/// Линии: `series` — `[{ name, color, get }]`, `get(row)` отдаёт число или `null`.
+/// `other` — строки второй партии (§12.708): те же ряды штрихом.
+export function lines(box, rows, label, series, { max, other = [] } = {}) {
+  const all = series
+    .flatMap((s) => [...rows, ...other].map(s.get))
+    .filter((v) => v != null);
   const f = frame({
     ...box,
-    lo: Math.min(min, ...all),
+    lo: Math.min(0, ...all),
     hi: max ?? Math.max(1, ...all),
   });
-  const paths = series.map((s) => {
-    const points = rows
+  const path = (s, list, dash) => {
+    if (!list.length) return "";
+    const points = list
       .filter((r) => s.get(r) != null)
       .map((r) => `${f.x(r.tick).toFixed(1)},${f.y(s.get(r)).toFixed(1)}`);
-    return `<polyline class="dz-line" stroke="${s.color}" points="${points.join(" ")}"/>`;
-  });
+    return `<polyline class="dz-line${dash}" stroke="${s.color}" points="${points.join(" ")}"/>`;
+  };
+  const paths = [
+    ...series.map((s) => path(s, other, " other")),
+    ...series.map((s) => path(s, rows, "")),
+  ];
   return wrap(box, label, f.svg + paths.join(""));
 }
 
@@ -91,12 +99,13 @@ export function lines(box, rows, label, series, { max, min = 0 } = {}) {
 export function shares(box, rows, label, parts) {
   const f = frame({ ...box, lo: 0, hi: 100 });
   let svg = f.svg;
-  // Ширина столбика — до следующего замера, просвет — цвет фона.
+  // Ширина столбика — до следующего замера, просвет — цвет фона. Последний кончается
+  // вместе с записью: вторая партия бывает длиннее.
   rows.forEach((r, i) => {
     const sum = parts.reduce((a, p) => a + p.get(r), 0);
     if (!sum) return;
     const left = f.x(r.tick);
-    const next = rows[i + 1] ? f.x(rows[i + 1].tick) : box.width - PAD.right;
+    const next = rows[i + 1] ? f.x(rows[i + 1].tick) : f.x(box.end);
     const wide = Math.max(1, next - left - (next - left > 4 ? 1 : 0));
     let at = 0;
     for (const p of parts) {
@@ -111,7 +120,8 @@ export function shares(box, rows, label, parts) {
   return wrap(box, label, svg);
 }
 
-/// События дорожками: `lanes` — `[{ kind, name }]`.
+/// События дорожками: `lanes` — `[{ kind, name }]`. Вторая партия (`e.other`) — кольцами
+/// под точками первой.
 export function strip(box, events, label, lanes) {
   const right = box.width - PAD.right;
   const floor = box.height - PAD.bottom;
@@ -119,6 +129,7 @@ export function strip(box, events, label, lanes) {
   const x = (t) =>
     PAD.left +
     ((t - box.from) / Math.max(1, box.to - box.from)) * (right - PAD.left);
+  const both = events.some((e) => e.other);
   let svg = days({ ...box, x, floor });
   lanes.forEach((lane, i) => {
     const y = PAD.top + tall * (i + 0.5);
@@ -127,7 +138,9 @@ export function strip(box, events, label, lanes) {
       `<text class="dz-tick" x="${PAD.left - 6}" y="${y + 4}" text-anchor="end">${esc(lane.name)}</text>`;
     for (const e of events)
       if (e.kind === lane.kind)
-        svg += `<circle class="dz-dot" cx="${x(e.tick).toFixed(1)}" cy="${y}" r="5" fill="${INK[0]}"/>`;
+        svg += e.other
+          ? `<circle class="dz-ring" cx="${x(e.tick).toFixed(1)}" cy="${y + 5}" r="4" stroke="${INK[1]}"/>`
+          : `<circle class="dz-dot" cx="${x(e.tick).toFixed(1)}" cy="${both ? y - 5 : y}" r="5" fill="${INK[0]}"/>`;
   });
   return wrap(box, label, svg);
 }
